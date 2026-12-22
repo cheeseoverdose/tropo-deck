@@ -112,8 +112,15 @@ int main(int argc, char **argv)
 	j[121] = 0;
 	check(!cw_send_text(j) && !cw_sending(), "more than fits: not taken, none of it");
 	check(cw_send_text("TEST") && cw_send_text("AGAIN") && cw_sending(), "more text joins what is waiting");
+	for (int i = 0; i < 300; i++)
+		cw_tx_key(++now, false);	// part way into TEST
 	cw_stop_sending();
 	check(!cw_sending() && !cw_tx_key(now + 10, false), "stopped: the carrier is off");
+	check(cw_send_text("K") && cw_sending(), "text sent after a stop still goes");
+	on_ms = 0;
+	for (int i = 0; i < 1500; i++)
+		on_ms += cw_tx_key(++now, false);
+	check(on_ms == 60 * 7 && !cw_sending(), "... that text and nothing of what was stopped: K alone (-.- is 7 units of carrier)");
 	now += 3000;
 	cw_tx_key(now, false);
 
@@ -161,22 +168,54 @@ int main(int argc, char **argv)
 	check(strstr(cw_heard(), "WEAK") != NULL, "set to 4 dB, a carrier 8 over is read");
 	cw_set("over", "8", why, sizeof(why));
 
+	// Something that comes on and stays is the new floor, not an endless mark
+	cw_mode(false, now);
+	cw_mode(true, now);
+	quiet(2000, -124);
+	{
+		int steady[1] = { 12000 };
+		hear(steady, 1, -100, -124);
+	}
+	check(!cw_carrier() && cw_noise_dbm() >= -102 && cw_noise_dbm() <= -98, "a carrier that stays ten seconds becomes the noise floor");
+	n = pattern("ON TOP", 15, 0.0, pat, 2000);
+	hear(pat, n, -85, -100);
+	check(strstr(cw_heard(), "ON TOP") != NULL, "... and keying 15 dB over it is read");
+	quiet(3000, -124);
+	check(cw_noise_dbm() <= -120, "when it goes, the floor comes back down");
+
 	// A hand key
 	cw_mode(false, now);
 	cw_mode(true, now);
 	n = pattern("SOS DE ZL1ABC", 12, 0.2, pat, 2000);
 	s0 = cw_seq();
-	int keyups = 0;
+	int late = 0, wrong = 0;
 	for (int i = 0; i < n; i++)
 		for (int t = 0; t < abs(pat[i]); t += 2) {
 			now += 2;
 			bool k = cw_tx_key(now, pat[i] > 0);
-			keyups += k != (pat[i] > 0);
+			if (k != (pat[i] > 0)) {
+				late++;
+				wrong += t >= 8;	// more than the contact's settling time after the edge
+			}
 		}
-	check(keyups == 0, "the carrier follows the key");
+	check(wrong == 0 && late > 0 && late <= 4 * n, "the carrier follows the key, a few milliseconds behind while the contact settles");
 	check(strstr(cw_keyed(), "SOS DE ZL1ABC") != NULL, "... and what was keyed by hand is read back");
 	n = cw_events_since(s0, ev, CW_EVENTS);
 	check(n > 50 && ev[0].ours && ev[0].down, "... and logged as this radio's own");
+
+	// a contact that bounces: one mark on the air and in the log, not several
+	now += 3000;
+	cw_tx_key(now, false);
+	s0 = cw_seq();
+	{
+		static const int bounce[] = { 1, -1, 1, -2, 1, -1, 120, -1, 1, -2, 1, -1, 1, -300 };	// ms closed (+) and open (-)
+		for (unsigned i = 0; i < sizeof(bounce) / sizeof(bounce[0]); i++)
+			for (int t = 0; t < abs(bounce[i]); t++)
+				cw_tx_key(++now, bounce[i] > 0);
+	}
+	n = cw_events_since(s0, ev, CW_EVENTS);
+	check(n == 2 && ev[0].down && !ev[1].down && ev[1].ms - ev[0].ms > 100 && ev[1].ms - ev[0].ms < 140,
+	      "a bouncing contact keys the carrier once, for the length it was held");
 
 	// One over: the owner's limit, then a rest
 	now += 10000;
@@ -187,19 +226,24 @@ int main(int argc, char **argv)
 		if (cw_tx_key(now, true))
 			held = now - start;
 	}
-	check(held >= APP_AIR_MAX_MS - 10 && held <= APP_AIR_MAX_MS, "a key held down: the carrier drops at 2 min 30 s");
+	check(held >= APP_AIR_MAX_MS - 10 && held <= APP_AIR_MAX_MS + 10, "a key held down: the carrier drops at 2 min 30 s");
 	check(strstr(cw_note(), "2 min 30 s") != NULL, "... and it says why");
 	now += 1500;
 	check(!cw_tx_key(now, true), "... and stays off for a rest, key down or not");
 	now += 4000;
 	check(cw_tx_key(now, true) && cw_note()[0] == 0, "then a new over may start");
-	cw_tx_key(now += 100, false);
+	for (int i = 0; i < 5; i++)
+		cw_tx_key(now += 5, false);	// the key let go, as the radio task sees it: every few milliseconds
 	// an over made of words with gaps is one over: 2 s of silence ends it
 	start = now += 5000;
 	bool cut = false;
 	while (now - start < APP_AIR_MAX_MS + 2000 && !cut) {
-		for (int t = 0; t < 1000; t += 5)
-			cut = cut || !cw_tx_key(now += 5, true);
+		bool was_on = false;
+		for (int t = 0; t < 1000; t += 5) {
+			bool k = cw_tx_key(now += 5, true);
+			cut = cut || (was_on && !k) || (t >= 20 && !k);	// off with the key down, past its settling
+			was_on = k;
+		}
 		for (int t = 0; t < 1000; t += 5)
 			cw_tx_key(now += 5, false);
 	}
@@ -211,6 +255,8 @@ int main(int argc, char **argv)
 	check(cw_events_since(0, ev, CW_EVENTS) == CW_EVENTS && ev[0].seq == cw_seq() - (CW_EVENTS - 1) && ev[CW_EVENTS - 1].seq == cw_seq(),
 	      "the log keeps the newest 256");
 	check(cw_events_since(0, ev, 10) == 10, "no more than asked for");
+	check(cw_events_since(4294967295u, ev, CW_EVENTS) == 0 && cw_events_since(cw_seq() + 5, ev, CW_EVENTS) == 0,
+	      "nothing for a number at or past the newest (the page's first look)");
 	size_t len = cw_json(j, sizeof(j), cw_seq() - 4, now);
 	check(len > 100 && j[0] == '{' && j[len - 1] == '}' && strstr(j, "\"on\":true") && strstr(j, "\"mhz\":\"432.400000\"") &&
 	      strstr(j, "\"events\":[[") && strstr(j, "\"keyed\":\""), "the page is told the state and the events it hasn't had");
@@ -225,7 +271,16 @@ int main(int argc, char **argv)
 			fclose(o);
 		}
 	}
-	check(cw_json(j, sizeof(j), 0, now) > 3000 && cw_json(j, 300, 0, now) == 0, "the whole log fits its buffer; a small one gets nothing");
+	// a page far behind gets 160 events and the number to ask from next
+	len = cw_json(j, sizeof(j), 0, now);
+	int given = 0;
+	for (const char *q = strstr(j, "\"events\":[") + 10; *q; q++)
+		given += *q == '[';
+	char want_seq[40];
+	snprintf(want_seq, sizeof(want_seq), "\"seq\":%lu,", (unsigned long)(cw_seq() - (CW_EVENTS - 1) + 159));
+	check(len > 2000 && len < 8192 - 2500 && given == 160 && strstr(j, want_seq) != NULL,
+	      "a page far behind gets 160 events at a time, with the number to ask from next");
+	check(cw_json(j, 300, 0, now) == 0, "a buffer too small gets nothing");
 
 	// Settings
 	check(cw_set("mhz", "432.4125", why, sizeof(why)) && CW.hz == 432412500u && cw_set("mhz", "433", why, sizeof(why)) &&

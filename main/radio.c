@@ -80,8 +80,10 @@ static bool cmd(uint8_t op, const uint8_t *p, int n)
 static bool cmd_read(uint8_t op, uint8_t *out, int n)
 {
 	uint8_t tx[16] = { op }, rx[16];
-	if (!xfer(tx, rx, n + 2))
+	if (!xfer(tx, rx, n + 2)) {
+		memset(out, 0, (size_t)n);	// the chip didn't answer: nothing, not whatever was in the buffer
 		return false;
+	}
 	memcpy(out, rx + 2, (size_t)n);
 	return true;
 }
@@ -95,7 +97,7 @@ static void reg_write(uint16_t a, const uint8_t *d, int n)
 
 static uint8_t reg_read(uint16_t a)
 {
-	uint8_t tx[5] = { 0x1D, (uint8_t)(a >> 8), (uint8_t)a, 0, 0 }, rx[5];
+	uint8_t tx[5] = { 0x1D, (uint8_t)(a >> 8), (uint8_t)a, 0, 0 }, rx[5] = { 0 };
 	xfer(tx, rx, 5);
 	return rx[4];
 }
@@ -188,7 +190,7 @@ static bool sx_init(void)
 	static const uint8_t cal[1] = { 0x7F };
 	cmd(0x89, cal, 1);
 	hw_delay_ms(5);
-	uint8_t err[2];
+	uint8_t err[2] = { 0, 0 };
 	cmd_read(0x17, err, 2);
 	if (err[1] & 0x20) {	// XOSC start error: no TCXO answered
 		ESP_LOGW(TAG, "TCXO did not start (errors %02x%02x)", err[0], err[1]);
@@ -594,6 +596,12 @@ static void cw_tune(void)
 	uint32_t br = (uint32_t)((32ull * 32000000u) / 600u);
 	uint8_t mp[8] = { (uint8_t)(br >> 16), (uint8_t)(br >> 8), (uint8_t)br, 0x00, 0x1E, 0x00, 0x02, 0x75 };
 	cmd(0x8B, mp, 8);
+	// a packet format for the receiver to run on, whatever the calling level left set (a LoRa one leaves none for
+	// FSK): a 32-bit sync it will hardly ever see in noise, fixed length. Nothing is ever read out
+	static const uint8_t pp[9] = { 0x00, 0x20, 0x05, 32, 0x00, 0x00, 16, 0x01, 0x00 };
+	cmd(0x8C, pp, 9);
+	static const uint8_t sw[4] = { 0x93, 0x0B, 0x51, 0xDE };
+	reg_write(0x06C0, sw, 4);
 }
 
 static void cw_run(void)
@@ -639,6 +647,9 @@ static void cw_run(void)
 			cmd_read(0x15, &r, 1);
 			cw_rx_sample(now, -(int)r / 2);
 		}
+#if KD_TBEAM1W
+		hw_led(keyed || cw_carrier());	// no speaker on the T-Beam: its LED is the sounder
+#endif
 		if (now - cleared > 1000u) {	// whatever the packet engine thought it saw in the noise
 			irq_clear();
 			cleared = now;
@@ -647,6 +658,9 @@ static void cw_run(void)
 		vTaskDelay(pdMS_TO_TICKS(4));
 	}
 	standby();
+#if KD_TBEAM1W
+	hw_led(false);
+#endif
 	if (keyed)
 		R.air_ms += hw_ms() - began;
 	R.keyed_ms = 0;
@@ -729,7 +743,7 @@ static void radio_task(void *arg)
 				snprintf(R.err, sizeof(R.err), "WSPR passed up: link busy");
 			} else if (in < 150) {
 				app_lock();
-				bool quiet = !LINK.rx.active && !LINK.ack.due && LINK.tx_what == TL_TX_NONE;
+				bool quiet = !LINK.rx.active && !LINK.ack.due && !LINK.wait.active && LINK.tx_what == TL_TX_NONE;
 				app_unlock();
 				if (quiet) {
 					wjob_pending = false;

@@ -185,6 +185,8 @@ void bl_kestrel_uuid(int field, bl_uuid_t *u)
 
 bool bl_kestrel_value(const uint8_t *d, size_t n, int field, int32_t *out)
 {
+	if (field < 0 || field >= KD_N)
+		return false;
 	const kd_field_t *f = &kd_fields[field];
 	if (n < 1u + f->nbytes || d[0] == 0)
 		return false;

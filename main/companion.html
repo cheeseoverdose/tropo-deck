@@ -171,6 +171,18 @@ async function post(path, body) {
   return j;
 }
 
+// A file's name as the radio will keep it (inbox.c): the last part of a path, printable ASCII without what a card
+// won't take, nothing hidden, 60 characters at most with its ending kept. Done here too so the request's address
+// stays short whatever the file is called
+function safeName(name) {
+  let n = name.split(/[\/\\]/).pop().replace(/[^\x21-\x7E]|[:*?"<>|]/g, "_").replace(/^[._]+/, "");
+  if (n.length > 60) {
+    const dot = n.lastIndexOf("."), ext = dot >= 0 && n.length - dot <= 12 ? n.slice(dot) : "";
+    n = n.slice(0, 60 - ext.length) + ext;
+  }
+  return n || "file";
+}
+
 // The station picked, as typed or chosen
 function target() {
   return ($("to").value === "+" ? $("other").value : $("to").value).trim().toUpperCase();
@@ -363,7 +375,7 @@ $("sendfile").onclick = async () => {
   $("sendfile").disabled = true;
   say("filesay", "Handing " + f.name + " to the radio…");
   try {
-    await post("/api/app/file?to=" + encodeURIComponent(t) + "&name=" + encodeURIComponent(f.name), f);
+    await post("/api/app/file?to=" + encodeURIComponent(t) + "&name=" + encodeURIComponent(safeName(f.name)), f);
     $("file").value = "";
     fileMsg = { text: "The radio has it. It goes when the channel is clear.", cls: "ok" };
   } catch (e) {

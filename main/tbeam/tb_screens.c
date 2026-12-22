@@ -1516,8 +1516,7 @@ static bool cws_key(tscreen_t *s, int k)
 static void cws_tick(tscreen_t *s)
 {
 	(void)s;
-	tb_dirty();
-	hw_led(cw_carrier());
+	tb_dirty();	// the LED follows the keying from the radio task (radio.c)
 	if (!cw_on()) {	// it turned itself off: nobody keyed for ten minutes
 		tb_pop();
 		tb_toast("CW mode off");

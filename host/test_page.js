@@ -67,7 +67,7 @@ const sandbox = {
   setTimeout: () => 0, clearTimeout: () => {}, confirm: () => true, alert: () => {}, Date, Math, String, JSON, Error,
   encodeURIComponent, console, AudioContext: FakeAudio,
 };
-const run = new Function(...Object.keys(sandbox), script + "\nreturn { refresh, draw, target, fits, getSt: () => st, cwPoll, getCw: () => cw };");
+const run = new Function(...Object.keys(sandbox), script + "\nreturn { refresh, draw, target, fits, getSt: () => st, cwPoll, getCw: () => cw, safeName };");
 const page = run(...Object.values(sandbox));
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -102,11 +102,24 @@ const tick = () => new Promise((r) => setImmediate(r));
   sent.length = 0;
   await els.sendfile.click();
   await tick();
-  check(sent.length === 1 && sent[0].path === "/api/app/file?to=" + encodeURIComponent(s0.call) + "&name=Hut%20at%20dusk.jpg" &&
+  check(sent.length === 1 && sent[0].path === "/api/app/file?to=" + encodeURIComponent(s0.call) + "&name=Hut_at_dusk.jpg" &&
     sent[0].body.name === "Hut at dusk.jpg", "the file goes to the radio with the station and its name");
   await tick(); await tick();
   check(els.filesay.textContent.includes("The radio has it") && els.file.files.length === 0 && els.sendfile.disabled,
     "... the page says so, and still does after the next look at the radio");
+
+  // a name the address couldn't carry as it is: made plain and short here, as the radio would keep it
+  check(page.safeName("C:\\pics\\Hut at dusk.jpg") === "Hut_at_dusk.jpg" && page.safeName("..hidden") === "hidden" &&
+    page.safeName("") === "file" && page.safeName("a/b/c.txt") === "c.txt", "a name without its path, plain, never hidden or empty");
+  const long = "\u5c71\u5c0f\u5c4b".repeat(40) + " " + "x".repeat(80) + ".jpeg";
+  check(page.safeName(long).length === 60 && page.safeName(long).endsWith(".jpeg") && /^[\x21-\x7E]+$/.test(page.safeName(long)),
+    "a long name in another script: 60 plain characters, its ending kept");
+  els.file.files = [{ name: long, size: 500 }];
+  els.file.onchange();
+  sent.length = 0;
+  await els.sendfile.click();
+  await tick();
+  check(sent.length === 1 && sent[0].path.length < 120 && sent[0].path.endsWith(".jpeg"), "... so the request's address stays short");
 
   // the radio's own refusal is shown
   els.file.files = [{ name: "a.bin", size: 10 }];

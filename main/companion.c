@@ -505,7 +505,10 @@ size_t companion_json(char *buf, size_t max)
 	}
 	jb_raw(&j, "]");
 	// ... and to one not heard yet
-	jb_fmt(&j, ",\"fits_unknown\":%lu", (unsigned long)(most_msg("N0CALL") > INBOX_HEAD_MAX ? most_msg("N0CALL") - INBOX_HEAD_MAX : 0));
+	{
+		uint32_t most = most_msg("N0CALL");	// a callsign nobody has: reckoned as any station not heard
+		jb_fmt(&j, ",\"fits_unknown\":%lu", (unsigned long)(most > INBOX_HEAD_MAX ? most - INBOX_HEAD_MAX : 0));
+	}
 
 	// the WSPR beacon
 	{
