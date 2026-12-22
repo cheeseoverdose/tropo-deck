@@ -62,7 +62,7 @@ bool app_send_wx(void);			// the instrument's weather goes in this radio's posit
 #define FREQ_DEFAULT_HZ 432650000u
 typedef struct {
 	uint32_t hz;
-	const char *what;		// what the band plan keeps it for
+	const char *what;		// what the band plan keeps it for: 23 characters at most (a T-Deck row holds it)
 	const char *tag;		// ... in a word or two, for a small screen
 } freq_spot_t;
 #define FREQ_SPOTS 5

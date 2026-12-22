@@ -296,7 +296,8 @@ int g_text_plate(const font_t *f, int x, int y, const char *s, uint16_t fg, uint
 	return g_text(f, x, y, s, fg);
 }
 
-int g_wrap(const font_t *f, int x, int y, int w, int max_lines, const char *s, uint16_t fg)
+// s broken into lines of w pixels at its spaces and newlines; drawn when asked. The number of lines
+static int wrap(const font_t *f, int x, int y, int w, int max_lines, const char *s, uint16_t fg, bool draw)
 {
 	int cols = w / f->w, lines = 0;
 	if (cols < 1)
@@ -321,7 +322,8 @@ int g_wrap(const font_t *f, int x, int y, int w, int max_lines, const char *s, u
 			take = 127;
 		memcpy(line, s, (size_t)take);
 		line[take] = 0;
-		g_text(f, x, y + lines * f->h, line, fg);
+		if (draw)
+			g_text(f, x, y + lines * f->h, line, fg);
 		lines++;
 		s += take;
 		while (*s == ' ' || *s == '\n')
@@ -329,3 +331,10 @@ int g_wrap(const font_t *f, int x, int y, int w, int max_lines, const char *s, u
 	}
 	return lines;
 }
+
+int g_wrap(const font_t *f, int x, int y, int w, int max_lines, const char *s, uint16_t fg)
+{
+	return wrap(f, x, y, w, max_lines, s, fg, true);
+}
+
+int g_wrap_lines(const font_t *f, int w, const char *s) { return wrap(f, 0, 0, w, 0, s, 0, false); }

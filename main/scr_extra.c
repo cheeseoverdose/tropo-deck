@@ -261,7 +261,7 @@ static void kf_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	if (!nkfound) {
-		snprintf(r->label, sizeof(r->label), "Looking... (the Kestrel LiNK app closed?)");
+		snprintf(r->label, sizeof(r->label), "Looking (close the LiNK app)");
 		r->flags = ROW_DIM;
 		return;
 	}

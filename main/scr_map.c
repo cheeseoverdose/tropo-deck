@@ -343,6 +343,18 @@ static void draw_info(const nav_view_t *v)
 		g_hline(x + 4, y, 9, RGB(0, 0, 0));
 		g_vline(x, y - 12, 9, RGB(0, 0, 0));
 		g_vline(x, y + 4, 9, RGB(0, 0, 0));
+	} else if (heard_mode) {
+		// the APRS map with no station picked: how to pick one
+		int npos = 0;
+		app_lock();
+		for (int i = 0; i < sta_count(); i++)
+			npos += sta_at(i)->pos ? 1 : 0;
+		app_unlock();
+		if (npos)
+			snprintf(b, sizeof(b), "%d station%s: n the next, p the one before", npos, npos == 1 ? "" : "s");
+		else
+			snprintf(b, sizeof(b), "No station has sent a position yet");
+		g_text(&F6, 4, MAP_Y + 1, b, RGB(0, 0, 0));
 	} else if (!v->fix) {
 		g_text(&F6, 4, MAP_Y + 1, G.present ? "Waiting for GPS fix" : "No GPS: pan with the trackball", RGB(0, 0, 0));
 	} else if (v->target.kind != NAV_TARGET_NONE) {

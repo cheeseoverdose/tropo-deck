@@ -338,7 +338,7 @@ static struct {
 	screen_t s;
 	int32_t v, min, max, step;
 	int dec;
-	char unit[16];
+	char unit[32];
 	char typed[16];
 	void (*done)(int32_t, void *);
 	void *ctx;
@@ -546,34 +546,48 @@ void ui_confirm(const char *question, const char *yes, void (*fn)(void *), void 
 }
 
 // ---- Info page ----------------------------------------------------------------------------------------------------
+#define INF_LINES 18
+#define INF_W (LCD_W - 26)	// room at the right for the marks that say there is more
 static struct {
 	screen_t s;
 	const char *text;
 	int scroll;
+	bool more;	// text goes on below what is shown
 } inf;
 
 static void inf_draw(screen_t *s)
 {
 	(void)s;
 	const char *t = inf.text;
-	for (int skip = inf.scroll; skip > 0 && *t; skip--) {
+	for (int skip = inf.scroll; skip > 0 && *t; skip--) {	// a paragraph a step
 		const char *nl = strchr(t, '\n');
 		t = nl ? nl + 1 : t + strlen(t);
+		while (*t == '\n')
+			t++;
 	}
-	g_wrap(&F6, 6, UI_BAR + 4, LCD_W - 12, 18, t, th.fg);
+	g_wrap(&F6, 6, UI_BAR + 4, INF_W, INF_LINES, t, th.fg);
+	// a mark where there is more: below, and above once it has been moved
+	inf.more = g_wrap_lines(&F6, INF_W, t) > INF_LINES;
+	if (inf.more)
+		g_ftri(LCD_W - 15, LCD_H - 10, LCD_W - 5, LCD_H - 10, LCD_W - 10, LCD_H - 4, th.acc);
+	if (inf.scroll)
+		g_ftri(LCD_W - 15, UI_BAR + 10, LCD_W - 5, UI_BAR + 10, LCD_W - 10, UI_BAR + 4, th.acc);
 }
 
 static bool inf_key(screen_t *s, int k)
 {
 	(void)s;
-	if (k == K_DOWN)
-		inf.scroll++;
-	else if (k == K_UP && inf.scroll > 0)
-		inf.scroll--;
-	else if (k == K_OK)
+	if (k == K_DOWN) {
+		if (inf.more)	// not past its end
+			inf.scroll++;
+	} else if (k == K_UP) {
+		if (inf.scroll > 0)
+			inf.scroll--;
+	} else if (k == K_OK) {
 		ui_pop();
-	else
+	} else {
 		return false;
+	}
 	return true;
 }
 

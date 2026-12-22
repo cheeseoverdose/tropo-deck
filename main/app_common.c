@@ -86,11 +86,11 @@ bool app_bench(void) { return S.band != BAND_433 && S.freq_hz < 600000000u; }
 // ---- The link's channel and calling level -------------------------------------------------------------------------
 // New Zealand's band plan for 70 cm (NZART, the 2 m / 70 cm band plan): the frequencies it keeps for this kind of use
 const freq_spot_t freq_spots[FREQ_SPOTS] = {
-	{ FREQ_DEFAULT_HZ, "packet and data (default)", "default" },
+	{ FREQ_DEFAULT_HZ, "packet, data (default)", "default" },
 	{ 432575000u, "APRS and simplex data", "APRS/data" },
 	{ 432550000u, "narrow digital modes", "narrow modes" },
-	{ 432450000u, "experimental modes (wide levels)", "experimental" },
-	{ 432500000u, "FM calling (centers the 300k level)", "300k center" },
+	{ 432450000u, "experimental (wide)", "experimental" },
+	{ 432500000u, "300k level (FM calling)", "300k center" },
 };
 
 const freq_spot_t *freq_spot(uint32_t hz)

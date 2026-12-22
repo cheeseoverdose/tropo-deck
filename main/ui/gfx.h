@@ -52,5 +52,6 @@ int g_printf(const font_t *f, int x, int y, uint16_t fg, const char *fmt, ...) _
 int g_text_plate(const font_t *f, int x, int y, const char *s, uint16_t fg, uint16_t bg);
 // Word-wrapped text in a box; returns the lines used. max_lines 0: as many as fit
 int g_wrap(const font_t *f, int x, int y, int w, int max_lines, const char *s, uint16_t fg);
+int g_wrap_lines(const font_t *f, int w, const char *s);	// how many lines g_wrap would make of s
 
 #endif

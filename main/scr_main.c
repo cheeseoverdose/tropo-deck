@@ -19,9 +19,6 @@ static char peer_sel[TL_CALL_LEN];
 void app_status_bar(const char *title)
 {
 	g_fill(0, 0, LCD_W, UI_BAR, th.bar);
-	g_clip(0, 0, 150, UI_BAR);
-	g_text(&F8, 4, 0, title ? title : "", th.barfg);
-	g_noclip();
 	char b[16];
 	int x = LCD_W - 4;
 	app_fmt_time(app_time(), b, sizeof(b));
@@ -47,7 +44,19 @@ void app_status_bar(const char *title)
 		x -= g_text_r(&F6, x, 2, b, RGB(255, 220, 90)) + 6;
 	}
 	if (app_bench())
-		g_text_r(&F6, x, 2, "BENCH", th.warn);
+		x -= g_text_r(&F6, x, 2, "BENCH", th.warn) + 6;
+	// the title, in the room the status leaves: one that is longer is cut at a letter and ends in two dots
+	char t[40];
+	int room = (x - 8) / F8.w;
+	if (room > (int)sizeof(t) - 1)
+		room = (int)sizeof(t) - 1;
+	if (!title || room < 3)
+		return;
+	if ((int)strlen(title) > room)
+		snprintf(t, sizeof(t), "%.*s..", room - 2, title);
+	else
+		snprintf(t, sizeof(t), "%s", title);
+	g_text(&F8, 4, 0, t, th.barfg);
 }
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
@@ -149,7 +158,7 @@ static void home_header(void *c, int *y)
 	if (weather_get(&w, hw_ms(), &here) && w.temp_c10 != WEATHER_TEMP_NONE) {
 		g_printf(&F6, 8, *y, th.dim, "%d.%d" DEG "C %u%% %u hPa  from %s", w.temp_c10 / 10, abs(w.temp_c10 % 10),
 			 w.rh10 == WEATHER_U16_NONE ? 0 : w.rh10 / 10, (w.baro_hpa10 ? w.baro_hpa10 : w.press_hpa10) / 10,
-			 w.call[0] ? w.call : "sensor");
+			 w.call[0] ? w.call : "the Kestrel");
 		*y += 13;
 	}
 	g_hline(6, *y + 2, LCD_W - 12, th.line);
@@ -327,7 +336,7 @@ static void ptr_draw(screen_t *s)
 	g_text(&F16, 178, 70, b, th.fg);
 	fmt_bearing(b, sizeof(b), brg);
 	g_text(&F12, 178, 108, b, th.fg);
-	g_text(&F6, 178, 136, relative ? "the arrow: from the way you walk" : "standing: the arrow points from north", th.dim);
+	g_text(&F6, 178, 136, relative ? "from the way you walk" : "from north (standing)", th.dim);	// 23 characters fit
 	if (v.pos.speed_kmh != NAV_SPEED_NONE && v.pos.speed_kmh > 0 && v.moving) {
 		uint32_t eta = d * 60 / (v.pos.speed_kmh * 1000u / 60u + 1);
 		g_printf(&F8, 178, 160, th.dim, "%u km/h, %lu min", v.pos.speed_kmh, (unsigned long)(eta / 60));
@@ -374,7 +383,10 @@ static void trip_draw(screen_t *s)
 	g_printf(&F8, 8, y, th.fg, "Average %lu.%lu (moving %lu.%lu) km/h", (unsigned long)(ov / 10), (unsigned long)(ov % 10),
 		 (unsigned long)(mv / 10), (unsigned long)(mv % 10));
 	y += 20;
-	g_printf(&F8, 8, y, th.fg, "Max %u km/h", v.trip.max_kmh);
+	// the GPS gives speed in whole km/h and the averages come from the distance: the fastest was at least the
+	// moving average, so it is never shown as less
+	uint32_t mx = v.trip.max_kmh * 10u > mv ? v.trip.max_kmh * 10u : mv;
+	g_printf(&F8, 8, y, th.fg, "Max %lu.%lu km/h", (unsigned long)(mx / 10), (unsigned long)(mx % 10));
 	y += 20;
 	g_printf(&F8, 8, y, th.fg, "Up %lu m  Down %lu m", (unsigned long)v.trip.ascent_m, (unsigned long)v.trip.descent_m);
 	y += 20;
@@ -452,6 +464,8 @@ static void wp_row(void *c, int i, row_t *r)
 		fmt_latlon(r->value, sizeof(r->value), wcur.lat, wcur.lon);
 	if (i == 4 && wcur.alt_m != NAV_ALT_NONE)
 		snprintf(r->value, sizeof(r->value), "%d m", wcur.alt_m);
+	else if (i == 4)
+		snprintf(r->value, sizeof(r->value), "not known");
 	if (i == 5 && wv.fix) {
 		char d[16], b[16];
 		fmt_dist(d, sizeof(d), nav_distance_m(wv.pos.lat, wv.pos.lon, wcur.lat, wcur.lon));
@@ -670,7 +684,7 @@ static void ml_row(void *c, int i, row_t *r)
 	}
 	snprintf(r->label, sizeof(r->label), "%s%s", p, unread ? " *" : "");
 	if (last)
-		snprintf(r->value, sizeof(r->value), "%.18s", last->text);
+		snprintf(r->value, sizeof(r->value), strlen(last->text) > 18 ? "%.16s.." : "%s", last->text);
 	if (unread)
 		r->flags = ROW_WARN;
 }
@@ -711,6 +725,7 @@ static bool thread_key(screen_t *s, int k)
 {
 	(void)s;
 	if (k == K_OK) {
+		ui_edit_hint("Type the message. Enter sends it");
 		ui_edit_text(peer_sel, "", MSG_TEXT, ED_TEXT, reply_done, NULL);
 		return true;
 	}
@@ -736,10 +751,12 @@ static void to_done(const char *t, void *c)
 static void ml_act(void *c, int i)
 {
 	(void)c;
-	if (i == 0)
+	if (i == 0) {
+		ui_edit_hint("Their callsign, like ZL1ABC-7. Enter goes on to the message");
 		ui_edit_text("To (callsign)", "", 9, ED_UPPER, to_done, NULL);
-	else
+	} else {
 		thread_open(peers[i - 1]);
+	}
 }
 void scr_messages_open(void)
 {
@@ -751,6 +768,7 @@ void scr_messages_open(void)
 void scr_compose(const char *to)
 {
 	thread_open(to);
+	ui_edit_hint("Type the message. Enter sends it");
 	ui_edit_text(to, "", MSG_TEXT, ED_TEXT, reply_done, NULL);
 }
 
@@ -907,7 +925,13 @@ static void rl_row(void *c, int i, row_t *r)
 	case R_TRIM: snprintf(r->value, sizeof(r->value), "%+d.%02d ppm", S.trim_cppm / 100, abs(S.trim_cppm % 100)); break;
 	case R_STATE: snprintf(r->value, sizeof(r->value), "%s", !R.present ? "no radio" : (R.err[0] ? R.err : (S.radio_on ? "listening" : "off"))); r->flags = ROW_DIM; break;
 	case R_NOISE: snprintf(r->value, sizeof(r->value), "%d dBm", R.noise); r->flags = ROW_DIM; break;
-	case R_LAST: snprintf(r->value, sizeof(r->value), "%d dBm, %s", R.last_rssi, tl_levels[R.last_level].name); r->flags = ROW_DIM; break;
+	case R_LAST:
+		if (R.rx_count)
+			snprintf(r->value, sizeof(r->value), "%d dBm, %s", R.last_rssi, tl_levels[R.last_level].name);
+		else
+			snprintf(r->value, sizeof(r->value), "nothing yet");
+		r->flags = ROW_DIM;
+		break;
 	case R_COUNT: snprintf(r->value, sizeof(r->value), "%lu out, %lu in", (unsigned long)R.tx_count, (unsigned long)R.rx_count); r->flags = ROW_DIM; break;
 	default: break;
 	}
@@ -953,8 +977,8 @@ static void pick_freq(int i, void *c)
 	if (i >= 0 && i < FREQ_SPOTS)
 		set_freq((int32_t)(freq_spots[i].hz / 100u), NULL);
 	else if (i == FREQ_SPOTS)
-		ui_edit_num("Frequency (the trackball tunes)", (int32_t)(S.freq_hz / 100), 1500000, 9600000, 125, 4, "MHz",
-			    set_freq, NULL);
+		ui_edit_num("Frequency", (int32_t)(S.freq_hz / 100), S.band == BAND_433 ? 4300000 : 1500000,
+			    S.band == BAND_433 ? 4400000 : 9600000, 125, 4, "MHz", set_freq, NULL);
 }
 static void open_freq(void)
 {
@@ -969,7 +993,7 @@ static void open_freq(void)
 	}
 	snprintf(freq_items[FREQ_SPOTS], sizeof(freq_items[FREQ_SPOTS]), "Tune or type another");
 	freq_names[FREQ_SPOTS] = freq_items[FREQ_SPOTS];
-	ui_pick("Frequency (NZ band plan)", freq_names, FREQ_SPOTS + 1, sel, pick_freq, NULL);
+	ui_pick("Frequency", freq_names, FREQ_SPOTS + 1, sel, pick_freq, NULL);	// New Zealand's band plan's, then any
 }
 static const char *calling_names[CALLING_N];
 static void set_calling(int i, void *c)

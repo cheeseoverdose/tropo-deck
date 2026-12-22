@@ -94,6 +94,120 @@ static void keys(const int *k, int n)
 	ui_run_once();
 }
 
+// Down n rows, then OK when asked
+static void down(int n, bool ok)
+{
+	for (int i = 0; i < n; i++)
+		keys((int[]){ K_DOWN }, 1);
+	if (ok)
+		keys((int[]){ K_ENTER }, 1);
+}
+
+// The rest of the screens, lists and dialogs, for looking over (nothing is asserted on them)
+static void more_shots(void)
+{
+	ui_home();
+	down(12, false);
+	shot("50_home_bottom");
+	ui_home();
+	scr_about_open();
+	shot("51_about");
+	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 4);
+	shot("51b_about_more");
+	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 8);
+	shot("51c_about_end");
+	ui_home();
+	scr_settings_open();
+	shot("52_settings");
+	ui_home();
+	scr_radio_open();
+	down(16, false);
+	shot("53_radio_bottom");
+	ui_home();
+	scr_radio_open();
+	down(1, true);
+	shot("54_edit_call");
+	ui_home();
+	scr_radio_open();
+	down(4, true);
+	shot("55_edit_power");
+	ui_home();
+	scr_radio_open();
+	down(5, true);
+	shot("56_pick_calling");
+	ui_home();
+	scr_radio_open();
+	down(6, true);
+	shot("57_pick_fastest");
+	ui_home();
+	scr_radio_open();
+	down(7, true);
+	shot("58_pick_beacon");
+	ui_home();
+	scr_radio_open();
+	down(3, true);
+	down(5, true);
+	shot("59_tune_freq");
+	ui_home();
+	scr_stations_open();
+	down(0, true);
+	shot("60_station");
+	ui_home();
+	scr_map_show_station("ZL2TDK");
+	shot("61_map_station");
+	ui_home();
+	scr_waypoints_open();
+	down(0, true);
+	shot("62_waypoint");
+	ui_home();
+	scr_nav_menu();
+	down(13, false);
+	shot("63_nav_bottom");
+	ui_home();
+	scr_stations_open();
+	down(0, true);
+	down(3, true);
+	shot("60b_station_details");
+	ui_home();
+	scr_radio_open();
+	down(16, true);
+	shot("53b_stations_levels");
+	ui_home();
+	scr_nav_menu();
+	down(4, true);
+	shot("64_courses");
+	ui_home();
+	scr_nav_menu();
+	down(3, true);
+	shot("65_mark");
+	sim_ms += 5000;	// the toast gone
+	ui_home();
+	scr_settings_open();
+	down(9, true);
+	shot("66_confirm_delete");
+	ui_home();
+	scr_wspr_open();
+	down(0, true);
+	shot("67_wspr_pick");
+	ui_home();
+	scr_wspr_open();
+	down(6, true);
+	shot("68_wspr_locator");
+	ui_home();
+	scr_kestrel_open();
+	down(1, true);
+	shot("69_kestrel_find");
+	ui_home();
+	scr_kestrel_open();
+	down(8, true);
+	shot("70_kestrel_forget");
+	ui_home();
+	scr_messages_open();
+	down(0, true);
+	shot("71_new_message");
+	ui_home();
+}
+
 int main(void)
 {
 	mkdir("build", 0755);
@@ -263,5 +377,6 @@ int main(void)
 	shot("43_kestrel");
 	// the link queue: the message and its retries went to the link as UI frames on the calling level
 	printf("queued on the link: %u\n", tl_link_queued(&LINK));
+	more_shots();
 	return 0;
 }
