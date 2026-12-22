@@ -118,8 +118,8 @@ Where the depths come from, the finest grid first, each filling only what the on
    - Great Mercury Island Bathymetric LiDAR 2.5m (2013)
    - Whitianga Harbour Multibeam 1m (2013)
 
-   NIWA's Hauraki Gulf grid (20 m, 2025 revision, on Zenodo: `Hauraki_topobathy_DEM.tif`) is the one free grid
-   that may reach Cuvier Island. Anything LINZ sends you from its archive goes in the same folder. A file whose
+   NIWA's Hauraki Gulf grid (20 m, 2025 revision, on Zenodo: `Hauraki_topobathy_DEM.tif`) may reach Cuvier Island,
+   and is finer than the charts there if it does. Anything LINZ sends you from its archive goes in the same folder. A file whose
    heights are in NZVD2016 rather than chart datum needs `nzvd` somewhere in its name.
 2. **LINZ's coastal LiDAR, 1 m** (3D Coastal Mapping, 2024-26), fetched as height tiles from LINZ Basemaps and kept
    in `~/.tdeck-tiles/sea`. When this was written it covered Kennedy Bay round to Whitianga and Hahei, Tairua to
@@ -128,6 +128,10 @@ Where the depths come from, the finest grid first, each filling only what the on
 3. **NIWA's Bay of Plenty grid, 25 m** (Lamarche et al. 2018), from NIWA's image server: south of about 36 46 S, so
    the Aldermen, Mayor Island and the gaps on the mainland coast. A coarse grid, filled in from old soundings near
    the islands.
+4. **LINZ's chart soundings and depth contours** (from the LINZ Data Service, the 1:45,000 electronic charts), with
+   the depths between them worked out: an estimate, and what there is round Cuvier Island and wherever nothing
+   above reaches. Nothing further than 2 km from a depth on the chart is guessed at, and a rock nobody has sounded
+   isn't on it. LINZ has paused its updates of this copy of the charts since May 2024.
 
 What you see:
 
@@ -140,9 +144,11 @@ What you see:
 - Where nothing has depths, nothing is drawn: the plain topo map.
 - "Not for navigation" stays on the screen while the sea floor is the map.
 
-The names are the NZ Gazetteer's reefs, rocks, banks, passages, bays and points that the topo map doesn't already
+The names are the NZ Gazetteer's and LINZ's charts' reefs, rocks, banks, passages, bays and points that the topo map doesn't already
 print, and the local names in `tools/mappack/sea_names.csv` (dive sites, fishing marks, the islands' own names).
-Add your own there, one line each; a name with no place yet is listed at the end of the run and left off the map.
+Add your own there, one line each. A local name with no position of its own is looked up among the official ones
+in its own part of the coast; one that isn't found there, or is found twice, is listed at the end of the run and
+left off the map rather than guessed at.
 
 The last lines say where the depths came from, source by source, and the whole map is also saved as one picture
 to look over on the PC (`~/.tdeck-tiles/sea/overview.png`). Running it again asks for nothing it already has.

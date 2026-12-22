@@ -145,6 +145,34 @@ class Niwa:
         return out.getvalue()
 
 
+def chart_features():
+    """The made-up coast's chart: soundings every 300 m (many to a feature, the depth as the third number, as S-57
+    has them), and the 5, 10, 20 and 30 m contours as lines of short pieces"""
+    pts = []
+    for t in range(-1200, 3600, 300):
+        for u in range(60, 2400, 300):
+            lo_, la_ = M.lonlat(float(t), float(u))
+            d = float(truth(lo_, la_))
+            if d > 0:
+                pts.append([lo_, la_, round(d, 1)])
+    sound = [{"type": "Feature", "properties": {"fidn": str(i)},
+              "geometry": {"type": "MultiPoint", "coordinates": pts[i:i + 40]}} for i in range(0, len(pts), 40)]
+    conts = []
+    for d in (5.0, 10.0, 20.0, 30.0):
+        line = []
+        for t in range(-1200, 3600, 60):
+            us = np.arange(0.0, 2400.0, 10.0)
+            ll = [M.lonlat(float(t), float(us[0])), M.lonlat(float(t), float(us[-1]))]
+            lo_ = np.linspace(ll[0][0], ll[1][0], len(us))
+            la_ = np.linspace(ll[0][1], ll[1][1], len(us))
+            hit = np.nonzero(truth(lo_, la_) >= d)[0]
+            if len(hit):
+                line.append([float(lo_[hit[0]]), float(la_[hit[0]])])
+        conts.append({"type": "Feature", "properties": {"valdco": d},
+                      "geometry": {"type": "MultiLineString", "coordinates": [line]}})
+    return sound, conts
+
+
 def tile_in(folder, z, x, y):
     """A packed tile's picture (RGB array) from a pack folder, or None"""
     path = os.path.join(folder, str(z), "%d_%d.tdp" % (x // 64, y // 64))
@@ -224,9 +252,17 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                         feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lo_, la_]},
                                       "properties": {"name": name, "feat_type": kind, "status": "Official Approved",
                                                      "feat_id": len(feats) + 1}})
+                elif start == 0 and layer in (ss.LAYER_SOUNDINGS, ss.LAYER_CONTOURS):
+                    feats = chart_features()[0 if layer == ss.LAYER_SOUNDINGS else 1]
+                elif start == 0 and layer == ss.LAYER_SEA_NAMES:
+                    for name, t, u in (("Lee Reef", 905, 770), ("Charted Rocks", 1400, 700), ("Restricted Area", 900, 400)):
+                        lo_, la_ = M.lonlat(float(t), float(u))
+                        feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lo_, la_]},
+                                      "properties": {"objnam": name}})
                 elif start == 0 and layer == ss.LAYER_TOPO50_NAMES:
-                    for i, name in enumerate(["Sample Bay", "Sample Head", "Bird Island"] + ["Hill %d" % k for k in range(30)]):
-                        lo_, la_ = M.lonlat(300.0 + 40 * i, -200.0)
+                    for name, t, u in [("Sample Bay", 1500, 330), ("Sample Head", 1080, -90), ("Bird Island", 780, 520)] \
+                            + [("Hill %d" % k, 300 + 40 * k, -200) for k in range(30)]:
+                        lo_, la_ = M.lonlat(float(t), float(u))
                         feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lo_, la_]},
                                       "properties": {"name": name}})
                 return self.reply(200, json.dumps({"type": "FeatureCollection", "features": feats}).encode(),
@@ -372,6 +408,61 @@ def run(work):
     niwa3 = ss.NiwaGrid(down, os.path.join(work, "niwa-down"), say, box=(175.0, -40.0, 176.0, -39.0))
     check(niwa3.sample(ss.Query(lon2, lat2)) is None and any("didn't come" in s for s in said),
           "NIWA not answering is said, and the map goes on without it")
+
+    # ---- LINZ's chart soundings and contours, with the depths between them worked out ------------------------------
+    sound, conts = chart_features()
+    known = ss.chart_points(sound, conts)
+    check(len(known) > 1000 and 0 < known[:, 2].min() and known[:, 2].max() < 80, "the chart's depths are read (%d)"
+          % len(known))
+    by_field = [{"properties": {"DEPTH": 7.5}, "geometry": {"type": "Point", "coordinates": [175.6, -39.2]}}]
+    check(ss.chart_points(by_field, []).tolist() == [[175.6, -39.2, 7.5, 1.0]], "a depth given as a field is read too")
+    v = np.zeros((40, 40), dtype=np.float32)
+    k = np.zeros((40, 40), dtype=bool)
+    v[:, 39], k[:, 0], k[:, 39] = 39.0, True, True
+    slope = ss.fill_between(v, k)
+    check(float(np.abs(slope[20] - np.arange(40)).max()) < 1.0, "between a 0 m and a 39 m line the depths run evenly")
+
+    def dry(lo_, la_):
+        return truth(lo_, la_) < -2.0
+    chart = ss.Chart(lambda: known, (175.50, -39.26, 175.66, -39.14), dry, say)
+    errs = []
+    for t, u in ((300, 500), (900, 300), (1900, 700), (2400, 1200), (1200, 1600)):
+        lon2, lat2 = sea.tile_lonlat(16, *[int(c) // 256 for c in sea.lonlat_to_px(*M.lonlat(float(t), float(u)), 16)])
+        got, want = chart.sample(ss.Query(lon2, lat2)), truth(lon2, lat2)
+        ok = np.isfinite(got) & (want > 1.0) & (want < 40.0)
+        errs.append(np.abs(got - want)[ok])
+    errs = np.concatenate(errs)
+    check(len(errs) > 200000 and float(np.median(errs)) < 0.8 and float(np.percentile(errs, 90)) < 4.0,
+          "the depths between them follow the coast (median %.2f m, 90%% within %.2f m)"
+          % (np.median(errs), np.percentile(errs, 90)))
+    flat = np.full((288, 288), 12.0, dtype=np.float32)
+    good, everywhere = np.full((288, 288), sea.Q_ESTIMATE, dtype=np.uint8), np.ones((288, 288), dtype=bool)
+    blank = np.empty((256, 256, 3), dtype=np.uint8)
+    blank[:] = bm.SEA
+    n_sea, n_land = (near(sea.draw_tile(blank, flat, good, everywhere, 15, 0, 0, at_sea=lambda wx, wy, k=k: k),
+                          sea.SOUNDING_EST) for k in (True, False))
+    check(n_sea > 100 and n_land == 0, "no spot depth is printed on land (%d, %d)" % (n_sea, n_land))
+    check(chart.quality == sea.Q_ESTIMATE, "and count as an estimate: broken contours, 5 m at the closest")
+    # a pinnacle found by one sounding keeps its depth, and a slope's contour isn't drawn in steps
+    pin = np.array([M.lonlat(1000.0, 1000.0) + (4.0, 1.0)])
+    peak = ss.Chart(lambda: np.concatenate([known, pin]), (175.50, -39.26, 175.66, -39.14), dry, say)
+    lo_, la_ = np.array([[pin[0, 0]]]), np.array([[pin[0, 1]]])
+    peak.sample(ss.Query(lo_, la_))
+    check(float(np.nanmin(peak.grid[ss.grow(np.abs(peak.grid - 4.0) < 1e-3, 0)])) == 4.0
+          and float(peak.sample(ss.Query(lo_, la_))[0, 0]) < 14.0, "one shallow sounding in deep water isn't smoothed away")
+    lo_, la_ = M.lonlat(780.0, 520.0)  # the middle of Bird Island
+    check(bool(np.isnan(chart.sample(ss.Query(np.array([[lo_]]), np.array([[la_]]))))[0, 0]),
+          "there is no sea floor in the middle of an island")
+    lon2, lat2 = sea.tile_lonlat(13, *[int(c) // 256 for c in sea.lonlat_to_px(*M.lonlat(1000.0, 7000.0), 13)])
+    got = chart.sample(ss.Query(lon2, lat2))
+    ue_ = M._tu(lon2, lat2)[3]
+    check(bool(np.isnan(got[ue_ > 5200]).all()), "nothing is guessed at far from every depth on the chart")
+
+    def nothing():
+        raise ss.NotUsable("HTTP 403")
+    none = ss.Chart(nothing, (175.50, -39.26, 175.66, -39.14), dry, say)
+    check(none.sample(ss.Query(lon2, lat2)) is None and any("chart soundings didn't come (HTTP 403)" in s for s in said),
+          "the charts not coming is said, and the map goes on without them")
 
     # ---- the limits: 5 km from the chosen coast ---------------------------------------------------------------
     coast = ss.Coast(topo, [], None, areas=AREAS, west=None, sea_rgb=bm.SEA, say=say)
@@ -522,9 +613,12 @@ def run(work):
     check(sorted(o[0] for o in official) == ["Ahikopua Point", "Coralie Bay", "Lee Reef", "Mohi Mountain",
                                              "Never Fail Rock"], "one name a place, and not a replaced one")
     check(all(o[2] > 170 and o[3] < 0 for o in official), "longitude and latitude are told apart")
-    rows = [("Kingfish Pt", None, None, "a", 2, "Ahikopua Point"), ("Roger's Spot", -36.622, 175.925, "p", 1, ""),
-            ("The Book Case", None, None, "p", 2, ""), ("Never Fail Rock", None, None, "p", 0, "")]
-    pts, unplaced = ss.choose_names(rows, official, {"ahikopua point", "coralie bay", "never fail rock"})
+    rows = [("Kingfish Pt", None, None, "a", 2, "Ahikopua Point", "great mercury"),
+            ("Roger's Spot", -36.622, 175.925, "p", 1, "", ""), ("The Book Case", None, None, "p", 2, "", ""),
+            ("Never Fail Rock", None, None, "p", 0, "", "mercury")]
+    topo_has = ss.by_place([("Ahikopua Point", 175.791, -36.611), ("Coralie Bay", 175.80, -36.60),
+                            ("Never Fail Rock", 175.87, -36.66)])
+    pts, unplaced = ss.choose_names(rows, official, topo_has)
     texts = sorted(p[2] for p in pts)
     check(texts == ["Kingfish Pt", "Lee Reef", "Roger's Spot"],
           "the local names, and the official ones the topo map doesn't print (%s)" % texts)
@@ -537,6 +631,19 @@ def run(work):
           "with no list of what the topo map prints, bays and points are left to it (%s)" % texts)
     pts, unplaced = ss.choose_names(rows, None, None)
     check([p[2] for p in pts] == ["Roger's Spot"] and len(unplaced) == 3, "with no Gazetteer, the placed local names")
+    # one name, several places: the one in the right part of the coast, or none
+    bays = [("Rocky Bay", "Bay", 175.65, -36.80), ("Rocky Bay", "Bay", 175.81, -36.58),
+            ("Twin Rock", "Rock", 175.75, -36.60), ("Twin Rock", "Rock", 175.84, -36.64)]
+    want = [("Rocky Bay", None, None, "a", 2, "", "great mercury"), ("Twin Rock", None, None, "p", 2, "", "great mercury")]
+    pts, unplaced = ss.choose_names(want, bays[:1] + bays[2:], None)
+    check(unplaced == ["Rocky Bay", "Twin Rock"], "a name isn't put on another bay of the same name, nor where two fit")
+    pts, unplaced = ss.choose_names(want[:1], bays[:2], ss.by_place([("Rocky Bay", 175.65, -36.80)]))
+    check([(p[0], p[1]) for p in pts if p[2] == "Rocky Bay"] == [(175.81, -36.58)],
+          "the topo map printing one Rocky Bay doesn't keep the other off the map (%s)" % pts)
+    got = ss.chart_names([{"properties": {"objnam": n}, "geometry": {"type": "Point", "coordinates": [175.8, -36.6]}}
+                          for n in ("Rocky Bay", "Danger Rocks", "Anchoring Area", "Whitehead")])
+    check([g[:2] for g in got] == [("Rocky Bay", "bay"), ("Danger Rocks", "rock")],
+          "a chart's names say what they are by their last word (%s)" % [g[:2] for g in got])
     check(ss.plain("Te Whanga\u0101 Bay's") == "te whangaa bays", "names are compared without macrons or apostrophes")
 
     asked = []
@@ -584,6 +691,9 @@ def run(work):
     csv_rows = ss.read_names(os.path.join(HERE, "sea_names.csv"))
     check(len(csv_rows) > 40 and all(r[3] in ("p", "a") for r in csv_rows), "sea_names.csv reads (%d names)" % len(csv_rows))
     placed = [r for r in csv_rows if r[1] is not None]
+    check(all(r[6] in ss.NAME_AREAS for r in csv_rows), "every name in it says which part of the coast it's on")
+    check(all(ss.NAME_AREAS[r[6]][0] <= r[2] <= ss.NAME_AREAS[r[6]][2] and ss.NAME_AREAS[r[6]][1] <= r[1]
+              <= ss.NAME_AREAS[r[6]][3] for r in placed), "and those with a position are in that part")
     check(placed and all(-37.6 < r[1] < -36.3 and 175.4 < r[2] < 176.5 for r in placed),
           "and every place in it is on this coast")
 
@@ -653,7 +763,7 @@ def online(work):
               and os.path.isdir(os.path.join(cache, "sea", "niwa-bop25"))
               and os.path.exists(os.path.join(cache, "sea", "overview.png")), "what it downloaded is kept on the PC")
         m = re.search(r"Names: (\d+) on the map", text)
-        check(m and int(m.group(1)) == 3, "the Gazetteer's sea names the topo map doesn't print are on it (%s)"
+        check(m and int(m.group(1)) == 4, "the Gazetteer's and the chart's sea names the topo map doesn't print are on it (%s)"
               % (m.group(0) if m else "nothing said"))
         check(named(pack, 905, 770), "Lee Reef is named on the map")
         check(KEY not in text and BMKEY not in text, "neither key is in anything said")
@@ -678,6 +788,18 @@ def online(work):
         check(code == 0 and any("names didn't come" in s for s in said), "without the Gazetteer the map is still made")
         ss.GAZETTEER_ARC = at + "/arc"
         Pretend.names_down = False
+
+        # NIWA's grid not reaching this far (as at Cuvier): the charts fill in, and are kept
+        box, ss.NIWA_BOP_BOX = ss.NIWA_BOP_BOX, (170.0, -41.0, 171.0, -40.0)
+        for again in (0, 1):
+            del said[:]
+            code = bm.main(small)
+            text = "\n".join(said)
+            check(code == 0 and "%  LINZ chart soundings" in text, "where nothing finer covers, the charts fill in")
+            check(("Asking LINZ for the charts" in text) == (not again), "and they are only asked for once")
+        m = re.search(r"(\d+)%  the made-up coast", text)
+        check(m and int(m.group(1)) >= 70, "they cover what the chart does (%s)" % (m.group(0) if m else text))
+        ss.NIWA_BOP_BOX = box
 
         # a Basemaps key that's refused is said plainly, and nothing is written over
         os.environ["LINZ_BASEMAPS_KEY"] = "wrong"

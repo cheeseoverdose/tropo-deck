@@ -9,7 +9,9 @@ The depths, the finest grid first, each filling only what the ones before it lef
     models on the LINZ Data Service are free, and so is anything LINZ sends you from its archive;
   * LINZ's coastal LiDAR, 1 m (3D Coastal Mapping, 2024-26), as height tiles from LINZ Basemaps;
   * NIWA's Bay of Plenty grid, 25 m (Lamarche et al. 2018), from NIWA's image server: a coarse grid, so its
-    contours are drawn broken and no closer than 5 m.
+    contours are drawn broken and no closer than 5 m;
+  * LINZ's chart soundings and depth contours (the LINZ Data Service), with the depths between them worked out
+    from them: an estimate too, and the only free source round Cuvier Island and the outer Mercury Islands.
 
 The shore is the topo map's own: the map goes SHORE_M out from the land the areas below pick out (the topo
 tiles say what is land), and stops at MAX_DEPTH. The names are the NZ Gazetteer's (LINZ) that the topo map
@@ -61,6 +63,9 @@ LAYER_GAZETTEER = 51681  # NZ Place Names (NZGB)
 # The same names as LINZ also publishes them, with no key: asked when the LINZ Data Service won't give them
 GAZETTEER_ARC = ("https://services.arcgis.com/xdsHIIxuCWByZiCB/ArcGIS/rest/services/LINZ_NZ_Place_Names/"
                  "FeatureServer/0")
+LAYER_SOUNDINGS = 50866  # Sounding points (Hydro, 1:22k - 1:90k): the 1:45,000 electronic charts, Cuvier's among them
+LAYER_CONTOURS = 50554  # Depth contour polyline (Hydro, 1:22k - 1:90k)
+LAYER_SEA_NAMES = 50604  # Sea area/named water area points (Hydro, 1:22k - 1:90k): the names printed on the chart
 LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo map prints
 SURVEY_CELL = 10.0  # metres: a grid this fine or finer counts as a survey (whole contours, tenths in the shallows)
 
@@ -646,7 +651,175 @@ class NiwaGrid:
         return out
 
 
+# ---- LINZ's chart soundings and contours, and the depths between them ---------------------------------------------
+def vertices(f):
+    """Every (longitude, latitude, height or None) of a GeoJSON feature, whatever its shape"""
+    out = []
+
+    def walk(c):
+        if isinstance(c, (list, tuple)) and c:
+            if isinstance(c[0], (list, tuple)):
+                for part in c:
+                    walk(part)
+            elif len(c) >= 2:
+                try:
+                    a, b = float(c[0]), float(c[1])
+                    z = float(c[2]) if len(c) > 2 and c[2] is not None else None
+                except (TypeError, ValueError):
+                    return
+                out.append((a, b, z) if abs(a) > 90.0 else (b, a, z))
+    walk((f.get("geometry") or {}).get("coordinates"))
+    return out
+
+
+def lines(f):
+    """The lines of a GeoJSON feature, each a list of its vertices"""
+    g = f.get("geometry") or {}
+    c = g.get("coordinates") or []
+    parts = c if g.get("type") in ("MultiLineString", "Polygon") else [c]
+    return [vertices({"geometry": {"coordinates": p}}) for p in parts]
+
+
+def chart_points(soundings, contours, step=0.00015):
+    """The chart as one list of known depths: an array of (lon, lat, metres below chart datum, 1 for a sounding or
+    0 for a point put along a contour). step: degrees between those."""
+    out = []
+    for f in soundings:
+        p = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+        given = next((p[k] for k in ("depth", "valsou", "sounding", "value") if p.get(k) is not None), None)
+        for lon, lat, z in vertices(f):
+            try:
+                out.append((lon, lat, float(given if given is not None else z), 1.0))
+            except (TypeError, ValueError):
+                pass
+    for f in contours:
+        p = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+        try:
+            d = float(p["valdco"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        for line in lines(f):
+            for (x0, y0, _), (x1, y1, _) in zip(line, line[1:]):
+                n = max(1, int(math.hypot(x1 - x0, y1 - y0) / step))
+                out += [(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, d, 0.0) for i in range(n)]
+            if line:
+                out.append((line[-1][0], line[-1][1], d, 0.0))
+    a = np.array(out, dtype=np.float64).reshape(-1, 4)
+    return a[np.isfinite(a).all(axis=1) & (np.abs(a[:, 2]) < 12000.0)]
+
+
+def fill_between(value, known):
+    """A grid with every cell filled from the known ones: a smooth surface through them (each unknown cell the mean
+    of its neighbours, solved from the coarsest scale down)"""
+    levels = [(np.where(known, value, 0.0).astype(np.float32), known.astype(np.float32))]
+    while max(levels[-1][0].shape) > 4:
+        v, w = levels[-1]
+        h, k = v.shape[0] + v.shape[0] % 2, v.shape[1] + v.shape[1] % 2
+        v = np.pad(v * w, ((0, h - v.shape[0]), (0, k - v.shape[1])))
+        w = np.pad(w, ((0, h - w.shape[0]), (0, k - w.shape[1])))
+        s = v.reshape(h // 2, 2, k // 2, 2).sum(axis=(1, 3))
+        n = w.reshape(h // 2, 2, k // 2, 2).sum(axis=(1, 3))
+        levels.append((s / np.maximum(n, 1e-6), (n > 0).astype(np.float32)))
+    v, w = levels.pop()
+    out = np.where(w > 0, v, (v * w).sum() / max(float(w.sum()), 1.0)).astype(np.float32)
+    while levels:
+        v, w = levels.pop()
+        up = np.repeat(np.repeat(out, 2, axis=0), 2, axis=1)[:v.shape[0], :v.shape[1]]
+        fixed = w > 0
+        out = np.where(fixed, v, up)
+        for _ in range(24):
+            e = np.pad(out, 1, mode="edge")
+            out = np.where(fixed, v, (e[:-2, 1:-1] + e[2:, 1:-1] + e[1:-1, :-2] + e[1:-1, 2:]) * 0.25)
+    return out
+
+
+class Chart:
+    """The chart's soundings and contours with a surface drawn through them. get() gives chart_points() (or raises
+    NotUsable); land(lon, lat) says which places are land: the shore counts as chart datum, so an island isn't
+    drawn through. Nothing further than REACH from a depth on the chart is guessed at."""
+    name = "LINZ chart soundings and contours, interpolated"
+    rank = 40.0
+    quality = sea.Q_ESTIMATE
+    Z = 12  # the grid: 31 m a cell
+    REACH = 2000.0  # metres
+
+    def __init__(self, get, box, land, say):
+        self.get = get
+        self.box = box
+        self.land = land
+        self.say = say
+        self.grid = None
+        self.tried = False
+
+    def build(self):
+        self.tried = True
+        try:
+            pts = self.get()
+            if len(pts) < 20:
+                raise NotUsable("next to nothing in the area")
+        except NotUsable as e:
+            self.say("  LINZ's chart soundings didn't come (%s): where nothing else covers, the map stays empty this "
+                     "time. Run it again later." % e)
+            return
+        ax, ay = sea.lonlat_to_px(self.box[0], self.box[3], self.Z)
+        bx, by = sea.lonlat_to_px(self.box[2], self.box[1], self.Z)
+        x0, y0 = int(ax), int(ay)
+        w, h = (int(bx) - x0) // 8 * 8 + 8, (int(by) - y0) // 8 * 8 + 8
+        n = 256.0 * (1 << self.Z)
+        px = ((pts[:, 0] + 180.0) / 360.0 * n).astype(np.int64) - x0
+        py = ((1.0 - np.arcsinh(np.tan(np.radians(pts[:, 1]))) / math.pi) / 2.0 * n).astype(np.int64) - y0
+        ok = (px >= 0) & (px < w) & (py >= 0) & (py < h)
+        value = np.full((h, w), np.inf, dtype=np.float32)
+        np.minimum.at(value, (py[ok], px[ok]), pts[ok, 2].astype(np.float32))  # the shallowest in a cell
+        known = np.isfinite(value)
+        lon = (np.arange(w) + x0 + 0.5) / n * 360.0 - 180.0
+        lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (np.arange(h) + y0 + 0.5) / n))))
+        land = np.concatenate([self.land(*np.meshgrid(lon, lat[k:k + 256])) for k in range(0, h, 256)])
+        shore = land & ~known
+        value[shore] = 0.0
+        grid = fill_between(value, known | shore)
+        for _ in range(3):  # a contour is only known to the cell: smoothed, or it's drawn in steps
+            for ax_ in (0, 1):
+                e = np.pad(grid, [(1, 1) if ax_ == k else (0, 0) for k in (0, 1)], mode="edge")
+                a, b = (e[:-2], e[2:]) if ax_ == 0 else (e[:, :-2], e[:, 2:])
+                grid = grid * 0.5 + (a + b) * 0.25
+        # but a sounding that's shallower than what's round it (a rock, a pinnacle) stays as shallow as it is
+        s = np.full((h, w), np.inf, dtype=np.float32)
+        sure = ok & (pts[:, 3] > 0)
+        np.minimum.at(s, (py[sure], px[sure]), pts[sure, 2].astype(np.float32))
+        grid = np.minimum(grid, s)
+        grid[~grow(~land, 1)] = np.nan  # well inland there's no sea floor
+        metres = 156543.03392 / (1 << self.Z) * math.cos(math.radians((self.box[1] + self.box[3]) / 2)) * 8
+        near = spread(known.reshape(h // 8, 8, w // 8, 8).any(axis=(1, 3)), self.REACH / metres)
+        grid[~np.repeat(np.repeat(near, 8, axis=0), 8, axis=1)] = np.nan
+        self.grid, self.origin = grid, (x0, y0)
+        self.say("LINZ's charts: %d depths in the area, from soundings and along contours" % int(ok.sum()))
+
+    def sample(self, q):
+        if not self.tried:
+            self.build()
+        if self.grid is None:
+            return None
+        n = 256.0 * (1 << self.Z)
+        fx = (q.lon + 180.0) / 360.0 * n - self.origin[0] - 0.5
+        fy = (1.0 - np.arcsinh(np.tan(np.radians(q.lat))) / math.pi) / 2.0 * n - self.origin[1] - 0.5
+        return bilinear(self.grid, fx, fy)
+
+
 # ---- The names --------------------------------------------------------------------------------------------------
+# Where a local name with no place of its own may be looked for: "Rocky Bay" is a common name, and the one meant
+# is the one on that island (lon0, lat0, lon1, lat1)
+NAME_AREAS = {
+    "cuvier": (175.70, -36.48, 175.84, -36.39),
+    "great mercury": (175.70, -36.67, 175.87, -36.54),
+    "mercury": (175.66, -36.70, 176.02, -36.50),
+    "mercury bay": (175.62, -36.95, 175.98, -36.66),
+    "tairua": (175.75, -37.42, 176.03, -36.90),
+    "aldermen": (175.98, -37.03, 176.16, -36.90),
+    "mayor": (176.17, -37.36, 176.34, -37.21),
+}
+SAME = 0.03  # degrees: two places of one name further apart than this (about 3 km) are two places
+
 # NZ Gazetteer feature types that are worth a name on a sea-floor map: (letters in the type, point or area, rank)
 KINDS = (("reef", "p", 1), ("pinnacle", "p", 1), ("shoal", "p", 1), ("bank", "p", 1), ("rock", "p", 1),
          ("stack", "p", 2), ("ledge", "p", 1), ("seamount", "p", 1), ("knoll", "p", 1), ("islet", "p", 2),
@@ -658,11 +831,11 @@ SEA_ONLY = ("reef", "pinnacle", "shoal", "bank", "ledge", "seamount", "knoll", "
 
 
 def read_names(path):
-    """sea_names.csv: (name, lat or None, lon or None, kind, rank, at)"""
+    """sea_names.csv: (name, lat or None, lon or None, kind, rank, at, area)"""
     rows = []
     with open(path, newline="", encoding="utf-8") as f:
         for r in csv.reader(line for line in f if line.strip() and not line.lstrip().startswith("#")):
-            r = [c.strip() for c in r] + [""] * 7
+            r = [c.strip() for c in r] + [""] * 8
             if r[0].lower() == "name":
                 continue
             try:
@@ -670,7 +843,7 @@ def read_names(path):
                 rank = int(r[4]) if r[4] else 2
             except ValueError:
                 continue
-            rows.append((r[0], lat, lon, r[3] if r[3] in ("p", "a") else "p", rank, r[5]))
+            rows.append((r[0], lat, lon, r[3] if r[3] in ("p", "a") else "p", rank, r[5], r[6].lower()))
     return rows
 
 
@@ -709,37 +882,67 @@ def feature_point(f):
     return (a, b) if abs(a) > 90.0 else (b, a)  # here the longitude is the one past 90
 
 
+def chart_names(features):
+    """The names printed on LINZ's charts as official_names() gives them: what sort of place each is, is taken
+    from the name itself (the last word that says)"""
+    out = []
+    for f in features:
+        p = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+        name = str(p.get("objnam") or p.get("nobjnm") or "").strip()
+        xy = feature_point(f)
+        words = [w[:-1] if w.endswith("s") else w for w in plain(name).split()]
+        kind = next((w for w in reversed(words) if any(w == k[0] for k in KINDS)), None)
+        if kind and xy:
+            out.append((name, kind, xy[0], xy[1]))
+    return out
+
+
+def by_place(names):
+    """{plain name: its places} from (name, lon, lat)"""
+    out = {}
+    for name, lon, lat in names:
+        out.setdefault(plain(name), []).append((lon, lat))
+    return out
+
+
+def is_there(places, key, lon, lat):
+    """Is there a place of this name about here?"""
+    return any(abs(x - lon) < SAME and abs(y - lat) < SAME for x, y in places.get(key, ()))
+
+
 def choose_names(rows, official, printed):
     """What the map names, as (lon, lat, text, kind, rank), and the local names with no place yet.
-    rows: sea_names.csv; official: the Gazetteer's (None: it couldn't be asked); printed: the names the topo map
-    already prints, as plain() makes them (None: not known)."""
-    by_name = {}
-    for name, kind, lon, lat in official or ():
-        by_name.setdefault(plain(name), (lon, lat))
-    points, unplaced, shown = [], [], set()
-    for name, lat, lon, kind, rank, at in rows:
+    rows: sea_names.csv; official: the Gazetteer's and the charts' (None: they couldn't be asked); printed: the
+    names the topo map already prints, as by_place() makes them (None: not known)."""
+    where = by_place((name, lon, lat) for name, kind, lon, lat in official or ())
+    points, unplaced, shown = [], [], {}
+    for name, lat, lon, kind, rank, at, area in rows:
         if lat is None:
-            under = next((plain(c) for c in (at or name).split("|") if plain(c) in by_name), None)
-            if under is None:
+            box = NAME_AREAS.get(area, (-180.0, -90.0, 180.0, 90.0))
+            for under in map(plain, (at or name).split("|")):
+                hits = [p for p in where.get(under, ()) if box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]]
+                if hits and all(is_there({under: hits[:1]}, under, *p) for p in hits):
+                    break  # one place (however many times it's listed), in the right part of the coast
+            else:
                 unplaced.append(name)
                 continue
-            if printed and plain(name) in printed and under == plain(name):
-                shown.add(under)
-                continue  # the topo map says it already
-            lon, lat = by_name[under]
-            if not printed or under in printed:
-                shown.add(under)  # the official name is on the topo map: only the local one is added
+            lon, lat = hits[0]
+            on_topo = printed is not None and is_there(printed, under, lon, lat)
+            if printed is None or on_topo:
+                shown.setdefault(under, []).append((lon, lat))  # the topo map has it: only a local name is added
+            if on_topo and under == plain(name):
+                continue
         points.append((lon, lat, name, kind, rank))
-        shown.add(plain(name))
+        shown.setdefault(plain(name), []).append((lon, lat))
     for name, ftype, lon, lat in official or ():
         key = plain(name)
-        if key in shown or (printed and key in printed):
+        if is_there(shown, key, lon, lat) or (printed is not None and is_there(printed, key, lon, lat)):
             continue
         low = ftype.lower()
         kind = next((k for k in KINDS if k[0] in low), None)
         if kind is None or (printed is None and kind[0] not in SEA_ONLY):
             continue  # not a sea name; or one the topo map most likely prints, when that can't be checked
-        shown.add(key)
+        shown.setdefault(key, []).append((lon, lat))
         points.append((lon, lat, name, kind[1], kind[2]))
     return points, unplaced
 
@@ -774,8 +977,7 @@ class Wfs:
 
     @staticmethod
     def _in(f, box):
-        p = feature_point(f)
-        return p is not None and box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]
+        return any(box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3] for p in vertices(f))
 
     def _pages(self, layer, where):
         out, start, count = [], 0, 5000
@@ -1212,6 +1414,32 @@ def real(a, bm, net):
         return None
     sources.append(NiwaGrid(get, os.path.join(a.cache, "sea", "niwa-bop25"), say, NIWA_BOP_BOX, NIWA_BOP))
 
+    def chart():
+        """The chart's depths, kept on the PC once they've come"""
+        box = coast.bounds()
+        path = os.path.join(a.cache, "sea", "chart-%s.npz" % "_".join("%.3f" % v for v in box))
+        try:
+            with np.load(path) as f:
+                return f["points"]
+        except Exception:
+            pass
+        wfs = Wfs(src.ask, lds, net.nap)
+        say("Asking LINZ for the charts' soundings and depth contours")
+        got, why = {}, None
+        for layer in (LAYER_SOUNDINGS, LAYER_CONTOURS):
+            try:
+                got[layer] = wfs.features(layer, box)
+            except NotUsable as e:
+                why = e
+        if not got:
+            raise why
+        pts = chart_points(got.get(LAYER_SOUNDINGS, ()), got.get(LAYER_CONTOURS, ()))
+        if why is None and len(pts):
+            with open(path + ".tmp", "wb") as f:
+                np.savez_compressed(f, points=pts)
+            os.replace(path + ".tmp", path)
+        return pts
+
     coast = Coast(topo, sources, None, areas=AREAS, west=WEST, sea_rgb=bm.SEA, say=say, stop=bm.Halt,
                   credit="Depths: LINZ (CC BY 4.0) and NIWA (Lamarche et al. 2018). Names: NZ Gazetteer (LINZ) "
                          "and local knowledge.")
@@ -1235,16 +1463,26 @@ def real(a, bm, net):
             say("The NZ Gazetteer has %d names in the area, %d of them of the sea and shore." % (len(official), typed))
             try:
                 feats = wfs.features(LAYER_TOPO50_NAMES, box)
-                printed = {plain((f.get("properties") or {}).get("name") or "") for f in feats} - {""}
+                printed = by_place(((f.get("properties") or {}).get("name") or "",) + feature_point(f)[:2]
+                                   for f in feats if feature_point(f))
+                printed.pop("", None)
                 if len(printed) < 20:
                     printed = None
             except NotUsable:
                 printed = None
             if printed is None:
                 say("The topo map's own list of names didn't come: bays and points are left to the topo map, "
-                    "reefs, rocks and banks are named.")
+                    "reefs and banks are named.")
+        try:  # and the names on the charts, which have some the Gazetteer hasn't
+            extra = chart_names(wfs.features(LAYER_SEA_NAMES, box))
+            say("LINZ's charts have %d names of sea places in the area." % len(extra))
+            official = (official or []) + extra
+        except NotUsable:
+            pass  # the Gazetteer has nearly all of them
         return choose_names(rows, official, printed)
     coast.names = names
+    coast.sources.append(Chart(chart, coast.bounds(), lambda lon, lat: coast.within(lon, lat, land=True)[1], say))
+    coast.sources.sort(key=lambda s: s.rank)
     return coast
 
 

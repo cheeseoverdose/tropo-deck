@@ -13,6 +13,7 @@ This file is the drawing: what a tile of depths looks like. The depths themselve
 sea_sources.py. Not for navigation: it is made from open survey data of very different ages and quality, and
 none of it is corrected the way a chart is.
 """
+import collections
 import math
 import os
 import unicodedata
@@ -222,10 +223,11 @@ def wet_mask(dep, inside):
         return inside & np.isfinite(dep) & (dep <= MAX_DEPTH) & (dep > -DRIES)
 
 
-def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228, 242)):
+def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228, 242), at_sea=None):
     """A sea-floor tile: the topo tile base (256 x 256 x 3) with its sea drawn from the depths. dep (metres below
     chart datum, NaN for none), qual and inside (within the map's limits) are the tile's with PAD pixels of its
-    neighbours all round. names: this zoom's, as place_names() lays them out. Returns the picture, or None when
+    neighbours all round. names: this zoom's, as place_names() lays them out. at_sea(wx, wy): is the topo map's pixel
+    there (in world pixels) sea? Asked for a spot depth's own place, in this tile or the next. Returns the picture, or None when
     there's no sea floor to draw here (the topo tile is all there is to show)."""
     P = PAD
     mid = (slice(P, P + 256), slice(P, P + 256))
@@ -291,6 +293,12 @@ def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228,
             if v < 0.05:
                 continue
             exact = qual[j, i] >= Q_SURVEY
+            if v < 1.0 and not exact:
+                continue  # a coarse grid doesn't know where the shore is to the pixel
+            if at_sea is not None:
+                wx_, wy_ = px + x * 256, py + y * 256
+                if sum(at_sea(wx_ + a, wy_ + b) for a, b in ((0, 0), (-6, -4), (6, -4), (-6, 4), (6, 4))) < 4:
+                    continue  # on land, whatever a coarse grid says
             m = spot_mask(v, exact)
             left, top = px - m.shape[1] // 2, py - 4
             if any(left < b[2] and left + m.shape[1] > b[0] and top < b[3] and top + 9 > b[1] for b in boxes):
@@ -586,7 +594,27 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
     points = list(field.name_points())
     total = size = lost = 0
     whole = {}
+    seen = collections.OrderedDict()  # the latest topo tiles, as "is this pixel sea?"
+
+    def sea_pixels(z, x, y):
+        if (z, x, y) not in seen:
+            try:
+                b = base_tile(field, z, x, y, a.topo_top, sea)
+            except Exception as e:
+                if type(e).__name__ != "Failed":
+                    raise
+                b = None
+            seen[(z, x, y)] = None if b is None else \
+                np.abs(b.astype(np.int16) - np.array(sea, dtype=np.int16)).max(axis=2) <= SEA_TOL
+            if len(seen) > 64:
+                seen.popitem(last=False)
+        return seen[(z, x, y)]
+
     for z in range(zmin, zmax + 1):
+        def at_sea(wx, wy, z=z):
+            t = sea_pixels(z, wx // 256, wy // 256)
+            return t is None or bool(t[wy % 256, wx % 256])
+
         names = place_names([p for p in points if z >= NAME_ZOOM.get(p[4], 15)], z)
         blocks = {}
         for x, y in store.have.get(z, ()):
@@ -611,7 +639,7 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
                     base = np.empty((256, 256, 3), dtype=np.uint8)
                     base[:] = sea
                 near = [n for n in names if x * 256 - 200 < n[0] < x * 256 + 456 and y * 256 - 40 < n[1] < y * 256 + 296]
-                pic = draw_tile(base, *store.padded(z, x, y), z, x, y, near, sea)
+                pic = draw_tile(base, *store.padded(z, x, y), z, x, y, near, sea, at_sea)
                 if pic is None:
                     if plain or not getattr(field, "every", False):
                         continue

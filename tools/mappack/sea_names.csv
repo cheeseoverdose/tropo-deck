@@ -1,110 +1,113 @@
 # Local names for the sea-floor map (build_mappack.py --sea): the names boaties, divers and the people of the
 # islands use, which the topo map and the NZ Gazetteer don't always have. Add your own: one line each.
 #
-#   name,lat,lon,kind,rank,at,source
+#   name,lat,lon,kind,rank,at,area,source
 #
 #   lat,lon  decimal degrees (south is negative). Leave both empty to take the place from the NZ Gazetteer:
 #            the official name in "at" (several to try: A|B), or this name itself when "at" is empty too.
 #            A name that still has no place is listed at the end of the run, and left off the map.
+#   area     where to look for it: cuvier, great mercury, mercury, mercury bay, tairua, aldermen or mayor. There
+#            are many Rocky Bays; one found twice in its area is left off too.
 #   kind     p: a spot (a rock, a reef, a pinnacle, a dive site): it gets a cross.  a: an area (a bay, a point).
 #   rank     0: shown from zoom 13;  1: from zoom 14;  2: from zoom 15.
 #   source   where the name comes from.
 #
 # Positions marked "survey site" are where Waikato Regional Council's reef divers worked, at the named place.
-name,lat,lon,kind,rank,at,source
+name,lat,lon,kind,rank,at,area,source
 
 # ---- Cuvier Island (Repanga) ----
-Radar Point Pinnacle,-36.42690,175.77628,p,0,,dive site 15-30 m (dive guide position)
-West Point,-36.42280,175.76015,p,1,,dive site 5-30 m (dive guide position)
-Landing Bay,,,a,1,,the lighthouse landing; tramway and crane (1889)
-Blanket Bay,,,a,2,,Cuvier Island
-Camp Bay,,,a,2,,Cuvier Island
-Repanga,,,a,1,Cuvier Island (Repanga Island)|Cuvier Island|Repanga Island,the island's own name
+Radar Point Pinnacle,-36.42690,175.77628,p,0,,cuvier,dive site 15-30 m (dive guide position)
+West Point,-36.42280,175.76015,p,1,,cuvier,dive site 5-30 m (dive guide position)
+Landing Bay,,,a,1,,cuvier,the lighthouse landing; tramway and crane (1889)
+Blanket Bay,,,a,2,,cuvier,Cuvier Island
+Camp Bay,,,a,2,,cuvier,Cuvier Island
+Repanga,,,a,1,Cuvier Island (Repanga Island)|Cuvier Island|Repanga Island,cuvier,the island's own name
 
 # ---- The Mercury Islands: outer islands and rocks ----
-Roger's Spot,-36.622,175.925,p,1,,west side of Red Mercury; WRC reef survey site
-Von Luckner's Cove,-36.624,175.942,a,1,,Red Mercury: where Count von Luckner hid in 1917; WRC survey site
-Rolypoly Bay,,,a,2,,Red Mercury west side (local)
-Whakau,,,a,1,Red Mercury Island (Whakau)|Red Mercury Island,the island's own name
-Sister Rocks,-36.610,175.716,p,1,,west of Great Mercury; WRC reef survey site
-Never Fail Rock,,,p,0,,pinnacles at 35 m and 51 m with drop-offs to 37 m (dive and fishing guides)
-Richards Rock,,,p,1,,fishing and dive spot
-Whale Rock,,,p,1,,pinnacle on the way out from Whitianga (dive guides)
-Tokaroa Rock,,,p,1,,dive site
-Stanley Rock,,,p,2,,off Kawhitu (Stanley Island)
-Stanley Bay,,,a,2,,Kawhitu (Stanley Island)
-Kawhitu,,,a,1,Kawhitu or Stanley Island|Stanley Island,the island's own name
-Moturehu,,,a,1,Double Island (Moturehu)|Double Island,the island's own name
-Atiu,,,a,1,Atiu or Middle Island|Middle Island,the island's own name
-Danger Rocks,,,p,1,,Ohinau group
-Black Rocks,,,p,2,,Ohinau group
-Lion Rock,,,p,2,,Ohinau group
-The Canyons,,,p,2,,dive site (local)
-Geezer's Knob,,,p,2,,dive site (local)
-Cobra Rock,,,p,2,,fishing spot (local)
+Roger's Spot,-36.622,175.925,p,1,,mercury,west side of Red Mercury; WRC reef survey site
+Von Luckner's Cove,-36.624,175.942,a,1,,mercury,Red Mercury: where Count von Luckner hid in 1917; WRC survey site
+Rolypoly Bay,,,a,2,,mercury,Red Mercury west side (local)
+Whakau,,,a,1,Red Mercury Island (Whakau)|Red Mercury Island,mercury,the island's own name
+Sister Rocks,-36.610,175.716,p,1,,mercury,west of Great Mercury; WRC reef survey site
+Never Fail Rock,,,p,0,,mercury,pinnacles at 35 m and 51 m with drop-offs to 37 m (dive and fishing guides)
+Richards Rock,,,p,1,,mercury,fishing and dive spot
+Whale Rock,,,p,1,,mercury bay,pinnacle on the way out from Whitianga (dive guides)
+Tokaroa Rock,,,p,1,,mercury,dive site
+Stanley Rock,,,p,2,,mercury,off Kawhitu (Stanley Island)
+Stanley Bay,,,a,2,,mercury,Kawhitu (Stanley Island)
+Kawhitu,,,a,1,Kawhitu or Stanley Island|Stanley Island,mercury,the island's own name
+Moturehu,,,a,1,Double Island (Moturehu)|Double Island,mercury,the island's own name
+Atiu,,,a,1,Atiu or Middle Island|Middle Island,mercury,the island's own name
+Danger Rocks,,,p,1,,mercury bay,Ohinau group
+Black Rocks,,,p,2,,mercury bay,Ohinau group
+Lion Rock,,,p,2,,mercury bay,Ohinau group
+The Canyons,,,p,2,,mercury,dive site (local)
+Geezer's Knob,,,p,2,,mercury,dive site (local)
+Cobra Rock,,,p,2,,mercury,fishing spot (local)
 
 # ---- Great Mercury Island (Ahuahu), clockwise from the north-west ----
-Ahuahu,,,a,1,Great Mercury Island (Ahuahu)|Great Mercury Island,the island's own name
-The Book Case,,,a,2,,north-west cliffs (divers' name; see The Libraries)
-The Libraries,,,a,2,,north-west cliffs (ahuahu.nz)
-Sail Rock,,,p,1,,north end
-Northern Cliffs,,,a,2,,north end (ahuahu.nz)
-Cathedral Rock,-36.584,175.773,p,1,,north end (Moturoa); WRC reef survey site
-Arimawhai Point,,,a,2,,north-east (ahuahu.nz)
-The Blowhole,,,p,2,,north-east (ahuahu.nz; dive site)
-Rocky Bay,,,a,2,,east side
-Te Mataku,,,a,2,Little Coralie Beach|Little Coralie Bay,Little Coralie Beach
-Waitapu,-36.603,175.799,a,2,,Coralie Bay's own name; WRC reef survey site
-Coal Bay,,,a,2,Te Koru Bay,Te Koru (ahuahu.nz)
-Whitecliffs,,,a,2,Pari-nui-te-ra|Parinuitera,the white cliffs (Pari-nui-te-ra)
-Awaroa Point,,,a,2,,east side (ahuahu.nz)
-Awanui Point,,,a,2,,east side (ahuahu.nz)
-Sheep Bay,,,a,2,Onepoto Bay|Onepoto,Onepoto (ahuahu.nz)
-Peachgrove Bay,,,a,2,,south-east
-Whaler Cove,,,a,2,,south end: the old whaling station
-Momona Bay,,,a,2,,south end (ahuahu.nz)
-Titree Bay,,,a,2,,south end (ahuahu.nz)
-Bumper Cove,,,a,2,,south-west (ahuahu.nz)
-Bumper Point,,,p,2,,dive site about 18 m
-Kingfish Pt,,,a,1,Ahikopua Point,Ahikopua Point's local name
-Long Beach,,,a,2,Oneroa Beach|Oneroa,Oneroa (ahuahu.nz)
-Stingray Bay,,,a,2,Parapara Bay|Parapara,Parapara (ahuahu.nz)
-The Cove,,,a,1,Huruhi Harbour,Huruhi Harbour: Home Bay
-Tamewera Point,,,a,2,,west side
-Paritu Point,-36.618192,175.780211,a,2,,west side (position from the island's own pages)
-Undercliffs,,,a,2,,west side cliffs (dive site: Under Cliffs)
-Te Whanga Bay,-36.626,175.835,a,2,,WRC reef survey site
-Stonehenge,,,p,2,,rock stacks (ahuahu.nz)
+Ahuahu,,,a,1,Great Mercury Island (Ahuahu)|Great Mercury Island,great mercury,the island's own name
+The Book Case,,,a,2,,great mercury,north-west cliffs (divers' name; see The Libraries)
+The Libraries,,,a,2,,great mercury,north-west cliffs (ahuahu.nz)
+Sail Rock,,,p,1,,great mercury,north end
+Northern Cliffs,,,a,2,,great mercury,north end (ahuahu.nz)
+Cathedral Rock,-36.584,175.773,p,1,,great mercury,north end (Moturoa); WRC reef survey site
+Arimawhai Point,,,a,2,,great mercury,north-east (ahuahu.nz)
+The Blowhole,,,p,2,,great mercury,north-east (ahuahu.nz; dive site)
+Rocky Bay,,,a,2,,great mercury,east side
+Te Mataku,,,a,2,Little Coralie Beach|Little Coralie Bay,great mercury,Little Coralie Beach
+Waitapu,-36.603,175.799,a,2,,great mercury,Coralie Bay's own name; WRC reef survey site
+Coal Bay,,,a,2,Te Koru Bay,great mercury,Te Koru (ahuahu.nz)
+Whitecliffs,,,a,2,Pari-nui-te-ra|Parinuitera,great mercury,the white cliffs (Pari-nui-te-ra)
+Awaroa Point,,,a,2,,great mercury,east side (ahuahu.nz)
+Awanui Point,,,a,2,,great mercury,east side (ahuahu.nz)
+Sheep Bay,,,a,2,Onepoto Bay|Onepoto,great mercury,Onepoto (ahuahu.nz)
+Peachgrove Bay,,,a,2,,great mercury,south-east
+Whaler Cove,,,a,2,,great mercury,south end: the old whaling station
+Momona Bay,,,a,2,,great mercury,south end (ahuahu.nz)
+Titree Bay,,,a,2,,great mercury,south end (ahuahu.nz)
+Bumper Cove,,,a,2,,great mercury,south-west (ahuahu.nz)
+Bumper Point,,,p,2,,great mercury,dive site about 18 m
+Kingfish Pt,,,a,1,Ahikopua Point,great mercury,Ahikopua Point's local name
+Long Beach,,,a,2,Oneroa Beach|Oneroa,great mercury,Oneroa (ahuahu.nz)
+Stingray Bay,,,a,2,Parapara Bay|Parapara,great mercury,Parapara (ahuahu.nz)
+The Cove,,,a,1,Huruhi Harbour,great mercury,Huruhi Harbour: Home Bay
+Tamewera Point,,,a,2,,great mercury,west side
+Paritu Point,-36.618192,175.780211,a,2,,great mercury,west side (position from the island's own pages)
+Undercliffs,,,a,2,,great mercury,west side cliffs (dive site: Under Cliffs)
+Te Whanga Bay,-36.626,175.835,a,2,,great mercury,WRC reef survey site
+Stonehenge,,,p,2,,great mercury,rock stacks (ahuahu.nz)
 
 # ---- Opito to Hot Water Beach ----
-Ohinau,,,a,2,Ohinau Island,lighthouse since 1924
-Goat Island,,,a,2,Mahurangi Island,Mahurangi Island's local name
-Pigeon Island,,,a,2,Motueka Island,Motueka Island's local name
-Tower Rock,,,p,2,Moturoa Island,Moturoa Island's local name
-Round Island,,,a,2,Mahungarape Island,Mahungarape Island's local name
+South East Rock,-36.80260,175.82050,p,1,,mercury bay,snapper and john dory (Angler's Planet report; GPS mark given there)
+Ohinau,,,a,2,Ohinau Island,mercury bay,lighthouse since 1924
+Goat Island,,,a,2,Mahurangi Island,mercury bay,Mahurangi Island's local name
+Pigeon Island,,,a,2,Motueka Island,mercury bay,Motueka Island's local name
+Tower Rock,,,p,2,Moturoa Island,mercury bay,Moturoa Island's local name
+Round Island,,,a,2,Mahungarape Island,mercury bay,Mahungarape Island's local name
 
 # ---- Tairua to Whiritoa ----
-Motuhoa,,,a,2,Shoe Island (Motuhoa)|Shoe Island,the island's own name
-Whakahau,,,a,2,Slipper Island (Whakahau)|Slipper Island,the island's own name
+Motuhoa,,,a,2,Shoe Island (Motuhoa)|Shoe Island,tairua,the island's own name
+Whakahau,,,a,2,Slipper Island (Whakahau)|Slipper Island,tairua,the island's own name
 
 # ---- The Aldermen Islands (Ruamaahu) ----
-Stingray Rock,,,p,0,,pinnacle rising from 35 m to 8 m about a mile south of the group (dive guides)
-Dogger Reef,,,p,1,,15 m (dive guides)
-Honeycomb Caverns,,,p,1,,dive site
-Orca Bay,,,a,2,,dive site
-Bishops Hat,,,p,2,,dive site
-Boat Harbour,,,a,2,,anchorage
-Rarotonga Bay,,,a,2,,dive site
-The Spire,,,p,1,,rock stack
+Stingray Rock,,,p,0,,aldermen,pinnacle rising from 35 m to 8 m about a mile south of the group (dive guides)
+Dogger Reef,,,p,1,,aldermen,15 m (dive guides)
+Honeycomb Caverns,,,p,1,,aldermen,dive site
+Orca Bay,,,a,2,,aldermen,dive site
+Bishops Hat,,,p,2,,aldermen,dive site
+Boat Harbour,,,a,2,,aldermen,anchorage
+Rarotonga Bay,,,a,2,,aldermen,dive site
+The Spire,,,p,1,,aldermen,rock stack
 
 # ---- Mayor Island (Tuhua) ----
-Cathedral Bay,,,a,1,Opoupoto Bay,Opoupoto Bay's local name (DOC dive brochure)
-Maori Chief,,,p,1,Whakataratara Island,Whakataratara Island's local name (DOC dive brochure)
-Flat Top,,,p,1,Tokopapa Island,Tokopapa Island's local name (DOC dive brochure)
-Queen Island,,,p,1,Tawakewake Island,Tawakewake Island's local name (DOC dive brochure)
-South East Bay,,,a,1,Opo Bay,Opo Bay's local name (DOC dive brochure)
-Motuneke Rocks,,,p,2,,DOC dive brochure
-Orongatea Bay,,,a,2,,DOC dive brochure
-Turanganui Point,,,a,2,,DOC dive brochure
-Tumutu Point,,,a,2,,DOC dive brochure
-Paretao Point,,,a,2,,DOC dive brochure
+Cathedral Bay,,,a,1,Opoupoto Bay,mayor,Opoupoto Bay's local name (DOC dive brochure)
+Maori Chief,,,p,1,Whakataratara Island,mayor,Whakataratara Island's local name (DOC dive brochure)
+Flat Top,,,p,1,Tokopapa Island,mayor,Tokopapa Island's local name (DOC dive brochure)
+Queen Island,,,p,1,Tawakewake Island,mayor,Tawakewake Island's local name (DOC dive brochure)
+South East Bay,,,a,1,Opo Bay,mayor,Opo Bay's local name (DOC dive brochure)
+Motuneke Rocks,,,p,2,,mayor,DOC dive brochure
+Orongatea Bay,,,a,2,,mayor,DOC dive brochure
+Turanganui Point,,,a,2,,mayor,DOC dive brochure
+Tumutu Point,,,a,2,,mayor,DOC dive brochure
+Paretao Point,,,a,2,,mayor,DOC dive brochure
