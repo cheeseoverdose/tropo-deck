@@ -7,6 +7,8 @@
 # the board choice.
 # web.c and companion.c: the radio's own Wi-Fi and the companion app's page on it (docs/companion.md), on both
 # wspr.c and wspr_svc.c: the WSPR beacon (docs/wspr.md); cw.c: CW (docs/cw.md)
+# voice.c: voice memos (docs/voice.md) on the board with a microphone and a speaker, the T-Deck; components/codec2
+# is the speech codec they are packed with
 set(shared radio.c tnb_glue.c app_common.c gps.c aprs_svc.c inbox.c companion.c web.c wspr.c wspr_svc.c cw.c)
 if(CONFIG_KD_BOARD_TBEAM1W)
     # The T-Beam 1W: the 128 x 64 OLED and two buttons, a breadcrumb map, settings on the buttons or over its own Wi-Fi
@@ -17,7 +19,7 @@ if(CONFIG_KD_BOARD_TBEAM1W)
 else()
     # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md), the T-Deck's only Bluetooth device
     set(board app_main.c hw_tdeck.c tiles.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
-              ui/gfx.c ui/ui.c)
+              voice.c ui/gfx.c ui/ui.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0)
 endif()
@@ -28,6 +30,6 @@ idf_component_register(
     EMBED_TXTFILES ${embed}
     REQUIRES tlink tnb esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_i2s
              esp_driver_sdspi esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition esp_rom vfs log wear_levelling
-             bt esp_hw_support esp_wifi esp_netif esp_event esp_http_server lwip json tjpgd)
+             bt esp_hw_support esp_wifi esp_netif esp_event esp_http_server lwip json tjpgd codec2)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${board_def})

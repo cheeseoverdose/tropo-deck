@@ -2,13 +2,14 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 //
 // The T-Deck's screens beyond maps, messages and the radio's settings: the phone app's Wi-Fi, the WSPR beacon, CW, the
-// Kestrel.
+// Kestrel, voice memos.
 #include "app.h"
 #include "web.h"
 #include "wspr_svc.h"
 #include "cw.h"
 #include "kestrel.h"
 #include "companion.h"
+#include "voice.h"
 #include "ui.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -380,10 +381,553 @@ void scr_kestrel_open(void)
 	list_open(&kl);
 }
 
+// ---- Voice memos (docs/voice.md) --------------------------------------------------------------------------------------
+// The trackball's press, held, is the talk key on this screen: its pin is read here (the keys it also makes, OK and
+// the long press, are let go by). The space bar starts and ends a memo too. A memo that is playing goes on when the
+// screen is left; a recording doesn't.
+static list_t vl, vml, vtl;
+static bool (*v_list_key)(screen_t *, int);
+static char v_to[TL_CALL_LEN];
+static bool v_down, v_tried, v_hold, v_eat, v_rec, v_test;
+static uint32_t v_down_ms, v_eat_ms;
+static voice_memo_t v_memos[VOICE_KEEP + 2];
+static int v_nmemos;
+static uint32_t v_listed;
+static EXT_BSS uint8_t v_file[VOICE_FILE_MAX];
+#define V_HOLD_MS 350u	// a press held this long is talking; a shorter one is OK
+enum { V_TO, V_MEMOS, V_LAST, V_AGAIN, V_AUTO, V_VOL, V_QUAL, V_TEST, V_N };
+
+static void v_relist(void)
+{
+	v_listed = voice_changes();
+	v_nmemos = voice_list(v_memos, VOICE_KEEP + 2);
+}
+
+// A level, 0 to 100, as a bar; the last tenth is where the microphone is too loud
+static void v_bar(int x, int y, int w, int h, int level, bool clip)
+{
+	int on = (w - 2) * level / 100;
+	g_rect(x, y, w, h, th.line);
+	g_fill(x + 1, y + 1, on, h - 2, clip ? th.warn : level > 90 ? th.warn : th.ok);
+}
+
+static int v_count(void *c) { (void)c; return V_N; }
+static void v_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	static const char *const names[V_N] = { "To", "Memos", "Play my last", "Send it again", "Play them as they come",
+						 "Volume", "Quality", "Microphone test" };
+	static const char *const qual[VOICE_Q_N] = { "Auto", "Best (3200)", "Good (1300)", "Small (700C)" };
+	voice_status_t st;
+	voice_status(&st);
+	snprintf(r->label, sizeof(r->label), "%s", names[i]);
+	switch (i) {
+	case V_TO: snprintf(r->value, sizeof(r->value), "%s", v_to[0] ? v_to : "choose"); break;
+	case V_MEMOS: {
+		int fresh = voice_fresh();
+		if (v_nmemos && fresh)
+			snprintf(r->value, sizeof(r->value), "%d, %d new", v_nmemos, fresh);
+		else if (v_nmemos)
+			snprintf(r->value, sizeof(r->value), "%d", v_nmemos);
+		else
+			snprintf(r->value, sizeof(r->value), "none yet");
+		break;
+	}
+	case V_LAST:
+		if (st.have_last)
+			snprintf(r->value, sizeof(r->value), "%u.%u s, %s", (unsigned)(st.last_ms / 1000u),
+				 (unsigned)(st.last_ms % 1000u / 100u), voice_modes[st.last_mode].name);
+		else
+			snprintf(r->value, sizeof(r->value), "nothing yet");
+		break;
+	case V_AGAIN:
+		if (st.have_last && v_to[0])
+			snprintf(r->value, sizeof(r->value), "to %s", v_to);
+		break;
+	case V_AUTO: snprintf(r->value, sizeof(r->value), "< %s >", VOICE.autoplay ? "on" : "off"); break;
+	case V_VOL: snprintf(r->value, sizeof(r->value), "< %u >", (unsigned)VOICE.volume); break;
+	case V_QUAL: snprintf(r->value, sizeof(r->value), "< %s >", qual[VOICE.quality < VOICE_Q_N ? VOICE.quality : 0]); break;
+	default: break;
+	}
+	if ((i == V_LAST || i == V_AGAIN) && !st.have_last)
+		r->flags = ROW_DIM;
+}
+
+// How the last memo's send stands, in a line; false when there is none to tell of
+static bool v_send_line(const voice_status_t *st, char *b, size_t n, bool *bad)
+{
+	uint8_t state;
+	uint32_t done, total;
+	bool stopped;
+	*bad = false;
+	if (!st->send_id || !companion_progress(st->send_id, &state, &done, &total, &stopped))
+		return false;
+	switch (state) {
+	case TL_ST_QUEUED: snprintf(b, n, "To %s: waiting for the channel", st->last_to); break;
+	case TL_ST_SENDING: snprintf(b, n, "To %s: sending, %u%%", st->last_to, (unsigned)(total ? done * 100u / total : 0)); break;
+	case TL_ST_DELIVERED: snprintf(b, n, "%s has it", st->last_to); break;
+	case TL_ST_NO_AIR:
+		snprintf(b, n, "Stopped: over " APP_AIR_MAX_TEXT " on the air");
+		*bad = true;
+		break;
+	default:
+		if (stopped)
+			snprintf(b, n, "Stopped");
+		else
+			snprintf(b, n, "No answer from %s", st->last_to);
+		*bad = !stopped;
+		break;
+	}
+	return true;
+}
+
+static void v_header(void *c, int *y)
+{
+	(void)c;
+	voice_status_t st;
+	char line[64];
+	bool bad = false;
+	int y0 = *y;
+	voice_status(&st);
+	const char *hint = "Hold the trackball down and talk. Space works too.";
+	if (st.state == VS_REC) {
+		g_fcircle(14, y0 + 8, 6, th.warn);
+		g_printf(&F8, 26, y0, th.fg, "Recording for %s", v_to);
+		snprintf(line, sizeof(line), "%u s of %u", (unsigned)(st.rec_ms / 1000u), (unsigned)(st.max_ms / 1000u));
+		g_text_r(&F8, LCD_W - 8, y0, line, th.acc);
+		v_bar(8, y0 + 20, LCD_W - 16, 10, st.level[0] > st.level[1] ? st.level[0] : st.level[1], st.clip);
+		hint = v_hold ? "Let go to send it." : "Space or OK sends it. Backspace throws it away.";
+	} else if (st.state == VS_PACK) {
+		g_printf(&F8, 8, y0, th.fg, "Packing it: %u%%", (unsigned)st.pct);
+		v_bar(8, y0 + 20, LCD_W - 16, 10, st.pct, false);
+		hint = "Backspace throws it away.";
+	} else if (st.state == VS_PLAY) {
+		g_printf(&F8, 8, y0, th.fg, "Playing %s", st.play_who[0] ? st.play_who : "a memo");
+		snprintf(line, sizeof(line), "%u s of %u", (unsigned)(st.play_ms / 1000u), (unsigned)((st.play_total_ms + 500u) / 1000u));
+		g_text_r(&F8, LCD_W - 8, y0, line, th.acc);
+		v_bar(8, y0 + 20, LCD_W - 16, 10, st.play_total_ms ? (int)(st.play_ms * 100u / st.play_total_ms) : 0, false);
+		hint = "Backspace stops it. The talk key does too.";
+	} else {
+		if (v_send_line(&st, line, sizeof(line), &bad))
+			g_text(&F8, 8, y0, line, bad ? th.warn : th.fg);
+		else
+			g_text(&F8, 8, y0, hw_mic_present() ? "Ready" : "No microphone found", hw_mic_present() ? th.fg : th.warn);
+		if (st.note[0])
+			g_text(&F6, 8, y0 + 20, st.note, st.warn ? th.warn : th.dim);
+	}
+	g_text(&F6, 8, y0 + 35, hint, th.dim);
+	g_hline(6, y0 + 50, LCD_W - 12, th.line);
+	*y += 54;
+}
+
+static void v_start(bool by_hold)
+{
+	char why[56];
+	if (!v_to[0]) {
+		ui_toast("Choose who it is for first");
+		v_eat = by_hold;
+		return;
+	}
+	if (!voice_rec_start(v_to, why, sizeof(why))) {
+		ui_toast("%s", why);
+		v_eat = by_hold;
+		return;
+	}
+	v_rec = true;
+	v_hold = by_hold;
+}
+
+static void v_to_typed(const char *t, void *c)
+{
+	(void)c;
+	char call[TL_CALL_LEN];
+	if (!t[0])
+		return;
+	if (!companion_call(t, call)) {
+		ui_toast("That isn't a callsign");
+		return;
+	}
+	snprintf(v_to, sizeof(v_to), "%s", call);
+}
+static char v_pick_names[10][TL_CALL_LEN + 8];
+static const char *v_pick_items[11];
+static void v_to_picked(int i, void *c)
+{
+	(void)c;
+	if (i == 0) {
+		ui_edit_hint("Their callsign, like ZL1ABC-7");
+		ui_edit_text("To (callsign)", "", 9, ED_UPPER, v_to_typed, NULL);
+	} else if (i > 0) {
+		// the callsign is the name's first word
+		char call[TL_CALL_LEN + 8];
+		snprintf(call, sizeof(call), "%s", v_pick_names[i - 1]);
+		call[strcspn(call, " ")] = 0;
+		v_to_typed(call, NULL);
+	}
+}
+static void v_send_again(void *c)
+{
+	(void)c;
+	char why[56];
+	if (!voice_send_last(v_to, why, sizeof(why)))
+		ui_toast("%s", why);
+}
+static void vm_open(void);
+static void vt_open(void);
+static void v_act(void *c, int i)
+{
+	(void)c;
+	voice_status_t st;
+	voice_status(&st);
+	switch (i) {
+	case V_TO: {
+		// the stations heard, the last heard first, after the way to type one
+		int n = 0;
+		v_pick_items[0] = "Type a callsign";
+		for (int k = 0; k < sta_count() && n < 10; k++) {
+			const station_t *s = sta_at(k);
+			snprintf(v_pick_names[n], sizeof(v_pick_names[n]), "%s%s", s->call, s->top == TL_L_SHARED ? "" : " (fast)");
+			v_pick_items[n + 1] = v_pick_names[n];
+			n++;
+		}
+		ui_pick("Who is it for?", v_pick_items, n + 1, n ? 1 : 0, v_to_picked, NULL);
+		break;
+	}
+	case V_MEMOS: vm_open(); break;
+	case V_LAST:
+		if (!st.have_last)
+			ui_toast("Nothing recorded yet");
+		else if (!voice_play_last())
+			ui_toast("Something else is still going");
+		break;
+	case V_AGAIN:
+		if (!st.have_last)
+			ui_toast("Nothing recorded yet");
+		else if (!v_to[0])
+			ui_toast("Choose who it is for first");
+		else
+			v_send_again(NULL);
+		break;
+	case V_AUTO:
+		VOICE.autoplay = !VOICE.autoplay;
+		voice_save();
+		break;
+	case V_TEST: vt_open(); break;
+	default: break;
+	}
+}
+static void v_adj(void *c, int i, int dir)
+{
+	(void)c;
+	if (i == V_AUTO) {
+		VOICE.autoplay = !VOICE.autoplay;
+	} else if (i == V_VOL) {
+		int v = VOICE.volume + dir;
+		VOICE.volume = (uint8_t)(v < 1 ? 1 : v > VOICE_VOL_MAX ? VOICE_VOL_MAX : v);
+	} else if (i == V_QUAL) {
+		VOICE.quality = (uint8_t)((VOICE.quality + VOICE_Q_N + dir) % VOICE_Q_N);
+	} else {
+		return;
+	}
+	voice_save();
+}
+static bool v_key(screen_t *s, int k)
+{
+	voice_status_t st;
+	voice_status(&st);
+	// the talk key's own press also comes as OK, or as the long press: neither is meant
+	if ((k == K_OK || k == K_MENU) && (v_hold || v_eat || (int32_t)(v_eat_ms - hw_ms()) > 0))
+		return true;
+	if (st.talking) {
+		if (k == ' ' || k == K_OK)
+			voice_rec_stop();
+		else if (k == K_BKSP || k == K_BACK)
+			voice_cancel();
+		return true;	// nothing else while it records
+	}
+	if ((st.state == VS_PACK || st.state == VS_PLAY) && (k == K_BKSP || k == K_BACK)) {
+		voice_cancel();
+		return true;
+	}
+	if (k == ' ') {
+		v_start(false);
+		return true;
+	}
+	return v_list_key(s, k);
+}
+static void v_enter(screen_t *s)
+{
+	(void)s;
+	v_relist();
+}
+static void v_tick(screen_t *s)
+{
+	(void)s;
+	if (v_listed != voice_changes())
+		v_relist();
+	ui_dirty();
+}
+// From the main loop: the talk key
+static void v_poll(void)
+{
+	uint32_t now = hw_ms();
+	voice_status_t st;
+	if (ui_top() != &vl.s) {
+		if (v_rec) {	// the screen was left with a recording going: it isn't sent
+			voice_status(&st);
+			if (st.talking)
+				voice_cancel();
+			v_rec = false;
+		}
+		v_down = v_tried = v_hold = v_eat = false;
+		return;
+	}
+	bool down = hw_cw_key();
+	if (down && !v_down) {
+		v_down = true;
+		v_tried = false;
+		v_down_ms = now;
+	} else if (!down && v_down) {
+		v_down = false;
+		if (v_hold)
+			voice_rec_stop();
+		if (v_hold || v_eat)
+			v_eat_ms = now + 300u;	// the OK this press may still bring
+		v_hold = v_eat = false;
+	}
+	if (down && !v_tried && now - v_down_ms >= V_HOLD_MS) {
+		v_tried = true;
+		voice_status(&st);
+		if (st.talking) {	// one started with the space bar is going: the press ends it
+			voice_rec_stop();
+			v_eat = true;
+		} else {
+			v_start(true);
+		}
+		ui_dirty();
+	}
+	if (v_rec) {
+		voice_status(&st);
+		if (!st.talking && st.state != VS_PACK)
+			v_rec = false;
+	}
+}
+static void v_open(void)
+{
+	list_init(&vl, "Voice", v_count, v_row, v_act, NULL);
+	vl.adj = v_adj;
+	vl.header = v_header;
+	vl.s.tick = v_tick;
+	vl.s.enter = v_enter;
+	v_list_key = vl.s.key;
+	vl.s.key = v_key;
+	list_open(&vl);
+}
+void scr_voice_open(void)
+{
+	if (!v_to[0])
+		snprintf(v_to, sizeof(v_to), "%s", VOICE.to);
+	v_open();
+}
+void scr_voice_to(const char *call)
+{
+	char c[TL_CALL_LEN];
+	if (companion_call(call, c))
+		snprintf(v_to, sizeof(v_to), "%s", c);
+	v_open();
+}
+
+// The memos that came, the newest first
+static void fmt_when(uint32_t t, char *b, size_t n)
+{
+	uint32_t now = app_time();
+	b[0] = 0;
+	if (!t)
+		return;
+	if (now > t && now - t >= 20u * 3600u)
+		snprintf(b, n, "%lud ago", (unsigned long)((now - t + 43200u) / 86400u));
+	else
+		app_fmt_time(t, b, (int)n);
+}
+static int vm_count(void *c) { (void)c; return v_nmemos; }
+static void vm_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	const voice_memo_t *m = &v_memos[i];
+	char when[16];
+	fmt_when(m->time, when, sizeof(when));
+	snprintf(r->label, sizeof(r->label), "%s  %s", m->from, when);
+	snprintf(r->value, sizeof(r->value), "%s%u.%u s", m->fresh ? "new  " : "", (unsigned)(m->seconds10 / 10u),
+		 (unsigned)(m->seconds10 % 10u));
+}
+static void vm_header(void *c, int *y)
+{
+	(void)c;
+	voice_status_t st;
+	voice_status(&st);
+	if (st.state == VS_PLAY)
+		g_printf(&F6, 8, *y, th.acc, "Playing %s: %u s of %u. Backspace stops it.", st.play_who, (unsigned)(st.play_ms / 1000u),
+			 (unsigned)((st.play_total_ms + 500u) / 1000u));
+	else
+		g_text(&F6, 8, *y, v_nmemos ? "OK plays. R answers, D deletes, A deletes all." :
+		       "Memos sent to this radio are kept here.", th.dim);
+	*y += 16;
+}
+static void vm_act(void *c, int i)
+{
+	(void)c;
+	const voice_memo_t *m = &v_memos[i];
+	uint32_t n = voice_load(m->name, v_file, sizeof(v_file));
+	if (!n) {
+		ui_toast("That memo can't be read");
+		v_relist();
+	} else if (!voice_play(v_file, n, m->from)) {
+		ui_toast("Something else is still going");
+	} else {
+		voice_played(m->name);
+	}
+}
+static void vm_delete_one(void *c)
+{
+	(void)c;
+	if (vml.s.sel < v_nmemos)
+		(void)voice_delete(v_memos[vml.s.sel].name);
+	v_relist();
+}
+static void vm_delete_all(void *c)
+{
+	(void)c;
+	ui_toast("%d deleted", voice_delete_all());
+	v_relist();
+}
+static bool vm_keyf(void *c, int i, int k)
+{
+	(void)c;
+	voice_status_t st;
+	voice_status(&st);
+	if (st.state == VS_PLAY && (k == K_BKSP || k == K_BACK)) {
+		voice_cancel();
+		return true;
+	}
+	if (v_nmemos && (k == 'd' || k == 'D')) {
+		ui_confirm("Delete this memo?", "Delete", vm_delete_one, NULL);
+		return true;
+	}
+	if (v_nmemos && (k == 'a' || k == 'A')) {
+		ui_confirm("Delete every memo?", "Delete all", vm_delete_all, NULL);
+		return true;
+	}
+	if (v_nmemos && i < v_nmemos && (k == 'r' || k == 'R')) {	// back to the Voice screen, with its sender as To
+		snprintf(v_to, sizeof(v_to), "%s", v_memos[i].from);
+		ui_pop();
+		ui_toast("To %s: hold the trackball down and talk", v_to);
+		return true;
+	}
+	return false;
+}
+static void vm_tick(screen_t *s)
+{
+	(void)s;
+	if (v_listed != voice_changes())
+		v_relist();
+	ui_dirty();
+}
+static void vm_open(void)
+{
+	v_relist();
+	list_init(&vml, "Voice memos", vm_count, vm_row, vm_act, NULL);
+	vml.header = vm_header;
+	vml.keyf = vm_keyf;
+	vml.s.tick = vm_tick;
+	list_open(&vml);
+}
+
+// The microphone test: both inputs' levels while the screen is open, and the two settings they depend on
+enum { VT_GAIN, VT_INPUT, VT_N };
+static int vt_count(void *c) { (void)c; return VT_N; }
+static void vt_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	static const char *const in[VOICE_IN_N] = { "Auto", "1", "2" };
+	if (i == VT_GAIN) {
+		int db = voice_gain_db10(VOICE.gain);
+		snprintf(r->label, sizeof(r->label), "Gain");
+		if (db % 10)
+			snprintf(r->value, sizeof(r->value), "< %d.%d dB >", db / 10, db % 10);
+		else
+			snprintf(r->value, sizeof(r->value), "< %d dB >", db / 10);
+	} else {
+		snprintf(r->label, sizeof(r->label), "Input");
+		snprintf(r->value, sizeof(r->value), "< %s >", in[VOICE.input < VOICE_IN_N ? VOICE.input : 0]);
+	}
+}
+static void vt_adj(void *c, int i, int dir)
+{
+	(void)c;
+	if (i == VT_GAIN) {
+		int g = VOICE.gain + dir;
+		VOICE.gain = (uint8_t)(g < 0 ? 0 : g > VOICE_GAIN_MAX ? VOICE_GAIN_MAX : g);
+		voice_test(false);	// the test starts again with the new gain (scr_extra_poll)
+		v_test = false;
+	} else {
+		VOICE.input = (uint8_t)((VOICE.input + VOICE_IN_N + dir) % VOICE_IN_N);
+	}
+	voice_save();
+}
+static void vt_header(void *c, int *y)
+{
+	(void)c;
+	voice_status_t st;
+	voice_status(&st);
+	int y0 = *y;
+	bool on = st.state == VS_TEST;
+	for (int ch = 0; ch < 2; ch++) {
+		g_printf(&F8, 8, y0 + ch * 22, th.fg, "Input %d", ch + 1);
+		v_bar(84, y0 + 3 + ch * 22, LCD_W - 96, 12, on ? st.level[ch] : 0, false);
+	}
+	const char *note = !hw_mic_present() ? "No microphone found." : !on ? "Waiting for the microphone." :
+			   st.clip ? "Too loud at times: turn the gain down." : "Talk: the microphone's input is the bar that moves.";
+	g_text(&F6, 8, y0 + 48, note, !hw_mic_present() || st.clip ? th.warn : th.dim);
+	g_text(&F6, 8, y0 + 62, "Speech should reach the middle, not the end.", th.dim);
+	g_hline(6, y0 + 78, LCD_W - 12, th.line);
+	*y += 82;
+}
+static void vt_tick(screen_t *s)
+{
+	(void)s;
+	ui_dirty();
+}
+static void vt_open(void)
+{
+	list_init(&vtl, "Microphone test", vt_count, vt_row, NULL, NULL);
+	vtl.adj = vt_adj;
+	vtl.header = vt_header;
+	vtl.s.tick = vt_tick;
+	list_open(&vtl);
+}
+static void vt_poll(void)
+{
+	bool top = ui_top() == &vtl.s;
+	if (top && !v_test) {
+		voice_status_t st;
+		voice_status(&st);
+		if (st.state == VS_IDLE && hw_mic_present()) {	// after a memo that was playing, or the gain was changed
+			voice_test(true);
+			v_test = true;
+		}
+	} else if (!top && v_test) {
+		voice_test(false);
+		v_test = false;
+	}
+}
+
 // From the main loop: whatever closed a screen, what it turned on goes off with it (the Wi-Fi; CW mode; looking for
-// Bluetooth devices); the WSPR beacon keeps its schedule
+// Bluetooth devices; a recording; the microphone test); the WSPR beacon keeps its schedule
 void scr_extra_poll(void)
 {
+	v_poll();
+	vt_poll();
+	voice_ui_poll();
 	if (web_on() && ui_top() != &wifi.s)
 		web_stop();
 	if (cw_by_screen && ui_top() != &cwl.s) {

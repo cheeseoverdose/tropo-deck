@@ -5,6 +5,7 @@
 #include "app.h"
 #include "wspr_svc.h"
 #include "kestrel.h"
+#include "voice.h"
 #include "ui/ui.h"
 #include "navigate/nav_geo.h"
 #include "aprs/aprs_fmt.h"
@@ -61,14 +62,15 @@ void app_status_bar(const char *title)
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
 LIST(home);
-enum { H_MAP, H_APRS, H_NAV, H_MSG, H_STA, H_WX, H_KES, H_PHONE, H_WSPR, H_CW, H_RADIO, H_SET, H_ABOUT, H_N };
+enum { H_MAP, H_APRS, H_NAV, H_MSG, H_VOICE, H_STA, H_WX, H_KES, H_PHONE, H_WSPR, H_CW, H_RADIO, H_SET, H_ABOUT, H_N };
 
 static int home_count(void *c) { (void)c; return H_N; }
 static void home_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	static const char *const names[H_N] = { "Map", "APRS map", "Navigate", "Messages", "Stations heard", "Weather",
-						 "Kestrel", "Phone app", "WSPR beacon", "CW", "Radio", "Settings", "About" };
+	static const char *const names[H_N] = { "Map", "APRS map", "Navigate", "Messages", "Voice", "Stations heard",
+						 "Weather", "Kestrel", "Phone app", "WSPR beacon", "CW", "Radio", "Settings",
+						 "About" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
 	if (i == H_APRS) {	// how many of the stations heard the APRS map can show
 		int n = 0;
@@ -79,6 +81,13 @@ static void home_row(void *c, int i, row_t *r)
 	}
 	if (i == H_MSG && msg_unread())
 		snprintf(r->value, sizeof(r->value), "%d new", msg_unread());
+	if (i == H_VOICE) {
+		int fresh = voice_fresh();
+		if (fresh)
+			snprintf(r->value, sizeof(r->value), "%d new", fresh);
+		else
+			snprintf(r->value, sizeof(r->value), "memos over the link");
+	}
 	if (i == H_STA)
 		snprintf(r->value, sizeof(r->value), "%d", sta_count());
 	if (i == H_MAP && !map_ready())
@@ -109,6 +118,7 @@ static void home_act(void *c, int i)
 	case H_APRS: scr_map_open(true); break;
 	case H_NAV: scr_nav_menu(); break;
 	case H_MSG: scr_messages_open(); break;
+	case H_VOICE: scr_voice_open(); break;
 	case H_STA: scr_stations_open(); break;
 	case H_WX: scr_weather_open(); break;
 	case H_KES: scr_kestrel_open(); break;
@@ -171,6 +181,7 @@ static bool home_key(void *c, int i, int k)
 	if (k == 'm') { scr_map_open(false); return true; }
 	if (k == 'n') { scr_nav_menu(); return true; }
 	if (k == 't') { scr_messages_open(); return true; }
+	if (k == 'v') { scr_voice_open(); return true; }
 	if (k == K_BKSP || k == K_BACK) return true;	// nowhere further back
 	return false;
 }
@@ -803,15 +814,17 @@ static void st_do(int a, void *c)
 	if (a == 0) {
 		scr_compose(s->call);
 	} else if (a == 1) {
+		scr_voice_to(s->call);
+	} else if (a == 2) {
 		char call[TL_CALL_LEN];
 		snprintf(call, sizeof(call), "%s", s->call);
 		scr_map_show_station(call);	// the APRS map on it, picked
-	} else if (a == 2 && s->pos) {
+	} else if (a == 3 && s->pos) {
 		app_lock();
 		navigate_goto_point(s->lat, s->lon, s->call);
 		app_unlock();
 		scr_pointer_open();
-	} else if (a == 3) {
+	} else if (a == 4) {
 		static char txt[400];
 		char ll[32] = "no position", ago[24];
 		if (s->pos)
@@ -823,12 +836,12 @@ static void st_do(int a, void *c)
 		ui_info(s->call, txt);
 	}
 }
-static const char *const sacts[] = { "Message", "Show on the APRS map", "Go to", "Details" };
+static const char *const sacts[] = { "Message", "Voice memo", "Show on the APRS map", "Go to", "Details" };
 static void sl_act(void *c, int i)
 {
 	(void)c;
 	ssel = i;
-	ui_pick(sta_at(i)->call, sacts, 4, 0, st_do, NULL);
+	ui_pick(sta_at(i)->call, sacts, 5, 0, st_do, NULL);
 }
 void scr_stations_open(void)
 {

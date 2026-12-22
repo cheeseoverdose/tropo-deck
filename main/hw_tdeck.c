@@ -5,8 +5,9 @@
 // one SPI bus (SCK 40, MOSI 41, MISO 38) for the ST7789 (CS 12, DC 11), the microSD (CS 39) and the SX1262 (CS 9);
 // I2C (SDA 18, SCL 8) for the keyboard's ESP32-C3 (0x55) and the touch panel; the trackball on 3 (up), 15 (down),
 // 1 (left), 2 (right), 0 (press); peripheral power on 10; backlight on 42 (16-step pulse dimming); battery on 4
-// through a halving divider; the speaker's MAX98357A on I2S (BCLK 7, WS 5, DATA 6); the Plus's GPS on UART (RX 44,
-// TX 43). The console is on USB, so 43/44 are free.
+// through a halving divider; the speaker's MAX98357A on I2S (BCLK 7, WS 5, DATA 6); the microphone's ES7210 on the
+// same I2C (0x40) and an I2S of its own (MCLK 48, LRCK 21, SCK 47, DATA 14); the Plus's GPS on UART (RX 44, TX 43).
+// The console is on USB, so 43/44 are free.
 #include "hw.h"
 #include "hw_bus.h"
 #include <string.h>
@@ -57,6 +58,10 @@ static const char *TAG = "hw";
 #define PIN_I2S_DOUT	6
 #define PIN_GPS_RX	44
 #define PIN_GPS_TX	43
+#define PIN_MIC_MCLK	48
+#define PIN_MIC_WS	21
+#define PIN_MIC_BCK	47
+#define PIN_MIC_DIN	14
 #define KB_ADDR		0x55
 
 spi_host_device_t hw_spi_host = SPI2_HOST;
@@ -69,7 +74,9 @@ static i2c_master_dev_handle_t kb_dev;
 static bool kb_ok;
 static adc_oneshot_unit_handle_t adc;
 static adc_cali_handle_t adc_cal;
-static i2s_chan_handle_t i2s_tx;
+static i2s_chan_handle_t i2s_tx, i2s_rx;
+static i2c_master_dev_handle_t mic_dev;
+static bool mic_ok, mic_on;
 static bool sd_ok, flash_ok;
 static sdmmc_card_t *sd_card;
 static bool gps_ok;
@@ -382,10 +389,26 @@ static void gps_init(void)
 }
 
 // ---- Speaker ------------------------------------------------------------------------------------------------------
+// One I2S channel for the beeps and for speech (voice.c), 16 kHz. Whoever sounds has spk_mutex; a beep that finds it
+// taken isn't sounded. The driver sends the buffers of a ring round and round, and zeros where nothing new was
+// written: what is written last is on its way out for up to one turn of the ring, so the channel is left on that
+// long before it is turned off.
+#define SPK_RATE	16000
+#define SPK_BUF_FRAMES	480
+#define SPK_BUFS	6
+#define SPK_RING_MS	(SPK_BUF_FRAMES * SPK_BUFS * 1000 / SPK_RATE)
 static QueueHandle_t beepq;
+static SemaphoreHandle_t spk_mutex;
 typedef struct {
 	int hz, ms;
 } beep_t;
+
+static void spk_off(void)
+{
+	vTaskDelay(pdMS_TO_TICKS(SPK_RING_MS + 20));
+	i2s_channel_disable(i2s_tx);
+	xSemaphoreGive(spk_mutex);
+}
 
 static void beep_task(void *arg)
 {
@@ -395,9 +418,11 @@ static void beep_task(void *arg)
 	for (;;) {
 		if (xQueueReceive(beepq, &b, portMAX_DELAY) != pdTRUE)
 			continue;
+		if (xSemaphoreTake(spk_mutex, 0) != pdTRUE)
+			continue;	// speech is playing: no beep over it
 		i2s_channel_enable(i2s_tx);
-		int total = 16000 * b.ms / 1000;
-		float ph = 0, step = 2 * (float)M_PI * (float)b.hz / 16000.0f;
+		int total = SPK_RATE * b.ms / 1000;
+		float ph = 0, step = 2 * (float)M_PI * (float)b.hz / (float)SPK_RATE;
 		for (int done = 0; done < total;) {
 			int n = total - done < 256 ? total - done : 256;
 			for (int i = 0; i < n; i++) {
@@ -411,7 +436,7 @@ static void beep_task(void *arg)
 			i2s_channel_write(i2s_tx, buf, (size_t)n * 4, &w, portMAX_DELAY);
 			done += n;
 		}
-		i2s_channel_disable(i2s_tx);
+		spk_off();
 	}
 }
 
@@ -425,21 +450,168 @@ void hw_beep(int hz, int ms)
 	xQueueSend(beepq, &b, 0);
 }
 
+bool hw_spk_begin(void)
+{
+	// a beep that is sounding ends first
+	if (!beepq || xSemaphoreTake(spk_mutex, pdMS_TO_TICKS(600)) != pdTRUE)
+		return false;
+	if (i2s_channel_enable(i2s_tx) != ESP_OK) {
+		xSemaphoreGive(spk_mutex);
+		return false;
+	}
+	return true;
+}
+
+int hw_spk_write(const int16_t *pcm, int n, uint32_t timeout_ms)
+{
+	// the one channel of speech on both of the amplifier's; a write that the ring has no room for ends early
+	int16_t two[2 * 160];
+	int done = 0;
+	while (done < n) {
+		int k = n - done < 160 ? n - done : 160;
+		for (int i = 0; i < k; i++)
+			two[2 * i] = two[2 * i + 1] = pcm[done + i];
+		size_t w = 0;
+		esp_err_t e = i2s_channel_write(i2s_tx, two, (size_t)k * 4, &w, timeout_ms);
+		done += (int)(w / 4);
+		if (e != ESP_OK || w < (size_t)k * 4)
+			break;
+	}
+	return done;
+}
+
+void hw_spk_end(void) { spk_off(); }
+
 static void speaker_init(void)
 {
 	i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+	cc.dma_desc_num = SPK_BUFS;
+	cc.dma_frame_num = SPK_BUF_FRAMES;
+	cc.auto_clear_after_cb = true;	// silence, not the last buffers again, when nothing new was written
 	if (i2s_new_channel(&cc, &i2s_tx, NULL) != ESP_OK)
 		return;
 	i2s_std_config_t sc = {
-		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000),
+		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SPK_RATE),
 		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
 		.gpio_cfg = { .mclk = I2S_GPIO_UNUSED, .bclk = PIN_I2S_BCK, .ws = PIN_I2S_WS, .dout = PIN_I2S_DOUT,
 			      .din = I2S_GPIO_UNUSED },
 	};
 	if (i2s_channel_init_std_mode(i2s_tx, &sc) != ESP_OK)
 		return;
+	spk_mutex = xSemaphoreCreateMutex();
 	beepq = xQueueCreate(4, sizeof(beep_t));
 	xTaskCreate(beep_task, "beep", 3072, NULL, 3, NULL);
+}
+
+// ---- Microphone ---------------------------------------------------------------------------------------------------
+// Everest's ES7210 converter (I2C 0x40) with the microphone on its first inputs, clocked by an I2S of its own: this
+// end makes the clocks (MCLK 4.096 MHz, 16 kHz, 16 bits), the converter follows and sends inputs 1 and 2 as the left
+// and right of an ordinary I2S stream. It is set up each time it is turned on and powered down in between. The
+// register values are the ones Espressif's drivers for this chip write for these clocks.
+#define MIC_ADDR	0x40
+#define MIC_RATE	16000
+
+static bool mic_reg(uint8_t reg, uint8_t value)
+{
+	uint8_t c[2] = { reg, value };
+	return i2c_master_transmit(mic_dev, c, 2, 50) == ESP_OK;
+}
+
+static bool mic_regs(const uint8_t (*t)[2], int n)
+{
+	bool ok = true;
+	for (int i = 0; i < n; i++)
+		ok = mic_reg(t[i][0], t[i][1]) && ok;
+	return ok;
+}
+
+static bool mic_power_down(void)
+{
+	static const uint8_t down[][2] = {
+		{ 0x47, 0xFF }, { 0x48, 0xFF }, { 0x49, 0xFF }, { 0x4A, 0xFF },	// each input's amplifier and converter off
+		{ 0x4B, 0xFF }, { 0x4C, 0xFF },					// the microphones' bias off
+		{ 0x01, 0x7F },							// every clock off
+		{ 0x06, 0x07 },							// the chip powered down
+	};
+	return mic_regs(down, (int)(sizeof(down) / sizeof(down[0])));
+}
+
+bool hw_mic_present(void) { return mic_ok; }
+
+bool hw_mic_start(uint8_t gain)
+{
+	if (!mic_ok || mic_on)
+		return false;
+	if (gain > 14)
+		gain = 14;
+	if (!mic_reg(0x00, 0xFF))	// everything back to how the chip starts
+		return false;
+	vTaskDelay(pdMS_TO_TICKS(2));
+	const uint8_t up[][2] = {
+		{ 0x00, 0x41 },			// out of reset
+		{ 0x01, 0x1F },			// the converters' clocks held off while it is set up
+		{ 0x09, 0x30 }, { 0x0A, 0x30 },	// how long its start-up states last
+		{ 0x40, 0xC3 },			// the analog side for a 3.3 V supply
+		{ 0x41, 0x70 }, { 0x42, 0x70 },	// the microphones' bias, 2.87 V
+		{ 0x07, 0x20 },			// oversampling
+		{ 0x02, 0xC1 },			// 4.096 MHz in, 16 kHz out: its clock doubler and DLL on, no division
+		{ 0x04, 0x01 }, { 0x05, 0x00 },	// 256 clocks to a sample
+		{ 0x11, 0x60 },			// 16 bits, I2S
+		{ 0x12, 0x00 },			// inputs 1 and 2 on the first data line, no TDM
+		{ 0x43, (uint8_t)(0x10 | gain) }, { 0x44, (uint8_t)(0x10 | gain) },	// inputs 1 and 2: amplifier on, its gain
+		{ 0x45, 0x00 }, { 0x46, 0x00 },	// inputs 3 and 4: nothing is on them
+		{ 0x4B, 0x00 }, { 0x4C, 0xFF },	// bias for 1 and 2 on, for 3 and 4 off
+		{ 0x01, 0x14 },			// the clocks of converters 1 and 2 on
+		{ 0x06, 0x00 },			// power up
+		{ 0x47, 0x00 }, { 0x48, 0x00 },	// inputs 1 and 2 on
+		{ 0x49, 0xFF }, { 0x4A, 0xFF },	// 3 and 4 off
+	};
+	if (!mic_regs(up, (int)(sizeof(up) / sizeof(up[0]))) || i2s_channel_enable(i2s_rx) != ESP_OK) {
+		(void)mic_power_down();
+		return false;
+	}
+	mic_on = true;
+	return true;
+}
+
+int hw_mic_read(int16_t *pairs, int max, uint32_t timeout_ms)
+{
+	size_t got = 0;
+	if (!mic_on || max <= 0)
+		return 0;
+	(void)i2s_channel_read(i2s_rx, pairs, (size_t)max * 4, &got, timeout_ms);	// what came in time is told in got
+	return (int)(got / 4);
+}
+
+void hw_mic_stop(void)
+{
+	if (!mic_on)
+		return;
+	mic_on = false;
+	i2s_channel_disable(i2s_rx);
+	(void)mic_power_down();
+}
+
+static void mic_init(void)
+{
+	i2c_device_config_t dc = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = MIC_ADDR, .scl_speed_hz = 100000 };
+	if (i2c_bus == NULL || i2c_master_probe(i2c_bus, MIC_ADDR, 50) != ESP_OK ||
+	    i2c_master_bus_add_device(i2c_bus, &dc, &mic_dev) != ESP_OK) {
+		ESP_LOGI(TAG, "microphone: none");
+		return;
+	}
+	i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+	cc.dma_frame_num = 480;	// 180 ms kept for a reader that is late
+	i2s_std_config_t sc = {
+		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(MIC_RATE),	// MCLK is 256 times the sample rate
+		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+		.gpio_cfg = { .mclk = PIN_MIC_MCLK, .bclk = PIN_MIC_BCK, .ws = PIN_MIC_WS, .dout = I2S_GPIO_UNUSED,
+			      .din = PIN_MIC_DIN },
+	};
+	// the data line out is left alone: pin 0 is the trackball's press
+	mic_ok = i2s_new_channel(&cc, NULL, &i2s_rx) == ESP_OK && i2s_channel_init_std_mode(i2s_rx, &sc) == ESP_OK &&
+		 mic_power_down();
+	ESP_LOGI(TAG, "microphone: %s", mic_ok ? "found" : "its converter answered, but it didn't set up");
 }
 
 // ---- Radio front end ----------------------------------------------------------------------------------------------
@@ -515,5 +687,6 @@ void hw_init(void)
 	sd_mount();
 	flash_mount();
 	speaker_init();
+	mic_init();
 	gps_init();
 }

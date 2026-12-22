@@ -9,7 +9,7 @@ TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion \
-	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel
+	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -33,25 +33,51 @@ test: all
 	$(BIN)/test_wspr
 	$(BIN)/test_cw $(BIN)/cw-state.json
 	$(BIN)/test_kestrel
+	$(BIN)/test_voice
+	$(BIN)/test_voice_ui
 	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json; \
 	else echo "page: not run (no node here)"; fi
+
+# Codec2 (../components/codec2), built once as the firmware builds it: the same sources and the same switches.
+# Somebody else's code: a compiler's remarks on it are shown and don't stop the build
+C2 = ../components/codec2
+C2NAMES = codec2 codec2_fft interp kiss_fft kiss_fftr lpc lsp mbest newamp1 nlp pack phase postfilter quantise sine \
+	codebook codebookd codebookge codebookjmv codebooknewamp1 codebooknewamp1_energy
+C2OBJ = $(addprefix $(BIN)/c2/, $(addsuffix .o, $(C2NAMES))) $(BIN)/c2/codec2_port.o
+C2FLAGS = -O2 -Wall -Wno-unused-parameter -D__EMBEDDED__ -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 \
+	-DCODEC2_MODE_1300_EN=1 -DCODEC2_MODE_700C_EN=1 '-DGIT_HASH="e39d3f9"' -I$(C2)/include -I$(C2)/include/codec2 -I$(C2)/src
+$(BIN)/c2/%.o: $(C2)/src/%.c
+	@mkdir -p $(BIN)/c2
+	$(CC) $(C2FLAGS) -c $< -o $@
+$(BIN)/c2/codec2_port.o: $(C2)/port/codec2_port.c
+	@mkdir -p $(BIN)/c2
+	$(CC) $(C2FLAGS) -c $< -o $@
+$(BIN)/libcodec2.a: $(C2OBJ)
+	rm -f $@
+	ar rcs $@ $(C2OBJ)
 
 # The screens, drawn on the computer with a test map pack
 TNB = ../components/tnb
 APPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
-	../main/kestrel.c ../main/kestrel_parse.c ../main/tiles.c ../main/scr_map.c \
+	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/scr_map.c \
 	../main/scr_main.c ../main/scr_extra.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c
 TNBSRC = $(wildcard $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
-SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include -I../components/tjpgd
+SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include -I../components/tjpgd -I$(C2)/include
 
-$(BIN)/sim: sim_main.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/sim: sim_main.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) $^ -lz -lm -o $@
 
-# The companion app's side of the radio, with the real link and the real services under it
+# The T-Deck's Voice screens, keyed as a thumb keys them: the screens and the toolkit of the firmware
+$(BIN)/test_voice_ui: test_voice_ui.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
+	@mkdir -p $(BIN)
+	$(CC) $(SIMFLAGS) -Werror $^ -lz -lm -o $@
+
+# The companion app's side of the radio, with the real link and the real services under it; voice memos likewise
+# (the T-Deck's, so they come with everything that is built for it)
 COMPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
-	../main/kestrel.c ../main/kestrel_parse.c ../main/tnb_glue.c
-$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_kestrel: $(BIN)/%: %.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(TNBSRC) $(TLSRC)
+	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tnb_glue.c
+$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_kestrel $(BIN)/test_voice: $(BIN)/%: %.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $^ -lm -o $@
 

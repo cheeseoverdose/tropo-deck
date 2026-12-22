@@ -208,6 +208,8 @@ void scr_phone_open(void);		// the phone app: the radio's own Wi-Fi (the T-Deck;
 void scr_wspr_open(void);		// the WSPR beacon
 void scr_cw_open(void);			// CW: on while its screen is open
 void scr_kestrel_open(void);		// the Kestrel DROP over Bluetooth (the T-Deck)
+void scr_voice_open(void);		// voice memos (the T-Deck: it has the microphone and the speaker)
+void scr_voice_to(const char *call);	// ... for a station
 void scr_extra_poll(void);		// from the main loop
 
 // Formatting

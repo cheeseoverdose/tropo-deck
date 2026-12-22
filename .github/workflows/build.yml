@@ -2,7 +2,8 @@
 # Copyright (c) 2026 The Kerchunk Deck Authors
 # Copyright (c) 2026 The Tropo Deck Authors
 #
-# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox) and
+# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox,
+# voice memos) and
 # the T-Beam's screens driven through on the computer, then the firmware for each board with ESP-IDF, with no compiler
 # warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
@@ -29,7 +30,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: The link, the soft modem, the map reader, the inbox
+      - name: The link, the soft modem, the map reader, the inbox, voice memos
         run: make -C host -j"$(nproc)" test
       - name: The T-Beam's screens, every button press of host/tb_sim_main.c
         run: |

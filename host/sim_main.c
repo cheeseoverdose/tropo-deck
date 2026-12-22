@@ -7,15 +7,21 @@
 #include "wspr_svc.h"
 #include "cw.h"
 #include "kestrel.h"
+#include "voice.h"
+#include "inbox.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "aprs/ax25.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 
 extern uint32_t sim_ms;
+extern bool sim_cw_key;
+extern const int16_t *sim_mic;
+extern int sim_mic_pairs;
 void sim_key(int k);
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
@@ -103,6 +109,97 @@ static void down(int n, bool ok)
 		keys((int[]){ K_ENTER }, 1);
 }
 
+// Something like talking for the voice screens: a buzz that comes and goes four times a second. step: every how
+// many samples of out one is written (2 for one input of the microphone's pairs)
+static void babble(int16_t *out, int n, int rate, int step)
+{
+	for (int i = 0; i < n; i++) {
+		float t = (float)i / (float)rate, env = sinf(3.14159f * 4.0f * t), v = 0;
+		for (int h = 1; h < 12; h++)
+			v += sinf(6.28318f * 130.0f * (float)h * t + (float)h) / (float)h;
+		out[i * step] = (int16_t)(4000.0f * v * env * env);
+	}
+}
+
+// Voice: memos that came, the screen ready, talking (the trackball's press held), a memo on its way, the list, one
+// playing, the microphone test
+static void voice_shots(void)
+{
+	static int16_t pcm[8000 * 8], mic[2 * 16000 * 8];
+	static uint8_t file[VOICE_FILE_MAX], msg[VOICE_FILE_MAX + 100];
+	static const struct { const char *from; int s; int mode; } came[3] = {
+		{ "ZL2TDK", 6, VOICE_M_3200 }, { "ZL1DMR-7", 4, VOICE_M_1300 }, { "ZL2TDK", 8, VOICE_M_1300 } };
+	voice_start();
+	(void)voice_delete_all();	// what an earlier run left on the test card
+	VOICE.autoplay = false;
+	babble(pcm, 8000 * 8, 8000, 1);
+	for (int i = 0; i < 3; i++) {
+		uint32_t len = voice_encode(came[i].mode, pcm, 8000u * (uint32_t)came[i].s, file, sizeof(file));
+		uint32_t h = inbox_file_begin("voice-00003.c2", msg);
+		memcpy(msg + h, file, len);
+		inbox_file_end(msg, len);
+		aprs_on_deliver(came[i].from, "ZL0TST-7", TL_PT_FILE, msg, h + len, TL_L_SHARED, -90);
+		sim_ms += 400000;
+		app_set_time(app_time() + 400);
+	}
+	VOICE.autoplay = true;
+	babble(mic, 16000 * 8, 16000, 2);
+	sim_mic = mic;
+	sim_mic_pairs = 16000 * 8;
+	ui_home();
+	shot("44_home_voice");
+	scr_voice_to("ZL2TDK");
+	scr_extra_poll();
+	shot("45_voice");
+	sim_cw_key = true;	// the press goes down, and stays down
+	scr_extra_poll();
+	sim_ms += 400;
+	scr_extra_poll();
+	while (sim_ms % 100000 < 99000 && voice_step()) {
+		voice_status_t st;
+		voice_status(&st);
+		if (st.rec_ms >= 3300)
+			break;
+	}
+	keys((int[]){ K_MENU }, 1);	// what the long press also sends: the screen lets it go by
+	shot("46_voice_talking");
+	sim_cw_key = false;
+	scr_extra_poll();
+	voice_step();
+	voice_step();
+	shot("47_voice_packing");
+	while (voice_step())
+		;
+	sim_ms += 1000;	// an OK that comes right after the talk key is let go is that press's own, and isn't taken
+	scr_extra_poll();
+	shot("48_voice_sent");
+	keys((int[]){ K_DOWN, K_OK }, 2);
+	shot("49a_voice_memos");
+	keys((int[]){ K_DOWN, K_OK }, 2);
+	for (int i = 0; i < 60; i++)
+		voice_step();
+	sim_ms += 300;
+	keys((int[]){ K_NONE }, 1);
+	shot("49b_voice_playing");
+	ui_pop();
+	shot("49c_voice_playing_main");
+	while (voice_step())
+		;
+	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_OK }, 7);
+	scr_extra_poll();
+	for (int i = 0; i < 30; i++)
+		voice_step();
+	shot("49d_voice_mic_test");
+	ui_home();
+	scr_extra_poll();
+	while (voice_step())
+		;
+	scr_stations_open();
+	keys((int[]){ K_OK }, 1);
+	shot("49e_station_actions");
+	ui_home();
+}
+
 // The rest of the screens, lists and dialogs, for looking over (nothing is asserted on them)
 static void more_shots(void)
 {
@@ -166,7 +263,7 @@ static void more_shots(void)
 	ui_home();
 	scr_stations_open();
 	down(0, true);
-	down(3, true);
+	down(4, true);
 	shot("60b_station_details");
 	ui_home();
 	scr_radio_open();
@@ -377,6 +474,7 @@ int main(void)
 	shot("43_kestrel");
 	// the link queue: the message and its retries went to the link as UI frames on the calling level
 	printf("queued on the link: %u\n", tl_link_queued(&LINK));
+	voice_shots();
 	more_shots();
 	return 0;
 }
