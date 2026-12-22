@@ -22,13 +22,35 @@ Every transmission opens with a **header** on the **calling level**. Blocks of d
 | 4 4.8k | GFSK 4800 bit/s, +-2.4 kHz, BT 0.5 | 4.8 kbit/s | 255 | -116 dBm | T-Deck |
 | 5 9.6k | GFSK 9600 bit/s, +-2.4 kHz, BT 0.5 | 9.6 kbit/s | 255 | -113 dBm | T-Deck |
 | 6 15k | GFSK 15000 bit/s, +-3.75 kHz, BT 0.5 | 15 kbit/s | 255 | -111 dBm | T-Deck |
+| 7 LoRa 160 | LoRa SF10, 20.8 kHz, CR 4/5 | 160 bit/s | 120 | -137 dBm | T-Deck, weak signal |
+| 8 LoRa 90 | LoRa SF11, 20.8 kHz, CR 4/5 | 90 bit/s | 80 | -139 dBm | T-Deck, weak signal |
+| 9 LoRa 50 | LoRa SF12, 20.8 kHz, CR 4/5 | 50 bit/s | 80 | -142 dBm | T-Deck, weak signal |
+| 10 LoRa 25 narrow | LoRa SF12, 10.4 kHz, CR 4/5 | 25 bit/s | 80 | -145 dBm | T-Deck, weak signal |
+| 11 38k wide | GFSK 38400 bit/s, +-9.6 kHz, BT 0.5 | 38.4 kbit/s | 255 | -107 dBm | T-Deck, about 60 kHz wide |
+| 12 100k wide | GFSK 100000 bit/s, +-25 kHz, BT 0.5 | 100 kbit/s | 255 | -103 dBm | T-Deck, about 150 kHz wide |
 
-The **calling level** is level 0 by default, so DM-32UVs hear every header. A group of T-Decks only can choose level 2
-(LoRa SF7) as the calling level for more reach; DM-32UVs then hear nothing. A radio's **top level** is the fastest it
-has: 0 for a DM-32UV ("shared level only"), 6 for a T-Deck (or lower if its owner caps it).
+"T-Deck" in the last column is any LilyGO radio with the SX1262 (the T-Beam 1W too). The numbers are the ones on the
+air: levels 7 to 12 came after 0 to 6 and were numbered after them, so a level never changes its number.
 
-Levels 1 to 6 form a ladder, slowest to fastest; a link moves one rung at a time. Level 0 stands for the 4.8k rung
-when a T-Deck steps from it.
+The **calling level** is level 0 by default, so DM-32UVs hear every header. A group of LilyGO radios only can choose
+another one, and DM-32UVs then hear nothing (the radios say so on the screen when one is chosen):
+
+- level 2 (LoRa SF7), for more reach;
+- level 8 (LoRa SF11), 9 (LoRa SF12) or 10 (LoRa SF12 in 10.4 kHz), the **weak-signal** calling levels: every header,
+  block and ACK is slow enough to be heard 10, 13 and 16 dB deeper than level 2. A header alone is 4.9 s, 8.9 s
+  and 17.8 s on the air, and a full block 10.8 s, 19.7 s and 39.4 s, so they are for positions and short messages.
+
+A radio's **top level** is the fastest it has: 0 for a DM-32UV ("shared level only"), 6 for a LilyGO radio (or lower
+if its owner caps it), 11 or 12 when its owner has chosen a **wide** level. The wide levels use more spectrum than a
+25 kHz channel, so they are never used unless both ends have set their top level to one.
+
+The levels form a ladder, slowest to fastest: 10, 9, 8, 7, 1, 2, 3, 4, 5, 6, 11, 12. A link moves one rung at a time.
+Level 0 stands for the 4.8k rung when a LilyGO radio steps from it. Blocks never go slower than the header that
+announces them: the ladder's bottom is level 1 on the shared and LoRa SF7 calling levels, and the calling level
+itself on a weak-signal one.
+
+Before it sends on a LoRa calling level, a radio also checks that no LoRa packet is arriving (the chip has detected
+a preamble): a weak LoRa signal is under the noise, where listening for signal strength says nothing.
 
 ## 2. The shared level on the air
 

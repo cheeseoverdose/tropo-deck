@@ -50,15 +50,22 @@ void app_status_bar(const char *title)
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
 LIST(home);
-enum { H_MAP, H_NAV, H_MSG, H_STA, H_WX, H_RADIO, H_SET, H_ABOUT, H_N };
+enum { H_MAP, H_APRS, H_NAV, H_MSG, H_STA, H_WX, H_RADIO, H_SET, H_ABOUT, H_N };
 
 static int home_count(void *c) { (void)c; return H_N; }
 static void home_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	static const char *const names[H_N] = { "Map", "Navigate", "Messages", "Stations heard", "Weather", "Radio",
-						 "Settings", "About" };
+	static const char *const names[H_N] = { "Map", "APRS map", "Navigate", "Messages", "Stations heard", "Weather",
+						 "Radio", "Settings", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
+	if (i == H_APRS) {	// how many of the stations heard the APRS map can show
+		int n = 0;
+		for (int k = 0; k < sta_count(); k++)
+			n += sta_at(k)->pos ? 1 : 0;
+		if (n)
+			snprintf(r->value, sizeof(r->value), "%d station%s", n, n == 1 ? "" : "s");
+	}
 	if (i == H_MSG && msg_unread())
 		snprintf(r->value, sizeof(r->value), "%d new", msg_unread());
 	if (i == H_STA)
@@ -75,6 +82,7 @@ static void home_act(void *c, int i)
 	(void)c;
 	switch (i) {
 	case H_MAP: scr_map_open(false); break;
+	case H_APRS: scr_map_open(true); break;
 	case H_NAV: scr_nav_menu(); break;
 	case H_MSG: scr_messages_open(); break;
 	case H_STA: scr_stations_open(); break;
@@ -159,7 +167,7 @@ static void navm_row(void *c, int i, row_t *r)
 	navigate_view(&v);
 	static const char *const names[N_N] = { "Record tracks", "Pointer", "Waypoints", "Mark waypoint", "Courses",
 						"Back to start", "TracBack", "Stop navigation", "Trip computer",
-						"Heard map", "Settings", "Track spacing", "North", "Magnetic variation",
+						"APRS map", "Settings", "Track spacing", "North", "Magnetic variation",
 						"Clear track", "Reset trip" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
 	switch (i) {
@@ -758,7 +766,9 @@ static void st_do(int a, void *c)
 	if (a == 0) {
 		scr_compose(s->call);
 	} else if (a == 1) {
-		scr_map_open(true);
+		char call[TL_CALL_LEN];
+		snprintf(call, sizeof(call), "%s", s->call);
+		scr_map_show_station(call);	// the APRS map on it, picked
 	} else if (a == 2 && s->pos) {
 		app_lock();
 		navigate_goto_point(s->lat, s->lon, s->call);
@@ -776,7 +786,7 @@ static void st_do(int a, void *c)
 		ui_info(s->call, txt);
 	}
 }
-static const char *const sacts[] = { "Message", "Show on the heard map", "Go to", "Details" };
+static const char *const sacts[] = { "Message", "Show on the APRS map", "Go to", "Details" };
 static void sl_act(void *c, int i)
 {
 	(void)c;
@@ -858,10 +868,18 @@ static void rl_row(void *c, int i, row_t *r)
 	case R_ON: snprintf(r->value, sizeof(r->value), "%s", S.radio_on ? "On" : "Off"); break;
 	case R_CALL: snprintf(r->value, sizeof(r->value), "%s", S.call[0] ? S.call : "not set"); if (!S.call[0]) r->flags = ROW_WARN; break;
 	case R_SSID: snprintf(r->value, sizeof(r->value), "%u", S.ssid); break;
-	case R_FREQ: snprintf(r->value, sizeof(r->value), "%lu.%04lu MHz", (unsigned long)(S.freq_hz / 1000000),
-			      (unsigned long)(S.freq_hz % 1000000 / 100)); break;
+	case R_FREQ: {
+		// the channel, and whether it is the band plan's default for the link
+		char f[16];
+		fmt_freq_mhz(f, sizeof(f), S.freq_hz);
+		if (S.freq_hz == FREQ_DEFAULT_HZ)
+			snprintf(r->value, sizeof(r->value), "%s MHz (default)", f);
+		else
+			snprintf(r->value, sizeof(r->value), "%s MHz (not 432.650)", f);
+		break;
+	}
 	case R_POWER: snprintf(r->value, sizeof(r->value), app_bench() ? "-9 dBm (bench)" : "%d dBm", S.power_dbm); break;
-	case R_CALLING: snprintf(r->value, sizeof(r->value), "%s", S.calling == TL_L_SHARED ? "Shared (DM-32UV)" : "LoRa (far)"); break;
+	case R_CALLING: snprintf(r->value, sizeof(r->value), "%s", calling_short(S.calling)); break;
 	case R_TOP: snprintf(r->value, sizeof(r->value), "%s", tl_levels[S.top].name); break;
 	case R_BEACON: if (S.beacon_min) snprintf(r->value, sizeof(r->value), "every %u min", S.beacon_min); else snprintf(r->value, sizeof(r->value), "Off"); break;
 	case R_BTEXT: snprintf(r->value, sizeof(r->value), "%.16s", S.beacon_text); break;
@@ -907,10 +925,57 @@ static void set_freq(int32_t v, void *c)
 static void set_power(int32_t v, void *c) { (void)c; S.power_dbm = (int8_t)v; settings_save(); radio_reconfigure(); }
 static void set_trim(int32_t v, void *c) { (void)c; S.trim_cppm = (int16_t)v; settings_save(); radio_reconfigure(); }
 static void set_btext(const char *t, void *c) { (void)c; snprintf(S.beacon_text, sizeof(S.beacon_text), "%s", t); settings_save(); }
-static const char *const calling_names[] = { "Shared (works with DM-32UVs)", "LoRa SF7 (T-Decks only, farther)" };
-static void set_calling(int i, void *c) { (void)c; S.calling = i ? TL_L_LORA7 : TL_L_SHARED; settings_save(); radio_reconfigure(); }
-static const char *top_names[TL_LADDER_LEN];
-static void set_top(int i, void *c) { (void)c; S.top = tl_ladder[i]; settings_save(); radio_reconfigure(); }
+// The channel: the band plan's frequencies first, then tuning in 12.5 kHz steps with the trackball, or typing
+static char freq_items[FREQ_SPOTS + 1][48];
+static const char *freq_names[FREQ_SPOTS + 1];
+static void pick_freq(int i, void *c)
+{
+	(void)c;
+	if (i >= 0 && i < FREQ_SPOTS)
+		set_freq((int32_t)(freq_spots[i].hz / 100u), NULL);
+	else if (i == FREQ_SPOTS)
+		ui_edit_num("Frequency (the trackball tunes)", (int32_t)(S.freq_hz / 100), 1500000, 9600000, 125, 4, "MHz",
+			    set_freq, NULL);
+}
+static void open_freq(void)
+{
+	int sel = FREQ_SPOTS;
+	for (int i = 0; i < FREQ_SPOTS; i++) {
+		char f[16];
+		fmt_freq_mhz(f, sizeof(f), freq_spots[i].hz);
+		snprintf(freq_items[i], sizeof(freq_items[i]), "%s MHz: %s", f, freq_spots[i].what);
+		freq_names[i] = freq_items[i];
+		if (freq_spots[i].hz == S.freq_hz)
+			sel = i;
+	}
+	snprintf(freq_items[FREQ_SPOTS], sizeof(freq_items[FREQ_SPOTS]), "Tune or type another");
+	freq_names[FREQ_SPOTS] = freq_items[FREQ_SPOTS];
+	ui_pick("Frequency (NZ band plan)", freq_names, FREQ_SPOTS + 1, sel, pick_freq, NULL);
+}
+static const char *calling_names[CALLING_N];
+static void set_calling(int i, void *c)
+{
+	(void)c;
+	if (i < 0 || i >= CALLING_N)
+		return;
+	S.calling = calling_levels[i];
+	settings_save();
+	radio_reconfigure();
+	if (S.calling != TL_L_SHARED)	// a reminder each time one of them is chosen
+		ui_toast(CALLING_NO_DM32 ": LilyGO radios only");
+}
+static const char *top_names[TL_LADDER_FAST_LEN];
+static void set_top(int i, void *c)
+{
+	(void)c;
+	if (i < 0 || i >= TL_LADDER_FAST_LEN)
+		return;
+	S.top = tl_ladder[TL_LADDER_FAST + i];
+	settings_save();
+	radio_reconfigure();
+	if (top_note(S.top))	// a wide level: more than a 25 kHz channel
+		ui_toast("%s", top_note(S.top));
+}
 static const char *const band_names[] = { "433 MHz (70 cm)", "868 MHz board (bench test only)", "915 MHz board (bench test only)" };
 static void set_band(int i, void *c) { (void)c; S.band = (uint8_t)i; settings_save(); radio_reconfigure(); }
 static const char *const beacon_names[] = { "Off", "Every 2 minutes", "Every 5 minutes", "Every 10 minutes", "Every 30 minutes" };
@@ -939,14 +1004,20 @@ static void rl_act(void *c, int i)
 	case R_ON: S.radio_on = !S.radio_on; settings_save(); break;
 	case R_CALL: ui_edit_text("Your callsign", S.call, 6, ED_UPPER, set_call, NULL); break;
 	case R_SSID: ui_edit_num("SSID", S.ssid, 0, 15, 1, 0, "", set_ssid, NULL); break;
-	case R_FREQ: ui_edit_num("Frequency", (int32_t)(S.freq_hz / 100), 1500000, 9600000, 125, 4, "MHz", set_freq, NULL); break;
+	case R_FREQ: open_freq(); break;
 	case R_POWER: ui_edit_num("Power", S.power_dbm, -9, 22, 1, 0, "dBm (22 = 160 mW)", set_power, NULL); break;
-	case R_CALLING: ui_pick("Calling level", calling_names, 2, S.calling == TL_L_SHARED ? 0 : 1, set_calling, NULL); break;
-	case R_TOP:
-		for (int k = 0; k < TL_LADDER_LEN; k++)
-			top_names[k] = tl_levels[tl_ladder[k]].name;
-		ui_pick("Fastest level", top_names, TL_LADDER_LEN, tl_rung(S.top), set_top, NULL);
+	case R_CALLING:
+		for (int k = 0; k < CALLING_N; k++)
+			calling_names[k] = calling_name(calling_levels[k]);
+		ui_pick("Calling level", calling_names, CALLING_N, calling_index(S.calling), set_calling, NULL);
 		break;
+	case R_TOP: {
+		for (int k = 0; k < TL_LADDER_FAST_LEN; k++)
+			top_names[k] = tl_levels[tl_ladder[TL_LADDER_FAST + k]].name;
+		int at = tl_rung(S.top) - TL_LADDER_FAST;
+		ui_pick("Fastest level", top_names, TL_LADDER_FAST_LEN, at < 0 ? 0 : at, set_top, NULL);
+		break;
+	}
 	case R_BEACON: ui_pick("Position beacon", beacon_names, 5, 0, set_beacon, NULL); break;
 	case R_BTEXT: ui_edit_text("Beacon text", S.beacon_text, 35, ED_TEXT, set_btext, NULL); break;
 	case R_BNOW: aprs_beacon_now(); ui_toast("Position sent"); break;
@@ -1031,7 +1102,8 @@ void scr_about_open(void)
 		 "Fonts: Spleen by Frederic Cambus (BSD-2-Clause); JetBrains Mono (OFL-1.1).\n"
 		 "This firmware: MIT.\n\n"
 		 "Keys: trackball moves, press is OK, hold it (or $) for a screen's menu. Enter is OK, Backspace "
-		 "goes back. On the map: i and o zoom, c comes back to you, g goes to the crosshair, h the heard map.\n"
+		 "goes back. On the map: i and o zoom, c comes back to you, g goes to the crosshair, h the APRS map, n and p the "
+		 "next station heard and the one before.\n"
 		 "Numbers without Sym: w e r s d f z x c are 1 to 9, Space is 0.\n\n"
 		 "Carry a map and compass in the hills.");
 	ui_info("About", txt);

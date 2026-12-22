@@ -203,8 +203,9 @@ static bool sx_init(void)
 	static const uint8_t ocp[1] = { 0x38 }, gain[1] = { 0x96 };
 	reg_write(0x08E7, ocp, 1);	// 140 mA
 	reg_write(0x08AC, gain, 1);	// boosted receive gain
-	// DIO1: TX done, RX done, timeout, CRC error, header error
-	static const uint8_t irq[8] = { 0x02, 0x63, 0x02, 0x63, 0, 0, 0, 0 };
+	// DIO1: TX done, RX done, timeout, CRC error, header error. Kept in the status as well, without the pin: a
+	// preamble detected and a valid LoRa header, which say a packet is arriving (lora_arriving)
+	static const uint8_t irq[8] = { 0x02, 0x77, 0x02, 0x63, 0, 0, 0, 0 };
 	cmd(0x08, irq, 8);
 	set_freq();
 	uint8_t tx[2] = { 0xC0, 0 }, rx[2];
@@ -229,7 +230,8 @@ static void configure(uint8_t level, bool hdr, unsigned len)
 	}
 	if (type == 1) {
 		uint8_t ldro = (((1u << l->sf) * 1000u) / (l->rate / 1000u)) > 16000u ? 1 : 0;
-		uint8_t mp[4] = { l->sf, 0x09 /* 20.8 kHz */, 0x01 /* 4/5 */, ldro };
+		uint8_t lbw = l->rate < 15000u ? 0x08 /* 10.4 kHz: the narrow level */ : 0x09 /* 20.8 kHz */;
+		uint8_t mp[4] = { l->sf, lbw, 0x01 /* 4/5 */, ldro };
 		cmd(0x8B, mp, 4);
 		uint16_t pre = hdr ? 8 : l->preamble;
 		uint8_t pp[6] = { (uint8_t)(pre >> 8), (uint8_t)pre, 0x00 /* explicit */, (uint8_t)len, 0x01 /* CRC */, 0x00 };
@@ -247,13 +249,15 @@ static void configure(uint8_t level, bool hdr, unsigned len)
 	case TL_L_FSK4K8: bw = 0x16; break;	// 11.7 kHz
 	case TL_L_FSK9K6: bw = 0x1D; break;	// 19.5 kHz
 	case TL_L_FSK15K: bw = 0x15; break;	// 23.4 kHz
+	case TL_L_FSK38K: bw = 0x1B; break;	// 78.2 kHz (+-9.6 kHz at 38.4 kbit/s is 57.6 kHz, and the drift)
+	case TL_L_FSK100K: bw = 0x12; break;	// 187.2 kHz (+-25 kHz at 100 kbit/s is 150 kHz, and the drift)
 	default: bw = 0x0E; break;		// 14.6 kHz: the shared level (+-4 kHz at 2000 chips/s, with drift)
 	}
 	uint8_t mp[8] = { (uint8_t)(br >> 16), (uint8_t)(br >> 8), (uint8_t)br, 0x09 /* BT 0.5 */, bw,
 			  (uint8_t)(fd >> 16), (uint8_t)(fd >> 8), (uint8_t)fd };
 	cmd(0x8B, mp, 8);
 	bool man = l->mod == TL_MOD_MANCH;
-	uint16_t pre = man ? (hdr ? hdr_pre_chips() : TL_MANCH_GAP_CHIPS) : TL_FSK_PREAMBLE;
+	uint16_t pre = man ? (hdr ? hdr_pre_chips() : TL_MANCH_GAP_CHIPS) : l->preamble;
 	uint8_t pp[9] = { (uint8_t)(pre >> 8), (uint8_t)pre, 0x05 /* detect 16 bits */, 32, 0x00, 0x00 /* fixed */,
 			  (uint8_t)len, 0x01 /* no CRC: ours is inside */, man ? 0x00 : 0x01 /* whitening */ };
 	cmd(0x8C, pp, 9);
@@ -336,6 +340,31 @@ static bool channel_busy(void)
 	return R.noise && rssi > R.noise + 10;
 }
 
+// A LoRa packet is on its way in on the calling level: its preamble has been detected and it isn't over yet. A LoRa
+// signal can be under the noise, where the strength reading says nothing, and on the weak-signal levels a header
+// alone takes seconds: this is what keeps us from sending over one. A detection with no packet after it is forgotten
+// once a header's time has passed
+static uint32_t lora_seen_ms;
+static bool lora_arriving(void)
+{
+	if (tl_levels[S.calling].mod != TL_MOD_LORA)
+		return false;
+	if (!(irq_get() & 0x0014)) {
+		lora_seen_ms = 0;
+		return false;
+	}
+	uint32_t now = hw_ms();
+	if (lora_seen_ms == 0)
+		lora_seen_ms = now ? now : 1;
+	if (now - lora_seen_ms > tl_hdr_airtime_us(S.calling) / 1000u + 500u) {
+		static const uint8_t seen[2] = { 0x00, 0x14 };
+		cmd(0x02, seen, 2);
+		lora_seen_ms = 0;
+		return false;
+	}
+	return true;
+}
+
 static void do_tx(const tl_tx_t *tx)
 {
 	uint32_t t0 = hw_ms();
@@ -355,6 +384,7 @@ static void do_tx(const tl_tx_t *tx)
 		}
 	}
 	R.tx_count++;
+	R.air_ms += hw_ms() - t0;
 	R.last_level = tx->nblk ? tx->level : tx->calling;
 	if (!ok)
 		snprintf(R.err, sizeof(R.err), "TX timeout");
@@ -519,7 +549,7 @@ static void radio_task(void *arg)
 				app_lock();
 				tl_link_tx_deferred(&LINK, hw_ms());
 				app_unlock();
-			} else if (channel_busy()) {
+			} else if (channel_busy() || lora_arriving()) {
 				app_lock();
 				tl_link_tx_deferred(&LINK, hw_ms());
 				app_unlock();

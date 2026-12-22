@@ -3,8 +3,10 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 //
 // The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, with the track, waypoints, the way
-// to the target, where you are, and on the heard map the APRS stations. The trackball pans (a crosshair then marks the
-// middle); i and o zoom; c or Space comes back to you; Enter marks a waypoint (at the crosshair when panned).
+// to the target, where you are, and on the APRS map the stations heard. The trackball pans (a crosshair then marks the
+// middle); i and o zoom; c or Space comes back to you; Enter marks a waypoint (at the crosshair when panned). On the
+// APRS map n and p step through the stations heard that sent a position: the one picked is ringed, the map goes to
+// it, and the top line says who it is, how far, which way and how long ago.
 #include "app.h"
 #include "ui/ui.h"
 #include "tiles.h"
@@ -21,6 +23,7 @@
 
 static screen_t scr;
 static bool heard_mode;
+static char sel_call[TL_CALL_LEN];	// the station picked on the APRS map, "" none
 static bool panned;
 static double cx, cy;		// the middle, world pixels at zoom zv
 static int zv = 14;		// the view's zoom (above the pack's top it magnifies)
@@ -72,6 +75,51 @@ static void center_on_me(void)
 	}
 	ll_to_world(lat, lon, zv, &cx, &cy);
 	panned = false;
+}
+
+// ---- The APRS map's stations: one picked, the map put on it -------------------------------------------------------
+static const station_t *sel_station(void)	// under the app's lock
+{
+	for (int i = 0; sel_call[0] && i < sta_count(); i++)
+		if (tl_call_equal(sta_at(i)->call, sel_call))
+			return sta_at(i)->pos ? sta_at(i) : NULL;
+	return NULL;
+}
+
+static void center_on(int32_t lat, int32_t lon)
+{
+	ll_to_world(lat, lon, zv, &cx, &cy);
+	panned = true;
+}
+
+// The next station that sent a position (dir 1: heard before the one picked; -1: after it), round and round
+static void step_station(int dir)
+{
+	char call[TL_CALL_LEN] = "";
+	int32_t lat = 0, lon = 0;
+	app_lock();
+	int n = sta_count(), at = -1, found = -1;
+	for (int i = 0; i < n; i++)
+		if (sel_call[0] && tl_call_equal(sta_at(i)->call, sel_call))
+			at = i;
+	for (int k = 1; k <= n && found < 0; k++) {
+		int i = at < 0 ? (dir > 0 ? k - 1 : n - k) : ((at + dir * k) % n + n) % n;
+		if (sta_at(i)->pos)
+			found = i;
+	}
+	if (found >= 0) {
+		const station_t *s = sta_at(found);
+		snprintf(call, sizeof(call), "%s", s->call);
+		lat = s->lat;
+		lon = s->lon;
+	}
+	app_unlock();
+	if (!call[0]) {
+		ui_toast("No station has sent a position yet");
+		return;
+	}
+	snprintf(sel_call, sizeof(sel_call), "%s", call);
+	center_on(lat, lon);
 }
 
 static void set_zoom(int z)
@@ -252,7 +300,30 @@ static void draw_info(const nav_view_t *v)
 {
 	char b[64], d[16], br[16];
 	g_fill(0, MAP_Y, LCD_W, 14, RGB(255, 255, 255));
-	if (panned) {
+	station_t pick;
+	bool picked = false;
+	if (heard_mode) {
+		app_lock();
+		const station_t *s = sel_station();
+		if (s) {
+			pick = *s;
+			picked = true;
+		}
+		app_unlock();
+	}
+	if (picked) {
+		// the station picked: who, how far and which way from here, and when it was heard
+		char ago[24];
+		app_fmt_ago(pick.ms, ago, sizeof(ago));
+		if (v->fix) {
+			fmt_dist(d, sizeof(d), nav_distance_m(v->pos.lat, v->pos.lon, pick.lat, pick.lon));
+			fmt_bearing(br, sizeof(br), nav_bearing(v->pos.lat, v->pos.lon, pick.lat, pick.lon));
+			snprintf(b, sizeof(b), "%s  %s %s  %s", pick.call, d, br, ago);
+		} else {
+			snprintf(b, sizeof(b), "%s  %s", pick.call, ago);
+		}
+		g_text(&F6, 4, MAP_Y + 1, b, RGB(0, 0, 0));
+	} else if (panned) {
 		int32_t lat, lon;
 		world_to_ll(cx, cy, zv, &lat, &lon);
 		if (v->fix) {
@@ -311,9 +382,15 @@ static void map_draw(screen_t *s)
 			if (!st->pos)
 				continue;
 			int x, y;
+			bool sel = sel_call[0] && tl_call_equal(st->call, sel_call);
 			to_screen(st->lat, st->lon, &x, &y);
 			g_fcircle(x, y, 5, RGB(230, 120, 0));
-			g_text_plate(&F6, x + 7, y - 6, st->call, RGB(0, 0, 0), RGB(255, 236, 200));
+			if (sel) {	// the one picked: ringed, its name white on orange
+				g_circle(x, y, 8, RGB(0, 0, 0));
+				g_circle(x, y, 9, RGB(0, 0, 0));
+			}
+			g_text_plate(&F6, x + (sel ? 12 : 7), y - 6, st->call, sel ? RGB(255, 255, 255) : RGB(0, 0, 0),
+				     sel ? RGB(200, 100, 0) : RGB(255, 236, 200));
 		}
 	} else {
 		track_ctx_t tc = { 0, 0, false, 0 };
@@ -337,7 +414,7 @@ static void map_draw(screen_t *s)
 		g_text_r(&F5, LCD_W - 3, LCD_H - 9, "LINZ CC BY 4.0", RGB(60, 60, 60));
 	g_noclip();
 	if (heard_mode)
-		g_text_plate(&F8, LCD_W / 2 - 24, MAP_Y + 16, "Heard", RGB(255, 255, 255), RGB(200, 100, 0));
+		g_text_plate(&F8, LCD_W / 2 - 20, MAP_Y + 16, "APRS", RGB(255, 255, 255), RGB(200, 100, 0));
 }
 
 static void mark_here(void)
@@ -404,7 +481,13 @@ static bool map_key(screen_t *s, int k)
 	case K_RIGHT: cx += step; panned = true; return true;
 	case 'i': case 'I': set_zoom(zv + 1); return true;
 	case 'o': case 'O': set_zoom(zv - 1); return true;
-	case 'c': case 'C': case ' ': center_on_me(); return true;
+	case 'c': case 'C': case ' ': sel_call[0] = 0; center_on_me(); return true;
+	case 'n': case 'N':
+	case 'p': case 'P':
+		// the APRS map: the next station heard, or the one before, picked and the map put on it
+		heard_mode = true;
+		step_station(k == 'n' || k == 'N' ? 1 : -1);
+		return true;
 	case K_OK: mark_here(); return true;
 	case 'g': case 'G':
 		if (panned) {
@@ -418,6 +501,8 @@ static bool map_key(screen_t *s, int k)
 		return true;
 	case 'h': case 'H':
 		heard_mode = !heard_mode;
+		if (!heard_mode)
+			sel_call[0] = 0;
 		return true;
 	case 'a': case 'A':
 		map_toggle_layer();
@@ -442,10 +527,32 @@ static void map_tick(screen_t *s)
 	}
 }
 
+// The APRS map with a station heard picked and the map on where it was (Stations heard > Show on the APRS map)
+void scr_map_show_station(const char *call)
+{
+	int32_t lat = 0, lon = 0;
+	bool pos = false;
+	app_lock();
+	for (int i = 0; i < sta_count(); i++)
+		if (tl_call_equal(sta_at(i)->call, call) && sta_at(i)->pos) {
+			lat = sta_at(i)->lat;
+			lon = sta_at(i)->lon;
+			pos = true;
+		}
+	app_unlock();
+	if (!pos) {
+		ui_toast("%s hasn't sent a position", call);
+		return;
+	}
+	snprintf(sel_call, sizeof(sel_call), "%s", call);
+	center_on(lat, lon);
+	scr_map_open(true);
+}
+
 void scr_map_open(bool heard)
 {
 	memset(&scr, 0, sizeof(scr));
-	scr.title = heard ? "Heard map" : "Map";
+	scr.title = heard ? "APRS map" : "Map";
 	scr.draw = map_draw;
 	scr.key = map_key;
 	scr.tick = map_tick;

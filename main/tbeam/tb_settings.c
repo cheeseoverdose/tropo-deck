@@ -168,18 +168,21 @@ void tb_set_power(int dbm)
 	saved(true);
 }
 
-void tb_set_calling(bool shared)
+bool tb_set_calling(uint8_t level)
 {
+	if (!tl_calling_ok(level))
+		return false;
 	app_lock();
-	S.calling = shared ? TL_L_SHARED : TL_L_LORA7;
+	S.calling = level;
 	app_unlock();
 	saved(true);
+	return true;
 }
 
 bool tb_set_top(int level)
 {
 	bool ok = false;
-	for (int i = 0; i < TL_LADDER_LEN; i++)
+	for (int i = TL_LADDER_FAST; i < TL_LADDER_LEN; i++)	// one of the fast levels
 		ok |= tl_ladder[i] == level;
 	if (!ok)
 		return false;

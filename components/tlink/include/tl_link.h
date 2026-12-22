@@ -191,6 +191,8 @@ uint8_t tl_link_level_for(const tl_link_t *L, const char *call);
 // The receiver's choice. cur: the level the burst came at; cap: the highest level both ends have; rssi in dBm;
 // noise_over: how far the measured noise is above the thermal floor, dB; nblk blocks sent, nok of them arrived
 uint8_t tl_next_level(uint8_t cur, uint8_t cap, int rssi, int noise_over, unsigned nblk, unsigned nok);
+// ... with the slowest rung it may name (tl_floor_rung of the calling level: tl_next_level's is LoRa SF9's)
+uint8_t tl_next_level_from(int floor, uint8_t cur, uint8_t cap, int rssi, int noise_over, unsigned nblk, unsigned nok);
 
 // Range sets (shared with tests)
 void tl_rset_clear(tl_rset_t *s);

@@ -52,8 +52,8 @@ bool tb_set_call(const char *call);	// false: not a callsign (letters and digits
 void tb_set_ssid(int ssid);		// 0 .. 15
 bool tb_set_freq(uint32_t hz);		// false: outside the band
 void tb_set_power(int dbm);		// kept within what the board does
-void tb_set_calling(bool shared);	// the shared level (DM-32UVs) or LoRa SF7
-bool tb_set_top(int level);		// one of tl_ladder
+bool tb_set_calling(uint8_t level);	// one of calling_levels: the shared level (DM-32UVs), LoRa SF7, a weak-signal one
+bool tb_set_top(int level);		// one of the fast levels (tl_ladder from TL_LADDER_FAST)
 void tb_set_beacon(int minutes);	// the nearest of tb_beacon_mins
 void tb_set_beacon_text(const char *t);
 void tb_set_trim(int cppm);

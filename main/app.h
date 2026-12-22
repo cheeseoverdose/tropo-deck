@@ -27,7 +27,7 @@ typedef struct {
 	uint8_t ssid;			// 0..15
 	uint32_t freq_hz;		// the channel the T-Deck and the DM-32UVs share
 	int8_t power_dbm;		// -9 .. 22
-	uint8_t calling;		// TL_L_SHARED or TL_L_LORA7
+	uint8_t calling;		// one of calling_levels: TL_L_SHARED, TL_L_LORA7, or a weak-signal one
 	uint8_t top;			// the fastest level to use
 	uint8_t band;			// which T-Deck: BAND_433 (70 cm), or another band's board on the bench
 	int16_t trim_cppm;		// frequency correction, 0.01 ppm (positive: the radio runs high, so tune lower)
@@ -47,6 +47,28 @@ void app_mycall(char out[TL_CALL_LEN]);	// "ZL1ABC-7", or "" when not set
 bool app_bench(void);			// a board for another band, tuned to 70 cm: low power only
 uint8_t app_wx_mode(void);		// S.aprs_wx as weather_set_sources takes it
 void app_wx_sources(void);		// the weather module's sources: the Kestrel DROP when it is on, APRS as set
+
+// ---- The link's channel and calling level, as the radio screens offer them ----------------------------------------
+// The channel: any frequency the board works on, with New Zealand's band plan's own (NZART's 2 m / 70 cm band plan)
+// offered first. Every radio on the link has to be on the same one
+#define FREQ_DEFAULT_HZ 432650000u
+typedef struct {
+	uint32_t hz;
+	const char *what;		// what the band plan keeps it for
+	const char *tag;		// ... in a word or two, for a small screen
+} freq_spot_t;
+#define FREQ_SPOTS 4
+extern const freq_spot_t freq_spots[FREQ_SPOTS];	// the default first
+const freq_spot_t *freq_spot(uint32_t hz);	// the band plan's entry for hz, or NULL
+void fmt_freq_mhz(char *b, int n, uint32_t hz);	// "432.650", "432.5625"
+// The calling levels (tl_calling_ok), slowest last. Only the shared one is heard by a DM-32UV
+#define CALLING_N 5
+extern const uint8_t calling_levels[CALLING_N];
+int calling_index(uint8_t level);		// its place in calling_levels (0 for one that isn't there)
+const char *calling_name(uint8_t level);	// "Weak signal: LoRa SF11 (no DM-32UV)"
+const char *calling_short(uint8_t level);	// "LoRa 11 (weak)"
+#define CALLING_NO_DM32 "DM-32UVs can't hear this level"
+const char *top_note(uint8_t level);		// a reminder for a wide level chosen as the fastest, or NULL
 
 // ---- Time ---------------------------------------------------------------------------------------------------------
 uint32_t app_time(void);		// seconds since 2000-01-01 UTC, 0 until the GPS has given it
@@ -76,6 +98,7 @@ typedef struct {
 	uint8_t last_level;
 	uint32_t tx_count, rx_count, bad_count;
 	uint32_t keyed_ms;		// this transmission so far
+	uint32_t air_ms;		// everything sent since start-up
 	char err[32];
 } radio_state_t;
 extern radio_state_t R;
@@ -144,7 +167,8 @@ void ui_dirty_from_task(void);
 
 // ---- Screens ------------------------------------------------------------------------------------------------------
 void screens_start(void);		// the Home screen
-void scr_map_open(bool heard);
+void scr_map_open(bool heard);		// heard: the APRS map, with the stations heard on it
+void scr_map_show_station(const char *call);	// the APRS map on a station heard, picked
 void scr_nav_menu(void);
 void scr_messages_open(void);
 void scr_compose(const char *to);

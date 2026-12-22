@@ -98,7 +98,9 @@ uint32_t tl_rset_total(const tl_rset_t *s)
 static int thermal_dbm(uint8_t calling)
 {
 	// -174 dBm/Hz + 6 dB noise figure + 10 log10(receive bandwidth)
-	return tl_levels[calling].mod == TL_MOD_LORA ? -125 : -126;
+	if (tl_levels[calling].mod != TL_MOD_LORA)
+		return -126;
+	return tl_levels[calling].rate < 15000u ? -128 : -125;	// LoRa in 10.4 kHz, or in 20.8 kHz
 }
 
 static uint8_t cap_of(uint8_t a, uint8_t b)
@@ -108,20 +110,26 @@ static uint8_t cap_of(uint8_t a, uint8_t b)
 	return tl_rung(a) <= tl_rung(b) ? a : b;
 }
 
-uint8_t tl_next_level(uint8_t cur, uint8_t cap, int rssi, int noise_over, unsigned nblk, unsigned nok)
+uint8_t tl_next_level_from(int floor, uint8_t cur, uint8_t cap, int rssi, int noise_over, unsigned nblk, unsigned nok)
 {
 	if (cap == TL_L_SHARED)
 		return TL_L_SHARED;
 	int capr = tl_rung(cap);
+	if (floor < 0)
+		floor = 0;
+	if (capr < floor)
+		capr = floor;
 	int r = tl_rung(cur);
 	if (r > capr)
 		r = capr;
+	if (r < floor)
+		r = floor;
 	unsigned lost = nblk > nok ? nblk - nok : 0;
 	if (nblk > 0 && (lost >= 2 || nok == 0))
-		return tl_ladder[r > 0 ? r - 1 : 0];
+		return tl_ladder[r > floor ? r - 1 : floor];
 	int eff = rssi - (noise_over > 0 ? noise_over : 0);
 	int up = -1, hold = -1;
-	for (int i = 0; i <= capr; i++) {
+	for (int i = floor; i <= capr; i++) {
 		int s = tl_levels[tl_ladder[i]].sens_dbm;
 		if (eff >= s + 8)
 			up = i;
@@ -130,13 +138,18 @@ uint8_t tl_next_level(uint8_t cur, uint8_t cap, int rssi, int noise_over, unsign
 	}
 	if (cur == TL_L_SHARED) {
 		// First contact: no history on the ladder, so go where the signal says (with the climbing margin)
-		return tl_ladder[up >= 0 ? up : (hold >= 0 ? hold : 0)];
+		return tl_ladder[up >= 0 ? up : (hold >= 0 ? hold : floor)];
 	}
 	if (up > r && lost == 0)
 		return tl_ladder[r + 1];
 	if (hold < r)
-		return tl_ladder[hold >= 0 ? hold : 0];
+		return tl_ladder[hold >= 0 ? hold : floor];
 	return tl_ladder[r];
+}
+
+uint8_t tl_next_level(uint8_t cur, uint8_t cap, int rssi, int noise_over, unsigned nblk, unsigned nok)
+{
+	return tl_next_level_from(tl_floor_rung(TL_L_SHARED), cur, cap, rssi, noise_over, nblk, nok);
 }
 
 // ---- Peers --------------------------------------------------------------------------------------------------------
@@ -195,7 +208,22 @@ uint8_t tl_link_level_for(const tl_link_t *L, const char *call)
 		return L->cfg.calling;	// not asked for a level yet
 	if (tl_rung(lv) > tl_rung(cap))
 		lv = cap;
+	if (tl_rung(lv) < tl_floor_rung(L->cfg.calling))
+		lv = tl_ladder[tl_floor_rung(L->cfg.calling)];
 	return lv;
+}
+
+// The levels as a link may have them: a calling level that is one, and a top level that is one of the fast ones (on
+// a weak-signal calling level a top of "shared only" would put blocks where nobody listening there hears them: the
+// calling level itself is the top then)
+static void fix_levels(tl_link_t *L)
+{
+	if (!tl_calling_ok(L->cfg.calling))
+		L->cfg.calling = TL_L_SHARED;
+	if (!tl_top_ok(L->cfg.top))
+		L->cfg.top = TL_L_FSK15K;
+	if (L->cfg.top == TL_L_SHARED && tl_weak(L->cfg.calling))
+		L->cfg.top = TL_L_LORA9;
 }
 
 // ---- Setup --------------------------------------------------------------------------------------------------------
@@ -203,8 +231,7 @@ void tl_link_init(tl_link_t *L, const tl_cfg_t *cfg)
 {
 	memset(L, 0, sizeof(*L));
 	L->cfg = *cfg;
-	if (L->cfg.calling != TL_L_SHARED && L->cfg.calling != TL_L_LORA7)
-		L->cfg.calling = TL_L_SHARED;
+	fix_levels(L);
 	L->last_level = L->cfg.calling;
 	L->next_msg = (uint8_t)(cfg->rand32 ? cfg->rand32(cfg->ctx) : 1);
 	L->next_burst = (uint8_t)(L->next_msg * 7u);
@@ -218,8 +245,9 @@ void tl_link_set_call(tl_link_t *L, const char *call)
 
 void tl_link_set_levels(tl_link_t *L, uint8_t calling, uint8_t top)
 {
-	L->cfg.calling = (calling == TL_L_LORA7) ? TL_L_LORA7 : TL_L_SHARED;
-	L->cfg.top = top < TL_L_COUNT ? top : TL_L_FSK15K;
+	L->cfg.calling = calling;
+	L->cfg.top = top;
+	fix_levels(L);
 }
 
 void tl_link_set_noise(tl_link_t *L, int dbm) { L->noise_dbm = dbm; }
@@ -385,7 +413,7 @@ static void ack_timeout(tl_link_t *L, uint32_t now)
 	p->fails++;
 	if (p->top != TL_L_SHARED && L->cfg.top != TL_L_SHARED && p->level != TL_L_SHARED) {
 		int r = tl_rung(p->level);
-		if (r > 0)
+		if (r > tl_floor_rung(L->cfg.calling))
 			p->level = tl_ladder[r - 1];	// no answer: a rung lower
 	}
 	if (o->tries >= TL_MAX_TRIES) {
@@ -413,7 +441,9 @@ static void handle_ack(tl_link_t *L, const tl_hdr_t *h, uint32_t now)
 	if (cap == TL_L_SHARED)
 		lv = TL_L_SHARED;
 	else if (lv == TL_L_SHARED || tl_rung(lv) > tl_rung(cap))
-		lv = lv == TL_L_SHARED ? tl_ladder[3] : cap;
+		lv = lv == TL_L_SHARED ? TL_L_FSK4K8 : cap;
+	if (lv != TL_L_SHARED && tl_rung(lv) < tl_floor_rung(L->cfg.calling))
+		lv = tl_ladder[tl_floor_rung(L->cfg.calling)];
 	p->level = lv;
 	p->asked = true;
 	p->fails = 0;
@@ -706,7 +736,7 @@ void tl_link_rx_end(tl_link_t *L, uint32_t now)
 		nok += (L->rx.bitmap >> i) & 1u;
 	uint8_t cap = cap_of(L->cfg.top, L->rx.h.top);
 	int over = L->noise_dbm ? L->noise_dbm - thermal_dbm(L->cfg.calling) : 0;
-	uint8_t next = tl_next_level(L->rx.h.level, cap, rssi, over, L->rx.h.nblk, nok);
+	uint8_t next = tl_next_level_from(tl_floor_rung(L->cfg.calling), L->rx.h.level, cap, rssi, over, L->rx.h.nblk, nok);
 	tl_hdr_t *a = &L->ack.h;
 	memset(a, 0, sizeof(*a));
 	a->kind = TL_K_ACK;

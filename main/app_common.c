@@ -48,6 +48,10 @@ void settings_load(void)
 	settings_t s;
 	if (hw_kv_get("settings", &s, sizeof(s)) && s.version == SETTINGS_VERSION)
 		S = s;
+	if (!tl_calling_ok(S.calling))
+		S.calling = TL_L_SHARED;
+	if (!tl_top_ok(S.top))	// a top level is one of the fast ones
+		S.top = TL_L_FSK15K;
 	if (S.power_dbm < hw_rf_min_dbm())
 		S.power_dbm = hw_rf_min_dbm();
 	if (S.power_dbm > hw_rf_max_dbm())
@@ -75,6 +79,67 @@ uint8_t app_wx_mode(void)
 }
 
 bool app_bench(void) { return S.band != BAND_433 && S.freq_hz < 600000000u; }
+
+// ---- The link's channel and calling level -------------------------------------------------------------------------
+// New Zealand's band plan for 70 cm (NZART, the 2 m / 70 cm band plan): the frequencies it keeps for this kind of use
+const freq_spot_t freq_spots[FREQ_SPOTS] = {
+	{ FREQ_DEFAULT_HZ, "packet and data (default)", "default" },
+	{ 432575000u, "APRS and simplex data", "APRS/data" },
+	{ 432550000u, "narrow digital modes", "narrow modes" },
+	{ 432450000u, "experimental modes (wide levels)", "experimental" },
+};
+
+const freq_spot_t *freq_spot(uint32_t hz)
+{
+	for (int i = 0; i < FREQ_SPOTS; i++)
+		if (freq_spots[i].hz == hz)
+			return &freq_spots[i];
+	return NULL;
+}
+
+// "432.650" for a frequency on the kilohertz, "432.5625" otherwise
+void fmt_freq_mhz(char *b, int n, uint32_t hz)
+{
+	if (hz % 1000u == 0)
+		snprintf(b, (size_t)n, "%lu.%03lu", (unsigned long)(hz / 1000000u), (unsigned long)(hz % 1000000u / 1000u));
+	else
+		snprintf(b, (size_t)n, "%lu.%04lu", (unsigned long)(hz / 1000000u), (unsigned long)(hz % 1000000u / 100u));
+}
+
+// What choosing a wide level as the fastest means, as a reminder; NULL for the others
+const char *top_note(uint8_t level)
+{
+	if (level == TL_L_FSK38K)
+		return "38k is about 60 kHz wide: use a clear frequency";
+	if (level == TL_L_FSK100K)
+		return "100k is about 150 kHz wide: use a clear frequency";
+	return NULL;
+}
+
+const uint8_t calling_levels[CALLING_N] = { TL_L_SHARED, TL_L_LORA7, TL_L_LORA11, TL_L_LORA12, TL_L_LORA12N };
+
+int calling_index(uint8_t level)
+{
+	for (int i = 0; i < CALLING_N; i++)
+		if (calling_levels[i] == level)
+			return i;
+	return 0;
+}
+
+const char *calling_name(uint8_t level)
+{
+	static const char *const n[CALLING_N] = {
+		"Shared (works with DM-32UVs)", "LoRa SF7 (farther, no DM-32UV)", "Weak signal: LoRa SF11 (no DM-32UV)",
+		"Weaker: LoRa SF12 (no DM-32UV)", "Weakest: SF12 narrow (no DM-32UV)" };
+	return n[calling_index(level)];
+}
+
+const char *calling_short(uint8_t level)
+{
+	static const char *const n[CALLING_N] = { "Shared (DM-32UV)", "LoRa 7 (far)", "LoRa 11 (weak)", "LoRa 12 (weak)",
+						   "LoRa 12 narrow" };
+	return n[calling_index(level)];
+}
 
 void app_wx_sources(void)
 {

@@ -28,13 +28,33 @@ cJSON *tb_json_settings(void)
 	cJSON_AddNumberToObject(j, "power_min", hw_rf_min_dbm());
 	cJSON_AddNumberToObject(j, "power_max", hw_rf_max_dbm());
 	cJSON_AddBoolToObject(j, "radio_on", S.radio_on);
-	cJSON_AddStringToObject(j, "calling", S.calling == TL_L_SHARED ? "shared" : "lora7");
+	// The calling level by its number, with the choices and which of them a DM-32UV hears; the band plan's channels
+	cJSON_AddNumberToObject(j, "calling", S.calling);
+	cJSON *cl = cJSON_AddArrayToObject(j, "callings");
+	for (int i = 0; i < CALLING_N; i++) {
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddNumberToObject(o, "id", calling_levels[i]);
+		cJSON_AddStringToObject(o, "name", calling_name(calling_levels[i]));
+		cJSON_AddBoolToObject(o, "dm32", calling_levels[i] == TL_L_SHARED);
+		cJSON_AddItemToArray(cl, o);
+	}
+	cJSON *sp = cJSON_AddArrayToObject(j, "freq_spots");
+	for (int i = 0; i < FREQ_SPOTS; i++) {
+		cJSON *o = cJSON_CreateObject();
+		char f[16];
+		fmt_freq_mhz(f, sizeof(f), freq_spots[i].hz);
+		cJSON_AddStringToObject(o, "mhz", f);
+		cJSON_AddStringToObject(o, "what", freq_spots[i].what);
+		cJSON_AddItemToArray(sp, o);
+	}
 	cJSON_AddNumberToObject(j, "top", S.top);
 	cJSON *lv = cJSON_AddArrayToObject(j, "levels");
-	for (int i = 0; i < TL_LADDER_LEN; i++) {
+	for (int i = TL_LADDER_FAST; i < TL_LADDER_LEN; i++) {
 		cJSON *o = cJSON_CreateObject();
 		cJSON_AddNumberToObject(o, "id", tl_ladder[i]);
 		cJSON_AddStringToObject(o, "name", tl_levels[tl_ladder[i]].name);
+		if (top_note(tl_ladder[i]))
+			cJSON_AddStringToObject(o, "note", top_note(tl_ladder[i]));
 		cJSON_AddItemToArray(lv, o);
 	}
 	cJSON_AddNumberToObject(j, "beacon_min", S.beacon_min);
@@ -108,11 +128,9 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 		tb_set_power(v->valueint);
 	if ((v = cJSON_GetObjectItem(j, "radio_on")) && cJSON_IsBool(v) && cJSON_IsTrue(v) != S.radio_on)
 		tb_set_radio(cJSON_IsTrue(v));
-	if ((v = cJSON_GetObjectItem(j, "calling")) && cJSON_IsString(v)) {
-		bool shared = strcmp(v->valuestring, "lora7") != 0;
-		if (shared != (S.calling == TL_L_SHARED))
-			tb_set_calling(shared);
-	}
+	if ((v = cJSON_GetObjectItem(j, "calling")) && cJSON_IsNumber(v) && v->valueint != S.calling)
+		if (v->valueint < 0 || v->valueint > 255 || !tb_set_calling((uint8_t)v->valueint))
+			refused(errs, "calling", "Not a calling level");
 	if ((v = cJSON_GetObjectItem(j, "top")) && cJSON_IsNumber(v) && v->valueint != S.top)
 		if (!tb_set_top(v->valueint))
 			refused(errs, "top", "Not a level");

@@ -1093,8 +1093,10 @@ static tscreen_t pg_sta = { .title = "Stations", .draw = stp_draw, .key = stp_ke
 // ---- Radio settings -----------------------------------------------------------------------------------------------
 static tlist_t rl;
 enum { R_ON, R_CALL, R_SSID, R_FREQ, R_POWER, R_CALLING, R_TOP, R_BEACON, R_BTEXT, R_TRIM, R_PEERS, R_STATE, R_N };
-static const char *top_names[TL_LADDER_LEN];
-static const char *const calling_names[] = { "Shared (DM-32UVs)", "LoRa SF7 (far)" };
+static const char *top_names[TL_LADDER_FAST_LEN];
+static const char *calling_names[CALLING_N];
+static char freq_items[FREQ_SPOTS + 1][24];
+static const char *freq_names[FREQ_SPOTS + 1];
 
 static int rl_count(void *c) { (void)c; return R_N; }
 static void rl_row(void *c, int i, trow_t *r)
@@ -1107,9 +1109,14 @@ static void rl_row(void *c, int i, trow_t *r)
 	case R_ON: snprintf(r->value, sizeof(r->value), "%s", S.radio_on ? "On" : "Off"); break;
 	case R_CALL: snprintf(r->value, sizeof(r->value), "%s", S.call[0] ? S.call : "not set"); break;
 	case R_SSID: snprintf(r->value, sizeof(r->value), "%u", S.ssid); break;
-	case R_FREQ: fmt_freq(r->value, sizeof(r->value), S.freq_hz); break;
+	case R_FREQ: {	// the channel, and whether it is the band plan's default
+		char f[16];
+		fmt_freq(f, sizeof(f), S.freq_hz);
+		snprintf(r->value, sizeof(r->value), "%s%s", f, S.freq_hz == FREQ_DEFAULT_HZ ? " default" : "");
+		break;
+	}
 	case R_POWER: snprintf(r->value, sizeof(r->value), "%d dBm", S.power_dbm); break;
-	case R_CALLING: snprintf(r->value, sizeof(r->value), "%s", S.calling == TL_L_SHARED ? "Shared" : "LoRa SF7"); break;
+	case R_CALLING: snprintf(r->value, sizeof(r->value), "%s", calling_short(S.calling)); break;
 	case R_TOP: snprintf(r->value, sizeof(r->value), "%s", tl_levels[S.top].name); break;
 	case R_BEACON:
 		if (S.beacon_min)
@@ -1131,8 +1138,31 @@ static void e_call(const char *t, void *c) { (void)c; if (!tb_set_call(t)) tb_to
 static void e_ssid(int32_t v, void *c) { (void)c; tb_set_ssid((int)v); }
 static void e_freq(int32_t v, void *c) { (void)c; if (!tb_set_freq((uint32_t)v * 100u)) tb_toast("430 to 440 MHz"); }
 static void e_power(int i, void *c) { (void)c; tb_set_power(tb_powers[i]); }
-static void e_calling(int i, void *c) { (void)c; tb_set_calling(i == 0); }
-static void e_top(int i, void *c) { (void)c; tb_set_top(tl_ladder[i]); }
+static void e_calling(int i, void *c)
+{
+	(void)c;
+	if (i < 0 || i >= CALLING_N || !tb_set_calling(calling_levels[i]))
+		return;
+	if (S.calling != TL_L_SHARED)	// a reminder each time one of them is chosen
+		tb_toast("No DM-32UV hears this");
+}
+static void e_top(int i, void *c)
+{
+	(void)c;
+	if (i < 0 || i >= TL_LADDER_FAST_LEN || !tb_set_top(tl_ladder[TL_LADDER_FAST + i]))
+		return;
+	if (tl_wide(S.top))	// more than a 25 kHz channel
+		tb_toast("Wide: use a clear freq");
+}
+// The channel: the band plan's frequencies first, then any other, typed
+static void e_freq_pick(int i, void *c)
+{
+	(void)c;
+	if (i >= 0 && i < FREQ_SPOTS)
+		e_freq((int32_t)(freq_spots[i].hz / 100u), NULL);
+	else if (i == FREQ_SPOTS)
+		tb_edit_num("Frequency", (int32_t)(S.freq_hz / 100), TB_FREQ_MIN / 100, TB_FREQ_MAX / 100, 4, "MHz", e_freq, NULL);
+}
 static void e_beacon(int i, void *c) { (void)c; tb_set_beacon(tb_beacon_mins[i]); }
 static void e_btext(const char *t, void *c) { (void)c; tb_set_beacon_text(t); }
 static void e_trim(int32_t v, void *c) { (void)c; tb_set_trim((int)v); }
@@ -1180,16 +1210,34 @@ static void rl_act(void *c, int i)
 		break;
 	case R_CALL: tb_edit_text("Callsign", S.call, 6, TB_ED_CALL, e_call, NULL); break;
 	case R_SSID: tb_edit_num("SSID", S.ssid, 0, 15, 0, "", e_ssid, NULL); break;
-	case R_FREQ:
-		tb_edit_num("Frequency", (int32_t)(S.freq_hz / 100), TB_FREQ_MIN / 100, TB_FREQ_MAX / 100, 4, "MHz", e_freq, NULL);
+	case R_FREQ: {
+		int sel = FREQ_SPOTS;
+		for (int k = 0; k < FREQ_SPOTS; k++) {
+			char f[16];
+			fmt_freq_mhz(f, sizeof(f), freq_spots[k].hz);
+			snprintf(freq_items[k], sizeof(freq_items[k]), "%s %s", f, freq_spots[k].tag);
+			freq_names[k] = freq_items[k];
+			if (freq_spots[k].hz == S.freq_hz)
+				sel = k;
+		}
+		snprintf(freq_items[FREQ_SPOTS], sizeof(freq_items[FREQ_SPOTS]), "Another: set it");
+		freq_names[FREQ_SPOTS] = freq_items[FREQ_SPOTS];
+		tb_pick("Frequency", freq_names, FREQ_SPOTS + 1, sel, e_freq_pick, NULL);
 		break;
+	}
 	case R_POWER: tb_pick("Power", tb_power_names, 7, tb_power_index(), e_power, NULL); break;
-	case R_CALLING: tb_pick("Calling level", calling_names, 2, S.calling == TL_L_SHARED ? 0 : 1, e_calling, NULL); break;
-	case R_TOP:
-		for (int k = 0; k < TL_LADDER_LEN; k++)
-			top_names[k] = tl_levels[tl_ladder[k]].name;
-		tb_pick("Fastest level", top_names, TL_LADDER_LEN, tl_rung(S.top), e_top, NULL);
+	case R_CALLING:
+		for (int k = 0; k < CALLING_N; k++)
+			calling_names[k] = calling_short(calling_levels[k]);
+		tb_pick("Calling level", calling_names, CALLING_N, calling_index(S.calling), e_calling, NULL);
 		break;
+	case R_TOP: {
+		for (int k = 0; k < TL_LADDER_FAST_LEN; k++)
+			top_names[k] = tl_levels[tl_ladder[TL_LADDER_FAST + k]].name;
+		int at = tl_rung(S.top) - TL_LADDER_FAST;
+		tb_pick("Fastest level", top_names, TL_LADDER_FAST_LEN, at < 0 ? 0 : at, e_top, NULL);
+		break;
+	}
 	case R_BEACON: {
 		int sel = 0;
 		for (int k = 0; k < 5; k++)

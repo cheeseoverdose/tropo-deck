@@ -40,6 +40,13 @@ button { appearance:none; border:0; border-radius:12px; background:var(--accent)
 button:disabled { opacity:.45; }
 #msg { text-align:center; min-height:22px; font-size:14px; margin-bottom:6px; }
 .ok { color:var(--accent); } .err { color:var(--bad); } .warn { color:var(--warn); }
+.picks { display:flex; flex-wrap:wrap; gap:8px; padding:2px 0 10px; }
+.picks button { width:auto; min-height:40px; padding:8px 12px; margin:0; background:#222a31; color:var(--fg); font-weight:500;
+  border:1px solid var(--line); font-size:14px; text-align:left; }
+.picks button.on { border-color:var(--accent); color:var(--accent); }
+.picks button small { display:block; color:var(--dim); font-size:12px; font-weight:400; }
+p.note { margin:0 0 10px; color:var(--dim); font-size:13px; }
+a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600; padding:4px 0; }
 </style>
 </head>
 <body>
@@ -58,10 +65,11 @@ button:disabled { opacity:.45; }
     <label><span>Callsign<small>Letters and digits, no SSID</small></span><input type="text" id="call" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
     <label><span>SSID</span><select id="ssid"></select></label>
     <label><span>Frequency<small id="f-range">MHz</small></span><input type="text" id="freq_mhz" inputmode="decimal" autocomplete="off"></label>
+    <div class="picks" id="f-picks"></div>
+    <p class="note" id="f-note">New Zealand's band plan keeps these for data. Every radio on the link has to be on the same frequency.</p>
     <label><span>Power</span><select id="power_dbm"></select></label>
-    <label><span>Calling level<small>Shared works with DM-32UVs</small></span><select id="calling">
-      <option value="shared">Shared (DM-32UVs)</option><option value="lora7">LoRa SF7 (farther, LoRa radios only)</option></select></label>
-    <label><span>Fastest level</span><select id="top"></select></label>
+    <label><span>Calling level<small id="c-note">Shared works with DM-32UVs</small></span><select id="calling"></select></label>
+    <label><span>Fastest level<small id="t-note">Between LilyGO radios</small></span><select id="top"></select></label>
     <label><span>Position beacon</span><select id="beacon_min">
       <option value="0">Off</option><option value="2">Every 2 min</option><option value="5">Every 5 min</option>
       <option value="10">Every 10 min</option><option value="30">Every 30 min</option></select></label>
@@ -109,13 +117,28 @@ function fill(c) {
   ss.value = c.ssid;
   $("freq_mhz").value = c.freq_mhz;
   $("f-range").textContent = "MHz, " + c.freq_min + " to " + c.freq_max;
+  // the band plan's frequencies, one press each: the one in use is marked
+  const fp = $("f-picks"); fp.innerHTML = "";
+  (c.freq_spots || []).forEach((s) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.mhz = s.mhz;
+    b.appendChild(document.createTextNode(s.mhz + " MHz"));
+    const sm = document.createElement("small"); sm.textContent = s.what; b.appendChild(sm);
+    b.addEventListener("click", () => { $("freq_mhz").value = s.mhz; markFreq(); });
+    fp.appendChild(b);
+  });
+  markFreq();
   const p = $("power_dbm"); p.innerHTML = "";
   for (let d = c.power_max; d >= c.power_min; d--) opt(p, d, d + " dBm (" + watts(d) + ")");
   p.value = c.power_dbm;
-  $("calling").value = c.calling;
+  const cl = $("calling"); cl.innerHTML = "";
+  (c.callings || []).forEach((l) => opt(cl, l.id, l.name));
+  cl.value = c.calling;
+  markCalling();
   const t = $("top"); t.innerHTML = "";
   c.levels.forEach((l) => opt(t, l.id, l.name));
   t.value = c.top;
+  markTop();
   $("beacon_min").value = c.beacon_min;
   $("beacon_text").value = c.beacon_text;
   $("trim_ppm").value = (c.trim_ppm >= 0 ? "+" : "") + c.trim_ppm.toFixed(2);
@@ -145,7 +168,7 @@ function gather() {
     ssid: +$("ssid").value,
     freq_mhz: $("freq_mhz").value.trim(),
     power_dbm: +$("power_dbm").value,
-    calling: $("calling").value,
+    calling: +$("calling").value,
     top: +$("top").value,
     beacon_min: +$("beacon_min").value,
     beacon_text: $("beacon_text").value,
@@ -160,6 +183,26 @@ function gather() {
 }
 
 function say(text, cls) { const m = $("msg"); m.textContent = text; m.className = cls || ""; }
+
+// Which of the band plan's frequencies the box holds, if any
+function markFreq() {
+  const v = parseFloat($("freq_mhz").value);
+  for (const b of $("f-picks").children) b.classList.toggle("on", Math.abs(parseFloat(b.dataset.mhz) - v) < 0.00005);
+}
+
+// A reminder beside the fastest level when it is a wide one
+function markTop() {
+  const l = cfg && (cfg.levels || []).find((x) => String(x.id) === $("top").value), n = $("t-note");
+  n.textContent = l && l.note ? l.note : "Between LilyGO radios";
+  n.className = l && l.note ? "warn" : "";
+}
+
+// A reminder beside the calling level: only the shared one is heard by a DM-32UV
+function markCalling() {
+  const l = cfg && (cfg.callings || []).find((x) => String(x.id) === $("calling").value), n = $("c-note");
+  n.textContent = !l || l.dm32 ? "Shared works with DM-32UVs" : "DM-32UVs can't hear this level: LilyGO radios only";
+  n.className = !l || l.dm32 ? "" : "warn";
+}
 
 async function load() {
   try {
@@ -195,6 +238,9 @@ async function status() {
 }
 
 $("save").addEventListener("click", save);
+$("freq_mhz").addEventListener("input", markFreq);
+$("calling").addEventListener("change", markCalling);
+$("top").addEventListener("change", markTop);
 load();
 status();
 setInterval(status, 5000);
