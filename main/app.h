@@ -205,6 +205,7 @@ void scr_weather_open(void);
 void scr_about_open(void);
 void scr_phone_open(void);		// the phone app: the radio's own Wi-Fi (the T-Deck; the T-Beam has its Wi-Fi screen)
 void scr_wspr_open(void);		// the WSPR beacon
+void scr_cw_open(void);			// CW: on while its screen is open
 void scr_extra_poll(void);		// from the main loop
 
 // Formatting

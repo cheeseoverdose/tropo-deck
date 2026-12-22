@@ -6,6 +6,7 @@
 // without the topo maps.
 #include "app.h"
 #include "wspr_svc.h"
+#include "cw.h"
 #include "tb_ui.h"
 #include "tb_settings.h"
 #include "tb_web.h"
@@ -54,6 +55,7 @@ void app_main(void)
 	aprs_start();
 	radio_start();
 	wspr_start();
+	cw_start();
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	tb_screens_start();
 	uint32_t last = 0;

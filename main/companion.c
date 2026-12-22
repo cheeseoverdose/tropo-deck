@@ -6,6 +6,7 @@
 #include "companion.h"
 #include "app.h"
 #include "wspr_svc.h"
+#include "cw.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,7 @@ const char *companion_err(int e)
 	case COMP_OK: return "";
 	case COMP_E_NOCALL: return "Set this radio's callsign first";
 	case COMP_E_RADIO: return "The radio is off";
+	case COMP_E_CW: return "CW mode is on: the radio is off the link";
 	case COMP_E_CALL: return "That isn't a callsign";
 	case COMP_E_SELF: return "That is this radio's own callsign";
 	case COMP_E_EMPTY: return "Nothing to send";
@@ -105,6 +107,8 @@ static int ready(const char *to, char call[TL_CALL_LEN])
 		return COMP_E_NOCALL;
 	if (!S.radio_on || !R.present)
 		return COMP_E_RADIO;
+	if (cw_on())
+		return COMP_E_CW;
 	if (!companion_call(to, call))
 		return COMP_E_CALL;
 	if (tl_call_equal(call, me))
@@ -117,6 +121,14 @@ static int active(void)
 	int n = 0;
 	for (int i = 0; i < COMP_JOBS; i++)
 		n += going(&jobs[i]);
+	return n;
+}
+
+int companion_going(void)
+{
+	app_lock();
+	int n = active();
+	app_unlock();
 	return n;
 }
 
@@ -414,7 +426,8 @@ size_t companion_json(char *buf, size_t max)
 	jb_str(&j, APP_VERSION);
 	jb_raw(&j, ",\"call\":");
 	jb_str(&j, me);
-	jb_raw(&j, KD_TBEAM1W ? ",\"settings\":true" : ",\"settings\":false");	// the T-Beam has a settings page at "/"
+	jb_raw(&j, KD_TBEAM1W ? ",\"settings\":true" : ",\"settings\":false");
+	jb_raw(&j, cw_on() ? ",\"cw_on\":true" : ",\"cw_on\":false");	// in CW mode the radio is off the link	// the T-Beam has a settings page at "/"
 
 	// the radio
 	static const char *const rs[] = { "off", "listening", "receiving", "sending" };

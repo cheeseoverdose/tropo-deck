@@ -47,7 +47,7 @@ It disconnects the battery, so with a USB cable plugged in the T-Beam stays on e
 | Stations | the station heard last, its distance and bearing; hold IO17 for the list: go to it, message it, details |
 
 The menu (from Home): Mark waypoint, Go to, Send position, New message, Record track, **Wi-Fi: phone app**, Radio,
-Screen, Replies, Track and waypoints, Trip computer, About, **WSPR beacon** (`docs/wspr.md`).
+Screen, Replies, Track and waypoints, Trip computer, About, **WSPR beacon** (`docs/wspr.md`), **CW** (`docs/cw.md`).
 
 ## Settings
 

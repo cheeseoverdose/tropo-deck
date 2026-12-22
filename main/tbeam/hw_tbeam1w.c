@@ -209,6 +209,7 @@ int hw_key(void)
 
 // ---- LED (the T-Beam's stand-in for a speaker) ---------------------------------------------------------------------
 void hw_led(bool on) { gpio_set_level(PIN_LED, on ? 1 : 0); }
+bool hw_cw_key(void) { return gpio_get_level(PIN_BTN_A) == 0; }
 static void led_off(void *arg) { (void)arg; hw_led(false); }
 
 void hw_beep(int hz, int ms)

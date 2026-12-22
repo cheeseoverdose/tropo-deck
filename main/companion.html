@@ -58,6 +58,13 @@ a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600
 .grid input { margin-top:3px; }
 .card > .acts { display:flex; gap:8px; align-items:stretch; }
 .card > .acts button.small { min-height:48px; flex:0 0 auto; }
+.card > .acts, #cwbox > .acts { margin-bottom:8px; }
+#cwbox > .acts { display:flex; gap:8px; }
+#cwbox > .acts button.small { min-height:48px; flex:0 0 auto; }
+.cwtext { margin-bottom:8px; }
+.cwtext b { font-size:12px; color:var(--dim); font-weight:500; text-transform:uppercase; letter-spacing:.04em; }
+.cwtext div { font-family:ui-monospace, Menlo, Consolas, monospace; min-height:22px; overflow-wrap:anywhere; }
+#cw-on.live { background:var(--warn); }
 </style>
 </head>
 <body>
@@ -92,6 +99,25 @@ a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600
   <div class="card"><h2>Files received</h2>
     <p class="note" id="where"></p>
     <div id="inbox"></div>
+  </div>
+
+  <div class="card" id="cwcard" hidden><h2>CW</h2>
+    <p class="note" id="cwnote"></p>
+    <div class="acts"><button id="cw-on">Turn CW mode on</button><button id="cw-sound" class="small">Sound</button></div>
+    <div id="cwbox" hidden>
+      <div class="cwtext"><b>Heard</b><div id="cw-heard"></div></div>
+      <div class="cwtext"><b>Sent</b><div id="cw-keyed"></div></div>
+      <input type="text" id="cw-text" placeholder="Text to key" maxlength="120" autocomplete="off" autocapitalize="characters">
+      <div class="acts"><button id="cw-send">Key it</button><button id="cw-stop" class="small bad">Stop</button></div>
+    </div>
+    <div class="grid">
+      <label>Speed, words a minute<input type="text" id="c-wpm" inputmode="numeric"></label>
+      <label>Frequency, MHz<input type="text" id="c-mhz" inputmode="decimal"></label>
+      <label>Power, dBm<input type="text" id="c-power" inputmode="numeric"></label>
+      <label>Carrier counts at, dB over noise<input type="text" id="c-over" inputmode="numeric"></label>
+    </div>
+    <div class="acts"><button id="cw-save" class="small">Save CW settings</button></div>
+    <p class="say" id="cwsay"></p>
   </div>
 
   <div class="card" id="wsprcard" hidden><h2>WSPR beacon</h2>
@@ -199,6 +225,7 @@ function drawFile() {
     text = size(f.size) + " to " + t + ".";
   }
   if (st && (!st.radio.on || !st.radio.ok)) { ok = false; text = "The radio is off."; cls = "warn"; }
+  if (st && st.cw_on) { ok = false; text = "CW mode is on: the radio is off the link."; cls = "warn"; }
   if (st && !st.call) { ok = false; text = "Set this radio's callsign first."; cls = "warn"; }
   $("sendfile").disabled = !ok;
   if (uploading) return;
@@ -408,6 +435,100 @@ $("w-once").onclick = async () => {
   try { await post(busy ? "/api/wspr/stop" : "/api/wspr/once"); } catch (e) { say("wsprsay", e.message, "err"); }
   refresh();
 };
+
+// ---- CW ------------------------------------------------------------------------------------------------------------
+// The radio logs every key-down and key-up, its own and those it hears, with its clock's time. The page asks for the
+// ones it hasn't had four times a second and plays them half a second behind, so the rhythm is the sender's own
+// however unevenly the answers arrive: 700 Hz for what is heard, 600 Hz for this radio's own keying.
+const AC = typeof AudioContext !== "undefined" ? AudioContext : typeof webkitAudioContext !== "undefined" ? webkitAudioContext : null;
+const CW_LAG = 0.5;
+let cw = null, cwSeq = null, cwTimer = null, cwTouched = false, audio = null, gains = null, anchor = null;
+
+function soundStart() {
+  if (!AC || audio) return;
+  audio = new AC();
+  gains = [700, 600].map((hz) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = hz;
+    g.gain.value = 0;
+    o.connect(g);
+    g.connect(audio.destination);
+    o.start();
+    return g;
+  });
+}
+// Key events from the radio, each [number, the radio's milliseconds, down, ours], onto the sound's clock
+function cwPlay(events, radioNow) {
+  if (!audio) return;
+  for (const [, ms, down, ours] of events) {
+    if (!anchor) anchor = { radio: radioNow, audio: audio.currentTime };
+    let t = anchor.audio + (ms - anchor.radio) / 1000 + CW_LAG;
+    if (t < audio.currentTime) {	// the answers fell behind: start the clock again from this one
+      anchor = { radio: ms, audio: audio.currentTime - CW_LAG + 0.05 };
+      t = audio.currentTime + 0.05;
+    }
+    const g = gains[ours ? 1 : 0].gain;
+    g.setValueAtTime(down ? 0 : 0.25, t);
+    g.linearRampToValueAtTime(down ? 0.25 : 0, t + 0.005);	// 5 ms edges: no clicks
+  }
+}
+function drawCw() {
+  $("cwcard").hidden = !cw;
+  if (!cw) return;
+  $("cwbox").hidden = !cw.on;
+  $("cw-on").textContent = cw.on ? "Turn CW mode off" : "Turn CW mode on";
+  $("cw-on").className = cw.on ? "live" : "";
+  $("cw-sound").textContent = !AC ? "No sound here" : audio ? "Sound is on" : "Sound";
+  $("cw-sound").disabled = !AC || !!audio;
+  let note = "Real Morse on " + cw.mhz.replace(/0{1,3}$/, "") + " MHz: the carrier keyed, and any carrier there heard by its strength. " +
+    "In CW mode the radio is off the link. ";
+  if (cw.on) note += cw.carrier ? "A carrier now, " + cw.signal + " dBm." : cw.noise ? "Quiet: noise " + cw.noise + " dBm." : "Listening.";
+  $("cwnote").textContent = note;
+  $("cw-heard").textContent = cw.heard || "nothing yet";
+  $("cw-keyed").textContent = cw.keyed || "nothing yet";
+  $("cw-send").disabled = !$("cw-text").value.trim();
+  $("cw-stop").hidden = !cw.sending;
+  if (!cwTouched) {
+    $("c-wpm").value = cw.wpm;
+    $("c-mhz").value = cw.mhz.replace(/0{1,3}$/, "");
+    $("c-power").value = cw.power;
+    $("c-over").value = cw.over;
+    say("cwsay", cw.note, cw.note ? "warn" : "");
+  }
+}
+async function cwPoll() {
+  clearTimeout(cwTimer);
+  try {
+    const r = await fetch("/api/cw?since=" + (cwSeq === null ? 4294967295 : cwSeq), { cache: "no-store" });
+    const j = await r.json();
+    if (cwSeq !== null && j.events.length) cwPlay(j.events, j.now);
+    cwSeq = j.seq;	// the first answer only says where the log is: old keying isn't played
+    cw = j;
+    drawCw();
+  } catch (e) { /* the radio went away: refresh() says so */ }
+  cwTimer = setTimeout(cwPoll, cw && cw.on ? 250 : 3000);
+}
+$("cw-on").onclick = async () => {
+  try { await post("/api/cw/on?on=" + (cw && cw.on ? 0 : 1)); say("cwsay", ""); } catch (e) { say("cwsay", e.message, "err"); }
+  cwPoll();
+};
+$("cw-sound").onclick = () => { soundStart(); drawCw(); };
+$("cw-text").oninput = () => { if (cw) drawCw(); };
+$("cw-send").onclick = async () => {
+  try { await post("/api/cw/send", $("cw-text").value.trim()); $("cw-text").value = ""; say("cwsay", ""); }
+  catch (e) { say("cwsay", e.message, "err"); }
+  cwPoll();
+};
+$("cw-text").onkeydown = (e) => { if (e.key === "Enter" && !$("cw-send").disabled) $("cw-send").click(); };
+$("cw-stop").onclick = async () => { try { await post("/api/cw/stop"); } catch (e) { /* nothing was going */ } cwPoll(); };
+for (const id of ["c-wpm", "c-mhz", "c-power", "c-over"]) $(id).oninput = () => { cwTouched = true; };
+$("cw-save").onclick = async () => {
+  const q = "wpm=" + encodeURIComponent($("c-wpm").value.trim()) + "&mhz=" + encodeURIComponent($("c-mhz").value.trim()) +
+    "&power=" + encodeURIComponent($("c-power").value.trim()) + "&over=" + encodeURIComponent($("c-over").value.trim());
+  try { await post("/api/cw/set?" + q); cwTouched = false; say("cwsay", "Saved.", "ok"); } catch (e) { say("cwsay", e.message, "err"); }
+  cwPoll();
+};
+cwPoll();
 
 // The phone's clock, for a radio whose GPS hasn't given the time (the radio takes it only then)
 post("/api/app/time?ms=" + Date.now()).catch(() => {});

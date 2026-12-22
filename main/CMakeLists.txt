@@ -6,8 +6,8 @@
 # its own hardware layer and screens. The requirements are the same for both, as ESP-IDF reads them before it reads
 # the board choice.
 # web.c and companion.c: the radio's own Wi-Fi and the companion app's page on it (docs/companion.md), on both
-# wspr.c and wspr_svc.c: the WSPR beacon (docs/wspr.md)
-set(shared radio.c tnb_glue.c app_common.c gps.c aprs_svc.c inbox.c companion.c web.c wspr.c wspr_svc.c)
+# wspr.c and wspr_svc.c: the WSPR beacon (docs/wspr.md); cw.c: CW (docs/cw.md)
+set(shared radio.c tnb_glue.c app_common.c gps.c aprs_svc.c inbox.c companion.c web.c wspr.c wspr_svc.c cw.c)
 if(CONFIG_KD_BOARD_TBEAM1W)
     # The T-Beam 1W: the 128 x 64 OLED and two buttons, a breadcrumb map, settings on the buttons or over its own Wi-Fi
     set(board tbeam/tb_main.c tbeam/hw_tbeam1w.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c tbeam/tb_edit.c

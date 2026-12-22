@@ -32,6 +32,7 @@ enum {
 	COMP_OK,
 	COMP_E_NOCALL,		// this radio has no callsign yet
 	COMP_E_RADIO,		// its radio is off, or missing
+	COMP_E_CW,		// it is in CW mode, off the link
 	COMP_E_CALL,		// not a callsign
 	COMP_E_SELF,		// this radio's own
 	COMP_E_EMPTY,		// nothing to send
@@ -56,6 +57,7 @@ int companion_send_file(const char *to, const uint8_t *msg, uint32_t msg_len, in
 int companion_send_msg(const char *to, const char *text);
 // Stops a send: at once, or after the burst that is on the air. False: no such send going
 bool companion_cancel(int id);
+int companion_going(void);		// files going or waiting now
 
 // From the link (the radio task, the app's lock held): a message of ours moved on
 void companion_on_status(int handle, int state, uint32_t done, uint32_t total, uint8_t level);

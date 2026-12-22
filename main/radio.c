@@ -16,6 +16,7 @@
 // first. Nothing stays keyed past the owner's limit (APP_AIR_MAX_MS, 2 min 30 s): each burst is under 10 s and a
 // guard stops any transmission that reaches it.
 #include "app.h"
+#include "cw.h"
 #include "hw_bus.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -564,6 +565,96 @@ static void wspr_tx(void)
 	ui_dirty_from_task();
 }
 
+// ---- CW (cw.h, docs/cw.md): the carrier keyed, and a carrier heard by its strength ---------------------------------
+// Listening, the chip is an FSK receiver in its 9.7 kHz filter (room for two radios' oscillators a couple of
+// kilohertz apart) and nothing is demodulated: the signal-strength reading is taken every 4 ms and cw.c makes
+// keying of it. Sending is the bare carrier while the key (a hand key on the board's button pin, or text being
+// keyed) is down. The radio is off the link for as long as CW mode is on.
+static void cw_tune(void)
+{
+	uint32_t f = CW.hz;
+	f = (uint32_t)((int64_t)f - (int64_t)f * S.trim_cppm / 100000000LL);
+	uint32_t frf = (uint32_t)(((uint64_t)f << 25) / 32000000u);
+	uint8_t b[4] = { (uint8_t)(frf >> 24), (uint8_t)(frf >> 16), (uint8_t)(frf >> 8), (uint8_t)frf };
+	int8_t p = app_bench() ? -9 : hw_rf_drive_dbm(CW.power_dbm);
+	if (p > 22)
+		p = 22;
+	if (p < -9)
+		p = -9;
+	uint8_t tp[2] = { (uint8_t)p, PA_RAMP };
+	standby();
+	cmd(0x86, b, 4);
+	cmd(0x8E, tp, 2);
+	uint8_t type = 0;
+	if (cur_type != 0) {
+		cmd(0x8A, &type, 1);
+		cur_type = 0;
+	}
+	// 600 bit/s, no shaping, the 9.7 kHz receive filter, 600 Hz deviation: only the filter matters here
+	uint32_t br = (uint32_t)((32ull * 32000000u) / 600u);
+	uint8_t mp[8] = { (uint8_t)(br >> 16), (uint8_t)(br >> 8), (uint8_t)br, 0x00, 0x1E, 0x00, 0x02, 0x75 };
+	cmd(0x8B, mp, 8);
+}
+
+static void cw_run(void)
+{
+	uint32_t hz = CW.hz, began = 0, unkey_ms = hw_ms(), cleared = hw_ms();
+	int8_t pw = CW.power_dbm;
+	bool keyed = false;
+	cw_tune();
+	rx_start();
+	while (cw_on() && S.radio_on) {
+		uint32_t now = hw_ms();
+		if (!keyed && (hz != CW.hz || pw != CW.power_dbm)) {	// a setting changed: tuned again
+			hz = CW.hz;
+			pw = CW.power_dbm;
+			cw_tune();
+			rx_start();
+			unkey_ms = now;
+		}
+		bool want = cw_tx_key(now, hw_cw_key());
+		if (want && !keyed) {
+			if (!hw_rf_tx_ok()) {
+				cw_tx_refused("Too hot to send");
+			} else {
+				standby();
+				hw_rf_mode(HW_RF_TX);	// the LNA off before DIO2 switches the amplifier in
+				cmd(0xD1, NULL, 0);	// SetTxContinuousWave
+				keyed = true;
+				began = now;
+				R.state = RADIO_TX;
+			}
+		} else if (!want && keyed) {
+			standby();
+			keyed = false;
+			R.air_ms += now - began;
+			R.keyed_ms = 0;
+			unkey_ms = now;
+			rx_start();
+		}
+		if (keyed) {
+			R.keyed_ms = now - began;
+		} else if (now - unkey_ms >= 12u) {	// the receiver has settled after our own carrier
+			uint8_t r = 0;
+			cmd_read(0x15, &r, 1);
+			cw_rx_sample(now, -(int)r / 2);
+		}
+		if (now - cleared > 1000u) {	// whatever the packet engine thought it saw in the noise
+			irq_clear();
+			cleared = now;
+			ui_dirty_from_task();
+		}
+		vTaskDelay(pdMS_TO_TICKS(4));
+	}
+	standby();
+	if (keyed)
+		R.air_ms += hw_ms() - began;
+	R.keyed_ms = 0;
+	R.tx_count++;
+	ulTaskNotifyTake(pdTRUE, 0);
+	set_freq();	// the link's frequency and power again
+}
+
 // ---- The task -----------------------------------------------------------------------------------------------------
 static void deliver_cb(void *ctx, const char *src, const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len,
 		       uint8_t level, int rssi)
@@ -624,6 +715,11 @@ static void radio_task(void *arg)
 		}
 		if (got == pdTRUE || gpio_get_level(PIN_DIO1))
 			on_header_irq();
+		if (cw_on()) {	// CW mode: off the link until it ends
+			cw_run();
+			listen_calling();
+			continue;
+		}
 		// A WSPR transmission whose slot has come: it goes when the link isn't in the middle of something, or is
 		// passed up when that takes more than two seconds (a receiver still decodes one that late)
 		if (wjob_pending) {

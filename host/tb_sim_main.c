@@ -6,6 +6,7 @@
 // pixel is drawn 4 x 4, lit pixels a pale blue, as the panel looks.
 #include "app.h"
 #include "wspr_svc.h"
+#include "cw.h"
 #include "tb_ui.h"
 #include "tb_settings.h"
 #include "aprs/ax25.h"
@@ -133,6 +134,7 @@ int main(void)
 	gps_start();
 	aprs_start();
 	wspr_start();
+	cw_start();
 	radio_start();
 
 	// the splash, as the firmware draws it at start-up
@@ -310,6 +312,8 @@ int main(void)
 	shot("about");
 	KEYS(K_BACK, K_NEXT, K_OK);	// WSPR beacon
 	shot("wspr");
+	KEYS(K_BACK, K_NEXT, K_OK);	// CW
+	shot("cw");
 	tb_home();
 	sim_pa_c10 = 735;		// the amplifier too hot: HOT in the bar
 	shot("too_hot");

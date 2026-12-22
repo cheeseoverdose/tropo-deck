@@ -84,6 +84,9 @@ void hw_gps_write(const char *s);
 
 // Speaker (the T-Beam has none: its LED blinks instead)
 void hw_beep(int hz, int ms);
+// The Morse key's contact, closed: the T-Beam's IO17 button or the T-Deck's trackball press, and so a key wired
+// from that pin to ground (docs/cw.md). Read by the radio task every few milliseconds in CW mode
+bool hw_cw_key(void);
 
 // The radio's front end, around what radio.c does with the SX1262. HW_RF_RX before it listens, HW_RF_TX before it
 // keys, HW_RF_OFF when the radio is turned off: the T-Beam 1W switches its LNA (on only to receive) and runs its fan.

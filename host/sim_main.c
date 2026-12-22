@@ -5,6 +5,7 @@
 // test map pack: host/build/shots/*.ppm (make -C host shots turns them into PNGs)
 #include "app.h"
 #include "wspr_svc.h"
+#include "cw.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "aprs/ax25.h"
@@ -110,6 +111,7 @@ int main(void)
 	gps_start();
 	aprs_start();
 	wspr_start();
+	cw_start();
 	radio_start();
 	ui_init();
 	screens_start();
@@ -230,6 +232,12 @@ int main(void)
 	scr_wspr_open();
 	keys((int[]){ K_NONE }, 1);
 	shot("41_wspr");
+	ui_home();
+	scr_cw_open();
+	keys((int[]){ 'c', 'q', ' ', K_RIGHT }, 4);
+	for (int i = 0; i < 400; i++)
+		cw_tx_key(sim_ms += 5, false);
+	shot("42_cw");
 	// the link queue: the message and its retries went to the link as UI frames on the calling level
 	printf("queued on the link: %u\n", tl_link_queued(&LINK));
 	return 0;

@@ -11,6 +11,8 @@
 #include "tb_web.h"
 #include "app.h"
 #include "wspr_svc.h"
+#include "cw.h"
+#include "companion.h"
 #include "navigate/nav_geo.h"
 #include <stdio.h>
 #include <string.h>
@@ -1474,6 +1476,75 @@ static void wspr_open(void)
 	tlist_open(&wsl);
 }
 
+// ---- CW (docs/cw.md): on while this screen is open ------------------------------------------------------------------
+// IO17 is the Morse key here (the radio task reads its pin itself), so its presses do nothing else; BOOT changes
+// the speed, holding BOOT leaves. The rest of CW's settings are on the phone page.
+static tscreen_t cws;
+static void cws_draw(tscreen_t *s)
+{
+	(void)s;
+	char f[16], line[26];
+	const char *h = cw_heard(), *k = cw_keyed();
+	size_t hn = strlen(h), kn = strlen(k);
+	fmt_freq_mhz(f, sizeof(f), CW.hz);
+	o_printf(&O5, 0, TB_BODY_Y, C_ON, "%s %uwpm %s", f, (unsigned)CW.wpm, cw_carrier() ? "CARRIER" : "");
+	// what was heard: the last 50 characters on two lines; what was keyed: the last 25
+	const char *t = hn > 50 ? h + hn - 50 : h;
+	snprintf(line, sizeof(line), "%.25s", t);
+	o_text(&O5, 0, 20, line, C_ON);
+	if (strlen(t) > 25)
+		o_text(&O5, 0, 29, t + 25, C_ON);
+	o_printf(&O5, 0, 40, C_ON, ">%.24s", kn > 24 ? k + kn - 24 : k);
+	hint(cw_note()[0] ? cw_note() : "IO17 key  BOOT speed");
+}
+static bool cws_key(tscreen_t *s, int k)
+{
+	(void)s;
+	if (k == K_PREV) {	// BOOT: the next speed
+		char v[8], why_not[48];
+		static const uint8_t speeds[] = { 10, 13, 15, 18, 20, 25 };
+		unsigned i = 0;
+		while (i < sizeof(speeds) && speeds[i] <= CW.wpm)
+			i++;
+		snprintf(v, sizeof(v), "%u", (unsigned)speeds[i % sizeof(speeds)]);
+		if (cw_set("wpm", v, why_not, sizeof(why_not)))
+			cw_save();
+		return true;
+	}
+	return k == K_NEXT || k == K_OK;	// the key's own presses
+}
+static void cws_tick(tscreen_t *s)
+{
+	(void)s;
+	tb_dirty();
+	hw_led(cw_carrier());
+	if (!cw_on()) {	// it turned itself off: nobody keyed for ten minutes
+		tb_pop();
+		tb_toast("CW mode off");
+	}
+}
+static void cws_leave(tscreen_t *s)
+{
+	(void)s;
+	cw_mode(false, hw_ms());
+	hw_led(false);
+}
+static void cw_open(void)
+{
+	if (!S.radio_on || !R.present || R.wspr_sym || companion_going()) {
+		tb_toast(!S.radio_on || !R.present ? "The radio is off" : "The radio is busy");
+		return;
+	}
+	memset(&cws, 0, sizeof(cws));
+	cws.title = "CW";
+	cws.draw = cws_draw;
+	cws.key = cws_key;
+	cws.tick = cws_tick;
+	cws.leave = cws_leave;
+	cw_mode(true, hw_ms());
+	tb_push(&cws);
+}
+
 // ---- Wi-Fi: the phone app and the settings page -----------------------------------------------------------------------------------------------
 static tscreen_t wifi;
 static void wifi_draw(tscreen_t *s)
@@ -1520,14 +1591,14 @@ static void wifi_open(void)
 
 // ---- The menu -----------------------------------------------------------------------------------------------------
 static tlist_t menu;
-enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_N };
+enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_CW, M_N };
 static int menu_count(void *c) { (void)c; return M_N; }
 static void menu_row(void *c, int i, trow_t *r)
 {
 	(void)c;
 	static const char *const n[M_N] = { "Mark waypoint", "Go to", "Send position", "New message", "Record track",
 					    "Wi-Fi: phone app", "Radio", "Screen", "Replies", "Track, waypoints",
-					    "Trip computer", "About", "WSPR beacon" };
+					    "Trip computer", "About", "WSPR beacon", "CW" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	if (i == M_LOG) {
 		nav_view_t v;
@@ -1570,6 +1641,7 @@ static void menu_act(void *c, int i)
 	case M_TRIP: trip_open(); break;
 	case M_ABOUT: about_open(); break;
 	case M_WSPR: wspr_open(); break;
+	case M_CW: cw_open(); break;
 	}
 }
 static void menu_open(void)

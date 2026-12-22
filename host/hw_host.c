@@ -77,6 +77,8 @@ int hw_gps_read(char *buf, int max)
 }
 void hw_gps_write(const char *s) { (void)s; }
 void hw_beep(int hz, int ms) { (void)hz; (void)ms; }
+bool sim_cw_key;
+bool hw_cw_key(void) { return sim_cw_key; }
 void app_lock(void) {}
 void app_unlock(void) {}
 

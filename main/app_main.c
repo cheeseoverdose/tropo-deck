@@ -4,6 +4,7 @@
 // Start-up: the hardware, the stored settings and data, the services, then the UI loop on this task
 #include "app.h"
 #include "wspr_svc.h"
+#include "cw.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "freertos/FreeRTOS.h"
@@ -57,6 +58,7 @@ void app_main(void)
 	aprs_start();
 	radio_start();
 	wspr_start();
+	cw_start();
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	ui_init();
 	screens_start();

@@ -51,14 +51,14 @@ void app_status_bar(const char *title)
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
 LIST(home);
-enum { H_MAP, H_APRS, H_NAV, H_MSG, H_STA, H_WX, H_PHONE, H_WSPR, H_RADIO, H_SET, H_ABOUT, H_N };
+enum { H_MAP, H_APRS, H_NAV, H_MSG, H_STA, H_WX, H_PHONE, H_WSPR, H_CW, H_RADIO, H_SET, H_ABOUT, H_N };
 
 static int home_count(void *c) { (void)c; return H_N; }
 static void home_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	static const char *const names[H_N] = { "Map", "APRS map", "Navigate", "Messages", "Stations heard", "Weather",
-						 "Phone app", "WSPR beacon", "Radio", "Settings", "About" };
+						 "Phone app", "WSPR beacon", "CW", "Radio", "Settings", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
 	if (i == H_APRS) {	// how many of the stations heard the APRS map can show
 		int n = 0;
@@ -96,6 +96,7 @@ static void home_act(void *c, int i)
 	case H_WX: scr_weather_open(); break;
 	case H_PHONE: scr_phone_open(); break;
 	case H_WSPR: scr_wspr_open(); break;
+	case H_CW: scr_cw_open(); break;
 	case H_RADIO: scr_radio_open(); break;
 	case H_SET: scr_settings_open(); break;
 	default: scr_about_open(); break;

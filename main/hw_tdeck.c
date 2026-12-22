@@ -415,6 +415,8 @@ static void beep_task(void *arg)
 	}
 }
 
+bool hw_cw_key(void) { return gpio_get_level(PIN_TB_PRESS) == 0; }
+
 void hw_beep(int hz, int ms)
 {
 	if (!beepq)

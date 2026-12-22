@@ -9,6 +9,7 @@
 const fs = require("fs");
 const html = fs.readFileSync(process.argv[2], "utf8");
 const state = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+const cwState = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
 let checks = 0, fails = 0;
 function check(ok, what) { checks++; if (!ok) { fails++; console.log("  FAIL " + what); } }
 
@@ -37,7 +38,18 @@ function node(tag) {
 }
 const els = {};
 for (const i of ids) els[i] = node("div");
-const sent = [];
+const sent = [], gets = [], sounds = [];
+let cwAnswer = () => JSON.parse(JSON.stringify(cwState));
+// A sound clock that only notes what it is told to play
+class FakeAudio {
+  constructor() { this.currentTime = 100; this.destination = {}; }
+  createOscillator() { return { frequency: { value: 0 }, connect() {}, start() {} }; }
+  createGain() {
+    const hz = sounds.length === 0 ? "heard" : "ours", log = [];
+    sounds.push({ hz, log });
+    return { connect() {}, gain: { value: 0, setValueAtTime: (v, t) => log.push(["set", v, t]), linearRampToValueAtTime: (v, t) => log.push(["ramp", v, t]) } };
+  }
+}
 let answer = () => ({ ok: true });
 const sandbox = {
   document: { getElementById: (i) => els[i], createElement: (t) => node(t), title: "" },
@@ -48,12 +60,14 @@ const sandbox = {
       const a = answer(path);
       return { ok: a.ok, json: async () => a };
     }
+    gets.push(path);
+    if (path.startsWith("/api/cw")) return { ok: true, json: async () => cwAnswer(path) };
     return { ok: true, json: async () => JSON.parse(JSON.stringify(state)) };
   },
   setTimeout: () => 0, clearTimeout: () => {}, confirm: () => true, alert: () => {}, Date, Math, String, JSON, Error,
-  encodeURIComponent, console,
+  encodeURIComponent, console, AudioContext: FakeAudio,
 };
-const run = new Function(...Object.keys(sandbox), script + "\nreturn { refresh, draw, target, fits, getSt: () => st };");
+const run = new Function(...Object.keys(sandbox), script + "\nreturn { refresh, draw, target, fits, getSt: () => st, cwPoll, getCw: () => cw };");
 const page = run(...Object.values(sandbox));
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -61,7 +75,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   await tick(); await tick(); await tick();
   const st = page.getSt();
   check(st && st.stations.length > 0, "the state arrived");
-  check(sent.length === 1 && /^\/api\/app\/time\?ms=\d{13}$/.test(sent[0].path) && sent[0].headers["X-Tropo"] === "1",
+  check(sent.length === 1 && /^\/api\/app\/time\?ms=\d{13}$/.test(sent[0].path) && sent[0].headers["X-Tropo"] === "1" && sent.every((x) => x.headers["X-Tropo"] === "1"),
     "the phone's clock is offered once, as the radio's own page");
   check(els.title.textContent.includes(st.app) && els.title.textContent.includes(st.call), "the title names the radio");
   check(els.radio.textContent.includes(st.radio.mhz), "the radio's line has its frequency");
@@ -144,6 +158,54 @@ const tick = () => new Promise((r) => setImmediate(r));
   const get = els.inbox.children[0].children.at(-1).children[0];
   get.click();
   check(sandbox.location.href === "/api/app/get?name=" + encodeURIComponent(st.inbox[0].name), "Save fetches it by name");
+
+  // ---- WSPR -----------------------------------------------------------------------------------------------------
+  check(!els.wsprcard.hidden && els.wsprnote.textContent.includes(st.wspr.mhz) && els["w-audio"].value === String(st.wspr.audio),
+    "the WSPR card shows the beacon's frequency and settings");
+  els["w-drift"].value = "-12";
+  els["w-drift"].oninput();
+  sent.length = 0;
+  await els["w-save"].click();
+  await tick();
+  check(sent.length === 1 && sent[0].path.startsWith("/api/wspr?every=") && sent[0].path.includes("&drift=-12&"), "Save sends every WSPR setting");
+  sent.length = 0;
+  await els["w-once"].click();
+  check(sent.length === 1 && sent[0].path === "/api/wspr/once", "Send one asks for one");
+
+  // ---- CW: the radio's key events played on the sound's clock ----------------------------------------------------
+  check(gets.some((p) => p === "/api/cw?since=4294967295"), "the first look at CW asks for no old keying");
+  check(!els.cwcard.hidden && page.getCw().on && !els.cwbox.hidden && els["cw-heard"].textContent === (cwState.heard || "nothing yet") &&
+    cwState.keyed.length > 5 && els["cw-keyed"].textContent === cwState.keyed, "the CW card shows what the radio heard and keyed");
+  check(els["c-mhz"].value === "432.400" && els["c-wpm"].value === String(cwState.wpm), "... and its settings, the frequency to the kilohertz");
+  els["cw-sound"].click();
+  check(sounds.length === 2 && els["cw-sound"].disabled, "Sound starts two tones, silent until keyed");
+  // three events arrive: heard down at 1000 ms, up at 1180; ours down at 1300. The radio's clock says 1400
+  const seq0 = page.getCw().seq;
+  cwAnswer = (path) => Object.assign(JSON.parse(JSON.stringify(cwState)), { now: 1400, seq: seq0 + 3,
+    events: [[seq0 + 1, 1000, 1, 0], [seq0 + 2, 1180, 0, 0], [seq0 + 3, 1300, 1, 1]] });
+  gets.length = 0;
+  await page.cwPoll();
+  check(gets[0] === "/api/cw?since=" + seq0, "the next look asks for what came after the last it had");
+  const h = sounds[0].log, o = sounds[1].log;
+  check(h.length === 4 && Math.abs(h[0][2] - (100 + 0.5 - 0.4)) < 1e-6 && h[0][1] === 0 && h[1][1] === 0.25,
+    "a key-down heard 0.4 s ago plays 0.1 s from now: half a second behind the radio");
+  check(Math.abs((h[2][2] - h[0][2]) - 0.18) < 1e-6 && h[3][1] === 0, "its key-up follows 180 ms later: the sender's own timing");
+  check(o.length === 2 && Math.abs(o[0][2] - (100 + 0.5 - 0.1)) < 1e-6, "this radio's own keying plays on the other tone");
+  check(page.getCw().seq === seq0 + 3, "and the page remembers where it got to");
+  // text to key, CW mode off
+  els["cw-text"].value = " cq de zl1abc ";
+  els["cw-text"].oninput();
+  sent.length = 0;
+  await els["cw-send"].click();
+  check(sent.length === 1 && sent[0].path === "/api/cw/send" && sent[0].body === "cq de zl1abc" && els["cw-text"].value === "", "text to key goes to the radio");
+  sent.length = 0;
+  await els["cw-on"].click();
+  check(sent.length === 1 && sent[0].path === "/api/cw/on?on=0", "the button turns CW mode off when it is on");
+  els["c-wpm"].value = "22";
+  els["c-wpm"].oninput();
+  sent.length = 0;
+  await els["cw-save"].click();
+  check(sent.length === 1 && sent[0].path === "/api/cw/set?wpm=22&mhz=432.400&power=" + cwState.power + "&over=" + cwState.over, "Save sends CW's settings");
 
   console.log("page: " + checks + " checks, " + fails + " failed");
   process.exit(fails ? 1 : 0);

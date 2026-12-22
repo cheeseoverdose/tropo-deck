@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The T-Deck's screens beyond maps, messages and the radio's settings: the phone app's Wi-Fi, the WSPR beacon.
+// The T-Deck's screens beyond maps, messages and the radio's settings: the phone app's Wi-Fi, the WSPR beacon, CW.
 #include "app.h"
 #include "web.h"
 #include "wspr_svc.h"
+#include "cw.h"
+#include "companion.h"
 #include "ui.h"
 #include <stdio.h>
 #include <string.h>
@@ -79,13 +81,6 @@ void scr_phone_open(void)
 	list_open(&wifi);
 }
 
-// From the main loop: whatever closed the screen, the Wi-Fi goes off with it; the WSPR beacon keeps its schedule
-void scr_extra_poll(void)
-{
-	if (web_on() && ui_top() != &wifi.s)
-		web_stop();
-	wspr_poll();
-}
 
 // ---- WSPR beacon (docs/wspr.md): sending only -----------------------------------------------------------------------
 static list_t wsl;
@@ -151,4 +146,115 @@ void scr_wspr_open(void)
 	wsl.header = ws_header;
 	wsl.s.tick = ws_tick;
 	list_open(&wsl);
+}
+
+// ---- CW (docs/cw.md) ------------------------------------------------------------------------------------------------
+// CW mode is on while this screen is open. The trackball's press is the Morse key (the radio task reads its pin
+// itself, so OK does nothing here); what is typed is keyed; Left and Right change the row's setting.
+static list_t cwl;
+static bool cw_by_screen;
+enum { C_SPEED, C_FREQ, C_POWER, C_OVER, C_N };
+static int cw_count(void *c) { (void)c; return C_N; }
+static void cw_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	static const char *const names[C_N] = { "Speed", "Frequency", "Power", "Carrier counts at" };
+	char f[16];
+	snprintf(r->label, sizeof(r->label), "%s", names[i]);
+	switch (i) {
+	case C_SPEED: snprintf(r->value, sizeof(r->value), "< %u wpm >", (unsigned)CW.wpm); break;
+	case C_FREQ:
+		fmt_freq_mhz(f, sizeof(f), CW.hz);
+		snprintf(r->value, sizeof(r->value), "< %s >", f);
+		break;
+	case C_POWER: snprintf(r->value, sizeof(r->value), "< %d dBm >", (int)CW.power_dbm); break;
+	default: snprintf(r->value, sizeof(r->value), "< %u dB over noise >", (unsigned)CW.over_db); break;
+	}
+}
+static void cw_adj(void *c, int i, int dir)
+{
+	(void)c;
+	char v[16], why_not[48];
+	static const char *const keys[C_N] = { "wpm", "mhz", "power", "over" };
+	if (i == C_FREQ) {
+		uint32_t hz = CW.hz + (uint32_t)(dir * 12500);
+		snprintf(v, sizeof(v), "%lu.%06lu", (unsigned long)(hz / 1000000u), (unsigned long)(hz % 1000000u));
+	} else {
+		snprintf(v, sizeof(v), "%d", (i == C_SPEED ? CW.wpm : i == C_POWER ? CW.power_dbm : CW.over_db) + dir);
+	}
+	if (cw_set(keys[i], v, why_not, sizeof(why_not)))
+		cw_save();
+	else
+		ui_toast("%s", why_not);
+}
+// The last chars characters of s
+static const char *tail(const char *s, size_t chars) { size_t n = strlen(s); return n > chars ? s + n - chars : s; }
+static void cw_header(void *c, int *y)
+{
+	(void)c;
+	g_printf(&F6, 8, *y, cw_carrier() ? th.acc : th.dim, "%s", cw_carrier() ? "CARRIER" : "listening");
+	if (cw_noise_dbm())
+		g_printf(&F6, 110, *y, th.dim, "noise %d dBm%s", cw_noise_dbm(), cw_sending() ? "   keying" : "");
+	g_text(&F6, 8, *y + 14, "Heard", th.dim);
+	g_text(&F8, 50, *y + 12, tail(cw_heard(), 32), th.fg);
+	g_text(&F6, 8, *y + 32, "Sent", th.dim);
+	g_text(&F8, 50, *y + 30, tail(cw_keyed(), 32), th.acc);
+	g_text(&F6, 8, *y + 50, cw_note()[0] ? cw_note() : "Type to key it. The trackball's press is the key.", cw_note()[0] ? th.warn : th.dim);
+	*y += 66;
+}
+static bool cw_keyf(void *c, int i, int k)
+{
+	(void)c;
+	(void)i;
+	if (k == K_OK)
+		return true;	// the Morse key: the radio task has it
+	if (k >= 0x20 && k < 0x7F) {
+		char t[2] = { (char)k, 0 };
+		if (!cw_send_text(t) && k != ' ')
+			ui_toast("Morse has no code for %c", k);
+		return true;
+	}
+	return false;
+}
+static void cw_tick(screen_t *s)
+{
+	(void)s;
+	ui_dirty();
+	if (!cw_on()) {	// it turned itself off: nobody keyed for ten minutes
+		cw_by_screen = false;
+		ui_pop();
+		ui_toast("CW mode off");
+	}
+}
+void scr_cw_open(void)
+{
+	if (!S.radio_on || !R.present) {
+		ui_toast("The radio is off");
+		return;
+	}
+	if (R.wspr_sym || companion_going()) {
+		ui_toast(R.wspr_sym ? "A WSPR transmission is going" : "A file is still going");
+		return;
+	}
+	list_init(&cwl, "CW", cw_count, cw_row, NULL, NULL);
+	cwl.adj = cw_adj;
+	cwl.header = cw_header;
+	cwl.keyf = cw_keyf;
+	cwl.s.tick = cw_tick;
+	cw_by_screen = true;
+	cw_mode(true, hw_ms());
+	list_open(&cwl);
+}
+
+// From the main loop: whatever closed a screen, what it turned on goes off with it (the Wi-Fi; CW mode); the WSPR
+// beacon keeps its schedule
+void scr_extra_poll(void)
+{
+	if (web_on() && ui_top() != &wifi.s)
+		web_stop();
+	if (cw_by_screen && ui_top() != &cwl.s) {
+		cw_by_screen = false;
+		cw_mode(false, hw_ms());
+	}
+	wspr_poll();
 }

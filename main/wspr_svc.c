@@ -10,6 +10,7 @@
 // screen, when the time isn't known, there is no position, the callsign isn't one a WSPR message can carry, the
 // link is in use (a WSPR transmission makes the radio deaf to it for 110 seconds), or the amplifier is too hot.
 #include "wspr_svc.h"
+#include "cw.h"
 #include "app.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,6 +172,10 @@ static bool prepare(wspr_job_t *job)
 	char loc[7];
 	if (!S.radio_on || !R.present) {
 		why("The radio is off");
+		return false;
+	}
+	if (cw_on()) {
+		why("Passed up a slot: CW mode is on");
 		return false;
 	}
 	if (!S.call[0]) {

@@ -16,6 +16,9 @@
 //   POST /api/app/time?ms=          the phone's clock, for a radio whose GPS hasn't given the time
 //   POST /api/wspr?every=&audio=&power=&drift=&loc=   the WSPR beacon's settings, any of them (docs/wspr.md)
 //   POST /api/wspr/once             one WSPR transmission in the next slot;  POST /api/wspr/stop  stops it
+//   GET  /api/cw?since=             CW's state and the key events after that number (docs/cw.md)
+//   POST /api/cw/on?on=1|0          CW mode;  POST /api/cw/send  text to key (the body);  POST /api/cw/stop
+//   POST /api/cw/set?wpm=&mhz=&power=&over=   CW's settings, any of them
 //   anything else                   a redirect to the page
 // Every POST needs the header X-Tropo: 1 (web_from_page). Every request keeps the Wi-Fi on for WEB_MIN more
 // minutes. All of it stops when the radio's Wi-Fi screen closes (web_stop).
@@ -23,6 +26,7 @@
 #include "web_http.h"
 #include "companion.h"
 #include "wspr_svc.h"
+#include "cw.h"
 #include "app.h"
 #include <string.h>
 #include <stdio.h>
@@ -180,6 +184,7 @@ static const char *status_for(int e)
 	case COMP_E_TEXT: return "413 Content Too Large";
 	case COMP_E_BUSY:
 	case COMP_E_RADIO:
+	case COMP_E_CW:
 	case COMP_E_NOCALL: return "409 Conflict";
 	case COMP_E_MEM: return "500 Internal Server Error";
 	default: return "400 Bad Request";
@@ -340,6 +345,92 @@ static esp_err_t h_time(httpd_req_t *r)
 	return web_send_json(r, used ? "{\"ok\":true,\"used\":true}" : "{\"ok\":true,\"used\":false}");
 }
 
+// ---- CW ----------------------------------------------------------------------------------------------------------
+static bool cw_by_page;		// CW mode was turned on from the page: it goes off with the Wi-Fi
+
+static esp_err_t h_cw(httpd_req_t *r)
+{
+	web_hit();
+	char since[16] = "0";
+	(void)query(r, "since", since, sizeof(since));
+	char *buf = malloc(8192);
+	if (!buf)
+		return httpd_resp_send_500(r);
+	size_t n = cw_json(buf, 8192, (uint32_t)strtoul(since, NULL, 10), hw_ms());
+	esp_err_t e = n ? web_send_json(r, buf) : httpd_resp_send_500(r);
+	free(buf);
+	return e;
+}
+
+static esp_err_t h_cw_on(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char v[4] = "";
+	if (!query(r, "on", v, sizeof(v)))
+		return web_refuse(r, "400 Bad Request", "On or off?");
+	bool on = v[0] == '1';
+	if (on && (!S.radio_on || !R.present))
+		return web_refuse(r, "409 Conflict", "The radio is off");
+	if (on && R.wspr_sym)
+		return web_refuse(r, "409 Conflict", "A WSPR transmission is going");
+	if (on && companion_going())
+		return web_refuse(r, "409 Conflict", "A file is still going: stop it first");
+	cw_by_page = on && !cw_on();
+	cw_mode(on, hw_ms());
+	ui_dirty_from_task();
+	return web_send_json(r, "{\"ok\":true}");
+}
+
+static esp_err_t h_cw_send(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char text[CW_TEXT_MAX + 2];
+	if (r->content_len == 0 || r->content_len > CW_TEXT_MAX)
+		return web_refuse(r, "413 Content Too Large", "1 to 120 characters at a time");
+	if (!web_body(r, text, r->content_len))
+		return ESP_FAIL;
+	text[r->content_len] = 0;
+	if (!cw_on())
+		return web_refuse(r, "409 Conflict", "Turn CW mode on first");
+	if (!cw_send_text(text))
+		return web_refuse(r, "400 Bad Request", "Morse has no code for something in that, or too much is waiting");
+	return web_send_json(r, "{\"ok\":true}");
+}
+
+static esp_err_t h_cw_stop(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	cw_stop_sending();
+	return web_send_json(r, "{\"ok\":true}");
+}
+
+static esp_err_t h_cw_set(httpd_req_t *r)
+{
+	static const char *const keys[] = { "wpm", "mhz", "power", "over" };
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char v[16], why_not[64];
+	cw_cfg_t before = CW;
+	for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		if (!query(r, keys[i], v, sizeof(v)))
+			continue;
+		if (!cw_set(keys[i], v, why_not, sizeof(why_not))) {
+			CW = before;
+			return web_refuse(r, "400 Bad Request", why_not);
+		}
+	}
+	cw_save();
+	ui_dirty_from_task();
+	return web_send_json(r, "{\"ok\":true}");
+}
+
 // The WSPR beacon's settings: whichever are in the query. All are checked before any is kept
 static esp_err_t h_wspr(httpd_req_t *r)
 {
@@ -458,6 +549,11 @@ bool web_start(const char *password)
 			{ .uri = "/api/app/get", .method = HTTP_GET, .handler = h_get },
 			{ .uri = "/api/app/delete", .method = HTTP_POST, .handler = h_delete },
 			{ .uri = "/api/app/time", .method = HTTP_POST, .handler = h_time },
+			{ .uri = "/api/cw", .method = HTTP_GET, .handler = h_cw },
+			{ .uri = "/api/cw/on", .method = HTTP_POST, .handler = h_cw_on },
+			{ .uri = "/api/cw/send", .method = HTTP_POST, .handler = h_cw_send },
+			{ .uri = "/api/cw/stop", .method = HTTP_POST, .handler = h_cw_stop },
+			{ .uri = "/api/cw/set", .method = HTTP_POST, .handler = h_cw_set },
 			{ .uri = "/api/wspr", .method = HTTP_POST, .handler = h_wspr },
 			{ .uri = "/api/wspr/once", .method = HTTP_POST, .handler = h_wspr_once },
 			{ .uri = "/api/wspr/stop", .method = HTTP_POST, .handler = h_wspr_stop },
@@ -496,5 +592,9 @@ void web_stop(void)
 		netif = NULL;
 	}
 	clients = 0;
+	if (cw_by_page) {	// nobody can hear the page's CW any more: back to the link
+		cw_by_page = false;
+		cw_mode(false, hw_ms());
+	}
 	ESP_LOGI(TAG, "off");
 }

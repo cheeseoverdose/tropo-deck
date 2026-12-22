@@ -56,6 +56,11 @@ last 30 messages in and out. On the T-Beam this is the easy way to write one.
 The files in `inbox/` (on the card, or in the radio's own flash without one): **Save to this device** downloads
 one, **Delete** removes it from the radio.
 
+## CW and WSPR
+
+The same page has a **CW** card (turn CW mode on, hear it as a tone, see it decoded, key text: `docs/cw.md`) and a
+**WSPR beacon** card with the beacon's settings (`docs/wspr.md`).
+
 ## The clock
 
 When the page opens it offers the phone's time. A radio whose GPS has a fix ignores it; one without (a T-Deck with
