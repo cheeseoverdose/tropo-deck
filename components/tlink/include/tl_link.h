@@ -163,6 +163,9 @@ typedef struct {
 } tl_link_t;
 
 void tl_link_init(tl_link_t *L, const tl_cfg_t *cfg);
+// Gives back the memory a link holds (messages waiting to go, and ones partly received) before it is set up again
+// or done with. A radio sets its one link up once and never needs this; the tests set theirs up many times
+void tl_link_free(tl_link_t *L);
 void tl_link_set_call(tl_link_t *L, const char *call);
 void tl_link_set_levels(tl_link_t *L, uint8_t calling, uint8_t top);
 void tl_link_set_noise(tl_link_t *L, int dbm);

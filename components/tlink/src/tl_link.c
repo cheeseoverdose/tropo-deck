@@ -11,7 +11,7 @@ static inline uint32_t ms_of_us(uint32_t us) { return (us + 999u) / 1000u; }
 static void cpy(char *d, const char *s)
 {
 	size_t n = 0;
-	while (s[n] && n < TL_CALL_LEN - 1) {
+	while (n < TL_CALL_LEN - 1 && s[n]) {
 		d[n] = s[n];
 		n++;
 	}
@@ -238,6 +238,16 @@ void tl_link_init(tl_link_t *L, const tl_cfg_t *cfg)
 	L->last_level = L->cfg.calling;
 	L->next_msg = (uint8_t)(cfg->rand32 ? cfg->rand32(cfg->ctx) : 1);
 	L->next_burst = (uint8_t)(L->next_msg * 7u);
+}
+
+void tl_link_free(tl_link_t *L)
+{
+	for (unsigned i = 0; i < TL_MAX_OUT; i++)
+		free(L->out[i].data);
+	for (unsigned i = 0; i < TL_MAX_IN; i++)
+		free(L->in[i].buf);
+	memset(L->out, 0, sizeof(L->out));
+	memset(L->in, 0, sizeof(L->in));
 }
 
 void tl_link_set_call(tl_link_t *L, const char *call)

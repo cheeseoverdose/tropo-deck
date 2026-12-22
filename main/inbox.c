@@ -133,23 +133,41 @@ int inbox_list(const char *root, inbox_ent_t *ents, int max)
 	return n;
 }
 
+// A file message taken apart. 0: whole, with its name, content and size; 1: not one this version reads; 2: its
+// content isn't what its CRC says (the name is still given)
+static int file_parse(const uint8_t *data, uint32_t len, char name[INBOX_NAME + 1], const uint8_t **body, uint32_t *size)
+{
+	if (len < 6u || data[0] != 1u || data[1] == 0 || data[1] > INBOX_NAME || len < 6u + data[1])
+		return 1;
+	uint32_t n = data[1];
+	uint32_t crc = (uint32_t)data[2 + n] | (uint32_t)data[3 + n] << 8 | (uint32_t)data[4 + n] << 16 |
+		       (uint32_t)data[5 + n] << 24;
+	*body = data + 6u + n;
+	*size = len - 6u - n;
+	// The name as sent, less anything of a path or that a FAT card won't take
+	safe_name(data + 2, n, name);
+	return inbox_crc32(*body, *size) == crc ? 0 : 2;
+}
+
+bool inbox_file_parse(const uint8_t *data, uint32_t len, char name[INBOX_NAME + 1], const uint8_t **body, uint32_t *size)
+{
+	return file_parse(data, len, name, body, size) == 0;
+}
+
 bool inbox_file(const char *src, const uint8_t *data, uint32_t len, const char *root, const char *where,
 		inbox_note_fn note, void *ctx, char *path, unsigned max)
 {
 	char line[INBOX_LINE + 1], name[INBOX_NAME + 1];
+	const uint8_t *body = NULL;
+	uint32_t size = 0;
 	if (max)
 		path[0] = 0;
-	if (len < 6u || data[0] != 1u || data[1] == 0 || data[1] > INBOX_NAME || len < 6u + data[1]) {
+	int bad = file_parse(data, len, name, &body, &size);
+	if (bad == 1) {
 		note(ctx, src, "A file came that this version can't read");
 		return false;
 	}
-	uint32_t n = data[1], size = len - 6u - n;
-	const uint8_t *body = data + 6u + n;
-	uint32_t crc = (uint32_t)data[2 + n] | (uint32_t)data[3 + n] << 8 | (uint32_t)data[4 + n] << 16 |
-		       (uint32_t)data[5 + n] << 24;
-	// The name as sent, less anything of a path or that a FAT card won't take
-	safe_name(data + 2, n, name);
-	if (inbox_crc32(body, size) != crc) {
+	if (bad) {
 		snprintf(line, sizeof(line), "File %.36s didn't arrive whole", name);
 		note(ctx, src, line);
 		return false;

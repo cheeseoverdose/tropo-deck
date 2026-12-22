@@ -2,8 +2,10 @@
 # Copyright (c) 2026 The Kerchunk Deck Authors
 # Copyright (c) 2026 The Tropo Deck Authors
 #
-# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox) and
-# the T-Beam's screens driven through on the computer, then the firmware for each board with ESP-IDF, with no compiler
+# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox,
+# voice memos, and everything that takes bytes from outside given wrong ones by the thousand) and
+# the T-Beam's screens driven through on the computer, all of it a second time under the compiler's checks for
+# misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with no compiler
 # warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
 # (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too, where
@@ -29,12 +31,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: The link, the soft modem, the map reader, the inbox
+      - name: The link, the soft modem, the map reader, the inbox, voice memos, wrong bytes from outside
         run: make -C host -j"$(nproc)" test
       - name: The T-Beam's screens, every button press of host/tb_sim_main.c
         run: |
           make -C host build/tbeam-sim
           cd host && ./build/tbeam-sim > /dev/null
+      - name: All of that again under the checks for misused memory and undefined behavior
+        run: make -C host -j"$(nproc)" san
 
   mapbuilder:
     name: Map builder (${{ matrix.os }}, Python ${{ matrix.python }})

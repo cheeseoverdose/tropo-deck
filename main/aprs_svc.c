@@ -10,6 +10,9 @@
 #include "aprs/aprs_fmt.h"
 #include "inbox.h"
 #include "companion.h"
+#if !KD_TBEAM1W
+#include "voice.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -199,6 +202,15 @@ static void link_message(const char *src, uint8_t ptype, const uint8_t *data, ui
 {
 	if (ptype == TL_PT_TEXT) {
 		inbox_text(src, data, len, note_in, NULL);
+#if !KD_TBEAM1W
+	} else if (voice_on_file(src, data, len, note_in, NULL)) {
+		// a voice memo, on the radio with a speaker: voice.c has kept it, and plays it if that is set. The tone is
+		// for one that waits with nothing else going: never over a recording, or over a memo that is playing
+		if (S.beep_msg && !voice_busy())
+			hw_beep(1200, 120);
+		ui_dirty_from_task();
+		return;
+#endif
 	} else {
 		char path[160];
 		bool card = hw_sd_ok();

@@ -9,7 +9,7 @@ Ham radio and maps firmware for LilyGO's 70 cm radios, the third part of **Tropo
 |---|---|
 | [Tropo](https://github.com/cheeseoverdose/tropo) | Firmware for the Baofeng DM-32UV |
 | [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi) | A Raspberry Pi beside the DM-32UV, run from a phone, an iPad or a computer |
-| **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands, LINZ's aerial photos and a sea-floor map of the east Coromandel, navigation, APRS messages, stations and weather |
+| **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands, LINZ's aerial photos and a sea-floor map of the east Coromandel, navigation, APRS messages, voice memos, stations and weather |
 | **Tropo Beam** (this, its other build) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`) |
 
 All of them share one 70 cm channel. A short **speed header** opens every transmission and says how fast the
@@ -33,7 +33,8 @@ warning, which `.github/workflows/build.yml` checks on every push.
 | Maps | LINZ Topo50 and Topo250 for the North and South Islands (or one) from the microSD card (`docs/maps.md`), and LINZ's aerial photos to switch to; a sea-floor layer for the east Coromandel and its islands (depth contours, spot depths and names from open survey data; not for navigation); track, waypoints, the way to go, where you are, crosshair panning, scale bar |
 | Navigation | the DM-32UV's engine: Record tracks (on at every start, after a reliable lock), track spacing, waypoints (mark, mark at the crosshair, rename, delete, nearest first), courses (make, follow, reverse), Back to start, TracBack, pointer, trip computer with sunrise and sunset, true or magnetic north |
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
-| Stations | everyone heard with distance and bearing, the heard map, go to a station, message it; DM-32UVs marked as shared-level only |
+| Voice memos (T-Deck) | hold the trackball down and talk: up to 30 s of speech goes to a station over the link as a small Codec2 file, and a T-Deck that gets one plays it (`docs/voice.md`). Store and forward, not a live channel; a T-Beam or a Tropo Pi keeps a memo as a file. The microphone and the speaker have not been tried on a real T-Deck yet |
+| Stations | everyone heard with distance and bearing, the heard map, go to a station, message it or send it a voice memo; DM-32UVs marked as shared-level only |
 | Weather | the APRS weather stations heard, the nearest within 30 km (a Tropo Pi's Kestrel among them), on Home and the Weather page |
 | Kestrel (T-Deck) | a Kestrel DROP read over Bluetooth every 15 s (`docs/bluetooth.md`) as the radio's own weather, and in its position beacon when you turn that on |
 | Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
@@ -44,8 +45,8 @@ warning, which `.github/workflows/build.yml` checks on every push.
 | Other | night colours, keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus) |
 
 Not yet: picking a file to send on the radio's own screen (the phone app sends them), mail over the link, the
-elevation page, CW's tone from the T-Deck's own speaker. SSTV and DMR
-can't be done: the radio chip doesn't do FM audio.
+elevation page, CW's tone from the T-Deck's own speaker, live voice, voice on the phone page (which is what would
+give the T-Beam voice). SSTV, DMR and FM voice can't be done: the radio chip doesn't do FM audio.
 
 ## Flash it (Windows, Chrome or Edge)
 
@@ -71,7 +72,8 @@ This replaces whatever firmware is on it; LilyGO's or Meshtastic can always be f
 4. Put the map pack on the card (`docs/maps.md`).
 
 Keys: the trackball moves, pressing it is OK, holding it (or `$`) opens a screen's menu; Enter is OK and Backspace
-goes back. Map: `i` / `o` zoom, `c` or Space comes back to you, `g` goes to the crosshair, `h` the heard map, `a`
+goes back. On Home, `m`, `n`, `t` and `v` open the map, navigation, messages and voice; on the Voice screen the
+trackball held down is the talk key. Map: `i` / `o` zoom, `c` or Space comes back to you, `g` goes to the crosshair, `h` the heard map, `a`
 topo, aerial photos or the sea floor, Enter marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 and Space is 0.
 
 ## Build it
@@ -84,9 +86,13 @@ idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
        -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w" build merge-bin
 ```
 
-The radio link's, the modem's, the map reader's and the inbox's tests and the screen drawings run on a PC: `make -C host test`,
+The radio link's, the modem's, the map reader's, the inbox's and the voice memos' tests and the screen drawings run on a PC: `make -C host test`,
 `make -C host shots` (the T-Deck's; needs zlib and Pillow) and `make -C host tbeam-shots` (the T-Beam's, by pressing
-its buttons). GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests
+its buttons). With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
+also checks the voice memos' files against them. One of the tests (`host/test_random.c`) gives everything that takes
+bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong ones by the thousand, and
+`make -C host san` runs all of them again under the compiler's checks for misused memory and undefined behavior.
+GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, twice,
 and the T-Beam's screens, then both boards' firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
 and its parts with their SHA-256 sums. It also runs the map builder's own tests
 (`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ; `tools/mappack/test_sea.py`: the sea-floor
@@ -99,8 +105,11 @@ map against a made-up coast) on Windows and Linux.
 | `components/tlink/` | the link: frames, speed header, Reed-Solomon, the state machine, the shared level's audio modem (for the DM-32UV too) |
 | `components/tnb/` | the DM-32UV firmware's navigation, APRS, NMEA and weather modules, unchanged (`NOTICE.md` says from where) |
 | `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles |
-| `tools/mappack/` | the map pack builder (topo, aerial photos, and the sea floor: `sea.py`, `sea_sources.py`, `sea_names.csv`) |
+| `components/codec2/` | David Rowe's Codec2, the speech codec of the voice memos, unchanged (its `README.md` says from where; LGPL 2.1) |
+| `tools/mappack/` | the map pack builder |
 | `docs/` | the air protocol, maps, the T-Beam 1W |
 | `host/` | tests and the screen simulator |
 
-MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`).
+MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`). Codec2 in `components/codec2/` is under
+the LGPL 2.1 and its FFT under a BSD licence (`components/codec2/README.md`): a firmware image for the T-Deck
+contains it.

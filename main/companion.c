@@ -288,6 +288,24 @@ bool companion_cancel(int id)
 	return ok;
 }
 
+bool companion_progress(int id, uint8_t *state, uint32_t *done, uint32_t *total, bool *cancelled)
+{
+	bool found = false;
+	app_lock();
+	for (int i = 0; i < COMP_JOBS && !found && id > 0; i++) {
+		const job_t *j = &jobs[i];
+		if (j->id != id)
+			continue;
+		*state = j->state;
+		*done = j->done;
+		*total = j->total;
+		*cancelled = j->cancelled;
+		found = true;
+	}
+	app_unlock();
+	return found;
+}
+
 void companion_on_status(int handle, int state, uint32_t done, uint32_t total, uint8_t level)
 {
 	(void)total;

@@ -48,7 +48,8 @@ static char gpsbuf[4096];
 static int gpslen;
 
 void hw_init(void) {}
-uint32_t hw_ms(void) { return sim_ms; }
+uint32_t sim_ms_step;	// a test's slow computer: every look at the clock finds it this much later
+uint32_t hw_ms(void) { sim_ms += sim_ms_step; return sim_ms; }
 uint32_t hw_rand(void) { return (uint32_t)rand(); }
 void hw_delay_ms(uint32_t ms) { sim_ms += ms; }
 void sim_key(int k) { keys[kh++ & 255] = k; }
@@ -81,6 +82,116 @@ bool sim_cw_key;
 bool hw_cw_key(void) { return sim_cw_key; }
 void app_lock(void) {}
 void app_unlock(void) {}
+
+#if !KD_TBEAM1W
+// The T-Deck's microphone and speaker. The microphone hears what a test gives it (pairs of samples at 16 kHz) and
+// silence after that, at the pace of the clock; the speaker is a ring that empties at 16 kHz and keeps what it was
+// sent for the test to look at
+const int16_t *sim_mic;
+int sim_mic_pairs;
+bool sim_mic_fitted = true, sim_mic_fails;
+uint8_t sim_mic_gain;
+int sim_mic_starts;	// how many times it was turned on
+int sim_mic_dead;	// this many turnings-on from now, its converter sends one value over and over (-1: always)
+static int mic_at;
+static bool mic_on, mic_dead;
+bool sim_mic_on(void) { return mic_on; }
+bool hw_mic_present(void) { return sim_mic_fitted; }
+bool hw_mic_start(uint8_t gain)
+{
+	if (!sim_mic_fitted || sim_mic_fails || mic_on)
+		return false;
+	mic_on = true;
+	mic_dead = sim_mic_dead != 0;
+	if (sim_mic_dead > 0)
+		sim_mic_dead--;
+	else
+		mic_at = 0;	// what a test gives it to hear is heard by the converter that works
+	sim_mic_gain = gain;
+	sim_mic_starts++;
+	return true;
+}
+int hw_mic_read(int16_t *pairs, int max, uint32_t timeout_ms)
+{
+	(void)timeout_ms;
+	if (!mic_on)
+		return 0;
+	sim_ms += (uint32_t)max / 16u;
+	if (mic_dead) {
+		for (int i = 0; i < 2 * max; i++)
+			pairs[i] = -5;
+		return max;
+	}
+	int n = sim_mic_pairs - mic_at < max ? sim_mic_pairs - mic_at : max;
+	if (n < 0)
+		n = 0;
+	if (n)
+		memcpy(pairs, sim_mic + 2 * mic_at, sizeof(int16_t) * 2 * (size_t)n);
+	// past what the test gave it, a room with nothing in it: a converter that works still isn't silent to the last bit
+	for (int i = n; i < max; i++) {
+		pairs[2 * i] = (int16_t)((mic_at + i) % 3 - 1);
+		pairs[2 * i + 1] = (int16_t)((mic_at + i) % 5 == 0);
+	}
+	mic_at += n;
+	return max;
+}
+void hw_mic_stop(void) { mic_on = false; }
+
+#define SIM_SPK_RING 2880	// 180 ms, as the T-Deck's
+int16_t sim_spk[16000 * 70];
+int sim_spk_n, sim_spk_dry, sim_spk_begins;
+bool sim_spk_busy;
+static bool spk_on;
+static int spk_fill;
+static uint32_t spk_t;
+bool sim_spk_on(void) { return spk_on; }
+static void spk_run(void)
+{
+	int gone = (int)(sim_ms - spk_t) * 16;
+	spk_t = sim_ms;
+	if (gone > spk_fill && spk_fill > 0)
+		sim_spk_dry++;	// it ran dry: a gap in what is heard
+	spk_fill = gone > spk_fill ? 0 : spk_fill - gone;
+}
+bool hw_spk_begin(void)
+{
+	if (sim_spk_busy || spk_on)
+		return false;
+	spk_on = true;
+	spk_fill = 0;
+	spk_t = sim_ms;
+	sim_spk_begins++;
+	return true;
+}
+int hw_spk_write(const int16_t *pcm, int n, uint32_t timeout_ms)
+{
+	if (!spk_on)
+		return 0;
+	spk_run();
+	int room = SIM_SPK_RING - spk_fill;
+	if (room < n && timeout_ms) {	// waits for room, as long as it may
+		uint32_t need = (uint32_t)(n - room + 15) / 16u;
+		sim_ms += need < timeout_ms ? need : timeout_ms;
+		spk_fill -= (int)(sim_ms - spk_t) * 16;	// it is full, so none of this is a gap
+		spk_t = sim_ms;
+		room = SIM_SPK_RING - spk_fill;
+	}
+	// It plays whatever it is given; what a test can look at afterwards is the first 70 s since it emptied sim_spk_n
+	int take = n < room ? n : room, keep = (int)(sizeof(sim_spk) / sizeof(sim_spk[0])) - sim_spk_n;
+	if (keep > take)
+		keep = take;
+	memcpy(sim_spk + sim_spk_n, pcm, sizeof(int16_t) * (size_t)keep);
+	sim_spk_n += keep;
+	spk_fill += take;
+	return take;
+}
+void hw_spk_end(void)
+{
+	sim_ms += (uint32_t)spk_fill / 16u + 1u;	// what is in it plays out
+	spk_fill = 0;
+	spk_on = false;
+}
+#endif
 
 static struct { char key[16]; uint8_t data[8192]; size_t len; } kv[12];
 bool hw_kv_get(const char *key, void *buf, size_t len)

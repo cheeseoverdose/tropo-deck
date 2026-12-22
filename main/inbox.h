@@ -31,6 +31,9 @@ unsigned inbox_safe_name(const char *name, char out[INBOX_NAME + 1]);
 #define INBOX_HEAD_MAX	(6u + INBOX_NAME)
 uint32_t inbox_file_begin(const char *name, uint8_t *msg);
 void inbox_file_end(uint8_t *msg, uint32_t content_len);
+// A file message that came, taken apart: its name (made safe, as inbox_file keeps it), where its content is in data
+// and how long. False: not a file message this version reads, or its content isn't what its CRC says
+bool inbox_file_parse(const uint8_t *data, uint32_t len, char name[INBOX_NAME + 1], const uint8_t **body, uint32_t *size);
 
 // What is in inbox/ under root: names in order, with their sizes. Returns how many (max at most)
 typedef struct {

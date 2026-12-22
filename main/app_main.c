@@ -6,10 +6,13 @@
 #include "wspr_svc.h"
 #include "cw.h"
 #include "kestrel.h"
+#include "voice.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 bool tnb_glue_init(void);
@@ -24,6 +27,15 @@ static void gps_task(void *arg)
 		app_unlock();
 		vTaskDelay(pdMS_TO_TICKS(50));
 	}
+}
+
+// Voice memos: the microphone, the codec and the speaker, a step at a time (voice.h). A tick's rest after every
+// step lets the tasks below it run however long the packing takes
+static void voice_task(void *arg)
+{
+	(void)arg;
+	for (;;)
+		vTaskDelay(voice_step() ? 1 : pdMS_TO_TICKS(25));
 }
 
 static void splash(const char *line)
@@ -61,7 +73,13 @@ void app_main(void)
 	wspr_start();
 	cw_start();
 	kestrel_init();	// the Kestrel DROP over Bluetooth: its settings; the stack only if the Kestrel is on
+	voice_start();
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
+	// Codec2 keeps its working arrays on the stack, so the voice task's is big and in the PSRAM: nothing it calls
+	// may write flash (voice.c)
+	if (xTaskCreatePinnedToCoreWithCaps(voice_task, "voice", VOICE_STACK, NULL, 4, NULL, 1,
+					    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+		ESP_LOGE("app", "no memory for the voice task");
 	ui_init();
 	screens_start();
 	uint32_t last = 0;

@@ -168,9 +168,21 @@ int main(void)
 		check(inbox_file("ZL2BBB-7", out, head + 4000, root, "card", note, NULL, path, sizeof(path)) &&
 		      same_file(path, body, 4000) && strstr(path, "/inbox/Hut_at_dusk.jpg") != NULL,
 		      "... and the other side keeps it whole under that name");
+		// taken apart without keeping it (voice memos are kept elsewhere: main/voice.c)
+		char pname[INBOX_NAME + 1];
+		const uint8_t *pbody = NULL;
+		uint32_t psize = 0;
+		check(inbox_file_parse(out, head + 4000, pname, &pbody, &psize) && strcmp(pname, "Hut_at_dusk.jpg") == 0 &&
+		      pbody == out + head && psize == 4000, "a file message taken apart: its name, its content, its size");
+		check(!inbox_file_parse(out, 5, pname, &pbody, &psize) && !inbox_file_parse(out, head - 1, pname, &pbody, &psize),
+		      "... not when it is cut short");
+		out[0] = 2;
+		check(!inbox_file_parse(out, head + 4000, pname, &pbody, &psize), "... nor another version's");
+		out[0] = 1;
 		out[head + 17] ^= 1;
 		check(!inbox_file("ZL2BBB-7", out, head + 4000, root, "card", note, NULL, path, sizeof(path)),
 		      "... or sees that it was damaged");
+		check(!inbox_file_parse(out, head + 4000, pname, &pbody, &psize), "... and so does taking it apart");
 		check(inbox_safe_name("../../etc/passwd", safe) == 6 && strcmp(safe, "passwd") == 0, "a path is left off");
 		check(inbox_safe_name("..", safe) == 4 && strcmp(safe, "file") == 0, "a name of dots becomes \"file\"");
 		check(inbox_safe_name("", safe) == 4 && strcmp(safe, "file") == 0, "so does no name");

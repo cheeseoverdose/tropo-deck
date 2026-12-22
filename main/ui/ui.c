@@ -84,14 +84,23 @@ static void draw_all(void)
 		app_status_bar(s->title);
 	}
 	if (toast[0] && (int32_t)(toast_until - hw_ms()) > 0) {
-		int w = g_textw(&F8, toast) + 16;
-		if (w > LCD_W - 8)
-			w = LCD_W - 8;
-		int x = (LCD_W - w) / 2, y = LCD_H - 34;
-		g_fill(x, y, w, 24, th.bar);
-		g_rect(x, y, w, 24, th.acc);
-		g_clip(x + 4, y, w - 8, 24);
-		g_text(&F8, x + 8, y + 4, toast, th.barfg);
+		// One line in the letters the lists use when it fits; one that is longer goes in the small letters, on
+		// two lines if it has to: none is cut off at the edge
+		const font_t *f = &F8;
+		const int inner = LCD_W - 8 - 16;
+		int lines = 1;
+		if (g_textw(f, toast) > inner) {
+			f = &F6;
+			lines = g_wrap_lines(f, inner, toast);
+			if (lines > 3)
+				lines = 3;
+		}
+		int w = lines > 1 ? inner + 16 : g_textw(f, toast) + 16, h = lines * f->h + 8;
+		int x = (LCD_W - w) / 2, y = LCD_H - 10 - h;
+		g_fill(x, y, w, h, th.bar);
+		g_rect(x, y, w, h, th.acc);
+		g_clip(x + 4, y, w - 8, h);
+		(void)g_wrap(f, x + 8, y + 4, inner, lines, toast, th.barfg);
 		g_noclip();
 	} else {
 		toast[0] = 0;

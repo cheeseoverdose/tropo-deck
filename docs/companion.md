@@ -56,6 +56,10 @@ last 30 messages in and out. On the T-Beam this is the easy way to write one.
 The files in `inbox/` (on the card, or in the radio's own flash without one): **Save to this device** downloads
 one, **Delete** removes it from the radio.
 
+A voice memo from a T-Deck (`docs/voice.md`) is a file too, named like `voice-00012.c2`. A T-Beam keeps it here
+with the others; it is Codec2 speech, which Codec2's `c2dec` plays on a computer. A T-Deck plays its memos itself
+and keeps them apart in `voice/`, so they are not in this list. The page doesn't play or record voice yet.
+
 ## CW and WSPR
 
 The same page has a **CW** card (turn CW mode on, hear it as a tone, see it decoded, key text: `docs/cw.md`) and a

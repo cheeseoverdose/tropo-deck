@@ -85,8 +85,27 @@ void hw_gps_write(const char *s);
 // Speaker (the T-Beam has none: its LED blinks instead)
 void hw_beep(int hz, int ms);
 // The Morse key's contact, closed: the T-Beam's IO17 button or the T-Deck's trackball press, and so a key wired
-// from that pin to ground (docs/cw.md). Read by the radio task every few milliseconds in CW mode
+// from that pin to ground (docs/cw.md). Read by the radio task every few milliseconds in CW mode, and by the
+// T-Deck's Voice screen, where it is the talk key
 bool hw_cw_key(void);
+
+#if !KD_TBEAM1W
+// The T-Deck's microphone, and its speaker as a stream, for voice memos (voice.h, docs/voice.md). Both run at
+// 16 kHz and have one user at a time, the voice task
+bool hw_mic_present(void);		// the microphone's converter answered at start-up
+// Turns the microphone on. gain: its amplifier's step, 0 (0 dB) to 14 (37.5 dB). False: none, or it didn't start
+bool hw_mic_start(uint8_t gain);
+// What it heard since the last call: up to max pairs of samples (the two inputs its converter sends, one after the
+// other: the board has more than one microphone, and which two these are is the board's business), waiting
+// timeout_ms at most. Returns the pairs
+int hw_mic_read(int16_t *pairs, int max, uint32_t timeout_ms);
+void hw_mic_stop(void);
+// The speaker for speech: begin, write samples as it takes them (returns how many it took within timeout_ms), end
+// (what was written plays out first). A beep that comes meanwhile isn't sounded. False: it is busy with a beep
+bool hw_spk_begin(void);
+int hw_spk_write(const int16_t *pcm, int n, uint32_t timeout_ms);
+void hw_spk_end(void);
+#endif
 
 // The radio's front end, around what radio.c does with the SX1262. HW_RF_RX before it listens, HW_RF_TX before it
 // keys, HW_RF_OFF when the radio is turned off: the T-Beam 1W switches its LNA (on only to receive) and runs its fan.
