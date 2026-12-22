@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 #include "tl_link.h"
 #include <string.h>
 #include <stdlib.h>
@@ -357,6 +358,7 @@ static void build_burst(tl_link_t *L, int oi, uint32_t now)
 	h.burst = burst;
 	h.flags = o->tries ? TL_HF_RETRY : 0;
 	tl_hdr_encode(&h, L->tx.hdr);
+	L->tx.hdr_pre = 0;
 	L->tx.calling = L->cfg.calling;
 	L->tx.level = level;
 	L->tx.nblk = (uint8_t)n;
@@ -443,6 +445,7 @@ bool tl_link_poll(tl_link_t *L, uint32_t now, tl_tx_t **tx)
 		L->tx.level = L->cfg.calling;
 		L->tx.nblk = 0;
 		L->tx.blen = 0;
+		L->tx.hdr_pre = L->cfg.calling == TL_L_SHARED ? L->ack.pre : 0;
 		L->ack.due = false;
 		L->tx_what = TL_TX_ACK;
 		*tx = &L->tx;
@@ -502,10 +505,16 @@ void tl_link_tx_done(tl_link_t *L, uint32_t now)
 		L->backoff_until = now + rnd(L, 50, 250);
 		break;
 	}
-	case TL_TX_DATA:
+	case TL_TX_DATA: {
 		L->wait.active = true;
 		L->wait.ack_by = now + TL_ACK_DELAY_MS + ms_of_us(tl_hdr_airtime_us(L->cfg.calling)) + 450;
+		// An FM radio's ACK comes later (TL_FM_ACK_WAIT_MS); so may that of a station not heard yet, on the level
+		// such radios share
+		const tl_peer_t *p = tl_link_peer(L, L->out[L->wait.oi].dst);
+		if (L->cfg.calling == TL_L_SHARED && (p == NULL || p->top == TL_L_SHARED))
+			L->wait.ack_by += TL_FM_ACK_WAIT_MS;
 		break;
+	}
 	default:
 		break;
 	}
@@ -636,6 +645,14 @@ bool tl_link_rx_header(tl_link_t *L, uint8_t *buf, const uint8_t *bad, int rssi,
 	uint32_t blocks_ms = ms_of_us(tl_blocks_airtime_us(h.level, h.nblk, h.blen));
 	uint32_t end = now + blocks_ms;
 	uint32_t nav = end + (h.kind == TL_K_DATA ? TL_ACK_DELAY_MS + ms_of_us(tl_hdr_airtime_us(L->cfg.calling)) + 60 : 30);
+	if (h.kind == TL_K_DATA && L->cfg.calling == TL_L_SHARED) {
+		// Either end an FM radio: the ACK comes later and takes longer (ours to it, or its own)
+		const tl_peer_t *to = tl_link_peer(L, h.dst);
+		if (h.top == TL_L_SHARED)
+			nav += TL_FM_ACK_DELAY_MS + (TL_FM_ACK_PREAMBLE - TL_HDR_PREAMBLE) / 2u;
+		else if (to != NULL && to->top == TL_L_SHARED)
+			nav += TL_FM_ACK_WAIT_MS;
+	}
 	if (at_or_after(nav, L->busy_until))
 		L->busy_until = nav;
 	if (!(L->wait.active && for_us))
@@ -701,11 +718,16 @@ void tl_link_rx_end(tl_link_t *L, uint32_t now)
 	a->bitmap = L->rx.bitmap;
 	a->rssi = (uint8_t)(rssi < -255 ? 255 : (rssi > 0 ? 0 : -rssi));
 	L->ack.due = true;
-	L->ack.at_ms = now + TL_ACK_DELAY_MS;
+	// To an FM radio (its top level is the shared one): later, behind a long preamble, so its receive path, back
+	// from sending, finds the header
+	bool fm = L->rx.h.top == TL_L_SHARED && L->cfg.calling == TL_L_SHARED;
+	L->ack.at_ms = now + (fm ? TL_FM_ACK_DELAY_MS : TL_ACK_DELAY_MS);
+	L->ack.pre = fm ? TL_FM_ACK_PREAMBLE : 0;
 	L->last_level = next;
 	// Our own queued traffic waits for this exchange
-	if (at_or_after(L->ack.at_ms + 400, L->busy_until))
-		L->busy_until = L->ack.at_ms + 400;
+	uint32_t free_at = L->ack.at_ms + 400 + (fm ? (TL_FM_ACK_PREAMBLE - TL_HDR_PREAMBLE) / 2u : 0u);
+	if (at_or_after(free_at, L->busy_until))
+		L->busy_until = free_at;
 }
 
 uint32_t tl_link_next_ms(const tl_link_t *L, uint32_t now, uint32_t max)

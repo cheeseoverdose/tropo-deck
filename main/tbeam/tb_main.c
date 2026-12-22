@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 // The T-Beam 1W's start-up: the hardware, the stored settings and data, the services, then the screens on this task.
-// The same services as the T-Deck (the link, APRS messages and stations, navigation), without the ballistics, the
-// Bluetooth devices or the topo maps.
+// The same services as the T-Deck (the link, APRS messages and stations, texts and files from the link, navigation),
+// without the topo maps.
 #include "app.h"
 #include "tb_ui.h"
 #include "tb_settings.h"
@@ -28,7 +29,7 @@ static void splash(const char *line)
 {
 	o_noclip();
 	o_clear();
-	o_text_c(&O8, OLED_W / 2, 6, "Kerchunk", C_ON);
+	o_text_c(&O8, OLED_W / 2, 6, "Tropo Beam", C_ON);
 	o_text_c(&O5, OLED_W / 2, 26, "for the T-Beam 1W", C_ON);
 	o_text_c(&O5, OLED_W / 2, 40, line, C_ON);
 	o_text_c(&O5, OLED_W / 2, 55, "v" APP_VERSION, C_ON);

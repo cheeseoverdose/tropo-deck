@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 //
 // The Wi-Fi settings page. An access point (WPA2, channel 6, two phones at most), a DNS answer of 192.168.4.1 for
 // every name (so the phone's captive-portal check finds the page and opens it), and a small HTTP server:
 //   GET  /               the page (tbeam/settings.html, built into the firmware)
 //   GET  /api/settings   every setting the page shows, as JSON
-//   POST /api/settings   the ones that changed (JSON; the header X-Kerchunk: 1), through the same checks the buttons
+//   POST /api/settings   the ones that changed (JSON; the header X-Tropo: 1), through the same checks the buttons
 //                        use (tb_set_*); the answer is every setting again, with what was refused
 //   GET  /api/status     battery, GPS, the amplifier's temperature, the radio
 //   anything else        a redirect to the page
@@ -148,7 +149,7 @@ static esp_err_t h_post_settings(httpd_req_t *r)
 {
 	hit();
 	char hv[8] = "";
-	if (httpd_req_get_hdr_value_str(r, "X-Kerchunk", hv, sizeof(hv)) != ESP_OK || strcmp(hv, "1") != 0) {
+	if (httpd_req_get_hdr_value_str(r, "X-Tropo", hv, sizeof(hv)) != ESP_OK || strcmp(hv, "1") != 0) {
 		httpd_resp_send_err(r, HTTPD_403_FORBIDDEN, "From the settings page only");
 		return ESP_FAIL;
 	}
@@ -215,11 +216,11 @@ bool tb_web_start(void)
 	}
 	tb_wifi_pw_make((uint32_t)esp_timer_get_time());
 	if (S.call[0]) {
-		snprintf(ssid, sizeof(ssid), "Kerchunk-%s", S.call);
+		snprintf(ssid, sizeof(ssid), "Tropo-%s", S.call);
 	} else {
 		uint8_t mac[6] = { 0 };
 		esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-		snprintf(ssid, sizeof(ssid), "Kerchunk-%02X%02X", mac[4], mac[5]);
+		snprintf(ssid, sizeof(ssid), "Tropo-%02X%02X", mac[4], mac[5]);
 	}
 	netif = esp_netif_create_default_wifi_ap();
 	wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 // The shared state and the services behind the screens. Lock with app_lock() around anything another task changes.
 #ifndef APP_H
 #define APP_H
@@ -10,9 +11,12 @@
 #include "tl_link.h"
 #include "navigate/navigate.h"
 #include "weather/weather.h"
-#include "ballistics/ballistics.h"
 
-#define APP_NAME "Kerchunk Deck"
+#if KD_TBEAM1W
+#define APP_NAME "Tropo Beam"	// the T-Beam 1W's build
+#else
+#define APP_NAME "Tropo Deck"
+#endif
 #define APP_VERSION "0.1"
 
 // ---- Settings (saved in NVS) ----------------------------------------------------------------------------------------
@@ -129,49 +133,6 @@ void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint
 		     uint8_t level, int rssi);
 void aprs_on_status(int handle, int state, uint32_t done, uint32_t total, uint8_t level);
 
-// ---- Ballistics ---------------------------------------------------------------------------------------------------
-#define BP_MAX 8
-typedef struct {
-	char name[17];
-	uint8_t cal, load;		// ammo table: calibre and load index (load 0xFF: own numbers)
-	ball_rifle_t rifle;
-	uint8_t scope;			// opt_scopes[] index, OPT_SCOPES for own turrets
-	uint8_t unit;			// own turrets: OPT_MIL / OPT_MOA
-	uint16_t click_m;		// own turrets' click
-	uint16_t dope_from, dope_every, dope_to;
-} bprofile_t;
-
-typedef struct {
-	bprofile_t cur;			// the calculator's setup
-	int8_t profile;			// the saved profile in use, -1 none
-	bool changed;			// differs from that profile
-	uint16_t range_m;
-	ball_env_t env;			// weather, wind, incline, Coriolis
-	bool wx_live;			// use the weather reading when there is one
-	bool coriolis;
-	uint16_t bearing_d10;
-	bprofile_t saved[BP_MAX];
-	uint8_t nsaved;
-} ballistics_state_t;
-extern ballistics_state_t B;
-void bal_load(void);
-void bal_save(void);
-void bal_changed(void);			// B changed outside the calculator's screen (a rangefinder, a chronograph)
-uint32_t bal_serial(void);
-// The solution at the calculator's range: false when it can't be worked out
-typedef struct {
-	bool ok;
-	ball_point_t pt;
-	int32_t elev_urad, wind_urad;	// to dial: up and right positive
-	int32_t cor_drop_mm, cor_drift_mm;	// what Coriolis adds
-	char weather_from[24];
-} bal_solution_t;
-void bal_solve(bal_solution_t *out);
-bool bal_dope(uint16_t from, uint16_t every, uint16_t to, uint16_t *ranges, ball_point_t *pts, uint8_t *n);
-uint8_t bal_unit(void);		// OPT_MIL / OPT_MOA of the scope in use
-uint16_t bal_click(void);
-const char *bal_scope_name(void);
-
 // ---- Maps ---------------------------------------------------------------------------------------------------------
 bool map_ready(void);			// a tile pack is on the card (topo, aerial or both)
 const char *map_info(void);		// the topo pack's info line
@@ -188,16 +149,12 @@ void scr_nav_menu(void);
 void scr_messages_open(void);
 void scr_compose(const char *to);
 void scr_stations_open(void);
-void scr_ballistics_open(void);
 void scr_settings_open(void);
 void scr_radio_open(void);
 void scr_pointer_open(void);
 void scr_waypoints_open(void);
 void scr_weather_open(void);
 void scr_about_open(void);
-void scr_bt_open(void);			// Bluetooth devices
-void scr_chrono_open(void);		// the chronograph's string
-void scr_bt_poll(void);			// from the UI loop: new ranges and shots, pairing codes
 
 // Formatting
 void fmt_dist(char *b, int n, uint32_t m);	// "850 m", "12.4 km"

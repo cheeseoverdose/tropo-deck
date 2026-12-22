@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Kerchunk Deck Authors
+# Copyright (c) 2026 The Tropo Deck Authors
 #
-# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, Bluetooth's parsers) and
+# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox) and
 # the T-Beam's screens driven through on the computer, then the firmware for each board with ESP-IDF, with no compiler
 # warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
@@ -28,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: The link, the soft modem, Bluetooth's parsers
+      - name: The link, the soft modem, the map reader, the inbox
         run: make -C host -j"$(nproc)" test
       - name: The T-Beam's screens, every button press of host/tb_sim_main.c
         run: |
@@ -67,11 +68,11 @@ jobs:
       matrix:
         include:
           - name: T-Deck
-            image: kerchunk-deck
+            image: tropo-deck
             dir: build
             args: ""
           - name: T-Beam 1W
-            image: kerchunk-tbeam1w
+            image: tropo-beam
             dir: build-tbeam1w
             args: -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w"
     env:
@@ -97,7 +98,7 @@ jobs:
           mkdir -p out
           cp ${{ matrix.dir }}/merged-binary.bin out/${{ matrix.image }}.bin
           cp ${{ matrix.dir }}/bootloader/bootloader.bin ${{ matrix.dir }}/partition_table/partition-table.bin \
-             ${{ matrix.dir }}/kerchunk_deck.bin ${{ matrix.dir }}/flasher_args.json out/
+             ${{ matrix.dir }}/tropo_deck.bin ${{ matrix.dir }}/flasher_args.json out/
           cd out
           sha256sum *.bin > SHA256SUMS
           {

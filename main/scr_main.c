@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 // Home, navigation, messages, stations, weather, radio and settings screens
 #include "app.h"
-#include "bt.h"
 #include "ui/ui.h"
 #include "navigate/nav_geo.h"
 #include "aprs/aprs_fmt.h"
@@ -50,14 +50,14 @@ void app_status_bar(const char *title)
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
 LIST(home);
-enum { H_MAP, H_NAV, H_MSG, H_STA, H_BAL, H_WX, H_RADIO, H_BT, H_SET, H_ABOUT, H_N };
+enum { H_MAP, H_NAV, H_MSG, H_STA, H_WX, H_RADIO, H_SET, H_ABOUT, H_N };
 
 static int home_count(void *c) { (void)c; return H_N; }
 static void home_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	static const char *const names[H_N] = { "Map", "Navigate", "Messages", "Stations heard", "Ballistics", "Weather",
-						 "Radio", "Bluetooth", "Settings", "About" };
+	static const char *const names[H_N] = { "Map", "Navigate", "Messages", "Stations heard", "Weather", "Radio",
+						 "Settings", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
 	if (i == H_MSG && msg_unread())
 		snprintf(r->value, sizeof(r->value), "%d new", msg_unread());
@@ -69,16 +69,6 @@ static void home_row(void *c, int i, row_t *r)
 		snprintf(r->value, sizeof(r->value), "not found");
 	if (i == H_RADIO && R.present && !S.call[0])
 		snprintf(r->value, sizeof(r->value), "set callsign");
-	if (i == H_BT) {
-		int on = 0;
-		for (int k = 0; k < BT_ROLES; k++) {
-			bt_status_t st;
-			bt_status(k, &st);
-			on += st.state == BS_READY || st.state == BS_HEARING;
-		}
-		if (on)
-			snprintf(r->value, sizeof(r->value), "%d connected", on);
-	}
 }
 static void home_act(void *c, int i)
 {
@@ -88,10 +78,8 @@ static void home_act(void *c, int i)
 	case H_NAV: scr_nav_menu(); break;
 	case H_MSG: scr_messages_open(); break;
 	case H_STA: scr_stations_open(); break;
-	case H_BAL: scr_ballistics_open(); break;
 	case H_WX: scr_weather_open(); break;
 	case H_RADIO: scr_radio_open(); break;
-	case H_BT: scr_bt_open(); break;
 	case H_SET: scr_settings_open(); break;
 	default: scr_about_open(); break;
 	}
@@ -147,7 +135,6 @@ static bool home_key(void *c, int i, int k)
 	if (k == 'm') { scr_map_open(false); return true; }
 	if (k == 'n') { scr_nav_menu(); return true; }
 	if (k == 't') { scr_messages_open(); return true; }
-	if (k == 'b') { scr_ballistics_open(); return true; }
 	if (k == K_BKSP || k == K_BACK) return true;	// nowhere further back
 	return false;
 }
@@ -1037,10 +1024,10 @@ void scr_about_open(void)
 	static char txt[1400];
 	snprintf(txt, sizeof(txt),
 		 APP_NAME " " APP_VERSION " for the LilyGO T-Deck and T-Deck Plus.\n"
-		 "Talks to Tramper Nav Basic DM-32UVs on the shared level; between T-Decks the speed header and the "
+		 "Talks to DM-32UVs running Tropo on the shared level; between LilyGO radios the speed header and the "
 		 "receiver's choice of level set the speed for each burst.\n\n"
 		 "Maps: Topo50 and Topo250, sourced from Toitu Te Whenua LINZ, CC BY 4.0.\n"
-		 "Navigation, ballistics, APRS formats and weather: Tramper Nav Basic and RadioFoundry, MIT.\n"
+		 "Navigation, APRS formats and weather: Tropo, Tramper Nav Basic and RadioFoundry, MIT.\n"
 		 "Fonts: Spleen by Frederic Cambus (BSD-2-Clause); JetBrains Mono (OFL-1.1).\n"
 		 "This firmware: MIT.\n\n"
 		 "Keys: trackball moves, press is OK, hold it (or $) for a screen's menu. Enter is OK, Backspace "

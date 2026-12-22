@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
-# Kerchunk on the LilyGO T-Beam 1W (433 MHz)
+<!-- Copyright (c) 2026 The Tropo Deck Authors -->
+# Tropo Beam: the LilyGO T-Beam 1W (433 MHz)
 
 A simple build for the T-Beam 1W: the same radio link as the T-Deck (the speed header and automatic levels, the
 shared level with DM-32UVs), APRS messages and position beacons, stations heard and navigation, on the T-Beam's
@@ -11,7 +12,9 @@ drawn and driven button by button on a computer (`make -C host tbeam-shots`).
 
 It has no keyboard, so the T-Deck's typing-heavy parts stay on the T-Deck:
 
-- **Ballistics**, and with it the Bluetooth devices (Kestrel DROP, chronographs, rangefinder) and the Weather page.
+- **The Weather page.**
+- **A card.** A file that comes over the link (from a Tropo Pi, say) is kept in the T-Beam's own flash, in
+  `/data/inbox`, and Messages says so; a text shows in Messages like any other.
 - **Topo maps.** The map is breadcrumbs: your track, waypoints, where you are, the way to where you're going and
   the stations heard. No microSD card needed.
 - **Typing messages.** You read them and reply from eight set replies (yours to change), or a character at a time.
@@ -54,7 +57,7 @@ one before (past the first: left as it was). Text goes a character at a time fro
 it, holding IO17 uses the character, **DEL** takes the last one off, **OK** is done, **aA** switches case.
 
 **The easy way is the Wi-Fi page.** Menu > **Wi-Fi settings** turns the T-Beam's Wi-Fi on and shows its name
-(Kerchunk- and your callsign), password (eight digits, made up the first time) and address. Join it from the phone;
+(Tropo- and your callsign), password (eight digits, made up the first time) and address. Join it from the phone;
 the page opens by itself, or go to http://192.168.4.1. It has every setting on the buttons, and the set replies as
 eight boxes to type in. **Save** sends them to the T-Beam, which checks them as the buttons do.
 
@@ -79,7 +82,7 @@ The Wi-Fi is off unless that screen is open. Leaving the screen (hold BOOT) turn
   amplifier to settle), and has the LNA off whenever it transmits.
 - **Heat:** the fan runs while it transmits and for 30 s after, and whenever the amplifier is at 45 C or more. At
   70 C it stops transmitting (the status bar says HOT) until it is back down to 60 C; messages wait and go then.
-  Nothing stays keyed over 2 minutes, as on every Kerchunk radio.
+  Nothing stays keyed over 2 minutes, as on every Tropo radio.
 
 Pins and parts are in `main/tbeam/hw_tbeam1w.c`, from LilyGO's own board definition.
 
@@ -90,6 +93,6 @@ idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
        -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w" build merge-bin
 ```
 
-`build-tbeam1w/merged-binary.bin` is the one-file image (GitHub's is `kerchunk-tbeam1w.bin`). Flash it at `0x0` as
+`build-tbeam1w/merged-binary.bin` is the one-file image (GitHub's is `tropo-beam.bin`). Flash it at `0x0` as
 the T-Deck's (README.md, Flash it): its port is the USB JTAG/serial debug unit; if it doesn't show, hold BOOT while
 you plug the cable in. It uses 8 MB of the flash and keeps its own settings, so it never mixes with a T-Deck's.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 //
 // The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, with the track, waypoints, the way
 // to the target, where you are, and on the heard map the APRS stations. The trackball pans (a crosshair then marks the
@@ -192,8 +193,7 @@ static bool wpt_pt(const nav_wpt_t *w, void *c)
 	to_screen(w->lat, w->lon, &x, &y);
 	if (x < -40 || x > LCD_W + 40 || y < MAP_Y - 20 || y > LCD_H + 20)
 		return true;
-	uint16_t col = w->symbol == NAV_SYM_TARGET || w->symbol == NAV_SYM_SHOT ? RGB(220, 20, 20) : RGB(20, 40, 160);
-	g_fill(x - 3, y - 3, 7, 7, col);
+	g_fill(x - 3, y - 3, 7, 7, RGB(20, 40, 160));
 	g_rect(x - 4, y - 4, 9, 9, RGB(255, 255, 255));
 	g_text_plate(&F6, x + 6, y - 6, w->name, RGB(20, 20, 20), RGB(255, 255, 235));
 	return true;

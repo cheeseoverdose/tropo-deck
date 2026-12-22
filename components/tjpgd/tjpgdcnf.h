@@ -1,6 +1,6 @@
 /*----------------------------------------------*/
 /* TJpgDec System Configurations R0.03          */
-/* Kerchunk Deck's settings: RGB565 out (the    */
+/* Tropo Deck's settings: RGB565 out (the    */
 /* frame's format), table clipping, the fastest */
 /* Huffman decoding (6 KB more of the pool)     */
 /*----------------------------------------------*/

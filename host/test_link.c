@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 //
 // The link over a simulated channel: stations with a signal level between each pair, packets with their real air
 // time, half duplex, collisions (6 dB capture), a success chance that falls off around each level's sensitivity and
@@ -99,7 +100,7 @@ static void phy_start_tx(int i, tl_tx_t *tx)
 {
 	st_t *s = &S[i];
 	uint64_t t = now_us;
-	uint64_t d = tl_hdr_airtime_us(tx->calling);
+	uint64_t d = tx->hdr_pre ? tl_airtime_us(tx->calling, TL_HDR_LEN, tx->hdr_pre) : tl_hdr_airtime_us(tx->calling);
 	add_air(i, tx->calling, true, tx->hdr, TL_HDR_LEN, t, d);
 	t += d;
 	if (tx->nblk) {
@@ -287,9 +288,100 @@ static double fade_fn(int a, int b, uint64_t t)
 	return -100;
 }
 
+// A station whose top level is the shared level is an FM radio with a computer on its cable (a DM-32UV with Tropo):
+// it needs longer to turn around. Our ACK of its burst goes later and behind a long preamble; its ACK of ours is
+// waited for longer. Two LilyGO radios keep their quick exchange
+static tl_link_t F;
+static void fm_deliver(void *ctx, const char *src, const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len,
+		       uint8_t level, int rssi)
+{
+	(void)ctx; (void)src; (void)dst; (void)ptype; (void)data; (void)len; (void)level; (void)rssi;
+}
+static void fm_status(void *ctx, int handle, int state, uint32_t done, uint32_t total, uint8_t level)
+{
+	(void)ctx; (void)handle; (void)state; (void)done; (void)total; (void)level;
+}
+// A DATA burst of one block from src (whose top level is top) to us, heard whole; the time its blocks ended
+static uint32_t fm_hear(const char *src, uint8_t top, uint8_t burst, uint32_t now)
+{
+	static const uint8_t text[5] = { 'h', 'e', 'l', 'l', 'o' };
+	tl_hdr_t h = { .kind = TL_K_DATA, .level = TL_L_SHARED, .top = top, .nblk = 1, .blen = TL_BLK_MIN + 4, .burst = burst };
+	snprintf(h.src, sizeof(h.src), "%s", src);
+	snprintf(h.dst, sizeof(h.dst), "%s", "ZL2DEK");
+	uint8_t hb[TL_HDR_LEN], bb[255];
+	tl_hdr_encode(&h, hb);
+	tl_rxplan_t plan;
+	check(tl_link_rx_header(&F, hb, NULL, -90, now, &plan), "an FM-timing test burst is listened for");
+	tl_blk_t b = { .idx = 0, .burst4 = (uint8_t)(burst & 15u), .msg = burst, .ptype = TL_PT_TEXT, .offset = 0, .total = 5,
+		       .data = text, .dlen = 5 };
+	tl_blk_encode(&b, TL_L_SHARED, h.blen, bb);
+	uint32_t end = now + (uint32_t)(tl_blocks_airtime_us(TL_L_SHARED, 1, h.blen) / 1000u);
+	tl_link_rx_block(&F, bb, NULL, -90, end);
+	tl_link_rx_end(&F, end);
+	return end;
+}
+static void test_fm_timing(void)
+{
+	tl_cfg_t c = { .top = TL_L_FSK15K, .calling = TL_L_SHARED, .deliver = fm_deliver, .status = fm_status, .rand32 = rand_cb };
+	snprintf(c.mycall, sizeof(c.mycall), "%s", "ZL2DEK");
+	tl_link_init(&F, &c);
+	tl_tx_t *tx = NULL;
+	tl_hdr_t a;
+	uint8_t hb[TL_HDR_LEN];
+	uint32_t hdr_ms = (uint32_t)((tl_hdr_airtime_us(TL_L_SHARED) + 999u) / 1000u);
+
+	printf("An FM radio's burst to us: the ACK later, behind a long preamble\n");
+	uint32_t end = fm_hear("ZL1FM-7", TL_L_SHARED, 7, 1000);
+	check(!tl_link_poll(&F, end + TL_ACK_DELAY_MS + 5, &tx), "not at a LilyGO's 25 ms");
+	check(!tl_link_poll(&F, end + TL_FM_ACK_DELAY_MS - 1, &tx), "not before its receive path is back");
+	check(tl_link_poll(&F, end + TL_FM_ACK_DELAY_MS, &tx) && tx != NULL && tx->nblk == 0, "the ACK goes at 150 ms");
+	check(tx != NULL && tx->hdr_pre == TL_FM_ACK_PREAMBLE, "its header behind 240 ms of preamble");
+	if (tx != NULL) {
+		memcpy(hb, tx->hdr, TL_HDR_LEN);
+		check(tl_hdr_decode(hb, NULL, &a) && a.kind == TL_K_ACK && a.burst == 7 && a.bitmap == 1 &&
+		      a.level == TL_L_SHARED && a.top == TL_L_FSK15K && tl_call_equal(a.dst, "ZL1FM-7"),
+		      "it acknowledges the block and asks for the shared level, the fastest that radio has");
+	}
+	tl_link_tx_done(&F, end + 600);
+
+	printf("A LilyGO radio's burst to us: the ACK as before\n");
+	end = fm_hear("ZL3DEK", TL_L_FSK15K, 9, 5000);
+	check(!tl_link_poll(&F, end + TL_ACK_DELAY_MS - 1, &tx), "not before 25 ms");
+	check(tl_link_poll(&F, end + TL_ACK_DELAY_MS, &tx) && tx != NULL && tx->hdr_pre == 0, "at 25 ms, the usual preamble");
+	tl_link_tx_done(&F, end + 300);
+
+	printf("Our burst to an FM radio: its ACK is waited for longer\n");
+	static const uint8_t msg[40] = { 1, 2, 3 };
+	uint32_t now = 20000;
+	check(tl_link_send(&F, "ZL1FM-7", TL_PT_TEXT, msg, sizeof(msg), true, now) > 0, "queued");
+	check(tl_link_poll(&F, now, &tx) && tx != NULL && tx->nblk >= 1 && tx->level == TL_L_SHARED && tx->hdr_pre == 0,
+	      "the burst goes on the shared level, the usual preamble");
+	tl_link_tx_done(&F, now + 900);
+	check(F.wait.active && F.wait.ack_by == now + 900 + TL_ACK_DELAY_MS + hdr_ms + 450 + TL_FM_ACK_WAIT_MS,
+	      "half a second more than for a LilyGO radio");
+	// its ACK, 700 ms after the burst: in time now (it would have been late before)
+	tl_hdr_t ack = { .kind = TL_K_ACK, .level = TL_L_SHARED, .top = TL_L_SHARED, .burst = F.wait.burst, .bitmap = 0xFFFF };
+	snprintf(ack.src, sizeof(ack.src), "%s", "ZL1FM-7");
+	snprintf(ack.dst, sizeof(ack.dst), "%s", "ZL2DEK");
+	tl_hdr_encode(&ack, hb);
+	tl_rxplan_t plan;
+	check(!tl_link_poll(&F, now + 900 + 700, &tx), "still waiting 700 ms after the burst");
+	(void)tl_link_rx_header(&F, hb, NULL, -90, now + 900 + 700, &plan);
+	check(!F.wait.active && tl_link_queued(&F) == 0, "its ACK 700 ms after the burst delivers the message");
+
+	printf("Our burst to a LilyGO radio heard before: the usual wait\n");
+	now = 40000;
+	check(tl_link_send(&F, "ZL3DEK", TL_PT_TEXT, msg, sizeof(msg), true, now) > 0, "queued");
+	check(tl_link_poll(&F, now, &tx) && tx != NULL, "sent");
+	tl_link_tx_done(&F, now + 200);
+	check(F.wait.active && F.wait.ack_by == now + 200 + TL_ACK_DELAY_MS + hdr_ms + 450, "no extra wait");
+}
+
 int main(void)
 {
 	uint8_t tops4[NST] = { TL_L_FSK15K, TL_L_FSK15K, TL_L_FSK15K, TL_L_SHARED };
+
+	test_fm_timing();
 
 	printf("Strong link (-95 dBm), shared calling level, 30 KB\n");
 	setup(2, TL_L_SHARED, NULL);

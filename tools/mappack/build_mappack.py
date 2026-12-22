@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Kerchunk Deck Authors
+# Copyright (c) 2026 The Tropo Deck Authors
 """Build the T-Deck's map packs: New Zealand's North and South Islands, or one of them.
 
 The topo maps (the default): LINZ's Topo250 (zoomed out) and Topo50 (zoomed in) from the LINZ Data Service, packed
@@ -490,7 +491,7 @@ class Source:
         s = getattr(self.local, "s", None)
         if s is None:
             s = self.local.s = self.requests.Session()
-            s.headers["User-Agent"] = "kerchunk-deck-mappack/" + VERSION
+            s.headers["User-Agent"] = "tropo-deck-mappack/" + VERSION
             self.local.used = {}
         server = url.split("/", 3)[2]
         if now - self.local.used.get(server, now) > IDLE:
@@ -1150,7 +1151,7 @@ def main(argv=None):
     if hasattr(signal, "SIGBREAK") and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGBREAK, signal.default_int_handler)  # Windows: Ctrl+Break stops it as Ctrl+C does
     try:
-        say("Kerchunk Deck map builder %s: %s, %s" % (VERSION, "aerial photos" if a.aerial else "topo maps",
+        say("Tropo Deck map builder %s: %s, %s" % (VERSION, "aerial photos" if a.aerial else "topo maps",
                                                        "part" if a.bbox else islands.lower()))
         key = None
         if not a.synthetic and a.aerial:

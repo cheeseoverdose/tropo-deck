@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101418">
-<title>Kerchunk T-Beam</title>
+<title>Tropo Beam</title>
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
-<!-- The T-Beam 1W's settings page, served by the T-Beam over its own Wi-Fi (main/tbeam/tb_web.c). Kerchunk's look. -->
+<!-- Copyright (c) 2026 The Tropo Deck Authors -->
+<!-- The T-Beam 1W's settings page, served by the T-Beam over its own Wi-Fi (main/tbeam/tb_web.c). Tropo Pi's look. -->
 <style>
 :root { --bg:#101418; --card:#1a2026; --line:#2a323a; --fg:#e6eee9; --dim:#8a969e; --accent:#66bb6a; --warn:#ffb74d;
   --bad:#ef5350; --radius:14px; }
@@ -171,7 +172,7 @@ async function save() {
   $("save").disabled = true;
   say("Saving...");
   try {
-    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json", "X-Kerchunk": "1" },
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json", "X-Tropo": "1" },
       body: JSON.stringify(gather()) });
     const c = await r.json();
     fill(c);

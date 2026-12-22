@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 //
 // The SX1262 and the radio task. The driver is written from Semtech's SX1261/2 datasheet (command set, the TX clamp
 // and IQ notes in its errata section); register numbers were checked against RadioLib (MIT). Both boards' modules
@@ -212,6 +213,11 @@ static bool sx_init(void)
 }
 
 // One packet's settings: the level, and how long (bytes the chip moves, after Manchester); hdr: the header's sync
+// The preamble before a header we send on the shared level: the usual, or the longer one the link asks for (an ACK
+// to an FM radio, tl_tx_t.hdr_pre). Receiving needs none of it: the chip finds the sync by itself
+static uint16_t tx_hdr_pre;
+static uint16_t hdr_pre_chips(void) { return tx_hdr_pre ? tx_hdr_pre : TL_HDR_PREAMBLE; }
+
 static void configure(uint8_t level, bool hdr, unsigned len)
 {
 	const tl_level_t *l = &tl_levels[level];
@@ -247,7 +253,7 @@ static void configure(uint8_t level, bool hdr, unsigned len)
 			  (uint8_t)(fd >> 16), (uint8_t)(fd >> 8), (uint8_t)fd };
 	cmd(0x8B, mp, 8);
 	bool man = l->mod == TL_MOD_MANCH;
-	uint16_t pre = man ? (hdr ? TL_HDR_PREAMBLE : TL_MANCH_GAP_CHIPS) : TL_FSK_PREAMBLE;
+	uint16_t pre = man ? (hdr ? hdr_pre_chips() : TL_MANCH_GAP_CHIPS) : TL_FSK_PREAMBLE;
 	uint8_t pp[9] = { (uint8_t)(pre >> 8), (uint8_t)pre, 0x05 /* detect 16 bits */, 32, 0x00, 0x00 /* fixed */,
 			  (uint8_t)len, 0x01 /* no CRC: ours is inside */, man ? 0x00 : 0x01 /* whitening */ };
 	cmd(0x8C, pp, 9);
@@ -299,7 +305,7 @@ static bool tx_one(uint8_t level, bool hdr, const uint8_t *data, unsigned n)
 	configure(level, hdr, len);
 	buf_write(out, (int)len);
 	irq_clear();
-	uint32_t air = tl_airtime_us(level, n, hdr ? (tl_levels[level].mod == TL_MOD_MANCH ? TL_HDR_PREAMBLE : 8) : 0);
+	uint32_t air = tl_airtime_us(level, n, hdr ? (tl_levels[level].mod == TL_MOD_MANCH ? hdr_pre_chips() : 8) : 0);
 	uint32_t to = (air * 3 / 2 + 200000u) / 16u;	// units of 15.625 us (x 1/16 is a little longer: safe)
 	if (to > 0xFFFFFF)
 		to = 0xFFFFFF;
@@ -334,7 +340,9 @@ static void do_tx(const tl_tx_t *tx)
 {
 	uint32_t t0 = hw_ms();
 	R.keyed_ms = 0;
+	tx_hdr_pre = tx->hdr_pre;
 	bool ok = tx_one(tx->calling, true, tx->hdr, TL_HDR_LEN);
+	tx_hdr_pre = 0;	// listening again uses the usual header settings
 	if (ok && tx->nblk) {
 		ets_delay_us(TL_GAP_US);
 		for (unsigned i = 0; i < tx->nblk && ok; i++) {

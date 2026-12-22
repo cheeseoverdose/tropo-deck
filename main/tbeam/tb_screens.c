@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 //
 // The T-Beam's screens. Five pages in a row (Home, Map, Pointer, Messages, Stations): IO17 goes to the next, BOOT to
 // the one before; holding IO17 does the page's own thing (Home: the menu; Map: the zoom; Pointer: go to; Messages
@@ -631,7 +632,7 @@ static bool home_key(tscreen_t *s, int k)
 	return false;
 }
 
-static tscreen_t pg_home = { .title = "Kerchunk", .draw = home_draw, .key = home_key, .tick = page_tick };
+static tscreen_t pg_home = { .title = "Tropo Beam", .draw = home_draw, .key = home_key, .tick = page_tick };
 
 // ---- Page: Map (breadcrumbs) --------------------------------------------------------------------------------------
 // North up: the track, waypoints, the way to the target, stations heard. Auto fits the whole track, where the radio is

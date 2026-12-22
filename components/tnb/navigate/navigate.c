@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tramper Nav Basic Authors
+// Copyright (c) 2026 The Tropo Authors
 // Basic eTrex-style navigation (navigate.h, docs/spec/navigate.md 2-5).
 //
 // The area (hal_flash_map_t.navigate_*), in 4 KB sectors:
@@ -13,7 +14,10 @@
 //          newest sector has the highest sequence; the oldest is erased when the ring comes round to it
 //
 // A point or a waypoint is programmed with its commit byte last, so a power cut leaves either nothing or a slot that
-// reads as not written; readers skip anything whose check doesn't match.
+// reads as not written; readers skip anything whose check doesn't match. A track point deleted by its time
+// (navigate_track_forget, with CONFIG_NAV_FORGET) has its flags byte written to zero, which no point has, and then its
+// slot written over with zeros; a sector left without a point gets a zero in its header (TRK_GONE_AT), and readers
+// pass it by without reading its slots. The readers know both in every build: the track may come from one with it.
 #include <string.h>
 #include "board.h"
 #include "storage/storage.h"
@@ -40,6 +44,8 @@
 #define PT_SIZE			16u
 #define PT_HDR			16u
 #define PTS_PER_SECTOR		((SECTOR - PT_HDR) / PT_SIZE)
+#define TRK_GONE_AT		12u		// a track sector's header: 0x00 here once every point in it was deleted
+#define FORGET_SECTORS		8u		// a delete by time goes through this many sectors a pass (it ends after one it wrote in)
 // The APRS log (2.5): the area's last sectors, an eighth of what the track would have, up to 32; none under 2
 #define APRS_MAGIC		0x52504154u	// "TAPR"
 #define AP_SIZE			24u
@@ -49,8 +55,9 @@
 #define APRS_Q			2u	// positions waiting for the housekeeping task
 #define AP_DIRECT		0x7Eu	// a position's mark: heard direct ...
 #define AP_DIGI			0x7Du	// ... or through a digipeater
-#define PT_WRITTEN		0x7Eu		// a point's flags byte: bit 7 clear (an erased slot reads 0xFF)
-#define PT_SEG			0x01u
+#define PT_WRITTEN		0x7Eu		// a point's flags byte: this (an erased slot reads 0xFF, a deleted one 0x00),
+#define PT_SEG			0x01u		// with this on a segment's first point
+#define PT_FLAGS_AT		14u
 
 #define WPT_SIZE		32u
 #define WPTS_PER_SECTOR		(SECTOR / WPT_SIZE)
@@ -156,6 +163,18 @@ static struct {
 	bool req_wpt_clear, req_course_clear;	// every waypoint (and course), every course
 	bool req_track_trim, req_wpt_trim;	// the oldest quarter of the track, the oldest waypoints
 	bool req_aprs_clear, req_aprs_trim;
+#if CONFIG_NAV_FORGET
+	// the track's points of a time span deleted (navigate_track_forget): the spans waiting, the first one's pass
+	// over the track once it runs (the sector it is at, whether every sector before held no point, and the first
+	// sector that might), and how many are finished
+	struct {
+		uint32_t from, to;
+	} fg_q[NAV_FORGET_MAX];
+	uint8_t fg_n;
+	bool fg_run, fg_lead;
+	uint32_t fg_seq, fg_keep;
+	uint16_t fg_done;
+#endif
 	nav_aprs_pt_t aprs_q[APRS_Q];		// other stations' positions heard, for the log
 	uint8_t aprs_qn;
 	bool clock_ok;				// a fix with its time since start-up: clock_t at clock_ms
@@ -297,7 +316,7 @@ static void pt_encode(uint8_t *p, const nav_point_t *pt)
 
 static bool pt_decode(const uint8_t *p, nav_point_t *pt)
 {
-	if ((p[14] & 0x80u) != 0 || p[15] != pt_check(p))
+	if ((p[PT_FLAGS_AT] & (uint8_t)~PT_SEG) != PT_WRITTEN || p[15] != pt_check(p))
 		return false;
 	pt->lat = (int32_t)get32(&p[0]);
 	pt->lon = (int32_t)get32(&p[4]);
@@ -307,17 +326,25 @@ static bool pt_decode(const uint8_t *p, nav_point_t *pt)
 	return true;
 }
 
-// A ring sector's header (the track's or the APRS log's): true with its sequence when it is one
-static bool ring_header(uint32_t a, uint32_t magic, uint32_t *seq)
+// A ring sector's header (the track's or the APRS log's): true with its sequence when it is one, and whether it is
+// marked as holding no point any more (gone; NULL: not asked)
+static bool ring_header(uint32_t a, uint32_t magic, uint32_t *seq, bool *gone)
 {
 	uint8_t h[16];
 	if (!f_read(a, h, sizeof h) || get32(&h[0]) != magic || get32(&h[8]) != ~get32(&h[4]))
 		return false;
 	*seq = get32(&h[4]);
+	if (gone != NULL)
+		*gone = h[TRK_GONE_AT] == 0x00u;
 	return true;
 }
 
-static bool trk_header(uint32_t i, uint32_t *seq) { return ring_header(trk_addr(i), TRK_MAGIC, seq); }
+static bool trk_header(uint32_t i, uint32_t *seq) { return ring_header(trk_addr(i), TRK_MAGIC, seq, NULL); }
+// The same with its mark: every point in it deleted (navigate_track_forget), so a reader needn't read its slots
+static bool trk_header_gone(uint32_t i, uint32_t *seq, bool *gone)
+{
+	return ring_header(trk_addr(i), TRK_MAGIC, seq, gone);
+}
 
 // The used slots of a ring sector (n of size bytes after its header): the written ones come first, so the first blank
 // slot ends them
@@ -410,32 +437,55 @@ uint32_t navigate_track_each(uint32_t max, bool (*fn)(const nav_point_t *p, void
 	bool ok = st.ready && st.have_cur;
 	uint32_t sec = st.cur, seq = st.cur_seq, used = st.cur_idx, start = st.start_seq;
 	UNLOCK();
-	if (!ok || seq < start)
+	if (!ok || seq < start || max == 0)
 		return 0;
 	uint32_t n = 0;
 	uint8_t buf[16 * PT_SIZE];
-	for (uint32_t k = 0; k < st.trk_sectors && n < max; k++) {
-		uint32_t hi = used;
-		while (hi > 0 && n < max) {
+	// A point is given once the slot before it (the next older) is read: one that holds no point, deleted
+	// (navigate_track_forget) or torn by a power cut, makes it a segment's first, so no line crosses what went
+	nav_point_t held;
+	bool have = false, gone = false;	// gone: the sector's header says no point is left in it
+	for (uint32_t k = 0; k < st.trk_sectors; k++) {
+		uint32_t hi = gone ? 0u : used;
+		if (gone && have) {
+			held.seg_start = true;
+			have = false;
+			n++;
+			if (!fn(&held, ctx) || n >= max)
+				return n;
+		}
+		while (hi > 0) {
 			uint32_t lo = hi > 16u ? hi - 16u : 0u;
 			if (!f_read(trk_addr(sec) + PT_HDR + lo * PT_SIZE, buf, (hi - lo) * PT_SIZE))
 				return n;
-			for (uint32_t i = hi; i-- > lo && n < max;) {
+			for (uint32_t i = hi; i-- > lo;) {
 				nav_point_t p;
-				if (pt_decode(&buf[(i - lo) * PT_SIZE], &p)) {
+				bool is = pt_decode(&buf[(i - lo) * PT_SIZE], &p);
+				if (have) {
+					if (!is)
+						held.seg_start = true;
+					have = false;
 					n++;
-					if (!fn(&p, ctx))
+					if (!fn(&held, ctx) || n >= max)
 						return n;
+				}
+				if (is) {
+					held = p;
+					have = true;
 				}
 			}
 			hi = lo;
 		}
 		uint32_t s;
 		sec = trk_prev(sec);
-		if (seq == 0 || seq - 1u < start || !trk_header(sec, &s) || s != seq - 1u)
+		if (seq == 0 || seq - 1u < start || !trk_header_gone(sec, &s, &gone) || s != seq - 1u)
 			break;
 		seq = s;
 		used = PTS_PER_SECTOR;
+	}
+	if (have) {	// the track's oldest point
+		n++;
+		(void)fn(&held, ctx);
 	}
 	return n;
 }
@@ -532,7 +582,7 @@ bool navigate_track_ends(nav_track_at_t *oldest, nav_track_at_t *newest)
 	return trk_snap(&t) && trk_ends(&t, oldest, newest);
 }
 
-uint32_t navigate_track_after(const nav_track_at_t *after, uint32_t max, bool *from_oldest,
+uint32_t navigate_track_after(const nav_track_at_t *after, uint32_t max, bool *from_oldest, nav_track_at_t *end,
 			      bool (*fn)(const nav_point_t *p, const nav_track_at_t *at, void *ctx), void *ctx)
 {
 	trk_snap_t t;
@@ -541,43 +591,60 @@ uint32_t navigate_track_after(const nav_track_at_t *after, uint32_t max, bool *f
 	if (!trk_snap(&t) || !trk_ends(&t, &old, &last))
 		return 0;
 	nav_track_at_t at = old;
+	// The place itself is read again, not given: when its point has since been deleted, the first point after it
+	// starts a segment, as every point does whose slot before it holds none (navigate_track_each)
+	bool place = false, cut = false, gone = false;
 	if (after != NULL && at_cmp(after, &old) >= 0 && at_cmp(after, &last) <= 0) {
 		*from_oldest = false;
+		*end = *after;
 		if (at_cmp(after, &last) == 0)
 			return 0;
 		at = *after;
-		if (++at.idx >= PTS_PER_SECTOR) {
-			at.seq++;
-			at.idx = 0;
-		}
+		place = true;
 	}
 	// The ring's sector for the place: the snapshot's sector, back by the sequences between them
 	uint32_t sec = (t.sec + st.trk_sectors - (t.seq - at.seq) % st.trk_sectors) % st.trk_sectors, s;
-	if (at.seq != t.seq && (!trk_header(sec, &s) || s != at.seq))
+	if (at.seq != t.seq && (!trk_header_gone(sec, &s, &gone) || s != at.seq))
 		return 0;
 	uint32_t n = 0;
 	uint8_t buf[8 * PT_SIZE];
 	while (n < max) {
 		uint32_t used = at.seq == t.seq ? t.used : PTS_PER_SECTOR;
+		if (gone && at.idx < used) {	// no point left in it: passed by without reading its slots
+			at.idx = (uint16_t)(used - 1u);
+			*end = at;
+			at.idx = (uint16_t)used;
+			place = false;
+			cut = true;
+		}
 		while (at.idx < used && n < max) {
 			uint32_t k = used - at.idx < 8u ? used - at.idx : 8u;
 			if (!f_read(trk_addr(sec) + PT_HDR + at.idx * PT_SIZE, buf, k * PT_SIZE))
 				return n;
 			for (uint32_t i = 0; i < k && n < max; i++, at.idx++) {
 				nav_point_t p;
-				if (!pt_decode(&buf[i * PT_SIZE], &p))
+				bool is = pt_decode(&buf[i * PT_SIZE], &p);
+				*end = at;
+				if (place || !is) {
+					place = false;
+					cut = !is;
 					continue;
+				}
+				if (cut) {
+					p.seg_start = true;
+					cut = false;
+				}
 				n++;
 				if (!fn(&p, &at, ctx))
 					return n;
 			}
 		}
-		if (at.seq == t.seq)
+		if (at.seq == t.seq || at.idx < used)
 			break;
 		at.seq++;
 		at.idx = 0;
 		sec = (sec + 1u) % st.trk_sectors;
-		if (!trk_header(sec, &s) || s != at.seq)
+		if (!trk_header_gone(sec, &s, &gone) || s != at.seq)
 			break;	// the ring came round onto it while this read
 	}
 	return n;
@@ -628,7 +695,7 @@ static bool ap_decode(const uint8_t *r, nav_aprs_pt_t *p)
 	return true;
 }
 
-static bool ap_header(uint32_t i, uint32_t *seq) { return ring_header(ap_addr(i), APRS_MAGIC, seq); }
+static bool ap_header(uint32_t i, uint32_t *seq) { return ring_header(ap_addr(i), APRS_MAGIC, seq, NULL); }
 
 // The log's sector before i in the ring
 static uint32_t ap_prev(uint32_t i)
@@ -1419,8 +1486,9 @@ static void course_start(uint16_t number, bool reverse, bool keep)
 
 // --- TracBack: back along the track, point by point ---
 
-// The ring's sector holding the track sector with sequence seq, while the ring still has it
-static bool trk_sec_of(uint32_t seq, uint32_t *sec)
+// The ring's sector holding the track sector with sequence seq, while the ring still has it, and its mark (no point
+// left in it)
+static bool trk_sec_gone(uint32_t seq, uint32_t *sec, bool *gone)
 {
 	LOCK();
 	bool ok = st.have_cur && seq <= st.cur_seq && st.cur_seq - seq < st.trk_sectors && seq >= st.start_seq;
@@ -1430,7 +1498,13 @@ static bool trk_sec_of(uint32_t seq, uint32_t *sec)
 		return false;
 	*sec = (cur + st.trk_sectors - (cur_seq - seq)) % st.trk_sectors;
 	uint32_t s;
-	return trk_header(*sec, &s) && s == seq;
+	return trk_header_gone(*sec, &s, gone) && s == seq;
+}
+
+static bool trk_sec_of(uint32_t seq, uint32_t *sec)
+{
+	bool gone;
+	return trk_sec_gone(seq, sec, &gone);
 }
 
 // Track points from (seq, idx), that one first, back to the track's oldest, until fn returns false
@@ -1441,8 +1515,9 @@ static void trk_back(uint32_t seq, uint32_t idx, trk_back_fn fn, void *ctx)
 	if (idx >= PTS_PER_SECTOR || !trk_sec_of(seq, &sec))
 		return;
 	uint8_t buf[8 * PT_SIZE];
+	bool gone = false;	// the sector's header says no point is left in it (deleted): its slots aren't read
 	for (;;) {
-		uint32_t hi = idx + 1u;
+		uint32_t hi = gone ? 0u : idx + 1u;
 		while (hi > 0) {
 			uint32_t lo = hi > 8u ? hi - 8u : 0u;
 			if (!f_read(trk_addr(sec) + PT_HDR + lo * PT_SIZE, buf, (hi - lo) * PT_SIZE))
@@ -1461,7 +1536,7 @@ static void trk_back(uint32_t seq, uint32_t idx, trk_back_fn fn, void *ctx)
 		if (seq == 0 || seq - 1u < start)
 			return;
 		sec = trk_prev(sec);
-		if (!trk_header(sec, &s) || s != seq - 1u)
+		if (!trk_header_gone(sec, &s, &gone) || s != seq - 1u)
 			return;
 		seq = s;
 		idx = PTS_PER_SECTOR - 1u;
@@ -1670,7 +1745,8 @@ static bool aprs_range_ok(uint8_t r)
 // 57 course leg, 58 target height, 60 ascent, 64 descent, 68 TracBack's point (sequence, 72 slot), 74 the way on,
 // 78 the course's name, 90 the track log's spacing (0xFF in a record from before it: the default), 91 the panning
 // speed, 92 the APRS log's start sequence, 96 APRS stations, 97 APRS range, 98 APRS heard, 99 Old APRS tracks, 100
-// the hunt marks hidden, 101 the contour lines hidden; 124 CRC
+// not used (left erased: the firmware this one grew from keeps a map setting there), 101 the contour lines hidden;
+// 124 CRC
 static void state_encode(uint8_t *r)
 {
 	memset(r, 0xFF, STATE_SIZE);
@@ -1710,7 +1786,6 @@ static void state_encode(uint8_t *r)
 	r[97] = nv.set.aprs_range;
 	r[98] = nv.set.aprs_simplex ? 1u : 0u;
 	r[99] = nv.set.aprs_old ? 1u : 0u;
-	r[100] = nv.set.hunt_hidden ? 1u : 0u;
 	r[101] = nv.set.topo_hidden ? 1u : 0u;
 	r[102] = nv.set.names_hidden ? 1u : 0u;
 	UNLOCK();
@@ -1735,8 +1810,7 @@ static bool state_decode(const uint8_t *r)
 	nv.set.aprs_range = aprs_range_ok(r[97]) ? r[97] : NAV_APRS_RANGE_DEFAULT;
 	nv.set.aprs_simplex = r[98] == 1u;	// 0xFF from before it: All
 	nv.set.aprs_old = r[99] == 1u;		// and the last day's
-	nv.set.hunt_hidden = r[100] == 1u;	// 0xFF from before it: shown
-	nv.set.topo_hidden = r[101] == 1u;	// the same
+	nv.set.topo_hidden = r[101] == 1u;	// 0xFF from before it: shown
 	nv.set.names_hidden = r[102] == 1u;	// the same
 	st.a_start_seq = get32(&r[92]) == 0xFFFFFFFFu ? 0u : get32(&r[92]);
 	memset(&nv.target, 0, sizeof nv.target);
@@ -2596,6 +2670,148 @@ static void do_aprs_trim(void)
 	UNLOCK();
 }
 
+#if CONFIG_NAV_FORGET
+// --- The track's points of a time span deleted (navigate_track_forget), a few sectors a pass ---
+
+// One sector of the pass: each of its points in the span deleted. Its flags byte goes to zero first, one byte that
+// a power cut leaves whole or not a point's, and no state of the slot after that reads as a point; then the slot is
+// written over with zeros, the ones next to each other in one write. *wrote: it wrote; *left: a point is left in it
+// (or it couldn't be read). False: a write failed
+static bool forget_sector(uint32_t sec, uint32_t used, uint32_t from, uint32_t to, bool *wrote, bool *left)
+{
+	uint8_t buf[8 * PT_SIZE];
+	for (uint32_t lo = 0; lo < used; lo += 8u) {
+		uint32_t n = used - lo < 8u ? used - lo : 8u, run = n;	// run: the first of the slots to write (n: none)
+		uint32_t a = trk_addr(sec) + PT_HDR + lo * PT_SIZE;
+		if (!f_read(a, buf, n * PT_SIZE)) {
+			*left = true;
+			return true;
+		}
+		for (uint32_t i = 0; i <= n; i++) {
+			nav_point_t p;
+			bool is = i < n && pt_decode(&buf[i * PT_SIZE], &p);
+			if (is && p.time >= from && p.time < to) {
+				memset(&buf[i * PT_SIZE], 0, PT_SIZE);
+				if (!f_write(a + i * PT_SIZE + PT_FLAGS_AT, &buf[i * PT_SIZE], 1u))
+					return false;
+				*wrote = true;
+				if (run == n)
+					run = i;
+				continue;
+			}
+			if (is)
+				*left = true;
+			if (run != n) {
+				if (!f_write(a + run * PT_SIZE, &buf[run * PT_SIZE], (i - run) * PT_SIZE))
+					return false;
+				run = n;
+			}
+		}
+	}
+	return true;
+}
+
+// A pass of the first span waiting: FORGET_SECTORS sectors on from where the last pass stopped (it ends after one it
+// wrote in), from the track's oldest sector to the one being filled. A sector left without a point gets its header's
+// mark; at the end the track starts after the oldest ones left so (2.4), and a track without any point is cleared
+static void forget_step(void)
+{
+	LOCK();
+	bool any = nv.fg_n != 0;
+	uint32_t from = nv.fg_q[0].from, to = nv.fg_q[0].to;
+	UNLOCK();
+	if (!any)
+		return;
+	trk_snap_t t;
+	bool track = trk_snap(&t), done = !track, empty = false;
+	if (track && !nv.fg_run) {
+		uint32_t sec;
+		trk_oldest_sec(&t, &sec, &nv.fg_seq);
+		nv.fg_keep = nv.fg_seq;
+		nv.fg_run = nv.fg_lead = true;
+	}
+	for (uint32_t k = 0; !done && k < FORGET_SECTORS; k++) {
+		uint32_t seq = nv.fg_seq, sec;
+		bool last = seq >= t.seq, gone = false, wrote = false, left = false;
+		// (a sector the track no longer has, cleared, trimmed or come round over since the pass began: nothing left)
+		if (seq <= t.seq && trk_sec_gone(seq, &sec, &gone) && !gone) {
+			if (!forget_sector(sec, last ? t.used : PTS_PER_SECTOR, from, to, &wrote, &left))
+				break;
+			uint8_t z = 0;
+			if (!left && !last && !f_write(trk_addr(sec) + TRK_GONE_AT, &z, 1u))
+				break;
+		}
+		if (left)
+			nv.fg_lead = false;
+		else if (nv.fg_lead && !last)
+			nv.fg_keep = seq + 1u;
+		nv.fg_seq = seq + 1u;
+		if (last) {
+			done = true;
+			empty = nv.fg_lead && !left;
+		} else if (wrote) {
+			break;
+		}
+	}
+	if (st.failed) {	// a write failed: nothing more is written, and what waits goes (not counted as done)
+		LOCK();
+		nv.fg_n = 0;
+		nv.fg_run = false;
+		set_error(NAV_ERR_STORE);
+		UNLOCK();
+		return;
+	}
+	if (!done)
+		return;
+	bool recount = false;
+	LOCK();
+	if (track && empty && st.have_cur) {	// as a clear leaves it
+		st.start_seq = st.cur_seq + 1u;
+		st.cur_idx = PTS_PER_SECTOR;
+		st.points = 0;
+		nv.logged_any = false;
+		nv.state_dirty = true;
+	} else if (track && nv.fg_keep > st.start_seq) {
+		st.start_seq = nv.fg_keep;
+		nv.state_dirty = true;
+		recount = true;
+	}
+	for (uint8_t i = 1; i < nv.fg_n; i++)
+		nv.fg_q[i - 1u] = nv.fg_q[i];
+	if (nv.fg_n != 0)
+		nv.fg_n--;
+	nv.fg_done++;
+	nv.fg_run = false;
+	UNLOCK();
+	if (recount)
+		trk_count();
+	LOCK();
+	nv.serial++;
+	UNLOCK();
+}
+
+bool navigate_track_forget(uint32_t from, uint32_t to)
+{
+	LOCK();
+	bool ok = st.ready && !st.failed && to > from && nv.fg_n < NAV_FORGET_MAX;
+	if (ok) {
+		nv.fg_q[nv.fg_n].from = from;
+		nv.fg_q[nv.fg_n].to = to;
+		nv.fg_n++;
+	}
+	UNLOCK();
+	return ok;
+}
+
+void navigate_track_forgets(uint8_t *waiting, uint16_t *done)
+{
+	LOCK();
+	*waiting = nv.fg_n;
+	*done = nv.fg_done;
+	UNLOCK();
+}
+#endif	// CONFIG_NAV_FORGET
+
 // The oldest waypoint (by when it was marked, then by number), one pass over the slots
 typedef struct {
 	bool any;
@@ -2706,6 +2922,9 @@ void navigate_poll(uint32_t now_ms)
 	if (tracback)
 		tracback_start();
 	tracback_measure();
+#if CONFIG_NAV_FORGET
+	forget_step();
+#endif
 	if (clear) {
 		LOCK();
 		if (st.have_cur) {

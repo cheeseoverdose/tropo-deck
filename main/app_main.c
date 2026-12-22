@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 // Start-up: the hardware, the stored settings and data, the services, then the UI loop on this task
 #include "app.h"
 #include "ui/ui.h"
 #include "tiles.h"
-#include "bt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -47,8 +47,6 @@ void app_main(void)
 	navigate_init(hw_ms());
 	weather_set_lock(app_lock, app_unlock);
 	weather_init();
-	bal_load();
-	bt_init();
 	app_wx_sources();
 	if (hw_sd_ok()) {
 		splash("Opening the map");
@@ -63,7 +61,6 @@ void app_main(void)
 	uint32_t last = 0;
 	for (;;) {
 		ui_run_once();
-		scr_bt_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

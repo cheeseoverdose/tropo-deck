@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 //
 // The link: messages in and out, the speed header before every burst, the receiver choosing the next level in its
 // acknowledgement, selective repeat. It knows nothing of the radio chip: the radio task (the PHY) asks it what to send
@@ -25,6 +26,13 @@
 #define TL_MAX_MSG	(256u * 1024u)
 #define TL_MAX_TRIES	6		// bursts in a row with nothing acknowledged
 #define TL_ACK_DELAY_MS	25		// after a burst ends, before its ACK
+// A station whose top level is the shared level sends and hears through an FM radio's audio path (a handheld with a
+// computer on its cable): its transmitter and its receive path take longer to turn around than a LilyGO's chip does
+#define TL_FM_ACK_DELAY_MS	150		// after its burst ends, before our ACK: its receive path is back by then
+#define TL_FM_ACK_PREAMBLE	480		// ... and our ACK header's preamble, chips (240 ms): wherever its receiver
+						// joins, it still has the sync ahead of it
+#define TL_FM_ACK_WAIT_MS	500		// its own ACK of a burst of ours comes this much later: its transmitter's
+						// start and a 200 ms lead-in before the header
 #define TL_MAX_BURST_MS	9000u		// one burst's blocks, at most (under the 2-minute rule with lots to spare)
 
 enum { TL_ST_QUEUED, TL_ST_SENDING, TL_ST_SENT, TL_ST_DELIVERED, TL_ST_FAILED };
@@ -67,6 +75,8 @@ typedef struct {
 	uint8_t hdr[TL_HDR_LEN];
 	uint8_t level, nblk, blen;
 	uint8_t *blk[TL_MAX_BLK];
+	uint16_t hdr_pre;	// the header's preamble on the shared level, chips (0: TL_HDR_PREAMBLE): longer for an ACK to an
+				// FM radio
 } tl_tx_t;
 
 // What the radio listens for after a header: nblk blocks of blen at level, until until_ms
@@ -133,6 +143,7 @@ typedef struct {
 		bool due;
 		tl_hdr_t h;
 		uint32_t at_ms;
+		uint16_t pre;	// its header's preamble (tl_tx_t.hdr_pre)
 	} ack;
 	uint32_t busy_until, backoff_until;
 	int noise_dbm;		// idle noise on the calling level (0: not measured)

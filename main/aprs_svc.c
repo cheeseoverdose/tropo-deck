@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 //
 // APRS over the link, the way the DM-32UV's firmware does it on its T-Deck channel: AX.25 UI frames (no FCS: the
 // link's CRC and Reed-Solomon cover them) carried as TL_PT_AX25 on the calling level. Messages with numbers, acks and
-// three retries; positions into the heard list and the heard map; weather reports into the ballistics weather.
+// three retries; positions into the heard list and the heard map; weather reports into the Weather screen.
 #include "app.h"
 #include "aprs/ax25.h"
 #include "aprs/aprs_fmt.h"
+#include "inbox.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -175,16 +177,52 @@ static station_t *sta_get(const char *call)
 }
 
 // ---- From the link ------------------------------------------------------------------------------------------------
+// A line in the messages list from a station: a text that came over the link, or what became of a file (inbox.c)
+_Static_assert(INBOX_LINE == MSG_TEXT, "a line of the inbox is a line of the messages list");
+static void note_in(void *ctx, const char *src, const char *line)
+{
+	(void)ctx;
+	app_lock();
+	msg_t *m = msg_new();
+	snprintf(m->peer, sizeof(m->peer), "%s", src);
+	snprintf(m->text, sizeof(m->text), "%s", line);
+	m->flags = MSG_IN;
+	app_unlock();
+}
+
+// A text or a file from a computer behind another station's radio (Tropo Pi through a DM-32UV, another LilyGO radio's
+// computer): the link has put it together and acknowledged its blocks. The text goes in the messages list; the file
+// is checked and kept on the card, or in the radio's own flash without one, and a line says where. The card is
+// written outside the app's lock
+static void link_message(const char *src, uint8_t ptype, const uint8_t *data, uint32_t len)
+{
+	if (ptype == TL_PT_TEXT) {
+		inbox_text(src, data, len, note_in, NULL);
+	} else {
+		char path[160];
+		bool card = hw_sd_ok();
+		(void)inbox_file(src, data, len, card ? hw_sd_root() : hw_flash_root(), card ? "card" : "radio", note_in, NULL,
+				 path, sizeof(path));
+	}
+	if (S.beep_msg)
+		hw_beep(1200, 120);
+	ui_dirty_from_task();
+}
+
 void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len,
 		     uint8_t level, int rssi)
 {
 	(void)dst;
 	(void)level;
+	if (ptype == TL_PT_TEXT || ptype == TL_PT_FILE) {
+		link_message(src, ptype, data, len);
+		return;
+	}
 	app_lock();
 	const tl_peer_t *peer = tl_link_peer(&LINK, src);
 	if (ptype != TL_PT_AX25) {
 		app_unlock();
-		return;	// files and mail: not yet
+		return;	// mail and objects: not here
 	}
 	ax25_frame_t f;
 	aprs_parsed_t p;

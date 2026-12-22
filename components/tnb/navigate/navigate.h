@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tramper Nav Basic Authors
+// Copyright (c) 2026 The Tropo Authors
 // Basic eTrex-style navigation (docs/spec/navigate.md): a track log, waypoints, courses, a go-to target (a waypoint, a
 // point, a course followed point by point, or TracBack back along the track) and a trip computer, kept in the board's
 // navigation area of the data flash (hal_flash_map_t.navigate_*).
@@ -60,10 +61,10 @@ typedef struct {
 	uint8_t symbol;		// NAV_SYM_*: what it marks
 } nav_wpt_t;
 
-// Waypoint symbols: a plain waypoint; the hunter's calculator's target and the place it was shot from (marked
-// together: the map joins each shot to the target marked within NAV_HUNT_PAIR_S of it)
-enum { NAV_SYM_NONE, NAV_SYM_TARGET, NAV_SYM_SHOT };
-#define NAV_HUNT_PAIR_S	120u
+// Waypoint symbols: a plain waypoint is the only one this firmware makes. The byte is stored and copied as it is, so
+// a waypoint that came with another symbol (1 and 2 in the firmware this one grew from) keeps it; the map draws every
+// waypoint the same
+enum { NAV_SYM_NONE };
 
 typedef struct {
 	int32_t lat, lon;
@@ -126,7 +127,6 @@ typedef struct {
 	bool aprs_simplex;	// APRS heard: only the positions heard direct shown (else through digipeaters too)
 	uint8_t aprs_range;	// APRS range: stations shown this many NAV_APRS_RANGE_STEP_M from the radio at most
 	bool aprs_old;		// Old APRS tracks: every position logged shown, not only NAV_APRS_SHOW_S of them
-	bool hunt_hidden;	// the hunter's calculator's targets and shots left off the map
 	bool topo_hidden;	// the contour lines left off the map
 	bool names_hidden;	// the basemap's names (towns, peaks, huts) left off the map
 } nav_settings_t;
@@ -238,6 +238,17 @@ void navigate_aprs_clear(void);
 bool navigate_track_trim(void);
 bool navigate_wpt_trim(void);
 bool navigate_aprs_trim(void);	// the APRS log's oldest quarter, as the track's
+#if CONFIG_NAV_FORGET
+// The track's points from a time up to another (as nav_fix_t.time; the second not included) go: a day of it, where
+// a copy of the track deleted that day. Their slots are marked deleted and written over with zeros, so the rest of
+// the track stays where it is; the oldest sectors left without a point are given back as a trim gives them, and a
+// track left without any is cleared. Queued for the housekeeping task, which goes through the track a few
+// sectors a pass: false without the area, for a span of nothing (to at or before from), or while NAV_FORGET_MAX wait
+#define NAV_FORGET_MAX		4u
+bool navigate_track_forget(uint32_t from, uint32_t to);
+// How those stand: the ones waiting or running, and how many have finished since start-up (it wraps)
+void navigate_track_forgets(uint8_t *waiting, uint16_t *done);
+#endif
 bool navigate_wpt_rename(uint16_t number, const char *name);
 bool navigate_goto_wpt(uint16_t number);
 void navigate_goto_point(int32_t lat, int32_t lon, const char *name);
@@ -261,7 +272,8 @@ bool navigate_wpt_find(uint16_t number, nav_wpt_t *out);
 bool navigate_wpt_at(uint16_t slot, nav_wpt_t *out);
 // Every waypoint, in no particular order, until fn returns false. Returns how many it gave
 uint16_t navigate_wpt_each(bool (*fn)(const nav_wpt_t *w, void *ctx), void *ctx);
-// Track points, newest first, at most max, until fn returns false. Returns how many it gave
+// Track points, newest first, at most max, until fn returns false. Returns how many it gave. A point whose slot
+// before it holds none (deleted: navigate_track_forget) comes as a segment's first: no line crosses what was deleted
 uint32_t navigate_track_each(uint32_t max, bool (*fn)(const nav_point_t *p, void *ctx), void *ctx);
 // The oldest point of the track (Back to start); false when the track is empty
 bool navigate_track_oldest(nav_point_t *out);
@@ -275,8 +287,10 @@ typedef struct {
 bool navigate_track_ends(nav_track_at_t *oldest, nav_track_at_t *newest);
 // Track points after a place, oldest first, at most max, until fn returns false. From the oldest point when the place
 // is NULL or not one the track holds (the points after it trimmed, cleared or come round over, or a place it never
-// had): *from_oldest says so. Returns how many it gave
-uint32_t navigate_track_after(const nav_track_at_t *after, uint32_t max, bool *from_oldest,
+// had): *from_oldest says so. *end gets the place of the last slot it passed, a point or a deleted one (left as it
+// was when it passed none), so a copy that asks after it next never goes over deleted slots again. Returns how many
+// it gave
+uint32_t navigate_track_after(const nav_track_at_t *after, uint32_t max, bool *from_oldest, nav_track_at_t *end,
 			      bool (*fn)(const nav_point_t *p, const nav_track_at_t *at, void *ctx), void *ctx);
 bool navigate_course_find(uint16_t number, nav_course_t *out);
 // The course in a slot a read gave; false when it isn't one now

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 // Draws the T-Beam 1W's screens on a computer, with a walk from a fake GPS and a few stations and messages heard, by
 // pressing its two buttons: host/build/tbeam-shots/*.ppm (make -C host tbeam-shots turns them into PNGs). Each OLED
 // pixel is drawn 4 x 4, lit pixels a pale blue, as the panel looks.
@@ -109,7 +110,7 @@ static void splash(void)
 {
 	o_noclip();
 	o_clear();
-	o_text_c(&O8, OLED_W / 2, 6, "Kerchunk", C_ON);
+	o_text_c(&O8, OLED_W / 2, 6, "Tropo Beam", C_ON);
 	o_text_c(&O5, OLED_W / 2, 26, "for the T-Beam 1W", C_ON);
 	o_text_c(&O5, OLED_W / 2, 40, "Starting", C_ON);
 	o_text_c(&O5, OLED_W / 2, 55, "v" APP_VERSION, C_ON);

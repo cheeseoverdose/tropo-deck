@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
 // Draws the T-Deck's screens on a computer, with a walk from a fake GPS, a few stations and messages heard, and the
 // test map pack: host/build/shots/*.ppm (make -C host shots turns them into PNGs)
 #include "app.h"
-#include "bt.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "aprs/ax25.h"
@@ -66,12 +66,6 @@ static void heard(const char *from, const char *info, int rssi, uint8_t top)
 	tl_link_rx_end(&LINK, hw_ms());
 }
 
-void bt_host_devices(void);
-void bt_host_shots(void);
-void bt_host_range_take(void);
-void bt_host_range_marks(void);
-void bt_host_range_use(void);
-
 static void shot(const char *name)
 {
 	ui_dirty();
@@ -103,13 +97,6 @@ int main(void)
 	mkdir("build/shots", 0755);
 	remove("/tmp/tdeck_msgs.bin");
 	hw_init();
-	{	// what an earlier run kept on the card
-		char p[160];
-		snprintf(p, sizeof(p), "%s/kerchunk_shots.bin", hw_sd_root());
-		remove(p);
-		snprintf(p, sizeof(p), "%s/chrono_log.csv", hw_sd_root());
-		remove(p);
-	}
 	settings_load();
 	snprintf(S.call, sizeof(S.call), "ZL0TST");
 	S.ssid = 7;
@@ -117,8 +104,6 @@ int main(void)
 	tnb_glue_init();
 	navigate_init(hw_ms());
 	weather_init();
-	bal_load();
-	bt_init();
 	app_wx_sources();
 	tiles_open(hw_sd_root());
 	gps_start();
@@ -199,15 +184,6 @@ int main(void)
 	scr_stations_open();
 	shot("12_stations");
 	ui_home();
-	scr_ballistics_open();
-	shot("13_ballistics");
-	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 11);
-	shot("14_ballistics_rows");
-	ui_home();
-	scr_ballistics_open();
-	keys((int[]){ K_UP, K_OK, K_OK }, 3);
-	shot("15_dope");
-	ui_home();
 	scr_radio_open();
 	shot("16_radio");
 	ui_home();
@@ -228,43 +204,10 @@ int main(void)
 	ui_home();
 	S.night = true;
 	gfx_theme(true);
-	scr_ballistics_open();
+	scr_weather_open();
 	shot("21_night");
-	// Bluetooth: a Kestrel DROP, an FX Pocket Pro and a rangefinder learned with the explorer
 	S.night = false;
 	gfx_theme(false);
-	ui_home();
-	bt_host_devices();
-	scr_bt_open();
-	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_OK }, 4);
-	shot("22_bt_find");
-	ui_home();
-	bt_host_range_take();
-	bt_host_shots();
-	scr_bt_open();
-	shot("23_bluetooth");
-	keys((int[]){ K_OK }, 1);
-	shot("24_kestrel");
-	keys((int[]){ K_BACK, K_DOWN, K_OK }, 3);
-	shot("25_chronograph");
-	keys((int[]){ K_BACK, K_DOWN, K_OK, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_OK }, 11);
-	bt_host_range_marks();
-	shot("26_learn");
-	bt_host_range_use();
-	scr_bt_poll();
-	ui_home();
-	scr_bt_open();
-	keys((int[]){ K_DOWN, K_DOWN, K_OK }, 3);
-	shot("27_rangefinder");
-	ui_home();
-	scr_ballistics_open();
-	shot("28_ballistics_bt");
-	{
-		uint32_t code;
-		btc_pair_ask(BT_CHRONO, 2, 0, &code);
-		scr_bt_poll();
-		shot("29_pairing");
-	}
 	// The aerial photos: A on the map switches (and back, for what comes after); Settings shows both packs
 	ui_home();
 	scr_map_open(false);

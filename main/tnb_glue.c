@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
-// What the Tramper Nav Basic modules expect around them (components/tnb/shim): the navigation engine's data flash is
+// Copyright (c) 2026 The Tropo Deck Authors
+// What the modules from the DM-32UV firmware (Tropo, and Tramper Nav Basic before it) expect around them (components/tnb/shim): the navigation engine's data flash is
 // the "nav" partition on the T-Deck (2 MB: waypoints, courses, about 55,000 track points and the APRS log), and RAM
 // on the host.
 #include "board.h"

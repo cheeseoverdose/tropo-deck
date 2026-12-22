@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
-# Kerchunk link: the air protocol
+<!-- Copyright (c) 2026 The Tropo Deck Authors -->
+# Tropo link: the air protocol
 
-How Kerchunk Deck (the T-Deck) and Tramper Nav Basic (the DM-32UV) share a 70 cm channel, and how two T-Decks pick
-their speed. The reference code is `components/tlink` (MIT, plain C, no allocation in `tl_frame` and `tl_smodem`):
+How Tropo Deck (the T-Deck), Tropo Beam (the T-Beam 1W) and Tropo (the DM-32UV's firmware) share a 70 cm channel,
+and how two LilyGO radios pick their speed. It is the air protocol Kerchunk Deck speaks too. The reference code is `components/tlink` (MIT, plain C, no allocation in `tl_frame` and `tl_smodem`):
 `tl_frame.c` is everything a radio needs to be heard and to hear on the shared level, `tl_smodem.c` is the shared
 level as 8 kHz audio for radios without an FSK chip (the DM-32UV), and `tl_link.c` is the T-Deck's link state
 machine. `host/test_link.c` and `host/test_smodem.c` test them.
@@ -81,8 +82,8 @@ bits. Callsigns are in plain text on every transmission, which covers station id
 - `idx` 0-15: the block's place in the burst (for the ACK bitmap); the burst number's low 4 bits guard against
   confusing two bursts.
 - `msg`: the sender's message number; with the source callsign it names the message being put together.
-- `type`: 1 an AX.25 frame (APRS, without its FCS), 2 Kerchunk mail, 3 a waypoint, course or track, 4 a file,
-  5 long text.
+- `type`: 1 an AX.25 frame (APRS, without its FCS), 2 mail, 3 a waypoint, course or track, 4 a file, 5 text
+  (section 7.1 has the last two's bytes).
 - `offset`, `total`: where the data goes and the message's length; the data length is `min(capacity, total - offset)`.
 - CRC-16/CCITT (init 0xFFFF, polynomial 0x1021) over everything before it.
 - Parity: 16 bytes of Reed-Solomon on the shared and FSK levels (8 bad bytes, or 16 erased, are put right), 4 on LoRa
@@ -101,7 +102,8 @@ the same length; the header gives it.
 4. **Blocks**, back to back, at that level; each has its own preamble and sync. A burst is at most 16 blocks and
    9 seconds. Nothing stays keyed for 2 minutes: the T-Deck's radio stops any transmission at 120 s whatever happens.
 5. **ACK** (DATA only): 25 ms after the burst, on the calling level, the receiver sends an ACK header: the bitmap of
-   blocks that arrived, the signal it heard, and the **next level**, which it chooses:
+   blocks that arrived, the signal it heard, and the **next level**, which it chooses (to and from an FM radio the
+   times are longer: 5.1):
    - down one rung after two or more lost blocks (or none arriving);
    - up one rung only when the signal is 8 dB over the next rung's need and nothing was lost;
    - down to the fastest rung the signal holds with 3 dB to spare, when it has faded;
@@ -119,6 +121,23 @@ UI bursts (APRS: positions, messages and their acks, weather) always go on the c
 does its own acknowledgement and retries (message numbers, `ack`, up to three retries 30, 60 and 120 s apart), exactly
 as on the DM-32UV's APRS channel.
 
+### 5.1 To and from an FM radio
+
+A station whose top level is the shared level sends and hears through an FM radio's audio path: a DM-32UV with a
+computer on its cable (Tropo's data mode, its `docs/spec/link-data.md`). Its transmitter and its receive path take
+longer to turn around than a LilyGO's chip, so with the shared level as the calling level (`tl_link.h`):
+
+| | A LilyGO radio | An FM radio |
+|---|---|---|
+| Our ACK of its DATA burst | 25 ms after the burst, 96 chips of preamble | 150 ms after (`TL_FM_ACK_DELAY_MS`), 480 chips of preamble (`TL_FM_ACK_PREAMBLE`, 240 ms): its receive path, back from sending, still has the sync ahead of it |
+| Waiting for its ACK of ours | the header's air time and 475 ms | 500 ms more (`TL_FM_ACK_WAIT_MS`): its transmitter's start and a 200 ms lead-in come before its header. A station not heard yet gets the longer wait too |
+| Others keeping off the channel | until the ACK's time has passed | that much longer |
+
+The FM radio itself acknowledges a burst at once when all its blocks have come, or when the time the header gives
+for them has passed, and its computer waits 3 s for an ACK. It sends at most 4 blocks a burst. What is sent to it
+waits in 1280 bytes for its computer to read (a 9 s burst on the shared level, 8 blocks, fits): a block that found
+no room isn't in its ACK's bitmap, and comes again.
+
 ## 6. Reed-Solomon
 
 Over GF(256) with field polynomial 0x11D, generator roots alpha^0 .. alpha^(n-1) (first consecutive root 0), codes
@@ -130,12 +149,29 @@ An APRS frame is an AX.25 UI frame without its FCS (the block's CRC and parity c
 T-Deck (the DM-32UV keeps its own), the source, no digipeaters, control 0x03, PID 0xF0, then the information field.
 Positions, messages and weather are the formats the DM-32UV already sends and parses.
 
+### 7.1 Text and files
+
+A computer behind a station's radio sends these as DATA bursts to one station (acknowledged), or text as UI bursts
+to everyone: Tropo Pi through a DM-32UV does. The message's bytes, once its blocks are put together:
+
+| Type | Bytes |
+|---|---|
+| 5, text | UTF-8 |
+| 4, a file | `01` (the version), the name's length (1 byte), the name (UTF-8, 60 bytes at most), the content's CRC-32 (4 bytes, little endian), the content |
+
+On these radios (`main/inbox.c`) a text goes in the Messages list, from its sender, in lines of 67 characters (ten at
+most; a character the screen can't draw shows as `?`). A file is checked against its CRC-32 and kept as
+`inbox/<name>` on the card, or in the radio's own flash (`/data/inbox`) without a card; the name loses anything of a
+path or that a FAT card won't take, and a second file of a name gets a number before it. A line in Messages says
+what came and where it is, or that it didn't arrive whole or that there was nowhere to keep it.
+
 ## 8. The DM-32UV's side
 
-Tramper Nav Basic's `kerchunk-link` branch (`CONFIG_KERCHUNK_LINK`, its `docs/spec/kerchunk-link.md`), with the same
-`tl_frame`, `tl_rs` and `tl_smodem` files in `core/klink` (only a copyright line differs; change both):
+Tropo (github.com/cheeseoverdose/tropo; `CONFIG_TROPO_LINK`, its `docs/spec/tropo-link.md` and, for the data mode a
+computer on its cable uses, `docs/spec/link-data.md`), with the same `tl_frame`, `tl_rs` and `tl_smodem` files in
+`core/klink` (only the copyright lines differ; change both):
 
-- Tools > APRS > **Kerchunk link** On: APRS works on the link's channel (432.650 MHz until set, typed on the Frequency
+- Tools > APRS > **Tropo link** On: APRS works on the link's channel (432.650 MHz until set, typed on the Frequency
   row) instead of 144.575; Off: back to AFSK on APRS's frequency, as it was.
 - Transmit: each APRS frame alone in a UI burst on the shared level, from the frame's own source callsign to `QST`,
   top level shared, no digipeater path in the frame; PCM through the board's `tx_pcm_start` (the path APRS's tones and
@@ -143,7 +179,9 @@ Tramper Nav Basic's `kerchunk-link` branch (`CONFIG_KERCHUNK_LINK`, its `docs/sp
   558), 25 kHz. A frame of up to 330 bytes is up to 4 blocks; the longest burst is 5.4 s with a 1 s TX delay.
 - Receive: on the link's channel the receive path runs `tl_smod_rx` instead of the AFSK decoder; a UI header on the
   shared level opens a burst, its type 1 blocks are put together and handed to APRS as frames off the air. ACKs,
-  DATA bursts and other levels are left alone.
+  DATA bursts and other levels are left alone, unless a computer on the cable has the link's data mode on: then a
+  DATA burst to the radio's callsign is taken and acknowledged by the radio, and its blocks and every header go to
+  the computer, which also sends its own bursts through the radio (5.1).
 - The modem's state is borrowed from the RTOS heap while it sends or listens (about 2 KB each way).
 - Host tested both ways through the same radio models as `host/test_smodem.c`, and through the DM-32UV's radio core
   (a beacon out, a T-Deck's message and position in, the ack back). Still for the bench: the deviation, the transmit
