@@ -77,6 +77,47 @@ static void key(int k)
 }
 // Nobody is on the air to take what is sent here, and three sends at most may be waiting: each is given up once
 // it has been looked at
+// What a toast looks like on the screen just drawn: the box its border makes and the box its letters fill, found by
+// their colors in the rows where a toast is (nothing else may be there). False: no toast
+typedef struct { int x0, y0, x1, y1; } box_t;
+static bool toast_seen(box_t *edge, box_t *ink)
+{
+	const uint16_t *fb = hw_fb();
+	*edge = *ink = (box_t){ LCD_W, LCD_H, -1, -1 };
+	for (int y = LCD_H - 70; y < LCD_H; y++)
+		for (int x = 0; x < LCD_W; x++) {
+			uint16_t c = fb[y * LCD_W + x];
+			box_t *b = c == th.acc ? edge : c == th.barfg ? ink : NULL;
+			if (b == NULL)
+				continue;
+			b->x0 = x < b->x0 ? x : b->x0;
+			b->x1 = x > b->x1 ? x : b->x1;
+			b->y0 = y < b->y0 ? y : b->y0;
+			b->y1 = y > b->y1 ? y : b->y1;
+		}
+	return edge->x1 > edge->x0 && ink->x1 > ink->x0;
+}
+// A toast of n letters, drawn: is every letter of it inside its box, with room to spare on every side?
+static bool toast_whole(int n, int *lines)
+{
+	char text[80];
+	box_t edge, ink;
+	for (int i = 0; i < n; i++)
+		text[i] = i % 7 == 6 ? ' ' : (char)('A' + i % 26);
+	text[n - 1] = 'W';	// a wide letter last: one cut off at the edge would show
+	text[n] = 0;
+	ui_toast("%s", text);
+	ui_dirty();
+	ui_run_once();
+	if (!toast_seen(&edge, &ink))
+		return false;
+	*lines = (ink.y1 - ink.y0 + 1 + 11) / 12 > 1 && edge.y1 - edge.y0 > 26 ? (edge.y1 - edge.y0 + 1 - 8) / 12 : 1;
+	// each line holds as many letters as it can: the last letter of the text is on the last line, and with n letters
+	// on one line the ink is n letters wide, less the gaps at the ends of the two outermost
+	return ink.x0 >= edge.x0 + 6 && ink.x1 <= edge.x1 - 6 && ink.y0 >= edge.y0 + 3 && ink.y1 <= edge.y1 - 3 &&
+	       (*lines > 1 || ink.x1 - ink.x0 + 1 >= (n - 1) * (n <= 37 ? 8 : 6));
+}
+
 static void drop_send(void)
 {
 	voice_status_t s;
@@ -338,6 +379,16 @@ int main(void)
 	check(on("Microphone test") && now()->state == VS_TEST && sim_mic_on(),
 	      "the microphone test turns the microphone on");
 	check(now()->level[0] > 30 && now()->level[1] < 10, "... and shows the two inputs");
+	// What the bottom of the screen says for a moment is never cut off at its edges, however long it is (the
+	// bottom of this screen is empty, so a toast is all there is to see there)
+	int lines = 0;
+	check(toast_whole(13, &lines) && lines == 1, "a short toast: one line");
+	check(toast_whole(37, &lines) && lines == 1, "one of 37 letters: still one line in the letters the lists use");
+	check(toast_whole(38, &lines) && lines == 1, "one of 38: the small letters, and all of it is there");
+	check(toast_whole(49, &lines) && lines == 1, "one of 49, the most the small letters take in a line");
+	check(toast_whole(50, &lines) && lines == 2, "one of 50: two lines");
+	check(toast_whole(63, &lines) && lines == 2, "the longest there is, 63 letters: two lines, all of it there");
+	run(3000);	// the toast gone
 	uint8_t gain = VOICE.gain;
 	key(K_RIGHT);
 	run(300);

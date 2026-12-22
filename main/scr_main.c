@@ -390,7 +390,8 @@ static void trip_draw(screen_t *s)
 	g_printf(&F8, 8, y, th.fg, "Moving %s   Stopped %s", a, b);
 	y += 20;
 	uint32_t mv = v.trip.moving_s ? v.trip.odo_m * 36 / 10 / v.trip.moving_s : 0;
-	uint32_t ov = v.trip.moving_s + v.trip.stopped_s ? v.trip.odo_m * 36 / 10 / (v.trip.moving_s + v.trip.stopped_s) : 0;
+	uint32_t all_s = v.trip.moving_s + v.trip.stopped_s;
+	uint32_t ov = all_s ? v.trip.odo_m * 36 / 10 / all_s : 0;
 	g_printf(&F8, 8, y, th.fg, "Average %lu.%lu (moving %lu.%lu) km/h", (unsigned long)(ov / 10), (unsigned long)(ov % 10),
 		 (unsigned long)(mv / 10), (unsigned long)(mv % 10));
 	y += 20;

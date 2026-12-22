@@ -21,7 +21,7 @@
 extern uint32_t sim_ms;
 extern bool sim_cw_key;
 extern const int16_t *sim_mic;
-extern int sim_mic_pairs;
+extern int sim_mic_pairs, sim_mic_dead;
 void sim_key(int k);
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
@@ -190,6 +190,31 @@ static void voice_shots(void)
 	for (int i = 0; i < 30; i++)
 		voice_step();
 	shot("49d_voice_mic_test");
+	// what real boards are reported to do: clicks on the microphone's line, and a converter that sends nothing
+	for (int i = 500; i < 16000 * 8; i += 311 + i % 97)
+		mic[2 * i] = mic[2 * i + 1] = (int16_t)(i % 2 ? 14000 : -9000);
+	keys((int[]){ K_RIGHT, K_LEFT }, 2);	// the gain changed and changed back: the test starts again
+	voice_step();
+	scr_extra_poll();
+	for (int i = 0; i < 120; i++)
+		voice_step();
+	shot("49f_voice_mic_clicks");
+	sim_mic_dead = -1;
+	keys((int[]){ K_RIGHT, K_LEFT }, 2);
+	voice_step();
+	scr_extra_poll();
+	for (int i = 0; i < 60; i++)
+		voice_step();
+	shot("49g_voice_mic_dead");
+	sim_mic_dead = 0;
+	// what the bottom of the screen says for a moment: a short line, one too long for the big letters, one for two
+	ui_toast("Position sent");
+	shot("49h_toast");
+	ui_toast("No DM-32UV hears this; about 150 kHz wide");
+	shot("49i_toast_small");
+	ui_toast("To ZL2TDK-15: hold the trackball down and talk, or press space");
+	shot("49j_toast_two_lines");
+	sim_ms += 5000;	// the toast gone
 	ui_home();
 	scr_extra_poll();
 	while (voice_step())

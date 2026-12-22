@@ -370,18 +370,18 @@ static esp_err_t h_cw_on(httpd_req_t *r)
 	char v[4] = "";
 	if (!query(r, "on", v, sizeof(v)))
 		return web_refuse(r, "400 Bad Request", "On or off?");
-	bool on = v[0] == '1';
-	if (on && (!S.radio_on || !R.present))
+	bool want = v[0] == '1';
+	if (want && (!S.radio_on || !R.present))
 		return web_refuse(r, "409 Conflict", "The radio is off");
-	if (on && R.wspr_sym)
+	if (want && R.wspr_sym)
 		return web_refuse(r, "409 Conflict", "A WSPR transmission is going");
-	if (on && companion_going())
+	if (want && companion_going())
 		return web_refuse(r, "409 Conflict", "A file is still going: stop it first");
-	if (!on)
+	if (!want)
 		cw_by_page = false;
 	else if (!cw_on())
 		cw_by_page = true;	// asked for again while on (a second phone): whoever turned it on still owns it
-	cw_mode(on, hw_ms());
+	cw_mode(want, hw_ms());
 	ui_dirty_from_task();
 	return web_send_json(r, "{\"ok\":true}");
 }
