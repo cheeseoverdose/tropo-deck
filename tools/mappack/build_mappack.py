@@ -1156,8 +1156,13 @@ def main(argv=None):
                     help="the sea floor: the closest zoom of the topo maps on the card (closer in, the sea-floor "
                          "tiles go over that zoom magnified, as the T-Deck shows it)")
     ap.add_argument("--sea-data", default=None,
-                    help="the sea floor: a folder of depth files of your own to use first (GeoTIFFs, or the zips "
-                         "LINZ sends them in: LINZ's depth models, a survey LINZ sent you)")
+                    help="the sea floor: a folder of depth files of your own (GeoTIFFs, or the zips LINZ sends them "
+                         "in: LINZ's depth models, a survey LINZ sent you; and sounder logs: GPX, CSV or NMEA)")
+    ap.add_argument("--check", action="store_true",
+                    help="the sea floor: only try the keys and every server, a minute or two, and say what works")
+    ap.add_argument("--sounder-offset", type=float, default=0.0,
+                    help="the sea floor: metres to add to the depths in your own sounder logs (the transducer's depth "
+                         "under the surface, if the sounder doesn't allow for it)")
     ap.add_argument("--verify", action="store_true",
                     help="read back every finished block on the card and make a damaged one again")
     a = ap.parse_args(argv)

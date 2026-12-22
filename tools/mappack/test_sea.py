@@ -269,6 +269,10 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                                   "application/json")
             if p[0] == "niwa":
                 return self.reply(200, Niwa()(self.path), "image/tiff")
+            if p[0] == "tides":
+                rows = "".join("%d,Mo,%d,2026,04:00,0.5,10:00,2.1,16:00,0.7,22:10,2.0\n" % (d, m) for m in range(1, 13)
+                               for d in range(1, 29))
+                return self.reply(200, b"Whitianga\n" + rows.encode(), "text/csv") if p[1] == "2026" else self.reply(404)
             if p[0] == "doc":
                 r = [M.lonlat(1200.0, 900.0), M.lonlat(1200.0, 1500.0), M.lonlat(1600.0, 1500.0), M.lonlat(1600.0, 900.0)]
                 return self.reply(200, json.dumps({"features": [{"attributes": {"Name": "Pretend Marine Reserve"},
@@ -536,6 +540,86 @@ def run(work):
                   "Te Whanganui-o-Hei / Cathedral Cove Extension Marine Reserve", "T\u016bhua (Mayor Island) Marine Reserve")
     check(ss.missing_closed([sea.Closed(n_, [ring(0., 0., 9., 9.)]) for n_ in real_names], ss.CLOSED_HERE) == []
           and len(ss.missing_closed([], ss.CLOSED_HERE)) == 5, "the real areas are known by their real names")
+
+    # ---- sounder logs, and the tide taken off them ------------------------------------------------------------------
+    import datetime
+    D = datetime.datetime
+    check([ss.nz_offset(D(*v)) for v in ((2026, 1, 1), (2026, 4, 4), (2026, 4, 5), (2026, 7, 1), (2026, 9, 26),
+                                         (2026, 9, 27), (2026, 12, 23))] == [13, 13, 12, 12, 12, 13, 13],
+          "New Zealand's daylight time comes and goes on the right Sundays")
+    noon = 1798070400.0  # 2026-12-24 00:00 UTC, 1 pm in New Zealand
+    check(all(ss.when(v) == noon for v in ("2026-12-24T00:00:00Z", "2026-12-24 13:00:00", "24/12/2026 13:00",
+                                           "2026-12-24T13:00:00+13:00", "1798070400", "1798070400000"))
+          and ss.when("lunch") is None, "times as logs write them")
+    table = ("Whitianga,36 50 S,175 42 E,,,\n,,,\n24,Th,12,2026,04:00,0.5,10:00,2.1,16:00,0.7,22:10,2.0\n"
+             "25,Fr,12,2026,04:50,0.4,10:55,2.2,,,,\n")
+    tides = ss.tide_rows(table)
+    check(len(tides) == 6 and tides[1] == (noon - 3 * 3600, 2.1), "LINZ's tide table is read, in UTC (%s)" % tides[:2])
+    check(abs(ss.tide_at(tides, noon - 3 * 3600) - 2.1) < 1e-6 and abs(ss.tide_at(tides, noon) - 1.4) < 1e-6
+          and ss.tide_at(tides, noon + 9e6) is None, "and the tide between high and low follows LINZ's own rule")
+
+    def boat(gap, noise=0.0, t0=noon):
+        """Runs along the shore, gap metres apart, a sounding every 5 m and 2 s; what the sounder says at the tide"""
+        rows, t = [], t0
+        for u in np.arange(600.0, 800.0, gap):
+            for k in range(0, 300, 5):
+                lo_, la_ = M.lonlat(300.0 + k, float(u))
+                rows.append((t, lo_, la_, float(truth(lo_, la_)) + ss.tide_at(tides, t)))
+                t += 2.0
+        return rows
+    rows = boat(40.0)
+    iso = lambda t_: D.utcfromtimestamp(t_).strftime("%Y-%m-%dT%H:%M:%SZ") if sys.version_info < (3, 12) else \
+        D.fromtimestamp(t_, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    logs = os.path.join(work, "logs")
+    os.makedirs(logs)
+    third = len(rows) // 3
+    with open(os.path.join(logs, "garmin.gpx"), "w") as f:
+        f.write("<gpx xmlns='http://www.topografix.com/GPX/1/1' xmlns:t='http://garmin'><trk><trkseg>" + "".join(
+            "<trkpt lat='%.8f' lon='%.8f'><time>%s</time><extensions><t:TrackPointExtension><t:depth>%.2f</t:depth>"
+            "</t:TrackPointExtension></extensions></trkpt>" % (r[2], r[1], iso(r[0]), r[3]) for r in rows[:third])
+            + "</trkseg></trk></gpx>")
+    with open(os.path.join(logs, "feet.csv"), "w") as f:
+        f.write("Exported by something\nLatitude,Longitude,Depth (ft),Time (UTC)\n" + "".join("%.8f,%.8f,%.3f,%s\n" % (
+            r[2], r[1], (r[3] if i != 40 else 90.0) / 0.3048, iso(r[0])[:-1].replace("T", " "))
+            for i, r in enumerate(rows[third:2 * third])))
+
+    def dm(v, w):
+        v = abs(v)
+        return "%0*d%09.6f" % (w, int(v), (v - int(v)) * 60)
+    with open(os.path.join(logs, "plotter.nmea"), "w") as f:
+        for r in rows[2 * third:]:
+            c = iso(r[0])
+            f.write("$GPRMC,%s.00,A,%s,S,%s,E,4.0,90.0,%s,,,A*00\n$SDDBT,%.1f,f,%.2f,M,%.1f,F*00\n" % (
+                c[11:19].replace(":", ""), dm(r[2], 2), dm(r[1], 3), c[8:10] + c[5:7] + c[2:4], r[3] * 3.28, r[3], r[3] / 1.83))
+    with open(os.path.join(logs, "Whitianga 2026.csv"), "w") as f:
+        f.write(table)
+    with open(os.path.join(logs, "bounds.gpx"), "wb") as f:
+        f.write(gpx)
+    with open(os.path.join(logs, "shopping.csv"), "w") as f:
+        f.write("bread,2\nbait,1\n")
+    del said[:]
+    got_rows = ss.read_logs(logs, say)
+    check(len(got_rows) == len(rows) - 1 and sum("left out" in s for s in said) == 1 and any(
+        "1 wild ones dropped" in s for s in said), "GPX, CSV in feet and NMEA are read, a wild reading dropped (%s)" % said)
+    good, rough = ss.reduce_logs(got_rows, lambda y: tides if y == 2026 else [], 0.0)
+    err = np.abs(good[:, 2] - truth(good[:, 0], good[:, 1]))
+    check(len(rough) == 0 and float(err.max()) < 0.12, "with the tide off they are the depths of the chart (%.2f m)" % err.max())
+    none, rough = ss.reduce_logs(got_rows, lambda y: [], 0.0)
+    check(len(none) == 0 and len(rough) == len(got_rows), "with no tide table they count as an estimate")
+    s_ = ss.Sounder(good, True)
+    lon2, lat2 = sea.tile_lonlat(16, *[int(c) // 256 for c in sea.lonlat_to_px(*M.lonlat(450.0, 700.0), 16)])
+    v = s_.sample(ss.Query(lon2, lat2))
+    ok = np.isfinite(v)
+    t_, u_ = M._tu(lon2, lat2)[2:]
+    err = np.abs(v - truth(lon2, lat2))
+    between = ok & (t_ > 310) & (t_ < 590) & (u_ > 605) & (u_ < 755)
+    check(float(between.sum()) > 0.99 * float(((t_ > 310) & (t_ < 590) & (u_ > 605) & (u_ < 755)).sum())
+          and float(np.percentile(err[between], 95)) < 0.6, "runs 40 m apart join up, to %.2f m"
+          % np.percentile(err[between], 95))
+    check(not bool(ok[(u_ > 840) | (t_ > 640)].any()), "and nothing is claimed away from where the boat went")
+    check(s_.quality == sea.Q_SURVEY and ss.Sounder(rough, False).quality == sea.Q_ESTIMATE, "whole-metre contours only "
+          "with the tide known")
+    check(ss.Sounder(good, True).sample(ss.Query(lon2 + 1.0, lat2)) is None, "nothing for a tile with no soundings")
 
     # ---- the limits: 5 km from the chosen coast ---------------------------------------------------------------
     coast = ss.Coast(topo, [], None, areas=AREAS, west=None, sea_rgb=bm.SEA, say=say)
@@ -818,6 +902,10 @@ def online(work):
     keep = (bm.URL, ss.ELEV_URL, ss.WFS_URL, ss.NIWA_BOP, ss.NIWA_BOP_BOX, ss.AREAS, ss.WEST, bm.say, dict(os.environ))
     keep_arc, ss.GAZETTEER_ARC = ss.GAZETTEER_ARC, at + "/arc"
     keep_doc = (ss.DOC_LAYER, ss.DOC_ITEM, ss.DOC_GPX, ss.CLOSED_HERE)
+    keep_tides, ss.TIDES = ss.TIDES, at + "/tides/{year}"
+    with open(os.path.join(work, "data", "my log.csv"), "w") as f:
+        f.write("lat,lon,depth,time\n" + "".join("%.7f,%.7f,%.1f,2026-12-2%dT0%d:00:00Z\n" % (
+            M.lonlat(2000.0 + 4 * k, 900.0)[::-1] + (18.0, k % 8, k % 9)) for k in range(60)))
     ss.DOC_LAYER, ss.DOC_ITEM, ss.DOC_GPX = at + "/doc", at + "/item/%s", at + "/gpx"
     ss.CLOSED_HERE = (("The pretend one", (("pretend",),)),)
     sea.SHORE_M = 2000.0
@@ -863,6 +951,21 @@ def online(work):
         again = {k: Pretend.counts.get(k, 0) - first.get(k, 0) for k in first}
         check(code == 0 and again["elev"] <= 1 and again["lds"] <= 1 and again["niwa"] == 0,
               "a second run asks for no tile it has (%s)" % again)
+
+        check("60 soundings brought to chart datum with Whitianga's tides" in text and "%  your own sounder logs" in text,
+              "a sounder log in the folder is brought to chart datum and used")
+
+        # --check: every server tried, nothing drawn
+        shutil.rmtree(os.path.join(sd, "maps", "sea"))
+        del said[:]
+        code = bm.main(args + ["--check"])
+        text = "\n".join(said)
+        check("OK    LINZ topo maps" in text and "OK    LINZ coastal LiDAR" in text and "OK    Closed areas" in text
+              and "OK    Tide tables" in text, "--check says what works (%s)" % text)
+        check(code == 3 and "NO    LINZ chart soundings" in text and "little or nothing round Cuvier" in text,
+              "and what doesn't, and what that costs (the pretend LINZ has nothing at Cuvier)")
+        check(not os.listdir(os.path.join(sd, "maps", "sea")) and KEY not in text and BMKEY not in text,
+              "and draws nothing, and shows no key")
 
         # DOC not answering at all, and no earlier copy: the last thing before the depths is the warning
         os.remove(os.path.join(cache, "sea", "closed.json"))
@@ -914,6 +1017,7 @@ def online(work):
     finally:
         (bm.URL, ss.ELEV_URL, ss.WFS_URL, ss.NIWA_BOP, ss.NIWA_BOP_BOX, ss.AREAS, ss.WEST, bm.say, env) = keep
         ss.GAZETTEER_ARC = keep_arc
+        ss.TIDES = keep_tides
         ss.DOC_LAYER, ss.DOC_ITEM, ss.DOC_GPX, ss.CLOSED_HERE = keep_doc
         os.environ.clear()
         os.environ.update(env)

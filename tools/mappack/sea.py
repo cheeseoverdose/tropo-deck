@@ -276,6 +276,9 @@ def closed_masks(areas, z, x, y):
 
 def closed_labels(areas, z, at_sea):
     """"No fishing", over and over across each area, so it's on the screen wherever in it the map is"""
+    def within(a, wx, wy):
+        m = closed_masks([a], z, wx // 256, wy // 256)
+        return m is not None and bool(m[0][wy % 256, wx % 256])
     out = []
     if z < 13:
         return out
@@ -286,9 +289,8 @@ def closed_labels(areas, z, at_sea):
         for r in range(int(y0) // 160, int(y1) // 160 + 1):
             for c in range(int(x0) // 300, int(x1) // 300 + 1):
                 wx, wy = c * 300 + 75 + (150 if r % 2 else 0), r * 160 + 80
-                m = closed_masks([a], z, wx // 256, wy // 256)
-                if m is None or not m[0][wy % 256, wx % 256] or not at_sea(wx, wy):
-                    continue
+                if not at_sea(wx, wy) or not all(within(a, wx + k, wy) for k in (0, -34, 34)):
+                    continue  # the words are inside the area from end to end
                 out.append(((wx + 0.5) / n * 360.0 - 180.0,
                             math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (wy + 0.5) / n)))),
                             "NO FISHING", "a", 9))
@@ -798,6 +800,8 @@ def run(a, bm, net):
         field = sea_sources.real(a, bm, net)
         work = os.path.join(a.cache, "sea", "work")
         overview = os.path.join(a.cache, "sea", "overview.png")
+        if a.check:
+            return field.check()
         bm.stay_awake()
     try:
         total, size, lost = build(a, bm, field, outdir, work, overview=overview)

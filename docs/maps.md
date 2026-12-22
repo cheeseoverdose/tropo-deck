@@ -108,6 +108,9 @@ already from the topo pack, and the official names) and the Basemaps key (the co
 LiDAR out). The pack goes in `maps/sea/`, zoom 10 to 16. Keep the topo pack on the card: the sea floor has tiles
 only where there are depths, and the T-Deck shows the topo map everywhere else.
 
+**Before the long run, try it with `--check` on the end** of the same command: a minute or two, one small thing from
+every server, and a line for each: OK, or NO with the reason and what the map would be without it. It draws nothing.
+
 Where the depths come from, the finest grid first, each filling only what the ones before it left empty:
 
 1. **Depth files of your own** (`--sea-data`, a folder; leave it out if you have none). GeoTIFFs, or the zips the
@@ -121,14 +124,23 @@ Where the depths come from, the finest grid first, each filling only what the on
    NIWA's Hauraki Gulf grid (20 m, 2025 revision, on Zenodo: `Hauraki_topobathy_DEM.tif`) may reach Cuvier Island,
    and is finer than the charts there if it does. Anything LINZ sends you from its archive goes in the same folder. A file whose
    heights are in NZVD2016 rather than chart datum needs `nzvd` somewhere in its name.
-2. **LINZ's coastal LiDAR, 1 m** (3D Coastal Mapping, 2024-26), fetched as height tiles from LINZ Basemaps and kept
+2. **Your own sounder logs**, in the same folder: a GPX track with depths in it (Garmin's), a CSV with columns called
+   latitude, longitude and depth (and time; depths in feet if the column says ft), or a plotter's NMEA log. This is
+   the way to whole-metre contours where nobody has published a survey: the sea floor is filled in 25 m either side
+   of where the boat went, so runs up to 50 m apart join up, and nothing is claimed beyond that. The depths are
+   brought to chart datum with LINZ's tide tables for Whitianga, fetched for the year of the log (or saved by
+   hand in the same folder, with the year in the file's name). That tide is
+   Whitianga's: at Cuvier or Mayor Island the real one is a little different, and so is a day of big swell or a
+   low barometer. A log with no times counts as an estimate (broken contours). `--sounder-offset 0.4` adds the
+   transducer's depth under the surface, if your sounder doesn't. They rank after LINZ's surveys and LiDAR.
+3. **LINZ's coastal LiDAR, 1 m** (3D Coastal Mapping, 2024-26), fetched as height tiles from LINZ Basemaps and kept
    in `~/.tdeck-tiles/sea`. When this was written it covered Kennedy Bay round to Whitianga and Hahei, Tairua to
    Whangamata and Whiritoa, and Mayor Island. The script looks first at where there is any, so new areas LINZ
    publishes are picked up by running it again.
-3. **NIWA's Bay of Plenty grid, 25 m** (Lamarche et al. 2018), from NIWA's image server: south of about 36 46 S, so
+4. **NIWA's Bay of Plenty grid, 25 m** (Lamarche et al. 2018), from NIWA's image server: south of about 36 46 S, so
    the Aldermen, Mayor Island and the gaps on the mainland coast. A coarse grid, filled in from old soundings near
    the islands.
-4. **LINZ's chart soundings and depth contours** (from the LINZ Data Service, the 1:45,000 electronic charts), with
+5. **LINZ's chart soundings and depth contours** (from the LINZ Data Service, the 1:45,000 electronic charts), with
    the depths between them worked out: an estimate, and what there is round Cuvier Island and wherever nothing
    above reaches. Nothing further than 2 km from a depth on the chart is guessed at, and a rock nobody has sounded
    isn't on it. LINZ has paused its updates of this copy of the charts since May 2024.

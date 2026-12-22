@@ -7,6 +7,8 @@ The depths, the finest grid first, each filling only what the ones before it lef
 
   * depth files of your own (--sea-data: a folder of GeoTIFFs, or the zips LINZ sends them in). LINZ's depth
     models on the LINZ Data Service are free, and so is anything LINZ sends you from its archive;
+  * sounder logs of your own in the same folder (GPX, CSV or NMEA), brought to chart datum with LINZ's tide
+    tables for Whitianga, close beside where the boat went;
   * LINZ's coastal LiDAR, 1 m (3D Coastal Mapping, 2024-26), as height tiles from LINZ Basemaps;
   * NIWA's Bay of Plenty grid, 25 m (Lamarche et al. 2018), from NIWA's image server: a coarse grid, so its
     contours are drawn broken and no closer than 5 m;
@@ -25,6 +27,7 @@ the LiDAR is in NZVD2016, CD_BELOW_NZVD lower. Not for navigation.
 """
 import collections
 import csv
+import datetime
 import getpass
 import io
 import json
@@ -75,6 +78,8 @@ LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo m
 # The Department of Conservation's marine reserves and high protection areas: its map server, the open-data items
 # that say where its other layers are, and the one GPX file it gives boaties for the whole Hauraki Gulf
 DOC_LAYER = "https://services1.arcgis.com/3JjYDyG3oajxU6HO/arcgis/rest/services/DOC_Marine_Reserves/FeatureServer/0"
+TIDES = "https://static.charts.linz.govt.nz/tide-tables/maj-ports/csv/Whitianga%20{year}.csv"
+MEAN_SEA = 1.14  # metres: mean sea level above chart datum, for a log whose tide can't be worked out
 DOC_ITEM = "https://www.arcgis.com/sharing/rest/content/items/%s?f=json"
 DOC_ITEMS = ("8c8b619c000f449dadb69d2103424bd1", "4b0a74880f554ce1a8e1fa46a3bbd3ce")
 DOC_GPX = ("https://www.doc.govt.nz/globalassets/documents/conservation/marine-and-coastal/marine-protected-areas/"
@@ -670,6 +675,298 @@ class NiwaGrid:
                 v = np.where(mine, -bilinear(grid, fx, fy), np.nan)
                 out = v if out is None else np.where(np.isfinite(out), out, v)
         return out
+
+
+# ---- Sounder logs of the user's own ---------------------------------------------------------------------------------
+UTC0 = datetime.datetime(1970, 1, 1)
+
+
+def nz_offset(local):
+    """Hours ahead of UTC of a New Zealand clock time: 13 from the last Sunday in September to the first in April"""
+    def sunday(year, month, last):
+        d = datetime.date(year, month, 30 if last else 7)
+        return d - datetime.timedelta(days=(d.weekday() + 1) % 7)
+    d = local.date()
+    return 12 if sunday(d.year, 4, False) <= d < sunday(d.year, 9, True) else 13
+
+
+def when(text):
+    """Seconds since 1970 (UTC) of a time as logs write it, or None. With no zone given it's a New Zealand clock's."""
+    t = str(text or "").strip()
+    if re.match(r"^\d{9,10}(\.\d+)?$", t):
+        return float(t)
+    if re.match(r"^\d{12,13}$", t):
+        return float(t) / 1000.0
+    m = re.match(r"^(\d{4})[-/](\d\d?)[-/](\d\d?)[T ]+(\d\d?):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(Z|UTC|[+-]\d\d:?\d\d)?$", t)
+    day_first = None if m else re.match(
+        r"^(\d\d?)[-/](\d\d?)[-/](\d{4})[T ]+(\d\d?):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(Z|UTC|[+-]\d\d:?\d\d)?$", t)
+    m = m or day_first
+    if not m:
+        return None
+    g = m.groups()
+    y, mo, d = (g[2], g[1], g[0]) if day_first else g[:3]
+    try:
+        at = datetime.datetime(int(y), int(mo), int(d), int(g[3]), int(g[4]), int(g[5] or 0))
+    except ValueError:
+        return None
+    zone = g[6]
+    if zone in ("Z", "UTC"):
+        hours = 0.0
+    elif zone:
+        hours = (1 if zone[0] == "+" else -1) * (int(zone[1:3]) + int(zone[-2:]) / 60.0)
+    else:
+        hours = nz_offset(at)
+    return (at - UTC0).total_seconds() - hours * 3600.0
+
+
+def log_gpx(data):
+    try:
+        root = ElementTree.fromstring(data)
+    except (ElementTree.ParseError, ValueError):
+        raise NotUsable("it isn't a whole GPX file")
+    out = []
+    for p in root.iter():
+        if p.tag.rsplit("}", 1)[-1] not in ("trkpt", "wpt"):
+            continue
+        t = d = None
+        for e in p.iter():
+            name = e.tag.rsplit("}", 1)[-1].lower()
+            if name == "time":
+                t = when(e.text)
+            elif name in ("depth", "waterdepth"):
+                d = e.text
+        try:
+            out.append((t, float(p.get("lon")), float(p.get("lat")), float(d)))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def log_csv(text):
+    rows = list(csv.reader(io.StringIO(text), delimiter=";" if text[:2000].count(";") > text[:2000].count(",") else
+                           ("\t" if "\t" in text[:200] else ",")))
+    for at, head in enumerate(rows[:20]):
+        names = [re.sub(r"[^a-z0-9]", "", h.lower()) for h in head]
+
+        def col(*starts):
+            return next((i for s in starts for i, n in enumerate(names) if n.startswith(s)), None)
+        la, lo, de = col("lat"), col("lon", "lng"), col("depth", "waterdepth", "sonardepth")
+        if None not in (la, lo, de):
+            break
+    else:
+        raise NotUsable("it has no columns called latitude, longitude and depth")
+    ti, da = col("timestamp", "datetime", "time", "utc"), col("date")
+    scale = 0.3048 if re.search(r"(ft|feet)$", names[de]) else 1.0
+    utc = ti is not None and "utc" in names[ti]
+    out = []
+    for r in rows[at + 1:]:
+        try:
+            t = r[ti] if ti is not None else ""
+            if da is not None and da != ti and ":" in t and len(t) < 16:
+                t = r[da].strip() + " " + t
+            s = when(t + (" UTC" if utc and ":" in t and not re.search(r"(Z|[+-]\d\d:?\d\d)$", t) else ""))
+            out.append((s, float(r[lo]), float(r[la]), float(r[de]) * scale))
+        except (ValueError, IndexError):
+            continue
+    return out
+
+
+def log_nmea(text):
+    out, lon, lat, day, t = [], None, None, None, None
+
+    def deg(v, half):
+        x = float(v)
+        x = int(x / 100) + (x % 100) / 60.0
+        return -x if half in ("S", "W") else x
+    for line in text.splitlines():
+        m = re.search(r"\$..(RMC|GGA|DPT|DBT),([^*]*)", line)
+        if not m:
+            continue
+        f = m.group(2).split(",")
+        try:
+            if m.group(1) == "RMC" and f[1] == "A":
+                lat, lon = deg(f[2], f[3]), deg(f[4], f[5])
+                t = (datetime.datetime.strptime(f[8] + f[0][:6], "%d%m%y%H%M%S") - UTC0).total_seconds()
+                day = t - t % 86400
+            elif m.group(1) == "GGA" and f[5] not in ("", "0"):
+                lat, lon = deg(f[1], f[2]), deg(f[3], f[4])
+                if day is not None:
+                    s = day + int(f[0][:2]) * 3600 + int(f[0][2:4]) * 60 + int(f[0][4:6])
+                    t = s if t is None or s > t - 43200 else s + 86400
+            elif m.group(1) == "DPT" and lon is not None:
+                out.append((t, lon, lat, float(f[0]) + max(0.0, float(f[1] or 0) if len(f) > 1 else 0.0)))
+            elif m.group(1) == "DBT" and lon is not None:
+                out.append((t, lon, lat, float(f[2])))
+        except (ValueError, IndexError):
+            continue
+    return out
+
+
+def despike(rows):
+    """A log without the sounder's odd wild readings: far from what came just before and just after"""
+    d = np.array([r[3] for r in rows])
+    keep = (d > 0.3) & (d < 300.0)
+    rows, d = [r for r, k in zip(rows, keep) if k], d[keep]
+    if len(d) < 7:
+        return rows
+    e = np.pad(d, 3, mode="edge")
+    mid = np.median(np.stack([e[k:len(e) - 6 + k] for k in range(7)]), axis=0)
+    ok = np.abs(d - mid) <= np.maximum(3.0, 0.3 * mid)
+    return [r for r, k in zip(rows, ok) if k]
+
+
+def read_logs(folder, say):
+    """Every sounder log in a folder: rows of (seconds UTC or None, lon, lat, metres under the surface)"""
+    out = []
+    for root, _, files in os.walk(folder):
+        for f in sorted(files):
+            low = f.lower()
+            if not low.endswith((".gpx", ".csv", ".nmea", ".log", ".txt")):
+                continue
+            try:
+                with open(os.path.join(root, f), "rb") as g:
+                    data = g.read()
+                text = data.decode("utf-8-sig", "replace")
+                if low.endswith(".gpx"):
+                    rows = log_gpx(data)
+                    if not rows:
+                        continue  # a GPX with no depths: DOC's boundaries, or only a track
+                elif low.endswith(".csv"):
+                    if tide_rows(text):
+                        continue  # a tide table
+                    rows = log_csv(text)
+                else:
+                    rows = log_nmea(text)
+                    if not rows:
+                        continue
+            except (OSError, NotUsable) as e:
+                say("  %s is left out: %s" % (f, e))
+                continue
+            n = len(rows)
+            rows = despike(rows)
+            say("  %s: %d soundings%s%s" % (f, len(rows), "" if n == len(rows) else " (%d wild ones dropped)"
+                                            % (n - len(rows)), "" if any(r[0] is not None for r in rows) else
+                                            ", with no times"))
+            out += rows
+    return out
+
+
+def tide_rows(text):
+    """LINZ's tide table (CSV): [(seconds UTC, metres above chart datum)] of the high and low waters. A row is the
+    day, the weekday, the month, the year, then a time and a height for each tide, by a New Zealand clock."""
+    out = []
+    for r in csv.reader(io.StringIO(text)):
+        try:
+            d, mo, y = int(r[0]), int(r[2]), int(r[3])
+            if not 2000 <= y <= 2100:
+                continue
+            for k in range(4, len(r) - 1, 2):
+                if not r[k].strip():
+                    continue
+                h, m = r[k].strip().split(":")[:2]
+                at = datetime.datetime(y, mo, d, int(h), int(m))
+                out.append(((at - UTC0).total_seconds() - nz_offset(at) * 3600.0, float(r[k + 1])))
+        except (ValueError, IndexError):
+            continue
+    out.sort()
+    return out if len(out) >= 2 else []
+
+
+def tide_at(table, t):
+    """The height of the tide at a time, along the cosine between the high and low either side (LINZ's own rule);
+    None outside the table"""
+    lo, hi = 0, len(table) - 1
+    if not table or t < table[0][0] or t > table[-1][0]:
+        return None
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if table[mid][0] <= t:
+            lo = mid
+        else:
+            hi = mid
+    (t1, h1), (t2, h2) = table[lo], table[hi]
+    if t2 - t1 > 10 * 3600:
+        return None  # a tide missing from the table
+    a = math.pi * ((t - t1) / max(1.0, t2 - t1) + 1.0)
+    return h1 + (h2 - h1) * (math.cos(a) + 1.0) / 2.0
+
+
+def reduce_logs(rows, tides, offset):
+    """Soundings brought to chart datum: (those whose tide is known, those where mean sea level had to do), each an
+    array of (lon, lat, depth)"""
+    good, rough, tables = [], [], {}
+    for t, lon, lat, d in rows:
+        h = None
+        if t is not None:
+            year = (UTC0 + datetime.timedelta(seconds=t + 13 * 3600)).year
+            if year not in tables:
+                tables[year] = tides(year)
+            h = tide_at(tables[year], t)
+        (rough if h is None else good).append((lon, lat, d + offset - (MEAN_SEA if h is None else h)))
+    return [np.array(v, dtype=np.float64).reshape(-1, 3) for v in (good, rough)]
+
+
+class Sounder:
+    """Soundings along a boat's track, with the sea floor filled in REACH either side of it and no further: runs
+    closer together than twice that join up"""
+    Z = 15  # the grid: 3.8 m a cell
+    REACH = 25.0  # metres
+    M = 32  # cells of its neighbours that a tile of the grid is worked out with
+
+    def __init__(self, points, exact):
+        self.name = "your own sounder logs" + ("" if exact else ", tide not known")
+        self.rank = 8.0 if exact else 30.0
+        self.quality = sea.Q_SURVEY if exact else sea.Q_ESTIMATE
+        n = 256.0 * (1 << self.Z)
+        px = ((points[:, 0] + 180.0) / 360.0 * n).astype(np.int64)
+        py = ((1.0 - np.arcsinh(np.tan(np.radians(points[:, 1]))) / math.pi) / 2.0 * n).astype(np.int64)
+        self.at = collections.defaultdict(list)
+        for x, y, d in zip(px.tolist(), py.tolist(), points[:, 2].tolist()):
+            self.at[(x >> 8, y >> 8)].append((x, y, d))
+        self.mem = collections.OrderedDict()
+
+    def tile(self, tx, ty):
+        if (tx, ty) in self.mem:
+            self.mem.move_to_end((tx, ty))
+            return self.mem[(tx, ty)]
+        side = 256 + 2 * self.M
+        x0, y0 = tx * 256 - self.M, ty * 256 - self.M
+        s, n = np.zeros((side, side), dtype=np.float64), np.zeros((side, side), dtype=np.float64)
+        pts = [p for dy in (-1, 0, 1) for dx in (-1, 0, 1) for p in self.at.get((tx + dx, ty + dy), ())
+               if 0 <= p[0] - x0 < side and 0 <= p[1] - y0 < side]
+        got = None
+        if pts:
+            a = np.array(pts)
+            i, j = (a[:, 1] - y0).astype(np.int64), (a[:, 0] - x0).astype(np.int64)
+            np.add.at(s, (i, j), a[:, 2])
+            np.add.at(n, (i, j), 1.0)
+            known = n > 0
+            grid = fill_between((s / np.maximum(n, 1.0)).astype(np.float32), known)
+            lat = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (ty + 0.5) / (1 << self.Z)))))
+            metres = 156543.03392 / (1 << self.Z) * math.cos(math.radians(lat))
+            grid[~spread(known, self.REACH / metres)] = np.nan
+            got = grid[self.M:-self.M, self.M:-self.M]
+        self.mem[(tx, ty)] = got
+        if len(self.mem) > 64:
+            self.mem.popitem(last=False)
+        return got
+
+    def sample(self, q):
+        n = 256.0 * (1 << self.Z)
+        fx = (q.lon + 180.0) / 360.0 * n - 0.5
+        fy = (1.0 - np.arcsinh(np.tan(np.radians(q.lat))) / math.pi) / 2.0 * n - 0.5
+        tx0, tx1 = int(fx.min()) >> 8, (int(fx.max()) + 1) >> 8
+        ty0, ty1 = int(fy.min()) >> 8, (int(fy.max()) + 1) >> 8
+        near = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)
+                if any((tx + dx, ty + dy) in self.at for dy in (-1, 0, 1) for dx in (-1, 0, 1))]
+        if not near:
+            return None
+        grid = np.full(((ty1 - ty0 + 1) * 256, (tx1 - tx0 + 1) * 256), np.nan, dtype=np.float32)
+        for tx, ty in near:
+            g = self.tile(tx, ty)
+            if g is not None:
+                grid[(ty - ty0) * 256:(ty - ty0 + 1) * 256, (tx - tx0) * 256:(tx - tx0 + 1) * 256] = g
+        return bilinear(grid, fx - tx0 * 256, fy - ty0 * 256)
 
 
 # ---- LINZ's chart soundings and contours, and the depths between them ---------------------------------------------
@@ -1521,17 +1818,52 @@ def real(a, bm, net):
         layer = bm.LAYER_TOPO50 if z >= a.topo50_from else bm.LAYER_TOPO250
         return src.tile(layer, z, x, y)[0]
 
+    def tides(year):
+        """LINZ's tide table for Whitianga: one saved in the --sea-data folder, one kept from before, or LINZ's"""
+        path = os.path.join(a.cache, "sea", "whitianga-%d.csv" % year)
+        places = [path]
+        for root, _, files in os.walk(a.sea_data) if a.sea_data else ():
+            places += [os.path.join(root, f) for f in files if f.lower().endswith(".csv") and str(year) in f]
+        for p in places:
+            try:
+                with open(p, encoding="utf-8-sig", errors="replace") as f:
+                    t = tide_rows(f.read())
+                if t:
+                    return t
+            except OSError:
+                pass
+        try:
+            status, body, _ = src.ask(TIDES.format(year=year))
+        except Exception:
+            status, body = 0, b""
+        t = tide_rows(body.decode("utf-8-sig", "replace")) if status == 200 else []
+        if t:
+            with open(path, "wb") as f:
+                f.write(body)
+        else:
+            say("  LINZ's tide table for Whitianga, %d, didn't come (%s)" % (year, "HTTP %d" % status if status
+                                                                             else "no answer"))
+        return t
+
     sources = []
+    heights = None
     if a.sea_data:
         if not os.path.isdir(a.sea_data):
             raise bm.Halt("--sea-data %s isn't a folder" % a.sea_data)
         say("Depth files in %s:" % a.sea_data)
         rasters = local_rasters(a.sea_data, os.path.join(a.cache, "sea", "unzipped"), say)
         if not rasters:
-            say("  none that can be used (GeoTIFFs, or zips of them)")
+            say("  no depth models that can be used (GeoTIFFs, or zips of them)")
         files = Files(rasters, say)
         for r in rasters:
             sources.append(_FileSource(files, r))
+        logs = read_logs(a.sea_data, say)
+        if logs:
+            good, rough = reduce_logs(logs, tides, a.sounder_offset)
+            say("  sounder logs: %d soundings brought to chart datum with Whitianga's tides%s" % (
+                len(good), "" if not len(rough) else "; for %d the tide isn't known (no time, or no table for that "
+                "year), so they count as an estimate" % len(rough)))
+            sources += [Sounder(p, exact) for p, exact in ((good, True), (rough, False)) if len(p)]
     if bmk:
         net2 = bm.Net(a.rate or 12.0)  # Basemaps allows 1,000 tiles a minute
         net2.stop = net.stop  # one Ctrl+C stops both,
@@ -1663,6 +1995,81 @@ def real(a, bm, net):
     coast.sources.sort(key=lambda s: s.rank)
     coast.closed, coast.closed_note = get_closed(src.ask, net.nap, coast.bounds(), a.sea_data,
                                                  os.path.join(a.cache, "sea", "closed.json"), say)
+
+    def check():
+        """--check: one small thing from each server. Says what works, and what the map would be without the rest."""
+        box = (175.72, -36.47, 175.82, -36.40)  # Cuvier Island
+        wfs = Wfs(src.ask, lds, lambda s: None)
+        bad = []
+
+        def test(what, without, get):
+            try:
+                say("  OK    %s: %s" % (what, get()))
+            except (NotUsable, bm.Halt, bm.Failed) as e:
+                bad.append(what)
+                say("  NO    %s: %s. Without it: %s" % (what, str(e).strip().rstrip("."), without))
+            except (KeyboardInterrupt, bm.Stopped):
+                raise
+            except Exception as e:
+                bad.append(what)
+                say("  NO    %s: %s. Without it: %s" % (what, type(e).__name__, without))
+
+        def tile(get, z, x, y):
+            img = get(z, x, y)
+            if img is None:
+                raise NotUsable("an empty tile")
+            return "a tile came"
+
+        def feats(layer, fields=False):
+            f = wfs.features(layer, box)
+            return "%d round Cuvier%s" % (len(f), " (its fields: %s)" % ", ".join(sorted(f[0].get("properties") or {}))
+                                          if fields else "")
+
+        def depths(layer, sounding):
+            f = wfs.features(layer, box)
+            p = chart_points(f, ()) if sounding else chart_points((), f)
+            if not len(p):
+                raise NotUsable("%d came, but no depth could be read from them (fields: %s; shape: %s)" % (
+                    len(f), ", ".join(sorted(f[0].get("properties") or {})), (f[0].get("geometry") or {}).get("type")))
+            return "%d round Cuvier, %.1f to %.1f m" % (len(f), p[:, 2].min(), p[:, 2].max())
+
+        def niwa():
+            v = NiwaGrid(get, os.path.join(a.cache, "sea", "niwa-bop25"), lambda s: None, NIWA_BOP_BOX,
+                         NIWA_BOP).sample(Query(*np.meshgrid(np.linspace(176.02, 176.14, 40), np.linspace(-37.0, -36.9, 40))))
+            if v is None or not np.isfinite(v).any():
+                raise NotUsable("no depths came")
+            return "depths round the Aldermen, to %.0f m" % np.nanmax(v)
+
+        def closed():
+            if coast.closed_note.startswith("WARNING"):
+                raise NotUsable(coast.closed_note[9:])
+            return "all %d of this coast's" % len(CLOSED_HERE)
+
+        def tide():
+            t = tides(datetime.date.today().year)
+            if not t:
+                raise NotUsable("no table came")
+            return "Whitianga, %d tides this year" % len(t)
+        say("Trying the keys and every server:")
+        cx, cy = (int(v) // 256 for v in sea.lonlat_to_px(175.77, -36.44, 14))
+        test("LINZ topo maps", "no map at all", lambda: tile(topo, 14, cx, cy))
+        if heights is not None:
+            hx, hy = (int(v[0]) >> 8 for v in quad_px(np.array([175.705]), np.array([-36.833]), Lidar.LOOK))
+            test("LINZ coastal LiDAR", "no 1 m depths along the shore",
+                 lambda: tile(lambda z, x, y: heights.tile(bm.AERIAL, z, x, y)[0], Lidar.LOOK, hx, hy))
+        test("LINZ chart soundings", "little or nothing round Cuvier", lambda: depths(LAYER_SOUNDINGS, True))
+        test("LINZ chart contours", "a rougher Cuvier", lambda: depths(LAYER_CONTOURS, False))
+        test("NIWA's grid", "gaps round the Aldermen and Mayor Island", niwa)
+        test("NZ Gazetteer names", "it asks LINZ's other server", lambda: feats(LAYER_GAZETTEER))
+        test("Topo map's own names", "bays and points left to the topo map", lambda: feats(LAYER_TOPO50_NAMES))
+        test("Chart names", "a few names fewer", lambda: feats(LAYER_SEA_NAMES, True))
+        test("Closed areas (DOC)", "a map that looks open where it isn't", closed)
+        test("Tide tables", "sounder logs count as estimates", tide)
+        say("Everything answered: run it again without --check." if not bad else
+            "%d of these didn't answer: %s. Nothing was drawn. The map can be made without them, as said beside each."
+            % (len(bad), ", ".join(bad)))
+        return 0 if not bad else 3
+    coast.check = check
     return coast
 
 
