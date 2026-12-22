@@ -17,6 +17,9 @@ The shore is the topo map's own: the map goes SHORE_M out from the land the area
 tiles say what is land), and stops at MAX_DEPTH. The names are the NZ Gazetteer's (LINZ) that the topo map
 doesn't already print, and the local ones in sea_names.csv.
 
+The areas closed to fishing (marine reserves, and the high protection areas of 2025) are the Department of
+Conservation's, asked for afresh on every run.
+
 Everything is turned into metres below chart datum (about the lowest tide). LINZ's ship surveys already are;
 the LiDAR is in NZVD2016, CD_BELOW_NZVD lower. Not for navigation.
 """
@@ -29,7 +32,9 @@ import math
 import os
 import re
 import unicodedata
+import time
 import zipfile
+from xml.etree import ElementTree
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
@@ -67,6 +72,22 @@ LAYER_SOUNDINGS = 50866  # Sounding points (Hydro, 1:22k - 1:90k): the 1:45,000 
 LAYER_CONTOURS = 50554  # Depth contour polyline (Hydro, 1:22k - 1:90k)
 LAYER_SEA_NAMES = 50604  # Sea area/named water area points (Hydro, 1:22k - 1:90k): the names printed on the chart
 LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo map prints
+# The Department of Conservation's marine reserves and high protection areas: its map server, the open-data items
+# that say where its other layers are, and the one GPX file it gives boaties for the whole Hauraki Gulf
+DOC_LAYER = "https://services1.arcgis.com/3JjYDyG3oajxU6HO/arcgis/rest/services/DOC_Marine_Reserves/FeatureServer/0"
+DOC_ITEM = "https://www.arcgis.com/sharing/rest/content/items/%s?f=json"
+DOC_ITEMS = ("8c8b619c000f449dadb69d2103424bd1", "4b0a74880f554ce1a8e1fa46a3bbd3ce")
+DOC_GPX = ("https://www.doc.govt.nz/globalassets/documents/conservation/marine-and-coastal/marine-protected-areas/"
+           "hauraki-gulf/gpx-files/hauraki-gulf-marine-protected-areas-overview-gps-file.gpx")
+# The ones known to be on this coast (Dec 2026), and words that tell each by its name: one that doesn't come is said,
+# because a map without it looks like open water
+CLOSED_HERE = (
+    ("Aldermen Islands / Te Ruamahua (north) High Protection Area", (("aldermen", "north"),)),
+    ("Aldermen Islands / Te Ruamahua (south) High Protection Area", (("aldermen", "south"),)),
+    ("Slipper Island / Whakahau High Protection Area", (("slipper",),)),
+    ("Te Whanganui-o-Hei / Cathedral Cove Marine Reserve", (("cathedral",), ("whanganui", "hei"))),
+    ("Tuhua (Mayor Island) Marine Reserve", (("tuhua",), ("mayor",))),
+)
 SURVEY_CELL = 10.0  # metres: a grid this fine or finer counts as a survey (whole contours, tenths in the shallows)
 
 Image.MAX_IMAGE_PIXELS = None  # a depth model is a big picture, and it's the user's own file
@@ -1049,15 +1070,165 @@ class Arc:
                 raise NotUsable("what came wasn't a list of features")
             for f in feats:
                 g = f.get("geometry") or {}
-                out.append({"properties": f.get("attributes") or {},
-                            "geometry": {"type": "Point", "coordinates": [g.get("x"), g.get("y")]}})
+                shape = {"type": "Polygon", "coordinates": g["rings"]} if g.get("rings") else \
+                    {"type": "Point", "coordinates": [g.get("x"), g.get("y")]}
+                out.append({"properties": f.get("attributes") or {}, "geometry": shape})
             if not feats or not page.get("exceededTransferLimit") or len(out) > 200000:
                 break
             start += len(feats)
-        inside = [f for f in out if Wfs._in(f, box)]
+        inside = [f for f in out if f["geometry"]["type"] == "Polygon" or Wfs._in(f, box)]
         if not inside:
             raise NotUsable("nothing in the area came")
         return inside
+
+
+# ---- Areas closed to fishing: marine reserves and high protection areas ----------------------------------------------
+def no_take(name):
+    """Is a place of this name closed to fishing? (A seafloor protection area isn't: only to trawls and dredges)"""
+    n = plain(name)
+    return "marine reserve" in n or "high protection" in n or " hpa" in " " + n
+
+
+def short_name(name):
+    return re.sub(r"\s+", " ", re.sub(r"(?i)high protection area", "HPA", name)).strip()
+
+
+def closed_from_features(features):
+    """The closed areas among a map server's polygons"""
+    out = []
+    for f in features:
+        p = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+        name, kind = str(p.get("name") or "").strip(), str(p.get("type") or p.get("section") or "")
+        if not no_take(name) and not no_take(kind) or "seafloor" in plain(name):
+            continue
+        outer, holes = [], []
+        for ring in (f.get("geometry") or {}).get("coordinates") or ():
+            r = [v[:2] for v in vertices({"geometry": {"coordinates": ring}})]
+            if len(r) < 3:
+                continue
+            turn = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1]))
+            (outer if turn < 0 else holes).append(r)  # a map server's outlines go clockwise, its holes the other way
+        if not outer:
+            outer, holes = holes, []
+        if outer:
+            out.append(sea.Closed(name or kind, outer, holes))
+    return out
+
+
+def closed_from_gpx(data):
+    """The closed areas in a GPX file: each track or route is an outline"""
+    try:
+        root = ElementTree.fromstring(data)
+    except (ElementTree.ParseError, ValueError):
+        raise NotUsable("what came wasn't a GPX file")
+    tag = lambda e: e.tag.rsplit("}", 1)[-1]
+    out = []
+    for t in root:
+        if tag(t) not in ("trk", "rte"):
+            continue
+        name = " ".join(e.text.strip() for e in t if tag(e) in ("name", "desc", "cmt", "type") and e.text)
+        parts = [s for s in t if tag(s) == "trkseg"] if tag(t) == "trk" else [t]
+        rings = []
+        for s in parts:
+            try:
+                r = [(float(p.get("lon")), float(p.get("lat"))) for p in s if tag(p) in ("trkpt", "rtept")]
+            except (TypeError, ValueError):
+                continue
+            if len(r) >= 3:
+                rings.append(r)
+        title = next((e.text.strip() for e in t if tag(e) == "name" and e.text), name)
+        if rings and no_take(name) and "seafloor" not in plain(name):
+            out.append(sea.Closed(title, rings))
+    return out
+
+
+def add_closed(have, more, box):
+    """Add the areas that touch the box and aren't there already (by name, or by covering the same water)"""
+    for c in more:
+        b = c.box
+        if b[2] < box[0] or b[0] > box[2] or b[3] < box[1] or b[1] > box[3]:
+            continue
+        if any(plain(short_name(c.name)) == plain(short_name(h.name))
+               or max(abs(p - q) for p, q in zip(b, h.box)) < 0.003 for h in have):
+            continue
+        have.append(c)
+    return have
+
+
+def missing_closed(have, expected):
+    names = [plain(c.name) for c in have]
+    return [label for label, ways in expected
+            if not any(all(w in n for w in words) for n in names for words in ways)]
+
+
+def get_closed(ask, nap, box, folder, keep, say):
+    """The areas closed to fishing: from DOC's map server, then (for any it didn't have) its other layers, its GPX
+    file, GPX files in the user's own folder, and last the ones an earlier run kept. Returns (areas, note)."""
+    have, trouble = [], []
+
+    def layers():
+        yield DOC_LAYER
+        for item in DOC_ITEMS:
+            try:
+                status, body, _ = ask(DOC_ITEM % item)
+                url = json.loads(body.decode("utf-8")).get("url") if status == 200 else None
+            except Exception:
+                continue
+            if url and url.startswith("https://"):
+                yield url if re.search(r"/\d+$", url) else url.rstrip("/") + "/0"
+    for layer in layers():
+        try:
+            add_closed(have, closed_from_features(Arc(ask, nap, layer).features(box)), box)
+        except NotUsable as e:
+            trouble.append(str(e))
+        if not missing_closed(have, CLOSED_HERE):
+            break
+    if missing_closed(have, CLOSED_HERE):
+        try:
+            status, body, _ = ask(DOC_GPX)
+            if status != 200:
+                raise NotUsable("HTTP %d" % status)
+            add_closed(have, closed_from_gpx(body), box)
+        except NotUsable as e:
+            trouble.append(str(e))
+        except Exception as e:
+            trouble.append(type(e).__name__)
+    for root, _, files in os.walk(folder) if folder else ():
+        for f in sorted(files):
+            if f.lower().endswith(".gpx"):
+                try:
+                    with open(os.path.join(root, f), "rb") as g:
+                        add_closed(have, closed_from_gpx(g.read()), box)
+                except (OSError, NotUsable) as e:
+                    say("  %s can't be used: %s" % (f, e))
+    fresh = time.strftime("%Y-%m-%d")
+    if missing_closed(have, CLOSED_HERE):
+        try:
+            with open(keep, encoding="utf-8") as f:
+                old = json.load(f)
+            n = len(have)
+            add_closed(have, [sea.Closed(*c) for c in old["areas"]], box)
+            if len(have) > n:
+                say("%s closed to fishing came from an earlier run's copy (%s): DOC didn't send %s this time."
+                    % (sea_plural(len(have) - n, "area"), old["date"], "it" if len(have) - n == 1 else "them"))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    else:
+        try:
+            with open(keep + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({"date": fresh, "areas": [[c.name, c.outer, c.holes] for c in have]}, f)
+            os.replace(keep + ".tmp", keep)
+        except OSError:
+            pass
+    lost = missing_closed(have, CLOSED_HERE)
+    if have:
+        say("Closed to fishing (DOC), drawn in red: %s" % "; ".join(sorted(c.name for c in have)))
+    if lost:
+        say("WARNING: NOT ON THIS MAP, though fishing is banned there: %s. DOC's boundaries didn't come%s. Run it "
+            "again later, or save DOC's GPX file (docs/maps.md) in the --sea-data folder."
+            % ("; ".join(lost), " (%s)" % trouble[-1] if trouble else ""))
+        return have, "WARNING: areas closed to fishing are missing: " + "; ".join(lost)
+    return have, "Areas closed to fishing: DOC, as at %s. Check doc.govt.nz for the rules" % fresh
 
 
 # ---- The whole coast: what sea.build() draws from -----------------------------------------------------------------
@@ -1071,6 +1242,9 @@ class Coast:
     every = False
     MASK_Z = 13  # the zoom the topo map is read at to tell land from sea (15 m a pixel)
     SHORE_Z = 11  # and the zoom the map's limits are kept at (49 m a pixel)
+
+    closed = ()  # the areas closed to fishing (sea.Closed)
+    closed_note = ""  # what info.txt says of them
 
     def __init__(self, topo, sources, names=None, areas=AREAS, west=WEST, sea_rgb=(206, 228, 242), say=print,
                  title="Coromandel", credit="", stop=RuntimeError):
@@ -1289,12 +1463,16 @@ class Coast:
         for p in points:
             if bool(self.within(np.array([p[0]]), np.array([p[1]]))[0]):
                 keep.append(p)
-        self.say("Names: %d on the map%s" % (len(keep), "" if not unplaced else (
+        for c in self.closed:
+            keep.append(((c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2, short_name(c.name), "a", 9))
+        self.say("Names: %d on the map%s" % (len(keep) - len(self.closed), "" if not unplaced else (
             "; %d local ones have no place yet (sea_names.csv): %s" % (len(unplaced), ", ".join(unplaced[:60])))))
         return keep
 
     def report(self):
-        """Where the depths came from, said at the end"""
+        """Where the depths came from, said at the end; and first, again, any closed area that's missing"""
+        if self.closed_note.startswith("WARNING"):
+            self.say(self.closed_note + " (doc.govt.nz has the boundaries)")
         total = sum(self.filled.values())
         if not total:
             self.say("No depths were found for this area: nothing to draw. Check the keys and --sea-data.")
@@ -1483,6 +1661,8 @@ def real(a, bm, net):
     coast.names = names
     coast.sources.append(Chart(chart, coast.bounds(), lambda lon, lat: coast.within(lon, lat, land=True)[1], say))
     coast.sources.sort(key=lambda s: s.rank)
+    coast.closed, coast.closed_note = get_closed(src.ask, net.nap, coast.bounds(), a.sea_data,
+                                                 os.path.join(a.cache, "sea", "closed.json"), say)
     return coast
 
 

@@ -269,6 +269,10 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                                   "application/json")
             if p[0] == "niwa":
                 return self.reply(200, Niwa()(self.path), "image/tiff")
+            if p[0] == "doc":
+                r = [M.lonlat(1200.0, 900.0), M.lonlat(1200.0, 1500.0), M.lonlat(1600.0, 1500.0), M.lonlat(1600.0, 900.0)]
+                return self.reply(200, json.dumps({"features": [{"attributes": {"Name": "Pretend Marine Reserve"},
+                                                                 "geometry": {"rings": [r]}}]}).encode(), "application/json")
             if p[0] == "arc":  # LINZ's map server: /arc/query?...
                 rows = []
                 for name, kind, t, u in (("Lee Reef", "Reef", 905, 770), ("Sample Hill", "Hill", 900, -400)):
@@ -464,6 +468,75 @@ def run(work):
     check(none.sample(ss.Query(lon2, lat2)) is None and any("chart soundings didn't come (HTTP 403)" in s for s in said),
           "the charts not coming is said, and the map goes on without them")
 
+    # ---- areas closed to fishing ----------------------------------------------------------------------------------
+    def ring(t0, u0, t1, u1, way=1):
+        r = [M.lonlat(t0, u0), M.lonlat(t0, u1), M.lonlat(t1, u1), M.lonlat(t1, u0)]
+        turn = sum(a_[0] * b_[1] - b_[0] * a_[1] for a_, b_ in zip(r, r[1:] + r[:1]))
+        return r if (turn < 0) == (way > 0) else r[::-1]
+
+    def poly(name, *rings, **more):
+        return {"properties": dict({"Name": name}, **more), "geometry": {"type": "Polygon", "coordinates": list(rings)}}
+    got = ss.closed_from_features([
+        poly("North High Protection Area", ring(600., 700., 1600., 2600.), ring(900., 900., 1100., 1100., -1)),
+        poly("Muddy Seafloor Protection Area", ring(0., 700., 300., 900.)),
+        poly("Taiapure", ring(0., 700., 300., 900.)),
+        poly("Te Hei", ring(2000., 100., 2300., 400.), Type="Marine Reserve")])
+    check([c.name for c in got] == ["North High Protection Area", "Te Hei"],
+          "marine reserves and high protection areas, and nothing where fishing is allowed (%s)" % [c.name for c in got])
+    check(len(got[0].outer) == 1 and len(got[0].holes) == 1, "an outline and the island in it are told apart")
+
+    def at(c, t, u, z=16):
+        wx, wy = (int(v_) for v_ in sea.lonlat_to_px(*M.lonlat(float(t), float(u)), z))
+        m_ = sea.closed_masks([c], z, wx // 256, wy // 256)
+        return m_ is not None and bool(m_[0][wy % 256, wx % 256])
+    check(at(got[0], 700, 800) and at(got[0], 1500, 2500) and not at(got[0], 500, 800) and not at(got[0], 1000, 1000),
+          "what's inside is inside, and the island isn't")
+    gpx = ("<?xml version='1.0'?><gpx xmlns='http://www.topografix.com/GPX/1/1'><metadata><name>All</name></metadata>"
+           + "".join("<%s><name>%s</name>%s%s%s</%s>" % (k_, n_, "<trkseg>" if k_ == "trk" else "", "".join(
+               "<%spt lat='%.7f' lon='%.7f'/>" % (k_, p_[1], p_[0]) for p_ in r_), "</trkseg>" if k_ == "trk" else "", k_)
+               for k_, n_, r_ in (("trk", "South High Protection Area", ring(2600., 200., 3000., 900.)),
+                                  ("rte", "Hei Cathedral Marine Reserve", ring(-900., 200., -600., 500.)),
+                                  ("trk", "Bay SPA", ring(0., 0., 9., 9.)))) + "</gpx>").encode()
+    from_gpx = ss.closed_from_gpx(gpx)
+    check([c.name for c in from_gpx] == ["South High Protection Area", "Hei Cathedral Marine Reserve"],
+          "tracks and routes in DOC's GPX are outlines")
+    box = (175.50, -39.26, 175.66, -39.14)
+    check(len(ss.add_closed(list(got), got + from_gpx, box)) == 4, "an area from two places is one area")
+    check(len(ss.add_closed([], got, (170.0, -40.0, 171.0, -39.5))) == 0, "an area on another coast is left out")
+    keep_here, ss.CLOSED_HERE = ss.CLOSED_HERE, (("The North", (("north",),)), ("The South", (("south",),)))
+    kept = os.path.join(work, "closed.json")
+
+    def doc(north, gpx_ok):
+        def ask(url):
+            if "/query" in url and north:
+                return 200, json.dumps({"features": [{"attributes": {"Name": "North High Protection Area"}, "geometry": {
+                    "rings": [ring(600., 700., 1600., 2600.)]}}]}).encode(), None
+            if url == ss.DOC_GPX and gpx_ok:
+                return 200, gpx, None
+            return 403, b"", None
+        return ask
+    del said[:]
+    have, note = ss.get_closed(doc(True, False), lambda s: None, box, None, kept, say)
+    check(len(have) == 1 and "WARNING" in note and "The South" in note and any(
+        "NOT ON THIS MAP" in s and "The South" in s and "The North" not in s for s in said),
+        "a closed area that didn't come is said, loudly, and written in the pack")
+    have, note = ss.get_closed(doc(True, True), lambda s: None, box, None, kept, say)
+    check(len(have) == 3 and "WARNING" not in note, "what DOC's map server hasn't, its GPX file gives")
+    del said[:]
+    have, note = ss.get_closed(doc(False, False), lambda s: None, box, None, kept, say)
+    check(len(have) == 3 and any("earlier run" in s for s in said), "with DOC not answering, the last run's copy, and said so")
+    os.makedirs(os.path.join(work, "gpx"))
+    with open(os.path.join(work, "gpx", "doc.gpx"), "wb") as f:
+        f.write(gpx)
+    have, note = ss.get_closed(doc(True, False), lambda s: None, box, os.path.join(work, "gpx"), kept + "x", say)
+    check(len(have) == 3 and "WARNING" not in note, "a GPX file saved by hand does as well")
+    ss.CLOSED_HERE = keep_here
+    real_names = ("Aldermen Islands / Te Ruamahua (north) High Protection Area", "Slipper Island / Whakahau High Protection "
+                  "Area", "Aldermen Islands / Te Ruamahua (south) High Protection Area",
+                  "Te Whanganui-o-Hei / Cathedral Cove Extension Marine Reserve", "T\u016bhua (Mayor Island) Marine Reserve")
+    check(ss.missing_closed([sea.Closed(n_, [ring(0., 0., 9., 9.)]) for n_ in real_names], ss.CLOSED_HERE) == []
+          and len(ss.missing_closed([], ss.CLOSED_HERE)) == 5, "the real areas are known by their real names")
+
     # ---- the limits: 5 km from the chosen coast ---------------------------------------------------------------
     coast = ss.Coast(topo, [], None, areas=AREAS, west=None, sea_rgb=bm.SEA, say=say)
     coast.limits()
@@ -511,6 +584,7 @@ def run(work):
     points = [M.lonlat(t, u) + (text, "p", 1) for text, t, u in M.names]
     coast = ss.Coast(topo, sources, lambda: (points + [(170.0, -39.0, "Far Away Reef", "p", 1)], ["Nowhere Rock"]),
                      areas=AREAS, west=None, sea_rgb=bm.SEA, say=say, title="Made-up coast", credit="Made up")
+    coast.closed = [got_ for got_ in got if "North" in got_.name]
     out = os.path.join(work, "sd", "maps", "sea")
     a = argparse.Namespace(min_zoom=10, max_zoom=16, colors=64, topo_top=15)
     overview = os.path.join(work, "overview.png")
@@ -587,7 +661,13 @@ def run(work):
     img = packed_at(1900.0, 900.0, 16)
     check(img is not None and near(img, sea.MINOR, 6) < 15 and near(img, sea.INDEX) + near(img, sea.MAJOR) > 20,
           "coarse water has no metre contours, only the broken 5 and 10 m ones")
-    img = packed_at(1000.0, 3000.0, 16)
+    img = packed_at(1300.0, 2550.0, 16)
+    check(img is not None and near(img, sea.CLOSED, 24) > 200, "a closed area's line goes on past the depths")
+    img = packed_at(1300.0, 1500.0, 16)
+    check(img is not None and near(img, sea.CLOSED, 24) > 100, "and its water is crossed in red")
+    img = packed_at(100.0, 700.0, 16)
+    check(img is not None and near(img, sea.CLOSED, 24) == 0, "and nothing outside it is")
+    img = packed_at(-200.0, 3000.0, 16)
     check(img is None, "past 40 m there is no tile: the T-Deck shows the topo map")
     img = packed_at(700.0, 500.0, 13)
     check(img is not None and near(img, (236, 238, 220)) > 20, "the land is the topo map's own, untouched")
@@ -737,6 +817,9 @@ def online(work):
     at = "http://127.0.0.1:%d" % server.server_address[1]
     keep = (bm.URL, ss.ELEV_URL, ss.WFS_URL, ss.NIWA_BOP, ss.NIWA_BOP_BOX, ss.AREAS, ss.WEST, bm.say, dict(os.environ))
     keep_arc, ss.GAZETTEER_ARC = ss.GAZETTEER_ARC, at + "/arc"
+    keep_doc = (ss.DOC_LAYER, ss.DOC_ITEM, ss.DOC_GPX, ss.CLOSED_HERE)
+    ss.DOC_LAYER, ss.DOC_ITEM, ss.DOC_GPX = at + "/doc", at + "/item/%s", at + "/gpx"
+    ss.CLOSED_HERE = (("The pretend one", (("pretend",),)),)
     sea.SHORE_M = 2000.0
     bm.URL = at + "/lds/{s}/{key}/{layer}/{z}/{x}/{y}.png"
     ss.ELEV_URL = at + "/elev/{z}/{x}/{y}.png?api={key}&pipeline=terrain-rgb"
@@ -765,6 +848,11 @@ def online(work):
         m = re.search(r"Names: (\d+) on the map", text)
         check(m and int(m.group(1)) == 4, "the Gazetteer's and the chart's sea names the topo map doesn't print are on it (%s)"
               % (m.group(0) if m else "nothing said"))
+        img = tile_in(pack, 16, *[int(v) // 256 for v in sea.lonlat_to_px(*M.lonlat(1400.0, 1200.0), 16)])
+        check(img is not None and near(img, sea.CLOSED, 24) > 100 and "Pretend Marine Reserve" in text
+              and "WARNING" not in text, "DOC's closed areas are on it")
+        with open(os.path.join(pack, "info.txt"), encoding="utf-8") as f:
+            check("closed to fishing: DOC" in f.read(), "and in its info.txt, with the date")
         check(named(pack, 905, 770), "Lee Reef is named on the map")
         check(KEY not in text and BMKEY not in text, "neither key is in anything said")
         first = dict(Pretend.counts)
@@ -775,6 +863,17 @@ def online(work):
         again = {k: Pretend.counts.get(k, 0) - first.get(k, 0) for k in first}
         check(code == 0 and again["elev"] <= 1 and again["lds"] <= 1 and again["niwa"] == 0,
               "a second run asks for no tile it has (%s)" % again)
+
+        # DOC not answering at all, and no earlier copy: the last thing before the depths is the warning
+        os.remove(os.path.join(cache, "sea", "closed.json"))
+        layer, ss.DOC_LAYER = ss.DOC_LAYER, at + "/nothing-here"
+        del said[:]
+        code = bm.main(small)
+        end = [i for i, s in enumerate(said) if s.startswith("WARNING: areas closed to fishing are missing")]
+        with open(os.path.join(pack, "info.txt"), encoding="utf-8") as f:
+            check(code == 0 and end and end[0] > len(said) // 2 and "WARNING" in f.read(),
+                  "a missing closed area is said again at the end, and in info.txt")
+        ss.DOC_LAYER = layer
 
         # the names not coming from the LINZ Data Service: LINZ's map server is asked; and neither is no reason to stop
         Pretend.names_down = True
@@ -815,6 +914,7 @@ def online(work):
     finally:
         (bm.URL, ss.ELEV_URL, ss.WFS_URL, ss.NIWA_BOP, ss.NIWA_BOP_BOX, ss.AREAS, ss.WEST, bm.say, env) = keep
         ss.GAZETTEER_ARC = keep_arc
+        ss.DOC_LAYER, ss.DOC_ITEM, ss.DOC_GPX, ss.CLOSED_HERE = keep_doc
         os.environ.clear()
         os.environ.update(env)
         sea.SHORE_M = 5000.0

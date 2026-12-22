@@ -42,6 +42,7 @@ INDEX = (30, 82, 154)  # every fifth one
 MAJOR = (12, 46, 116)  # every tenth
 SOUNDING = (14, 34, 94)
 SOUNDING_EST = (70, 92, 140)  # a spot depth from a coarse grid
+CLOSED = (200, 16, 16)  # round and across the areas closed to fishing (marine reserves, high protection areas)
 NAME = (0, 0, 0)
 HALO = (255, 255, 255)
 SEA_TOL = 14  # how far (in 0-255 steps) a topo pixel may be from the sea's colour and still count as sea
@@ -206,6 +207,94 @@ def _stamp(out, mask, left, top, colour):
     out[y0:y1, x0:x1][part] = colour
 
 
+# ---- Areas closed to fishing ----------------------------------------------------------------------------------------
+class Closed:
+    """A marine reserve or a high protection area: its name, its outlines and the holes in them (islands), each a
+    list of (lon, lat)"""
+
+    def __init__(self, name, outer, holes=()):
+        self.name = name
+        self.outer = [list(r) for r in outer]
+        self.holes = [list(r) for r in holes]
+        lons = [p[0] for r in self.outer for p in r]
+        lats = [p[1] for r in self.outer for p in r]
+        self.box = (min(lons), min(lats), max(lons), max(lats))
+        self._px = {}
+
+    def px(self, z):
+        if z not in self._px:
+            self._px[z] = tuple([[lonlat_to_px(lon, lat, z) for lon, lat in r] for r in rings]
+                                for rings in (self.outer, self.holes))
+        return self._px[z]
+
+    def tiles(self, z):
+        """The tiles at a zoom that any of it is in"""
+        x0, y0 = lonlat_to_px(self.box[0], self.box[3], z)
+        x1, y1 = lonlat_to_px(self.box[2], self.box[1], z)
+        return [(x, y) for y in range(int(y0) // 256, int(y1) // 256 + 1)
+                for x in range(int(x0) // 256, int(x1) // 256 + 1) if closed_masks([self], z, x, y) is not None]
+
+
+def closed_masks(areas, z, x, y):
+    """(what's inside any of the areas, the lines round them) in a tile, or None. A line is drawn just inside the
+    area it goes round, so two that touch keep a line each."""
+    P = 3
+    n = 256 + 2 * P
+    inside = np.zeros((256, 256), dtype=bool)
+    line = np.zeros((256, 256), dtype=bool)
+    any_ = False
+    for a in areas:
+        x0, y0 = lonlat_to_px(a.box[0], a.box[3], z)
+        x1, y1 = lonlat_to_px(a.box[2], a.box[1], z)
+        if x1 < x * 256 or x0 > x * 256 + 256 or y1 < y * 256 or y0 > y * 256 + 256:
+            continue
+        outer, holes = a.px(z)
+        masks = []
+        for rings in (outer, holes):
+            img = Image.new("1", (n, n), 0)
+            d = ImageDraw.Draw(img)
+            for r in rings:
+                if len(r) >= 3:
+                    d.polygon([(px - x * 256 + P, py - y * 256 + P) for px, py in r], fill=1)
+            masks.append(np.asarray(img, dtype=bool))
+        m = masks[0]
+        if not m[P:-P, P:-P].any():
+            continue
+        any_ = True
+        core = m
+        for _ in range(2 if z >= 13 else 1):
+            c = core.copy()
+            c[1:] &= core[:-1]
+            c[:-1] &= core[1:]
+            c[:, 1:] &= core[:, :-1]
+            c[:, :-1] &= core[:, 1:]
+            core = c
+        inside |= (m & ~masks[1])[P:-P, P:-P]
+        line |= (m & ~core)[P:-P, P:-P]
+    return (inside, line) if any_ else None
+
+
+def closed_labels(areas, z, at_sea):
+    """"No fishing", over and over across each area, so it's on the screen wherever in it the map is"""
+    out = []
+    if z < 13:
+        return out
+    n = 256.0 * (1 << z)
+    for a in areas:
+        x0, y0 = lonlat_to_px(a.box[0], a.box[3], z)
+        x1, y1 = lonlat_to_px(a.box[2], a.box[1], z)
+        for r in range(int(y0) // 160, int(y1) // 160 + 1):
+            for c in range(int(x0) // 300, int(x1) // 300 + 1):
+                wx, wy = c * 300 + 75 + (150 if r % 2 else 0), r * 160 + 80
+                m = closed_masks([a], z, wx // 256, wy // 256)
+                if m is None or not m[0][wy % 256, wx % 256] or not at_sea(wx, wy):
+                    continue
+                out.append(((wx + 0.5) / n * 360.0 - 180.0,
+                            math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (wy + 0.5) / n)))),
+                            "NO FISHING", "a", 9))
+    return out
+
+
 # ---- Drawing a tile ------------------------------------------------------------------------------------------------
 def sea_colour(base, where, default):
     """The colour the topo map gives the sea in this tile: the commonest among the pixels known to be sea"""
@@ -223,17 +312,19 @@ def wet_mask(dep, inside):
         return inside & np.isfinite(dep) & (dep <= MAX_DEPTH) & (dep > -DRIES)
 
 
-def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228, 242), at_sea=None):
+def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228, 242), at_sea=None,
+              closed=None):
     """A sea-floor tile: the topo tile base (256 x 256 x 3) with its sea drawn from the depths. dep (metres below
     chart datum, NaN for none), qual and inside (within the map's limits) are the tile's with PAD pixels of its
     neighbours all round. names: this zoom's, as place_names() lays them out. at_sea(wx, wy): is the topo map's pixel
-    there (in world pixels) sea? Asked for a spot depth's own place, in this tile or the next. Returns the picture, or None when
+    there (in world pixels) sea? Asked for a spot depth's own place, in this tile or the next. closed: what
+    closed_masks() gives for the areas closed to fishing. Returns the picture, or None when
     there's no sea floor to draw here (the topo tile is all there is to show)."""
     P = PAD
     mid = (slice(P, P + 256), slice(P, P + 256))
     wet = wet_mask(dep, inside)
     w = wet[mid]
-    if not w.any():
+    if not w.any() and closed is None:
         return None
     d = dep[mid]
     out = base.copy()
@@ -266,6 +357,12 @@ def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228,
             if step < 5:
                 line &= qual[mid] >= Q_SURVEY  # a coarse grid doesn't know the sea floor to the metre
             out[line] = colour
+
+    # Closed to fishing: a line round it, and thin broken diagonals across its water
+    if closed is not None:
+        across = ((wx - wy) % 28 == 0) & ((wx % 6) < 3)
+        out[closed[0] & like & across] = CLOSED
+        out[closed[1]] = CLOSED
 
     # Spot depths, on a grid that every tile agrees on (every other row moved half a step along)
     boxes = []
@@ -459,11 +556,16 @@ class MadeUp:
     LAT0, LON0 = -39.2000, 175.5600
     BBOX = (175.545, -39.218, 175.605, -39.172)  # lon0, lat0, lon1, lat1: every tile in it is packed, land too
     every = True
+    closed = ()
     title = "Made-up coast"
     credit = "Made up: not a real place"
     names = (("The Pinnacle", 1650, 900), ("Lee Reef", 905, 770), ("Awash Rock", 1050, 96), ("Outer Pin", 1250, 1100))
     places = (("Sample Bay", 1500, 330, (40, 80, 150)), ("Bird Island", 780, 520, (0, 0, 0)),
               ("Sample Head", 1080, -90, (0, 0, 0)))
+
+    def __init__(self):
+        self.closed = [Closed("Made-up Marine Reserve", [[self.lonlat(t, u) for t, u in (
+            (1150.0, 1000.0), (1500.0, 1000.0), (1500.0, 1500.0), (1150.0, 1500.0))]])]
 
     def _tu(self, lon, lat):
         x = (np.asarray(lon, dtype=np.float64) - self.LON0) * 111320.0 * math.cos(math.radians(self.LAT0))
@@ -610,14 +712,18 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
                 seen.popitem(last=False)
         return seen[(z, x, y)]
 
+    closed = list(getattr(field, "closed", ()))
     for z in range(zmin, zmax + 1):
         def at_sea(wx, wy, z=z):
             t = sea_pixels(z, wx // 256, wy // 256)
             return t is None or bool(t[wy % 256, wx % 256])
 
-        names = place_names([p for p in points if z >= NAME_ZOOM.get(p[4], 15)], z)
+        names = place_names([p for p in points if p[4] == 9 or z >= NAME_ZOOM.get(p[4], 15)]
+                            + closed_labels(closed, z, at_sea), z)
         blocks = {}
-        for x, y in store.have.get(z, ()):
+        # an area closed to fishing is drawn whole, past the depths too: a line that stopped would look like its end
+        shut = {t for c in closed for t in c.tiles(z)}
+        for x, y in shut | store.have.get(z, set()):
             blocks.setdefault((x // bm.BLOCK, y // bm.BLOCK), []).append((x, y))
         zdir = os.path.join(outdir, str(z))
         count = 0
@@ -639,7 +745,8 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
                     base = np.empty((256, 256, 3), dtype=np.uint8)
                     base[:] = sea
                 near = [n for n in names if x * 256 - 200 < n[0] < x * 256 + 456 and y * 256 - 40 < n[1] < y * 256 + 296]
-                pic = draw_tile(base, *store.padded(z, x, y), z, x, y, near, sea, at_sea)
+                pic = draw_tile(base, *store.padded(z, x, y), z, x, y, near, sea, at_sea,
+                                closed_masks(closed, z, x, y) if (x, y) in shut else None)
                 if pic is None:
                     if plain or not getattr(field, "every", False):
                         continue
@@ -707,6 +814,8 @@ def run(a, bm, net):
                     % (SHORE_M / 1000, MAX_DEPTH))
             f.write("%s\n" % field.credit)
             f.write("Not for navigation\n")
+            if getattr(field, "closed_note", ""):
+                f.write("%s\n" % field.closed_note)
             f.write("zoom %d-%d\n" % (a.min_zoom, a.max_zoom))
     bm.say("%s: %s, %.1f MB in %s, %s" % ("Done" if not lost else "Finished, but not complete",
                                           bm.plural(total, "tile"), size / 1e6, outdir,

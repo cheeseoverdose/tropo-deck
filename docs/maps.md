@@ -144,6 +144,15 @@ What you see:
 - Where nothing has depths, nothing is drawn: the plain topo map.
 - "Not for navigation" stays on the screen while the sea floor is the map.
 
+**Areas closed to fishing** are drawn with a red line and broken red diagonals, and NO FISHING over and over inside:
+marine reserves, and the high protection areas that came in on 25 October 2025. On this coast those are the Aldermen
+Islands (north and south), Slipper Island, Te Whanganui-o-Hei / Cathedral Cove and Tuhua (Mayor Island). The
+boundaries are the Department of Conservation's, asked for on every run. If one of the five doesn't come, the run
+ends with a WARNING that names it (so does `info.txt`): **no red line is not a promise that you may fish there.**
+To put that right by hand, save DOC's overview GPS file (GPX; doc.govt.nz, "Hauraki Gulf marine protection maps")
+in the `--sea-data` folder and run it again. The line on the law's own maps is the one that counts, other rules
+(seafloor protection areas, closures by species, rahui) aren't shown, and DOC and MPI have the current ones.
+
 The names are the NZ Gazetteer's and LINZ's charts' reefs, rocks, banks, passages, bays and points that the topo map doesn't already
 print, and the local names in `tools/mappack/sea_names.csv` (dive sites, fishing marks, the islands' own names).
 Add your own there, one line each. A local name with no position of its own is looked up among the official ones
@@ -181,6 +190,6 @@ from LINZ. CC BY 4.0", which the map shows over the photos. Topo50 is a 1:50,000
 compass in the hills.
 
 The sea floor's depths are LINZ's (its hydrographic surveys and coastal LiDAR, CC BY 4.0) and NIWA's (the Bay of
-Plenty grid, Lamarche et al. 2018, NIWA chart 109; NIWA's grids come with NIWA's own terms, so read them before
-passing a pack on); its names are the NZ Gazetteer's (LINZ, CC BY 4.0) and local knowledge. The map shows "LINZ CC
-BY 4.0, NIWA" and "Not for navigation". Carry the chart.
+Plenty grid, Lamarche et al. 2018, NIWA chart 109; the areas closed to fishing are the Department of Conservation's, CC BY 4.0; NIWA's grids come with NIWA's own terms, so read them before
+passing a pack on); its names are the NZ Gazetteer's (LINZ, CC BY 4.0) and local knowledge. The map shows "LINZ, DOC CC BY
+4.0; NIWA" and "Not for navigation". Carry the chart.

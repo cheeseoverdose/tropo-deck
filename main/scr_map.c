@@ -458,7 +458,7 @@ static void map_draw(screen_t *s)
 	} else if (tiles_layer() == TILES_SEA) {	// whose depths they are; and a chart it is not
 		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "Not for navigation"), LCD_H - 19, "Not for navigation",
 			     RGB(255, 255, 255), RGB(170, 30, 30));
-		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "LINZ CC BY 4.0, NIWA"), LCD_H - 9, "LINZ CC BY 4.0, NIWA",
+		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "LINZ, DOC CC BY 4.0; NIWA"), LCD_H - 9, "LINZ, DOC CC BY 4.0; NIWA",
 			     RGB(240, 240, 240), RGB(40, 40, 40));
 	} else
 		g_text_r(&F5, LCD_W - 3, LCD_H - 9, "LINZ CC BY 4.0", RGB(60, 60, 60));
