@@ -54,6 +54,7 @@ void app_mycall(char out[TL_CALL_LEN]);	// "ZL1ABC-7", or "" when not set
 bool app_bench(void);			// a board for another band, tuned to 70 cm: low power only
 uint8_t app_wx_mode(void);		// S.aprs_wx as weather_set_sources takes it
 void app_wx_sources(void);		// the weather module's sources: the Kestrel DROP when it is on, APRS as set
+bool app_send_wx(void);			// the instrument's weather goes in this radio's position beacons (kestrel.h)
 
 // ---- The link's channel and calling level, as the radio screens offer them ----------------------------------------
 // The channel: any frequency the board works on, with New Zealand's band plan's own (NZART's 2 m / 70 cm band plan)
@@ -206,6 +207,7 @@ void scr_about_open(void);
 void scr_phone_open(void);		// the phone app: the radio's own Wi-Fi (the T-Deck; the T-Beam has its Wi-Fi screen)
 void scr_wspr_open(void);		// the WSPR beacon
 void scr_cw_open(void);			// CW: on while its screen is open
+void scr_kestrel_open(void);		// the Kestrel DROP over Bluetooth (the T-Deck)
 void scr_extra_poll(void);		// from the main loop
 
 // Formatting

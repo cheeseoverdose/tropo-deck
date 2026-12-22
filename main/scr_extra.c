@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The T-Deck's screens beyond maps, messages and the radio's settings: the phone app's Wi-Fi, the WSPR beacon, CW.
+// The T-Deck's screens beyond maps, messages and the radio's settings: the phone app's Wi-Fi, the WSPR beacon, CW, the
+// Kestrel.
 #include "app.h"
 #include "web.h"
 #include "wspr_svc.h"
 #include "cw.h"
+#include "kestrel.h"
 #include "companion.h"
 #include "ui.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // ---- Phone app: the radio's own Wi-Fi and the page on it (docs/companion.md) ---------------------------------------
@@ -246,8 +249,139 @@ void scr_cw_open(void)
 	list_open(&cwl);
 }
 
-// From the main loop: whatever closed a screen, what it turned on goes off with it (the Wi-Fi; CW mode); the WSPR
-// beacon keeps its schedule
+// ---- Kestrel DROP over Bluetooth (docs/bluetooth.md) -----------------------------------------------------------------
+static list_t kl, kfl;
+static kes_found_t kfound[KES_FOUND];
+static int nkfound;
+static bool kfind_open;
+enum { K_ON, K_DEV, K_STATUS, K_TEMP, K_RH, K_PRESS, K_DA, K_SENDWX, K_FORGET, K_N };
+
+static int kf_count(void *c) { (void)c; return nkfound ? nkfound : 1; }
+static void kf_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	if (!nkfound) {
+		snprintf(r->label, sizeof(r->label), "Looking... (the Kestrel LiNK app closed?)");
+		r->flags = ROW_DIM;
+		return;
+	}
+	const kes_found_t *f = &kfound[i];
+	snprintf(r->label, sizeof(r->label), "%.30s", f->name[0] ? f->name : "(no name)");
+	snprintf(r->value, sizeof(r->value), "%s%d dBm", f->kestrel ? "Kestrel  " : "", (int)f->rssi);
+	if (!f->kestrel)
+		r->flags = ROW_DIM;
+}
+static void kf_act(void *c, int i)
+{
+	(void)c;
+	if (i >= nkfound)
+		return;
+	kestrel_take(&kfound[i]);
+	ui_pop();
+	ui_toast("Taken: %.24s", kfound[i].name[0] ? kfound[i].name : "that one");
+}
+static void kf_tick(screen_t *s)
+{
+	(void)s;
+	nkfound = kestrel_found(kfound, KES_FOUND);
+	if (kfl.s.sel >= kf_count(NULL))
+		kfl.s.sel = 0;
+	ui_dirty();
+}
+static void kfind_open_list(void)
+{
+	nkfound = 0;
+	list_init(&kfl, "Find a Kestrel", kf_count, kf_row, kf_act, NULL);
+	kfl.s.tick = kf_tick;
+	kfind_open = true;
+	kestrel_find(true);
+	list_open(&kfl);
+}
+
+static int k_count(void *c) { (void)c; return K_N; }
+static void k_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	static const char *const names[K_N] = { "Kestrel DROP", "Device", "", "Temperature", "Humidity", "Pressure here",
+						"Density altitude", "Weather in my beacon", "Forget this Kestrel" };
+	kes_dev_t d;
+	kes_status_t st;
+	bl_kestrel_t k;
+	uint32_t ms = 0;
+	kestrel_dev(&d);
+	kestrel_status(&st);
+	bool have = kestrel_reading(&k, &ms) && hw_ms() - ms < WEATHER_STALE_MS;
+	snprintf(r->label, sizeof(r->label), "%s", names[i]);
+	switch (i) {
+	case K_ON: snprintf(r->value, sizeof(r->value), "%s", d.on ? "On" : "Off"); break;
+	case K_DEV: snprintf(r->value, sizeof(r->value), "%.24s", d.known ? d.name : "find one"); break;
+	case K_STATUS:
+		snprintf(r->label, sizeof(r->label), "%s", st.text);
+		if (st.state == KS_READY && st.rssi)
+			snprintf(r->value, sizeof(r->value), "%d dBm", (int)st.rssi);
+		r->flags = ROW_DIM;
+		break;
+	case K_TEMP:
+		if (have && k.have[KD_TEMP])
+			snprintf(r->value, sizeof(r->value), "%s%ld.%ld" DEG "C", k.v[KD_TEMP] < 0 ? "-" : "",
+				 labs((long)k.v[KD_TEMP]) / 100, labs((long)k.v[KD_TEMP]) % 100 / 10);
+		r->flags = ROW_DIM;
+		break;
+	case K_RH:
+		if (have && k.have[KD_RH])
+			snprintf(r->value, sizeof(r->value), "%ld %%", (long)(k.v[KD_RH] + 50) / 100);
+		r->flags = ROW_DIM;
+		break;
+	case K_PRESS:
+		if (have && k.have[KD_PRESS])
+			snprintf(r->value, sizeof(r->value), "%ld.%ld hPa", (long)k.v[KD_PRESS] / 10, (long)k.v[KD_PRESS] % 10);
+		r->flags = ROW_DIM;
+		break;
+	case K_DA:
+		if (have && k.have[KD_DA])
+			snprintf(r->value, sizeof(r->value), "%ld m", (long)(k.v[KD_DA] + (k.v[KD_DA] < 0 ? -5 : 5)) / 10);
+		r->flags = ROW_DIM;
+		break;
+	case K_SENDWX: snprintf(r->value, sizeof(r->value), "%s", kestrel_send_wx() ? "On" : "Off"); break;
+	default:
+		if (!d.known)
+			r->flags = ROW_DIM;
+		break;
+	}
+}
+static void k_forget(void *c) { (void)c; kestrel_forget(); ui_toast("Forgotten"); }
+static void k_act(void *c, int i)
+{
+	(void)c;
+	kes_dev_t d;
+	kestrel_dev(&d);
+	switch (i) {
+	case K_ON:
+		if (!kestrel_available()) {
+			ui_toast("Bluetooth didn't start");
+			break;
+		}
+		kestrel_set_on(!d.on);
+		break;
+	case K_DEV: kfind_open_list(); break;
+	case K_SENDWX: kestrel_set_send_wx(!kestrel_send_wx()); break;
+	case K_FORGET:
+		if (d.known)
+			ui_confirm("Forget this Kestrel?", "Forget", k_forget, NULL);
+		break;
+	default: break;
+	}
+}
+static void k_tick(screen_t *s) { (void)s; ui_dirty(); }
+void scr_kestrel_open(void)
+{
+	list_init(&kl, "Kestrel", k_count, k_row, k_act, NULL);
+	kl.s.tick = k_tick;
+	list_open(&kl);
+}
+
+// From the main loop: whatever closed a screen, what it turned on goes off with it (the Wi-Fi; CW mode; looking for
+// Bluetooth devices); the WSPR beacon keeps its schedule
 void scr_extra_poll(void)
 {
 	if (web_on() && ui_top() != &wifi.s)
@@ -255,6 +389,10 @@ void scr_extra_poll(void)
 	if (cw_by_screen && ui_top() != &cwl.s) {
 		cw_by_screen = false;
 		cw_mode(false, hw_ms());
+	}
+	if (kfind_open && ui_top() != &kfl.s) {
+		kfind_open = false;
+		kestrel_find(false);
 	}
 	wspr_poll();
 }

@@ -5,6 +5,7 @@
 #include "app.h"
 #include "wspr_svc.h"
 #include "cw.h"
+#include "kestrel.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "freertos/FreeRTOS.h"
@@ -59,6 +60,7 @@ void app_main(void)
 	radio_start();
 	wspr_start();
 	cw_start();
+	kestrel_init();	// the Kestrel DROP over Bluetooth: its settings, then the stack
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	ui_init();
 	screens_start();

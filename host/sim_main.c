@@ -6,6 +6,7 @@
 #include "app.h"
 #include "wspr_svc.h"
 #include "cw.h"
+#include "kestrel.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "aprs/ax25.h"
@@ -112,6 +113,7 @@ int main(void)
 	aprs_start();
 	wspr_start();
 	cw_start();
+	kestrel_init();
 	radio_start();
 	ui_init();
 	screens_start();
@@ -238,6 +240,27 @@ int main(void)
 	for (int i = 0; i < 400; i++)
 		cw_tx_key(sim_ms += 5, false);
 	shot("42_cw");
+	ui_home();
+	{	// a Kestrel taken and read, as the Bluetooth stack would tell it
+		const uint8_t ad[6] = { 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6 };
+		bl_adv_t adv;
+		bl_kestrel_t k;
+		memset(&adv, 0, sizeof(adv));
+		snprintf(adv.name, sizeof(adv.name), "D3 - 2418765");
+		kestrel_set_on(true);
+		kesc_heard(ad, 1, -63, &adv);
+		memset(&k, 0, sizeof(k));
+		k.have[KD_TEMP] = k.have[KD_RH] = k.have[KD_PRESS] = k.have[KD_DA] = true;
+		k.v[KD_TEMP] = 1534;
+		k.v[KD_RH] = 6240;
+		k.v[KD_PRESS] = 9876;
+		k.v[KD_DA] = 4120;
+		kesc_state(KS_READY, "Reading it every 15 s");
+		kesc_reading(&k);
+	}
+	scr_kestrel_open();
+	keys((int[]){ K_NONE }, 1);
+	shot("43_kestrel");
 	// the link queue: the message and its retries went to the link as UI frames on the calling level
 	printf("queued on the link: %u\n", tl_link_queued(&LINK));
 	return 0;

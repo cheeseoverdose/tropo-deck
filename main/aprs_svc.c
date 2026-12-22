@@ -346,6 +346,16 @@ void aprs_beacon_now(void)
 	r.compressed = true;
 	r.messaging = true;
 	r.comment = S.beacon_text;
+	// The Kestrel's weather before the comment, when that is wanted and a reading is fresh: "22.6C 59% 1016hPa", as
+	// a DM-32UV with a Kestrel bridged to it sends it and every Tropo radio reads it
+	char wx[APRS_COMMENT_MAX + 1];
+	weather_t w;
+	if (app_send_wx() && weather_local(&w, hw_ms())) {
+		uint16_t baro = w.press_hpa10 && v.pos.alt_m != NAV_ALT_NONE ? weather_sea_level(w.press_hpa10, v.pos.alt_m) : 0;
+		aprs_build_wx_text(w.temp_c10 == WEATHER_TEMP_NONE ? INT16_MIN : w.temp_c10,
+				   w.rh10 == WEATHER_U16_NONE ? 0xFFFF : w.rh10, baro, S.beacon_text, wx, sizeof(wx));
+		r.comment = wx;
+	}
 	char info[120];
 	size_t n = aprs_build_position(&r, info, sizeof(info));
 	if (n)

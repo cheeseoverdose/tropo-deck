@@ -18,8 +18,19 @@ CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_USE_FASTSEEK=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=15
-# No Bluetooth: nothing here uses it
-CONFIG_BT_ENABLED=n
+# Bluetooth for the T-Deck's Kestrel DROP (main/kestrel_nimble.c): NimBLE as a central that scans, one connection, no
+# pairing; its memory in PSRAM. The T-Beam's build turns it off again (sdkconfig.defaults.tbeam1w)
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144
+CONFIG_BT_NIMBLE_EXT_ADV=n
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # The radio's own Wi-Fi for the companion app (main/web.c): an access point, Wi-Fi and network buffers in PSRAM
 # where they fit, sockets for the page's requests, and room for a phone's request headers

@@ -4,6 +4,9 @@
 // Settings, time and the small formatting helpers the screens share
 #include "app.h"
 #if !KD_TBEAM1W
+#include "kestrel.h"
+#endif
+#if !KD_TBEAM1W
 #include "ui/gfx.h"
 #else
 #define DEG "\xB0"
@@ -148,8 +151,24 @@ const char *calling_short(uint8_t level)
 
 void app_wx_sources(void)
 {
+#if KD_TBEAM1W
 	// No weather meter of its own: the APRS weather stations heard, the nearest (a Tropo Pi's Kestrel among them)
 	weather_set_sources(false, app_wx_mode(), S.call);
+#else
+	// The T-Deck's own Kestrel DROP when it is on (kestrel.h), and the APRS weather stations heard
+	kes_dev_t d;
+	kestrel_dev(&d);
+	weather_set_sources(d.on, app_wx_mode(), S.call);
+#endif
+}
+
+bool app_send_wx(void)
+{
+#if KD_TBEAM1W
+	return false;
+#else
+	return kestrel_send_wx();
+#endif
 }
 
 // ---- Time ---------------------------------------------------------------------------------------------------------

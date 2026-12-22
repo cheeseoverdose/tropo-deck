@@ -34,6 +34,7 @@ and every screen has been drawn. The build for the ESP32-S3 is GitHub's to do (`
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it; DM-32UVs marked as shared-level only |
 | Weather | the APRS weather stations heard, the nearest within 30 km (a Tropo Pi's Kestrel among them), on Home and the Weather page |
+| Kestrel (T-Deck) | a Kestrel DROP read over Bluetooth every 15 s (`docs/bluetooth.md`) as the radio's own weather, and in its position beacon when you turn that on |
 | Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
 | CW | real Morse on 70 cm (`docs/cw.md`): the carrier keyed from a key on a pin, the keyboard or the phone page; a carrier heard by its strength, decoded to text and played as a tone by the phone page. No key jack on these boards: the key goes on IO17 (T-Beam) or across the trackball switch (T-Deck). Not yet on a radio |
 | WSPR beacon | sends WSPR on 432.3015 MHz (`docs/wspr.md`): callsign, locator and power, on a schedule or one at a time, with a drift correction; sending only, a receiver with WSJT-X decodes it. Checked against the reference decoder on a computer, not yet on a radio |
@@ -42,7 +43,7 @@ and every screen has been drawn. The build for the ESP32-S3 is GitHub's to do (`
 | Other | night colours, keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus) |
 
 Not yet: picking a file to send on the radio's own screen (the phone app sends them), mail over the link, the
-elevation page, CW's tone from the T-Deck's own speaker, the Kestrel over Bluetooth on the T-Deck. SSTV and DMR
+elevation page, CW's tone from the T-Deck's own speaker. SSTV and DMR
 can't be done: the radio chip doesn't do FM audio.
 
 ## Flash it (Windows, Chrome or Edge)

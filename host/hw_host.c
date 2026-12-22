@@ -82,10 +82,10 @@ bool hw_cw_key(void) { return sim_cw_key; }
 void app_lock(void) {}
 void app_unlock(void) {}
 
-static struct { char key[16]; uint8_t data[8192]; size_t len; } kv[8];
+static struct { char key[16]; uint8_t data[8192]; size_t len; } kv[12];
 bool hw_kv_get(const char *key, void *buf, size_t len)
 {
-	for (int i = 0; i < 8; i++)
+	for (int i = 0; i < 12; i++)
 		if (kv[i].len == len && strcmp(kv[i].key, key) == 0) {
 			memcpy(buf, kv[i].data, len);
 			return true;
@@ -94,7 +94,7 @@ bool hw_kv_get(const char *key, void *buf, size_t len)
 }
 bool hw_kv_set(const char *key, const void *buf, size_t len)
 {
-	for (int i = 0; i < 8; i++)
+	for (int i = 0; i < 12; i++)
 		if (kv[i].len == 0 || strcmp(kv[i].key, key) == 0) {
 			if (len > sizeof(kv[i].data))
 				return false;
