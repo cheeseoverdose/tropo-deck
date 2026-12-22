@@ -233,6 +233,13 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                                   "application/json")
             if p[0] == "niwa":
                 return self.reply(200, Niwa()(self.path), "image/tiff")
+            if p[0] == "arc":  # LINZ's map server: /arc/query?...
+                rows = []
+                for name, kind, t, u in (("Lee Reef", "Reef", 905, 770), ("Sample Hill", "Hill", 900, -400)):
+                    lo_, la_ = M.lonlat(float(t), float(u))
+                    rows.append({"attributes": {"Name": name, "Feat_Type": kind, "Status": "Official Approved"},
+                                 "geometry": {"x": lo_, "y": la_}})
+                return self.reply(200, json.dumps({"features": rows}).encode(), "application/json")
         except Exception:
             return self.reply(500)
         self.reply(404)
@@ -545,8 +552,30 @@ def run(work):
     got = wfs.features(ss.LAYER_GAZETTEER, (175.5, -37.0, 176.0, -36.5))
     check(len(got) == 6 and len(asked) == 2, "the names come by the second way of asking when the first is refused")
 
+    # LINZ's other copy of the names (its ArcGIS server): its own shape, its own field names, more than one page
+    pages = []
+
+    def arc(url):
+        pages.append(url)
+        start = int(re.search(r"resultOffset=(\d+)", url).group(1))
+        rows = [{"attributes": {"Name": "Lee Reef", "Feat_Type": "Reef", "Status": "Official Approved", "Feat_ID": 1},
+                 "geometry": {"x": 175.80, "y": -36.60}},
+                {"attributes": {"Name": "Far Rock", "Feat_Type": "Rock", "Status": "Official Approved", "Feat_ID": 9},
+                 "geometry": {"x": 170.0, "y": -40.0}}] if start == 0 else \
+               [{"attributes": {"Name": "Coralie Bay", "Feat_Type": "Bay", "Status": "Unofficial Recorded", "Feat_ID": 3},
+                 "geometry": {"x": 175.799, "y": -36.603}}]
+        return 200, json.dumps({"features": rows, "exceededTransferLimit": start == 0}).encode(), None
+    got = ss.official_names(ss.Arc(arc, lambda s: None).features((175.5, -37.0, 176.0, -36.5)))
+    check(sorted(g[:2] for g in got) == [("Coralie Bay", "Bay"), ("Lee Reef", "Reef")] and len(pages) == 2,
+          "the names also come from LINZ's map server, page by page, whatever it calls its fields (%s)" % got)
+
     def refuse(url):
         return 403, b"", None
+    try:
+        ss.Arc(refuse, lambda s: None).features((175.5, -37.0, 176.0, -36.5))
+        check(False, "a map server that refuses is said")
+    except ss.NotUsable as e:
+        check("403" in str(e), "a map server that refuses is said")
     try:
         ss.Wfs(refuse, KEY, lambda s: None).features(ss.LAYER_GAZETTEER, (175.5, -37.0, 176.0, -36.5))
         check(False, "a refused key stops the names")
@@ -597,6 +626,7 @@ def online(work):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     at = "http://127.0.0.1:%d" % server.server_address[1]
     keep = (bm.URL, ss.ELEV_URL, ss.WFS_URL, ss.NIWA_BOP, ss.NIWA_BOP_BOX, ss.AREAS, ss.WEST, bm.say, dict(os.environ))
+    keep_arc, ss.GAZETTEER_ARC = ss.GAZETTEER_ARC, at + "/arc"
     sea.SHORE_M = 2000.0
     bm.URL = at + "/lds/{s}/{key}/{layer}/{z}/{x}/{y}.png"
     ss.ELEV_URL = at + "/elev/{z}/{x}/{y}.png?api={key}&pipeline=terrain-rgb"
@@ -636,11 +666,17 @@ def online(work):
         check(code == 0 and again["elev"] <= 1 and again["lds"] <= 1 and again["niwa"] == 0,
               "a second run asks for no tile it has (%s)" % again)
 
-        # the names not coming is no reason to stop
+        # the names not coming from the LINZ Data Service: LINZ's map server is asked; and neither is no reason to stop
         Pretend.names_down = True
         del said[:]
         code = bm.main(small)
+        check(code == 0 and any("Gazetteer has 2 names" in s for s in said) and Pretend.counts.get("arc", 0) >= 1,
+              "the names come from LINZ's map server when the Data Service refuses them")
+        ss.GAZETTEER_ARC = at + "/nothing-here"
+        del said[:]
+        code = bm.main(small)
         check(code == 0 and any("names didn't come" in s for s in said), "without the Gazetteer the map is still made")
+        ss.GAZETTEER_ARC = at + "/arc"
         Pretend.names_down = False
 
         # a Basemaps key that's refused is said plainly, and nothing is written over
@@ -656,6 +692,7 @@ def online(work):
         check(code == 0 and any("LiDAR is left out" in s for s in said), "with no Basemaps key the map is made without LiDAR")
     finally:
         (bm.URL, ss.ELEV_URL, ss.WFS_URL, ss.NIWA_BOP, ss.NIWA_BOP_BOX, ss.AREAS, ss.WEST, bm.say, env) = keep
+        ss.GAZETTEER_ARC = keep_arc
         os.environ.clear()
         os.environ.update(env)
         sea.SHORE_M = 5000.0

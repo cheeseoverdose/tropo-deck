@@ -58,6 +58,9 @@ NIWA_BOP_BOX = (175.62, -38.10, 178.28, -36.77)  # what that grid covers (lon0, 
 WFS_URL = ("https://data.linz.govt.nz/services;key={key}/wfs?service=WFS&version=2.0.0&request=GetFeature"
            "&typeNames=layer-{layer}&outputFormat=json&srsName=EPSG:4326&count={count}&startIndex={start}{where}")
 LAYER_GAZETTEER = 51681  # NZ Place Names (NZGB)
+# The same names as LINZ also publishes them, with no key: asked when the LINZ Data Service won't give them
+GAZETTEER_ARC = ("https://services.arcgis.com/xdsHIIxuCWByZiCB/ArcGIS/rest/services/LINZ_NZ_Place_Names/"
+                 "FeatureServer/0")
 LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo map prints
 SURVEY_CELL = 10.0  # metres: a grid this fine or finer counts as a survey (whole contours, tenths in the shallows)
 
@@ -676,18 +679,19 @@ def official_names(features):
     place has several, and none that has been replaced"""
     best = {}
     for f in features:
-        p = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
-        name = (p.get("name") or "").strip()
-        status = (p.get("status") or "").lower()
+        # the field names as any of LINZ's services spells them: feat_type, Feat_Type, feattype
+        p = {re.sub(r"[^a-z0-9]", "", k.lower()): v for k, v in (f.get("properties") or {}).items()}
+        name = str(p.get("name") or "").strip()
+        status = str(p.get("status") or "").lower()
         if not name or "replaced" in status or "discontinued" in status or "withdrawn" in status:
             continue
         xy = feature_point(f)
         if xy is None:
             continue
-        key = p.get("feat_id") or (plain(name), round(xy[0], 3), round(xy[1], 3))
+        key = p.get("featid") or (plain(name), round(xy[0], 3), round(xy[1], 3))
         score = 0 if "official" in status and "unofficial" not in status else 1
         if key not in best or score < best[key][0]:
-            best[key] = (score, name, (p.get("feat_type") or "").strip(), xy[0], xy[1])
+            best[key] = (score, name, str(p.get("feattype") or "").strip(), xy[0], xy[1])
     return [v[1:] for v in best.values()]
 
 
@@ -804,6 +808,54 @@ class Wfs:
             if len(feats) < count or len(out) > 200000:
                 return out
             start += count
+
+
+class Arc:
+    """The features of one of LINZ's ArcGIS layers in a box, in the same shape as the Wfs gives them"""
+
+    def __init__(self, ask, nap, layer=None):
+        self.ask = ask
+        self.nap = nap
+        self.layer = layer or GAZETTEER_ARC
+
+    def features(self, box):
+        out, start, count = [], 0, 1000
+        while True:
+            url = ("%s/query?where=%s&geometry=%.5f,%.5f,%.5f,%.5f&geometryType=esriGeometryEnvelope&inSR=4326"
+                   "&spatialRel=esriSpatialRelIntersects&outFields=*&outSR=4326&f=json&resultOffset=%d"
+                   "&resultRecordCount=%d" % ((self.layer, quote("1=1")) + tuple(box) + (start, count)))
+            body, why = None, "no answer"
+            for attempt in range(3):
+                try:
+                    status, data, _ = self.ask(url)
+                except Exception as e:
+                    why = type(e).__name__
+                else:
+                    if status == 200:
+                        body = data
+                        break
+                    why = "HTTP %d" % status
+                self.nap(2.0 * (attempt + 1))
+            if body is None:
+                raise NotUsable(why)
+            try:
+                page = json.loads(body.decode("utf-8"))
+                feats = page.get("features")
+            except (ValueError, AttributeError):
+                raise NotUsable("what came wasn't a list of features")
+            if not isinstance(feats, list):
+                raise NotUsable("what came wasn't a list of features")
+            for f in feats:
+                g = f.get("geometry") or {}
+                out.append({"properties": f.get("attributes") or {},
+                            "geometry": {"type": "Point", "coordinates": [g.get("x"), g.get("y")]}})
+            if not feats or not page.get("exceededTransferLimit") or len(out) > 200000:
+                break
+            start += len(feats)
+        inside = [f for f in out if Wfs._in(f, box)]
+        if not inside:
+            raise NotUsable("nothing in the area came")
+        return inside
 
 
 # ---- The whole coast: what sea.build() draws from -----------------------------------------------------------------
@@ -1172,8 +1224,15 @@ def real(a, bm, net):
         try:
             official = official_names(wfs.features(LAYER_GAZETTEER, box))
         except NotUsable as e:
-            say("The NZ Gazetteer's names didn't come (%s): the map gets the local names only this time." % e)
+            # LINZ's other copy of the same names, which needs no key
+            try:
+                official = official_names(Arc(src.ask, net.nap, GAZETTEER_ARC).features(box))
+            except NotUsable as e2:
+                say("The NZ Gazetteer's names didn't come (from the LINZ Data Service: %s; from LINZ's map server: "
+                    "%s): the map gets the local names only this time." % (e, e2))
         if official is not None:
+            typed = sum(1 for o in official if any(k[0] in o[1].lower() for k in KINDS))
+            say("The NZ Gazetteer has %d names in the area, %d of them of the sea and shore." % (len(official), typed))
             try:
                 feats = wfs.features(LAYER_TOPO50_NAMES, box)
                 printed = {plain((f.get("properties") or {}).get("name") or "") for f in feats} - {""}
