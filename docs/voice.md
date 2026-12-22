@@ -8,9 +8,11 @@ the T-Deck that gets it. Up to 30 seconds at a time.
 against a microphone and a speaker that stand in for the T-Deck's, and memos going between two radios over the real
 link code. The speech codec as it is built for the ESP32-S3 has been run in Espressif's emulator of that chip,
 where it packed a test signal to the same bytes as on a PC (all but one byte in 1600). The firmware builds without
-a warning. **What has not been tried at all is the real microphone and the real speaker**: the microphone chip's
-set-up is written from its registers and has never been run, which of its inputs the microphone is on is found by
-listening, and the gain and volume it starts with are estimates. The microphone test (below) is there to find out.
+a warning. **What has not been tried at all is the real microphone and the real speaker.** The microphone chip's
+set-up has never been run here. It is the one LilyGO's own test of the board uses, checked against their schematic
+and against two projects that do record on real T-Decks, and what those report is built in (see "What real boards
+are reported to do" below). The volume it starts with is an estimate. The microphone test (below) is there to find
+out.
 
 ## What it is, and what it isn't
 
@@ -52,6 +54,9 @@ The first 0.15 s and the last 0.1 s are dropped (the click of the press), the qu
 you stop is cut off, rumble below 150 Hz is filtered out, and the level is set so the loud parts of your speech sit
 where the codec wants them, whatever the microphone's gain. If nothing that comes and goes like speech was heard,
 nothing is sent and the screen says **Nothing heard**. A press under half a second isn't a memo either.
+
+Before any of that, clicks on the microphone's line are taken out (below). And if the microphone's converter sent
+nothing at all, the screen says **No sound from the microphone** instead: that is the chip, not your voice.
 
 ## How good, how big, how long on the air
 
@@ -98,16 +103,51 @@ own flash without a card), named by a running number, the time they came (UTC) a
 
 ## The microphone test
 
-**Voice > Microphone test** turns the microphone on and shows the level of both of its inputs while the screen is
-open. Talk: the bar that moves is the input the microphone is on.
+**Voice > Microphone test** turns the microphone on and shows the level of the two inputs its converter sends
+while the screen is open. Talk: a bar that moves is an input with a microphone on it. (The board has more than one
+microphone, and both bars may move.)
 
-- **Gain**: the microphone amplifier, 0 to 37.5 dB (24 dB to start with). Speech should reach the middle of the
-  bar and stay out of its end; "Too loud at times" means it reached full scale. Because the level is set again
-  after recording, the gain only has to keep speech well above the noise and below the top.
+- **Gain**: the microphone amplifier, 0 to 37.5 dB (30 dB to start with: the T-Deck's microphones are quiet ones).
+  Speech should reach the middle of the bar and stay out of its end; "Too loud at times" means it reached full
+  scale. Because the level is set again after recording, the gain only has to keep speech well above the noise and
+  below the top.
 - **Input**: Auto records both inputs and keeps the louder one. If the other input ever picks up something louder
   than your voice, name the right one here.
 
-If neither bar moves, the microphone isn't being heard at all: that is worth an issue, with what the screen showed.
+The line under the bars also says what the test found wrong:
+
+- **Its converter is on, and sends nothing.** The chip answers but no sound comes out of it (one value, over and
+  over). The test sets it up again every second for as long as the screen is open. If it stays like that, it is
+  worth an issue.
+- **Clicks on its line, 45 a second: taken out.** Samples misread on the way from the converter, counted over the
+  last second. They are removed from recordings and kept out of the bars; the count is there so you can say what
+  your board does.
+
+If neither bar moves and the line says neither, the microphone isn't being heard: that is worth an issue too, with
+what the screen showed.
+
+## What real boards are reported to do
+
+None of this has been seen here: it is taken from LilyGO's code and schematic and from projects that record on
+real T-Decks, and built in so the first try on a radio has the best chance.
+
+- **All four of the converter's inputs are turned on.** LilyGO's schematic has a microphone on each and joins
+  both of the converter's data lines to one pin, without saying which a board has. With only the first two inputs
+  on, boards are reported to give silence; LilyGO's own code turns on all four, and so does this.
+- **The converter's high-pass filter is on and the gain starts at 30 dB.** The microphones are reported to be
+  quiet, and without the filter an input's own offset is reported to take up most of the range at that gain.
+- **Clicks.** About three samples in a thousand are reported to come out thousands away from the sound around
+  them, in ones, twos and threes. A sample that stands that far out from the three before it and the three after
+  is given their middle value, before anything else is done with the recording. Speech is left as it is: in 52 s
+  of real recorded speech not one sample was changed while its peaks stayed under a fifth of full scale, and
+  fewer than one in ten thousand with it at full scale. With such clicks put into that speech, the noise they
+  make went from louder than the speech to 20 dB or more below it.
+- **A converter that doesn't start.** If nothing but one value has come 0.6 s after the microphone is turned on,
+  it is set up once more and the memo starts from there. One project reports its converter staying silent after a
+  cold start; it runs the chip's clock differently from this firmware, so it may never happen here.
+- **The trackball's press and the microphone.** LilyGO's page says the press can't be used while the microphone
+  is on. That comes from an example of theirs that makes the press's pin an output of the microphone's I2S; the
+  pin itself has nothing to do with the microphone, and this firmware leaves it alone.
 
 ## The file
 
@@ -125,12 +165,13 @@ under a name like `voice-00012.c2`.
 
 ## What's inside
 
-- `main/voice.c`: everything but the chips. Recording is 16 kHz from the microphone, brought to the codec's 8 kHz
-  through a 47-tap half-band filter; playing goes the other way through the same filter. The speaker starts once
-  enough of a memo is unpacked that it can't run dry, which on a chip that unpacks faster than talking is at once.
+- `main/voice.c`: everything but the chips. Recording is 16 kHz from the microphone, with the clicks taken out,
+  brought to the codec's 8 kHz through a 47-tap half-band filter; playing goes the other way through the same
+  filter. The speaker starts once enough of a memo is unpacked that it can't run dry, which on a chip that unpacks
+  faster than talking is at once.
 - `main/hw_tdeck.c`: the microphone's converter (Everest ES7210, I2C address 0x40, clocked over I2S on pins 48, 21,
-  47 and 14), powered down except while recording or testing, and the speaker (MAX98357A), which the beeps share:
-  a beep that comes while a memo plays isn't sounded.
+  47 and 14, all four inputs on), powered down except while recording or testing, and the speaker (MAX98357A),
+  which the beeps share: a beep that comes while a memo plays isn't sounded.
 - `components/codec2/`: Codec2 2.0.0, unchanged, with only the three modes built. It is under the LGPL 2.1; where
   it is from and what that means here is in its `README.md`.
 - The voice task has a 32 KB stack in the PSRAM (Codec2 used 18.8 KB of it at the most in the emulator) and a

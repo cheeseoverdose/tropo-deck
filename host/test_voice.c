@@ -24,6 +24,7 @@ extern const int16_t *sim_mic;
 extern int sim_mic_pairs;
 extern bool sim_mic_fitted, sim_mic_fails;
 extern uint8_t sim_mic_gain;
+extern int sim_mic_starts, sim_mic_dead;
 bool sim_mic_on(void);
 extern int16_t sim_spk[];
 extern int sim_spk_n, sim_spk_dry, sim_spk_begins;
@@ -221,6 +222,14 @@ static void steps(int most)
 	while (most-- > 0 && (voice_step() || voice_busy()))
 		;
 }
+// The voice task until the clock is ms past t0. The microphone and the speaker move the clock: when the task has
+// nothing left to do, nothing will move it any more, and this gives up instead of waiting for ever
+static void until(uint32_t t0, uint32_t ms)
+{
+	for (int k = 0; k < 200000 && sim_ms - t0 < ms; k++)
+		if (!voice_step() && !voice_busy())
+			break;
+}
 
 // ---- The microphone ------------------------------------------------------------------------------------------------
 #define MIC_MAX (16000 * 40)
@@ -244,13 +253,43 @@ static void mic_hears(const int16_t *what, int n, int ch, int lead, int noise)
 	sim_mic_pairs = lead + n + 16000 < MIC_MAX ? lead + n + 16000 : MIC_MAX;
 }
 
-// Talks for ms (the key held) and lets go. talk_level: the highest level the screen was shown meanwhile
-static int talk_level;
+// Clicks on the microphone's line, as real T-Decks are reported to have: about three samples in a thousand, in ones,
+// twos and threes, each either a bit of the sample misread (4096 and up) or a value thousands away. p: n samples,
+// every step-th. Returns how many samples were hit; hit[i] says which (when it isn't NULL)
+static int clicks_on(int16_t *p, int n, int step, uint32_t seed, uint8_t *hit)
+{
+	int count = 0;
+	uint32_t keep = rng;
+	rng = seed;
+	if (hit)
+		memset(hit, 0, (size_t)n);
+	for (int i = 16; i < n - 16; i++) {
+		if (frand() >= 0.002f)
+			continue;
+		int len = 1 + (frand() < 0.4f) + (frand() < 0.1f);
+		for (int k = 0; k < len; k++, count++) {
+			int16_t *v = &p[(i + k) * step];
+			if (frand() < 0.5f)
+				*v = (int16_t)(*v ^ (1 << (12 + (int)(frand() * 4.0f))));
+			else
+				*v = (int16_t)((frand() < 0.5f ? 1.0f : -1.0f) * (8000.0f + 20000.0f * frand()));
+			if (hit)
+				hit[i + k] = 1;
+		}
+		i += len + 8;
+	}
+	rng = keep;
+	return count;
+}
+
+// Talks for ms (the key held) and lets go. talk_level: the highest level the screen was shown meanwhile;
+// talk_clicks: the most clicks a second it was told of
+static int talk_level, talk_clicks;
 static void talk(const char *to, uint32_t ms, bool *started)
 {
 	char why[64] = "";
 	voice_status_t st;
-	talk_level = 0;
+	talk_level = talk_clicks = 0;
 	*started = voice_rec_start(to, why, sizeof(why));
 	if (!*started)
 		return;
@@ -260,6 +299,7 @@ static void talk(const char *to, uint32_t ms, bool *started)
 		voice_status(&st);
 		talk_level = st.level[0] > talk_level ? st.level[0] : talk_level;
 		talk_level = st.level[1] > talk_level ? st.level[1] : talk_level;
+		talk_clicks = st.clicks > talk_clicks ? st.clicks : talk_clicks;
 	}
 	voice_rec_stop();
 }
@@ -330,7 +370,7 @@ int main(void)
 	links[1] = &other.L;
 
 	// ---- Settings ------------------------------------------------------------------------------------------------
-	check(VOICE.quality == VOICE_Q_AUTO && VOICE.volume == 8 && VOICE.gain == 8 && VOICE.input == VOICE_IN_AUTO &&
+	check(VOICE.quality == VOICE_Q_AUTO && VOICE.volume == 8 && VOICE.gain == 10 && VOICE.input == VOICE_IN_AUTO &&
 	      VOICE.autoplay && VOICE.to[0] == 0, "the settings a new radio starts with");
 	check(voice_gain_db10(0) == 0 && voice_gain_db10(8) == 240 && voice_gain_db10(10) == 300 && voice_gain_db10(11) == 330 &&
 	      voice_gain_db10(12) == 345 && voice_gain_db10(14) == 375 && voice_gain_db10(99) == 375, "the amplifier's steps in dB");
@@ -347,6 +387,146 @@ int main(void)
 	voice_start();
 	check(VOICE.volume == 8 && VOICE.quality == VOICE_Q_AUTO, "settings that make no sense are not taken");
 	voice_save();
+
+	// ---- Clicks on the microphone's line ---------------------------------------------------------------------------
+	{
+		static int16_t in[16000 * 8], hurt[16000 * 8], out[16000 * 8], out2[16000 * 8], two[2 * 4000];
+		static uint8_t hit[16000 * 8];
+		const int n = 16000 * 8;
+		voice_dg_t dg;
+		// speech as a quiet microphone gives it, and as a loud one does
+		speech(in, n, 16000, 3000, 71);
+		memset(&dg, 0, sizeof(dg));
+		int w = voice_deglitch(&dg, in, n, 1, out);
+		check(w == n - 6 && memcmp(out, in + 3, sizeof(int16_t) * (size_t)w) == 0 && dg.taken == 0,
+		      "speech goes through the click remover as it came, three samples later");
+		speech(in, n, 16000, 30000, 72);
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, in, n, 1, out);
+		int changed = 0;
+		for (int i = 0; i < w; i++)
+			changed += out[i] != in[i + 3];
+		check(w == n - 6 && changed <= n / 2000, "... and loud speech too, but for a sample in thousands");
+		// in lots of any size it is the same stream
+		speech(in, n, 16000, 3000, 71);
+		int hits = clicks_on(in, n, 1, 5, NULL);
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, in, n, 1, out);
+		uint32_t taken = dg.taken;
+		memset(&dg, 0, sizeof(dg));
+		int w2 = 0, at = 0;
+		static const int lots[] = { 1, 7, 320, 3, 2, 319, 1000, 5, 6, 13 };
+		for (int k = 0; at < n; k++) {
+			int lot = lots[k % 10] < n - at ? lots[k % 10] : n - at;
+			w2 += voice_deglitch(&dg, in + at, lot, 1, out2 + w2);
+			at += lot;
+		}
+		check(w2 == w && memcmp(out, out2, sizeof(int16_t) * (size_t)w) == 0 && dg.taken == taken,
+		      "given in lots of any size, the same comes out");
+		// clicks: three samples in a thousand
+		speech(in, n, 16000, 3000, 71);
+		memcpy(hurt, in, sizeof(in));
+		hits = clicks_on(hurt, n, 1, 5, hit);
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, hurt, n, 1, out);
+		int left = 0, harmed = 0;
+		double e0 = 0, e1 = 0;
+		for (int i = 0; i < w; i++) {
+			double d0 = (double)hurt[i + 3] - in[i + 3], d1 = (double)out[i] - in[i + 3];
+			e0 += d0 * d0;
+			e1 += d1 * d1;
+			if (hit[i + 3] && abs(out[i] - in[i + 3]) > 600)
+				left++;
+			if (!hit[i + 3] && out[i] != in[i + 3])
+				harmed++;
+		}
+		check(hits > n * 2 / 1000 && hits < n * 4 / 1000, "(the clicks the test makes: about three samples in a thousand)");
+		check(left * 100 <= hits && harmed == 0,
+		      "clicks on a quiet microphone's speech: 99 in 100 are taken out, and no other sample is touched");
+		check(10.0 * log10(e0 / (e1 + 1e-9)) > 30.0, "... what they did to the sound is 30 dB less");
+		check((int)dg.taken > hits * 97 / 100 && (int)dg.taken < hits * 103 / 100, "... and they are counted");
+		// on louder speech the ones that still matter go, and most of the rest
+		speech(in, n, 16000, 12000, 73);
+		memcpy(hurt, in, sizeof(in));
+		hits = clicks_on(hurt, n, 1, 6, hit);
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, hurt, n, 1, out);
+		e0 = e1 = 0;
+		for (int i = 0; i < w; i++) {
+			double d0 = (double)hurt[i + 3] - in[i + 3], d1 = (double)out[i] - in[i + 3];
+			e0 += d0 * d0;
+			e1 += d1 * d1;
+		}
+		check(10.0 * log10(e0 / (e1 + 1e-9)) > 12.0, "on loud speech they do 12 dB less harm than they did");
+		// hiss that starts at once at its full level, 25 ms of it and 25 ms of nothing, over and over: where a sound
+		// starts, only how much the seven samples differ among themselves says it is sound
+		rng = 7;
+		for (int i = 0; i < n; i++)
+			in[i] = i % 800 < 400 ? (int16_t)((frand() - 0.5f) * 2.0f * 12000.0f) : 0;
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, in, n, 1, out);
+		changed = 0;
+		for (int i = 0; i < w; i++)
+			changed += out[i] != in[i + 3];
+		snprintf(path, sizeof(path), "sounds that start at once at their full level: %d samples of %d changed, under 2 in a thousand",
+			 changed, w);
+		check(changed * 500 < w, path);
+		// clicks on a microphone with a hiss of its own: how far the samples just before stood out must not hide them
+		rng = 11;
+		for (int i = 0; i < n; i++)
+			in[i] = (int16_t)(1500.0f * sinf(6.28318f * 180.0f * (float)i / 16000.0f) * sinf(3.14159f * (float)(i % 4000) / 4000.0f) +
+					  (frand() - 0.5f) * 2.0f * 450.0f);
+		memcpy(hurt, in, sizeof(in));
+		hits = clicks_on(hurt, n, 1, 5, hit);
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, hurt, n, 1, out);
+		left = 0;
+		for (int i = 0; i < w; i++)
+			left += hit[i + 3] && abs(out[i] - in[i + 3]) > 1500;
+		snprintf(path, sizeof(path), "clicks on a microphone that hisses: %d of %d left, under 3 in a hundred", left, hits);
+		check(hits > 200 && left * 100 < hits * 3, path);
+		// what isn't a click stays: tones up to 4 kHz at any level, a sound that starts at once, a small step out
+		bool same = true;
+		static const float hz[] = { 300, 1000, 2500, 3400, 3950 };
+		for (int k = 0; k < 5; k++)
+			for (int amp = 1000; amp <= 32000; amp *= 2) {
+				tone(in, 8000, 16000, hz[k], (float)amp);
+				memset(&dg, 0, sizeof(dg));
+				w = voice_deglitch(&dg, in, 8000, 1, out);
+				same = same && memcmp(out + 320, in + 323, sizeof(int16_t) * (size_t)(w - 320)) == 0;
+			}
+		check(same, "a steady tone below 4 kHz is never taken for clicks, however loud");
+		memset(in, 0, sizeof(int16_t) * 4000);
+		for (int i = 1000; i < 1160; i++)
+			in[i] = i % 16 < 8 ? 9000 : -9000;	// a key's click: it lasts
+		for (int i = 2000; i < 2004; i++)
+			in[i] = 20000;				// four samples are a sound
+		in[3000] = VOICE_CLICK_MIN;			// one sample, standing out by no more than the least
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, in, 4000, 1, out);
+		check(memcmp(out, in + 3, sizeof(int16_t) * (size_t)w) == 0 && dg.taken == 0,
+		      "what lasts four samples or more, and what stands out by little, is sound and stays");
+		in[3000] = VOICE_CLICK_MIN + 1;
+		in[3100] = -20000;
+		in[3101] = 17000;
+		in[3102] = -32768;
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, in, 4000, 1, out);
+		check(out[2997] == 0 && out[3097] == 0 && out[3098] == 0 && out[3099] == 0 && dg.taken == 4 &&
+		      memcmp(out, in + 3, sizeof(int16_t) * 2990) == 0,
+		      "one sample further out than that, and three in a row, are clicks and go");
+		// one input of the microphone's pairs
+		speech(in, 4000, 16000, 3000, 74);
+		for (int i = 0; i < 4000; i++) {
+			two[2 * i] = 123;
+			two[2 * i + 1] = in[i];
+		}
+		two[2 * 2000 + 1] = 30000;
+		memset(&dg, 0, sizeof(dg));
+		w = voice_deglitch(&dg, two + 1, 4000, 2, out);
+		check(w == 3994 && dg.taken == 1 && abs(out[1997] - in[2000]) < 600 && memcmp(out, in + 3, sizeof(int16_t) * 1990) == 0,
+		      "it takes one input out of the microphone's pairs");
+	}
 
 	// ---- 16 kHz to 8 kHz and back --------------------------------------------------------------------------------
 	voice_rs_t rs;
@@ -822,6 +1002,113 @@ int main(void)
 	      "the microphone doesn't start: said, and nothing hangs");
 	sim_mic_fails = false;
 
+	// ---- What real T-Decks are reported to do ------------------------------------------------------------------------
+	// Clicks on the microphone's line: the memo is the one that is made without them
+	{
+		static int16_t plain[8000 * 8], clicked[8000 * 8];
+		char name[64];
+		const uint8_t *body;
+		uint32_t size;
+		unsigned files = other.files;
+		VOICE.gain = VOICE_GAIN_DEF;
+		speech(said, 16000 * 4, 16000, 2500, 81);	// a quiet microphone's speech
+		mic_hears(said, 16000 * 4, 0, 12000, 20);
+		talk("zl2bbb-7", 5600, &started);
+		int level_plain = talk_level;
+		check(started && talk_clicks == 0, "no clicks on the line: none counted");
+		steps(100000);
+		voice_status(&st);
+		uint32_t ms_plain = st.last_ms;
+		run_ms(20000);
+		check(other.files == files + 1 && inbox_file_parse(other.last, other.last_len, name, &body, &size),
+		      "(a memo recorded without clicks)");
+		int n_plain = (int)voice_decode(body, size, plain, 8000 * 8);
+		mic_hears(said, 16000 * 4, 0, 12000, 20);
+		clicks_on(mic, sim_mic_pairs, 2, 7, NULL);
+		clicks_on(mic + 1, sim_mic_pairs, 2, 8, NULL);
+		talk("zl2bbb-7", 5600, &started);
+		voice_status(&st);
+		check(started && talk_clicks > 30 && talk_clicks < 70, "clicks on the line are counted: about 48 a second");
+		check(abs(talk_level - level_plain) <= 3 && !st.clip,
+		      "the level the screen shows is the voice's, not the clicks': nothing is called too loud");
+		steps(100000);
+		voice_status(&st);
+		run_ms(20000);
+		check(other.files == files + 2 && inbox_file_parse(other.last, other.last_len, name, &body, &size),
+		      "(the same, recorded with clicks)");
+		int n_clicked = (int)voice_decode(body, size, clicked, 8000 * 8);
+		check(st.last_ms + 100u > ms_plain && st.last_ms < ms_plain + 100u, "the memo is as long as it is without them");
+		snprintf(path, sizeof(path), "... as loud, and of the same shape (shape %.3f, level %+.2f dB)",
+			 (double)alike(plain, n_plain, 8000, clicked, n_clicked, 8000),
+			 (double)db(rms(clicked, n_clicked), rms(plain, n_plain)));
+		check(alike(plain, n_plain, 8000, clicked, n_clicked, 8000) > 0.95f &&
+		      fabsf(db(rms(clicked, n_clicked), rms(plain, n_plain))) < 1.0f, path);
+	}
+	// A converter that sends nothing (one value, over and over): it is set up once more, and if that doesn't help
+	// the screen says what is wrong
+	{
+		static int16_t still[2 * 16000 * 4];
+		int starts = sim_mic_starts;
+		uint16_t count = VOICE.count;
+		mic_hears(said, 16000 * 4, 0, 12000, 20);
+		sim_mic_dead = -1;
+		talk("zl2bbb-7", 3000, &started);
+		voice_status(&st);
+		check(started && st.dead && st.rec_ms > 2000 && st.rec_ms < 2600,
+		      "a converter that sends nothing: the screen is told, and the memo's time starts where it was set up again");
+		steps(100000);
+		voice_status(&st);
+		check(st.state == VS_IDLE && st.warn && strstr(st.note, "No sound from the microphone") != NULL && !sim_mic_on() &&
+		      !st.dead, "the key is up: no sound from the microphone, the screen says");
+		check(sim_mic_starts == starts + 2 && VOICE.count == count, "it was set up a second time, once; there is no memo");
+		sim_mic_dead = 1;
+		starts = sim_mic_starts;
+		talk("zl2bbb-7", 6600, &started);
+		voice_status(&st);
+		bool dead_then = st.dead;
+		steps(100000);
+		voice_status(&st);
+		check(started && !dead_then && sim_mic_starts == starts + 2 && VOICE.count == count + 1 && !st.warn &&
+		      st.last_ms > 3700 && st.last_ms < 4700, "one that starts at the second go: the memo is made, and is what was said");
+		run_ms(20000);
+		// a quiet room at a low gain reads as one value too, from a converter that works
+		memset(still, 0, sizeof(still));
+		sim_mic = still;
+		sim_mic_pairs = 16000 * 4;
+		VOICE.gain = VOICE_GAIN_LIVE - 1;
+		starts = sim_mic_starts;
+		talk("zl2bbb-7", 3000, &started);
+		voice_status(&st);
+		dead_then = st.dead;
+		steps(100000);
+		voice_status(&st);
+		check(started && !dead_then && sim_mic_starts == starts + 1 && strstr(st.note, "Nothing heard") != NULL,
+		      "a low gain in a room with no sound: nothing heard, and the converter isn't blamed or set up again");
+		VOICE.gain = VOICE_GAIN_LIVE;
+		starts = sim_mic_starts;
+		talk("zl2bbb-7", 3000, &started);
+		steps(100000);
+		voice_status(&st);
+		check(sim_mic_starts == starts + 2 && strstr(st.note, "No sound from the microphone") != NULL,
+		      "at a gain where its own noise would show, that is a converter that sends nothing");
+		// one that sends nothing and then doesn't even start the second time: the recording ends there and says so
+		VOICE.gain = VOICE_GAIN_DEF;
+		sim_mic_dead = -1;
+		check(voice_rec_start("ZL2BBB-7", why, sizeof(why)), "(the key goes down)");
+		uint32_t t0 = sim_ms;
+		until(t0, 300);
+		sim_mic_fails = true;
+		until(t0, 2000);
+		voice_status(&st);
+		check(st.state == VS_IDLE && !st.talking && !voice_busy() && st.warn && strstr(st.note, "didn't start") != NULL &&
+		      sim_ms - t0 < 1000 && !sim_mic_on(),
+		      "a converter that doesn't start the second time: the recording ends at once, and the screen says why");
+		voice_rec_stop();
+		sim_mic_fails = false;
+		sim_mic_dead = 0;
+		VOICE.gain = 6;
+	}
+
 	// ---- A slow station ----------------------------------------------------------------------------------------------
 	// One that is known to hear the shared level only: 1300 for a short memo, the smallest for a long one, and no
 	// more seconds than its time on the air holds
@@ -902,6 +1189,16 @@ int main(void)
 	      "the deepest level: less than three seconds fit");
 	check(!voice_rec_start("ZL8WWW", why, sizeof(why)) && strstr(why, "too slow") != NULL && !voice_busy(),
 	      "... too slow for voice, and the screen says so");
+	// the memo made for the station before, sent again to this one: it doesn't fit, and that is said in a line the
+	// screen has room for
+	voice_status(&st);
+	char was_to[TL_CALL_LEN];
+	memcpy(was_to, st.last_to, sizeof(was_to));
+	check(st.have_last && fits < st.last_bytes && !voice_send_last("ZL8WWW", why, sizeof(why)) &&
+	      strcmp(why, "The link to ZL8WWW is too slow for voice now") == 0 && strlen(why) <= 52,
+	      "the last memo again, to a station it is too long for: not sent, and the reason fits the screen");
+	voice_status(&st);
+	check(strcmp(st.last_to, was_to) == 0 && weakp.files == 0, "... and it stays the memo it was, for the station it was for");
 	wire_rssi = -90;
 	S.calling = TL_L_SHARED;
 	radio_reconfigure();
@@ -1030,6 +1327,127 @@ int main(void)
 		voice_step();
 	check(!sim_mic_on() && sim_ms - t_test > 100000 && sim_ms - t_test < 130000,
 	      "a test nobody ends turns itself off after two minutes");
+	// a converter that sends nothing: the test says so and sets it up again every second until something comes
+	VOICE.gain = VOICE_GAIN_DEF;
+	mic_hears(said, 16000 * 10, 1, 0, 20);
+	sim_mic_dead = 3;
+	int starts = sim_mic_starts;
+	voice_test(true);
+	t_test = sim_ms;
+	until(t_test, 500);
+	voice_status(&st);
+	bool early = st.dead;
+	until(t_test, 900);
+	voice_status(&st);
+	check(!early && st.dead && st.level[0] == 0 && st.level[1] == 0 && sim_mic_starts == starts + 1,
+	      "the test: a converter that sends nothing is said to after 600 ms, not before");
+	until(t_test, 2500);
+	voice_status(&st);
+	check(st.dead && sim_mic_starts == starts + 3, "... and is set up again every second, the screen still saying so");
+	until(t_test, 4500);
+	voice_status(&st);
+	check(!st.dead && sim_mic_starts == starts + 4 && st.level[1] > 40 && st.level[0] < 30 && st.state == VS_TEST,
+	      "when it comes it is left alone, and its level shows");
+	voice_test(false);
+	steps(100);
+	// clicks on the line, in the test
+	mic_hears(said, 16000 * 10, 1, 0, 20);
+	clicks_on(mic, sim_mic_pairs, 2, 9, NULL);
+	clicks_on(mic + 1, sim_mic_pairs, 2, 10, NULL);
+	voice_test(true);
+	t_test = sim_ms;
+	until(t_test, 3000);
+	voice_status(&st);
+	check(st.clicks > 30 && st.clicks < 70 && st.level[1] > 60 && st.level[0] < 30 && !st.clip && !st.dead,
+	      "clicks on the line: counted, and kept out of the levels");
+	voice_test(false);
+	steps(100);
+	voice_status(&st);
+	check(st.clicks == 0 && !st.dead, "with the microphone off there is nothing to say of it");
+	// the next test starts with nothing known: no clicks from the one before, counted or half counted
+	mic_hears(said, 16000 * 10, 1, 0, 20);
+	voice_test(true);
+	t_test = sim_ms;
+	until(t_test, 500);
+	voice_status(&st);
+	int clicks_early = st.clicks;
+	until(t_test, 1300);
+	voice_status(&st);
+	check(st.state == VS_TEST && clicks_early == 0 && st.clicks == 0, "a line without clicks, tested after one with: none are told of");
+	voice_test(false);
+	steps(100);
+	// ... and nothing held against a converter that sent nothing the time before
+	sim_mic_dead = -1;
+	voice_test(true);
+	t_test = sim_ms;
+	until(t_test, 900);
+	voice_status(&st);
+	bool dead_before = st.dead;
+	voice_test(false);
+	steps(100);
+	sim_mic_dead = 0;
+	voice_test(true);
+	voice_step();
+	voice_status(&st);
+	check(dead_before && st.state == VS_TEST && !st.dead, "a test after one where the converter sent nothing starts with a clean slate");
+	voice_test(false);
+	steps(100);
+	// one input with nothing on it at all, the other alive, whichever it is: that is a converter that works
+	for (int live_in = 0; live_in < 2; live_in++) {
+		mic_hears(said, 16000 * 10, live_in, 0, 20);
+		for (int i = 0; i < sim_mic_pairs; i++)
+			mic[2 * i + 1 - live_in] = 7;
+		VOICE.gain = VOICE_GAIN_DEF;
+		starts = sim_mic_starts;
+		voice_test(true);
+		t_test = sim_ms;
+		until(t_test, 2500);
+		voice_status(&st);
+		check(!st.dead && sim_mic_starts == starts + 1 && st.level[live_in] > 25 && st.level[1 - live_in] == 0,
+		      "an input that sends one value beside one that is alive: nothing is wrong with the converter");
+		voice_test(false);
+		steps(100);
+	}
+	// sound, and then not a bit moving for seconds: it has shown that it works, and is left alone
+	mic_hears(said, 16000 * 1, 0, 0, 20);
+	memset(mic + 2 * 16000, 0, sizeof(int16_t) * 2 * 16000 * 4);
+	sim_mic_pairs = 16000 * 5;
+	starts = sim_mic_starts;
+	voice_test(true);
+	t_test = sim_ms;
+	until(t_test, 4500);
+	voice_status(&st);
+	check(st.state == VS_TEST && !st.dead && sim_mic_starts == starts + 1,
+	      "a converter that has sent sound and then sends one value isn't set up again, or called one that sends nothing");
+	voice_test(false);
+	steps(100);
+	// one that sends nothing and then doesn't even start again: the test ends and says so
+	sim_mic_dead = -1;
+	voice_test(true);
+	t_test = sim_ms;
+	until(t_test, 300);
+	sim_mic_fails = true;
+	until(t_test, 3000);
+	voice_status(&st);
+	check(st.state == VS_IDLE && !voice_busy() && !sim_mic_on() && st.warn && strstr(st.note, "didn't start") != NULL,
+	      "the test, with a converter that doesn't start the second time: it ends, and the screen says why");
+	sim_mic_fails = false;
+	sim_mic_dead = 0;
+	// a low gain and a room with no sound: nothing is said against the converter
+	static int16_t hush[2 * 16000 * 3];
+	memset(hush, 0, sizeof(hush));
+	sim_mic = hush;
+	sim_mic_pairs = 16000 * 3;
+	VOICE.gain = VOICE_GAIN_LIVE - 1;
+	starts = sim_mic_starts;
+	voice_test(true);
+	t_test = sim_ms;
+	until(t_test, 2500);
+	voice_status(&st);
+	check(!st.dead && sim_mic_starts == starts + 1, "a low gain in a room with no sound isn't a converter that sends nothing");
+	voice_test(false);
+	steps(100);
+	VOICE.gain = 6;
 
 	// ---- Memos that come ---------------------------------------------------------------------------------------------
 	static voice_memo_t list[VOICE_KEEP + 8];

@@ -31,6 +31,8 @@ const voice_mode_t voice_modes[VOICE_M_N] = {
 	{ CODEC2_MODE_700C, "700C", 320, 4, 100 },
 };
 #define FRAME_MAX 320	// the longest frame's samples
+// The microphone's converter is sending nothing: 600 ms of one value. Its own start is over well before that
+#define DEAD_AFTER	(VOICE_HW_RATE * 6u / 10u)
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 voice_cfg_t VOICE;
@@ -41,7 +43,7 @@ static void cfg_defaults(void)
 	VOICE.version = VOICE_CFG_VERSION;
 	VOICE.quality = VOICE_Q_AUTO;
 	VOICE.volume = 8;
-	VOICE.gain = 8;		// 24 dB
+	VOICE.gain = VOICE_GAIN_DEF;
 	VOICE.input = VOICE_IN_AUTO;
 	VOICE.autoplay = true;
 }
@@ -65,6 +67,59 @@ int voice_gain_db10(uint8_t gain)
 	if (gain > VOICE_GAIN_MAX)
 		gain = VOICE_GAIN_MAX;
 	return gain <= 10 ? gain * 30 : top[gain - 11];
+}
+
+// ---- Clicks on the microphone's line ---------------------------------------------------------------------------------
+#define CLICK_OF_SPREAD	6	// a click stands this many times further out than the seven's middle distance
+#define CLICK_OF_LATELY	6	// ... and than the samples let through lately did
+
+static void sort7(int32_t *v)
+{
+	for (int i = 1; i < 7; i++) {
+		int32_t x = v[i];
+		int j = i;
+		while (j > 0 && v[j - 1] > x) {
+			v[j] = v[j - 1];
+			j--;
+		}
+		v[j] = x;
+	}
+}
+
+int voice_deglitch(voice_dg_t *st, const int16_t *in, int n, int step, int16_t *out)
+{
+	int w = 0;
+	for (int i = 0; i < n; i++) {
+		memmove(st->w, st->w + 1, 6 * sizeof(st->w[0]));
+		st->w[6] = in[i * step];
+		if (st->have < 6) {
+			st->have++;
+			continue;
+		}
+		int32_t v[7];
+		for (int k = 0; k < 7; k++)
+			v[k] = st->w[k];
+		sort7(v);
+		int32_t mid = v[3];
+		for (int k = 0; k < 7; k++)
+			v[k] = st->w[k] > mid ? st->w[k] - mid : mid - st->w[k];
+		int32_t out_by = v[3];		// the one judged: how far from the middle value of the seven
+		sort7(v);
+		int32_t most = VOICE_CLICK_MIN, spread = CLICK_OF_SPREAD * v[3],
+			lately = CLICK_OF_LATELY * (int32_t)(st->resid >> 6);
+		if (spread > most)
+			most = spread;
+		if (lately > most)
+			most = lately;
+		if (out_by > most) {
+			out[w++] = (int16_t)mid;
+			st->taken++;
+		} else {
+			out[w++] = st->w[3];
+			st->resid += (uint32_t)out_by - (st->resid >> 6);
+		}
+	}
+	return w;
 }
 
 // ---- 16 kHz <-> 8 kHz -----------------------------------------------------------------------------------------------
@@ -356,10 +411,15 @@ static struct {
 	// recording and the microphone test
 	int16_t *rec[2];		// the two inputs at 8 kHz
 	uint32_t rec_n, rec_max;
+	voice_dg_t dg[2];
 	voice_rs_t down[2];
 	uint8_t level[2];
 	bool clip;
 	uint32_t test_ms;		// when the test turns itself off
+	// whether the converter is sending anything, and the clicks on its line
+	uint32_t same_n, sec_n;		// samples in a row that were one value; samples of the second being counted
+	bool live, dead, again;		// something came that wasn't one value; nothing has, for too long; set up a second time
+	uint16_t clicks;
 	// packing
 	struct CODEC2 *c2;
 	int mode;
@@ -385,7 +445,7 @@ static EXT_BSS uint8_t last_file[REC_FILE_MAX];		// the last memo recorded here
 static EXT_BSS uint8_t work_file[REC_FILE_MAX];		// the one being packed
 static EXT_BSS uint8_t pend_file[VOICE_FILE_MAX];	// the one to play next
 static EXT_BSS uint8_t play_file[VOICE_FILE_MAX];	// the one playing: the voice task's own
-static int16_t io[2 * 320], chunk[2 * 160];
+static int16_t io[2 * 320], clean[320], chunk[2 * 160];
 
 static void say(bool warn, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void say(bool warn, const char *fmt, ...)
@@ -421,6 +481,9 @@ void voice_status(voice_status_t *st)
 	st->level[0] = V.level[0];
 	st->level[1] = V.level[1];
 	st->clip = V.clip;
+	bool mic = V.state == VS_REC || V.state == VS_TEST;
+	st->dead = mic && V.dead && VOICE.gain >= VOICE_GAIN_LIVE;
+	st->clicks = mic ? V.clicks : 0;
 	st->pct = V.state == VS_PACK && V.frames ? (uint8_t)(V.frame * 100u / V.frames) : 0;
 	if (V.state == VS_PLAY) {
 		st->play_ms = V.fed / (VOICE_RATE / 1000u);
@@ -454,6 +517,16 @@ static uint32_t most_seconds(const char *call)
 	return s > VOICE_MAX_S ? VOICE_MAX_S : s;
 }
 
+// Why a memo for call can't go, or can't be as long as it is: its link is too slow for any, or for this one
+static void too_long(const char *call, char *why, size_t n)
+{
+	uint32_t most = most_seconds(call);
+	if (most < 3u)
+		snprintf(why, n, "The link to %s is too slow for voice now", call);
+	else
+		snprintf(why, n, "Too long for %s now: %u s at most", call, (unsigned)most);
+}
+
 bool voice_rec_start(const char *to, char *why, size_t n)
 {
 	char call[TL_CALL_LEN];
@@ -469,7 +542,7 @@ bool voice_rec_start(const char *to, char *why, size_t n)
 	(void)companion_call(to, call);
 	uint32_t most = most_seconds(call);
 	if (most < 3u) {
-		snprintf(why, n, "The link to %s is too slow for voice now", call);
+		too_long(call, why, n);
 		return false;
 	}
 	app_lock();
@@ -584,6 +657,12 @@ static bool send_last(const char *to, char *why, size_t n)
 	}
 	int id = 0, e = companion_send_file(to, msg, head + len, &id);
 	free(msg);
+	if (e == COMP_E_AIR) {	// a memo made for a faster station, or a link that has got slower since
+		char call[TL_CALL_LEN];
+		(void)companion_call(to, call);
+		too_long(call, why, n);
+		return false;
+	}
 	if (e != COMP_OK) {
 		snprintf(why, n, "%s", companion_err(e));
 		return false;
@@ -612,25 +691,76 @@ bool voice_send_last(const char *to, char *why, size_t n)
 }
 
 // ---- The voice task's steps -----------------------------------------------------------------------------------------
-static void levels(const int16_t *frames, int n)
+// The microphone has just been turned on: nothing is known of what it sends yet
+static void mic_fresh(void)
 {
-	for (int ch = 0; ch < 2; ch++) {
-		int32_t peak = 0;
-		for (int i = 0; i < n; i++) {
-			int32_t v = frames[2 * i + ch];
-			v = v < 0 ? -v : v;
-			if (v > peak)
-				peak = v;
-		}
-		// 60 dB below full scale to full scale as 0 to 100; it falls back slowly so the eye can follow it
-		int lvl = peak > 32 ? (int)(100.0f + 20.0f * log10f((float)peak / 32768.0f) * (100.0f / 60.0f)) : 0;
-		int was = V.level[ch] > 6 ? V.level[ch] - 6 : 0;
-		if (lvl < was)
-			lvl = was;
-		V.level[ch] = (uint8_t)(lvl < 0 ? 0 : lvl > 100 ? 100 : lvl);
-		if (peak >= 32700)
-			V.clip = true;
+	memset(V.dg, 0, sizeof(V.dg));
+	memset(V.down, 0, sizeof(V.down));
+	app_lock();
+	V.same_n = V.sec_n = 0;
+	V.live = V.dead = false;
+	V.clicks = 0;
+	app_unlock();
+}
+
+// What came from the microphone, as it came: whether it is anything at all, and how many clicks a second are taken
+// out of it. A converter that hasn't started sends one value over and over; one that is working never does, at
+// the gains that count (VOICE_GAIN_LIVE)
+static void mic_seen(const int16_t *pairs, int n)
+{
+	bool same = true;	// all of this lot, on both inputs
+	for (int i = 1; i < n && same; i++)
+		same = pairs[2 * i] == pairs[0] && pairs[2 * i + 1] == pairs[1];
+	app_lock();
+	if (same) {
+		V.same_n += (uint32_t)n;
+		if (!V.live && V.same_n >= DEAD_AFTER)
+			V.dead = true;
+	} else {
+		V.same_n = 0;
+		V.live = true;
+		V.dead = false;
 	}
+	V.sec_n += (uint32_t)n;
+	if (V.sec_n >= VOICE_HW_RATE) {
+		uint32_t most = V.dg[0].taken > V.dg[1].taken ? V.dg[0].taken : V.dg[1].taken;
+		V.clicks = (uint16_t)(most > 9999u ? 9999u : most);
+		V.dg[0].taken = V.dg[1].taken = 0;
+		V.sec_n = 0;
+	}
+	app_unlock();
+}
+
+// A converter that sends nothing is set up once more. False: it didn't start
+static bool mic_again(void)
+{
+	hw_mic_stop();
+	if (!hw_mic_start(VOICE.gain))
+		return false;
+	mic_fresh();
+	app_lock();
+	V.dead = true;	// nothing has come yet, and the screen goes on saying so until something does
+	app_unlock();
+	return true;
+}
+
+static void levels(int ch, const int16_t *p, int n)
+{
+	int32_t peak = 0;
+	for (int i = 0; i < n; i++) {
+		int32_t v = p[i];
+		v = v < 0 ? -v : v;
+		if (v > peak)
+			peak = v;
+	}
+	// 60 dB below full scale to full scale as 0 to 100; it falls back slowly so the eye can follow it
+	int lvl = peak > 32 ? (int)(100.0f + 20.0f * log10f((float)peak / 32768.0f) * (100.0f / 60.0f)) : 0;
+	int was = V.level[ch] > 6 ? V.level[ch] - 6 : 0;
+	if (lvl < was)
+		lvl = was;
+	V.level[ch] = (uint8_t)(lvl < 0 ? 0 : lvl > 100 ? 100 : lvl);
+	if (peak >= 32700)
+		V.clip = true;
 }
 
 static void rec_free(void)
@@ -658,7 +788,8 @@ static void rec_begin(void)
 		say(true, "%s", mem ? "Not enough memory to record" : "The microphone didn't start");
 		return;
 	}
-	memset(V.down, 0, sizeof(V.down));
+	mic_fresh();
+	V.again = false;
 	V.level[0] = V.level[1] = 0;
 	V.clip = false;
 	V.frame = V.frames = 0;
@@ -671,29 +802,46 @@ static void pack_begin(void);
 static void rec_step(void)
 {
 	int16_t half[160];
+	bool failed = false;
 	int got = hw_mic_read(io, 320, 40);
 	if (got > 0) {
 		uint32_t room = V.rec_max - V.rec_n, w = 0;
+		mic_seen(io, got);
 		for (int ch = 0; ch < 2; ch++) {
-			w = (uint32_t)voice_down(&V.down[ch], io + ch, got, 2, half);
+			int n = voice_deglitch(&V.dg[ch], io + ch, got, 2, clean);
+			levels(ch, clean, n);
+			w = (uint32_t)voice_down(&V.down[ch], clean, n, 1, half);
 			if (w > room)
 				w = room;
 			memcpy(V.rec[ch] + V.rec_n, half, w * sizeof(int16_t));
 		}
-		levels(io, got);
 		app_lock();
 		V.rec_n += w;
 		app_unlock();
+		// Nothing but one value since it was turned on: it is set up again, once, and the memo starts from there
+		// (what a converter does as it comes on is at the start of a recording, where it is cut off)
+		if (V.dead && !V.again && VOICE.gain >= VOICE_GAIN_LIVE) {
+			failed = !mic_again();
+			V.again = true;
+			app_lock();
+			V.rec_n = 0;
+			app_unlock();
+		}
 	}
 	app_lock();
-	bool cancel = V.cancel, over = !V.rec_want || V.rec_n >= V.rec_max;
+	bool cancel = V.cancel, over = !V.rec_want || V.rec_n >= V.rec_max || failed;
 	if (cancel || over)
 		V.rec_want = V.cancel = false;
 	app_unlock();
 	if (!cancel && !over)
 		return;
+	bool live = V.live || VOICE.gain < VOICE_GAIN_LIVE;
 	hw_mic_stop();
-	if (cancel) {
+	if (failed) {
+		rec_free();
+		set_state(VS_IDLE);
+		say(true, "The microphone didn't start");
+	} else if (cancel) {
 		rec_free();
 		set_state(VS_IDLE);
 		say(false, "Thrown away");
@@ -701,6 +849,10 @@ static void rec_step(void)
 		rec_free();
 		set_state(VS_IDLE);
 		say(true, "Too short: hold it down while you talk");
+	} else if (!live) {
+		rec_free();
+		set_state(VS_IDLE);
+		say(true, "No sound from the microphone: try its test");
 	} else {
 		pack_begin();
 	}
@@ -723,7 +875,7 @@ static void pack_begin(void)
 	} else {
 		V.mode = voice_pick_mode(VOICE.quality, V.pcm_n, companion_fits(V.to), air_to, V.to);
 		if (V.mode < 0) {
-			snprintf(line, sizeof(line), "Too long for %s now: %u s at most", V.to, (unsigned)most_seconds(V.to));
+			too_long(V.to, line, sizeof(line));
 			fail = line;
 		} else if ((V.c2 = codec2_create(voice_modes[V.mode].c2)) == NULL) {
 			fail = "Not enough memory to pack it";
@@ -898,11 +1050,18 @@ static void play_step(void)
 
 static void test_step(void)
 {
+	bool failed = false;
 	int got = hw_mic_read(io, 320, 40);
-	if (got > 0)
-		levels(io, got);
+	if (got > 0) {
+		mic_seen(io, got);
+		for (int ch = 0; ch < 2; ch++)
+			levels(ch, clean, voice_deglitch(&V.dg[ch], io + ch, got, 2, clean));
+		// one that sends nothing is set up again every second for as long as the test is open
+		if (!V.live && V.same_n >= VOICE_HW_RATE && VOICE.gain >= VOICE_GAIN_LIVE)
+			failed = !mic_again();
+	}
 	app_lock();
-	bool on = V.test_want && !V.rec_want && !V.play_pending && !V.cancel && (int32_t)(V.test_ms - hw_ms()) > 0;
+	bool on = V.test_want && !V.rec_want && !V.play_pending && !V.cancel && (int32_t)(V.test_ms - hw_ms()) > 0 && !failed;
 	if (!on)
 		V.test_want = V.cancel = false;
 	app_unlock();
@@ -910,6 +1069,8 @@ static void test_step(void)
 		return;
 	hw_mic_stop();
 	set_state(VS_IDLE);
+	if (failed)
+		say(true, "The microphone didn't start");
 }
 
 bool voice_step(void)
@@ -940,6 +1101,7 @@ bool voice_step(void)
 		play_begin();
 	} else if (test) {
 		if (hw_mic_start(VOICE.gain)) {
+			mic_fresh();
 			V.level[0] = V.level[1] = 0;
 			V.clip = false;
 			V.test_ms = hw_ms() + TEST_MAX_MS;
@@ -1189,7 +1351,7 @@ bool voice_on_file(const char *src, const uint8_t *data, uint32_t len, inbox_not
 	char who[TL_CALL_LEN];
 	if (n > 0 && memo_parse(have[0].name, &other, &t, who))
 		no = other % 99999u + 1u;
-	for (int i = n - 1; i >= VOICE_KEEP - 1 && i >= 0; i--)
+	for (int i = n - 1; i >= VOICE_KEEP - 1; i--)
 		(void)voice_delete(have[i].name);
 	char stamp[20] = "nodate";
 	uint32_t now = app_time();

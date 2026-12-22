@@ -47,8 +47,13 @@ extern const voice_mode_t voice_modes[VOICE_M_N];
 
 // ---- Settings (saved under their own key) ---------------------------------------------------------------------------
 enum { VOICE_Q_AUTO, VOICE_Q_3200, VOICE_Q_1300, VOICE_Q_700C, VOICE_Q_N };	// the quality to send at
-enum { VOICE_IN_AUTO, VOICE_IN_1, VOICE_IN_2, VOICE_IN_N };			// the microphone's input
+// The microphone's input: the converter sends two (hw.h), and the louder one is taken unless one is named
+enum { VOICE_IN_AUTO, VOICE_IN_1, VOICE_IN_2, VOICE_IN_N };
 #define VOICE_GAIN_MAX	14		// the microphone amplifier's steps: 0 dB, 3, .. 30, 33, 34.5, 36, 37.5 dB
+#define VOICE_GAIN_DEF	10		// 30 dB: the T-Deck's microphones are quiet ones
+// From this step up a converter that is working is never silent to the last bit: its own noise shows. Below it, a
+// quiet room can read as one value over and over, and that is not taken for a converter that sends nothing
+#define VOICE_GAIN_LIVE	4		// 12 dB
 #define VOICE_VOL_MAX	10
 typedef struct {
 	uint16_t version;
@@ -63,7 +68,7 @@ typedef struct {
 extern voice_cfg_t VOICE;
 void voice_start(void);			// loads the settings
 void voice_save(void);			// from the UI's task only (it writes flash)
-int voice_gain_db10(uint8_t gain);	// a gain step in tenths of a dB: 240 for step 8
+int voice_gain_db10(uint8_t gain);	// a gain step in tenths of a dB: 300 for step 10
 
 // ---- What it is doing -----------------------------------------------------------------------------------------------
 enum { VS_IDLE, VS_REC, VS_PACK, VS_PLAY, VS_TEST };
@@ -73,6 +78,8 @@ typedef struct {
 	uint32_t rec_ms, max_ms;	// recording: so far, and where it ends by itself
 	uint8_t level[2];		// the two inputs now, 0 .. 100 (60 dB below full to full)
 	bool clip;			// an input reached full scale in this recording or test
+	bool dead;			// the microphone's converter is on and sends nothing: one value, over and over
+	uint16_t clicks;		// clicks taken out of what it sent in the last second (voice_deglitch)
 	uint8_t pct;			// packing: how far
 	uint32_t play_ms, play_total_ms;
 	char play_who[TL_CALL_LEN + 8];	// "ZL1ABC-7", or "your own"
@@ -139,13 +146,29 @@ bool voice_c2_check(const uint8_t *file, uint32_t len, int *mode, uint32_t *fram
 // name is used when it fits, and the next smaller one that does when it doesn't. -1: even the smallest doesn't fit
 int voice_pick_mode(uint8_t quality, uint32_t n, uint32_t fits, uint32_t (*air)(uint32_t bytes, void *ctx), void *ctx);
 uint32_t voice_file_bytes(int mode, uint32_t n);	// a memo's bytes for n samples in a mode
+// Clicks taken out of what the microphone sent, before anything else is done with it. Real T-Decks are reported to
+// misread a sample now and then (about three in a thousand, in ones, twos and threes, thousands away from the sound
+// around them). A sample that stands that far out from the three before it and the three after is given their
+// middle value. How far is too far goes by how much those seven differ among themselves and by how far the samples
+// let through just before stood out, and is never less than VOICE_CLICK_MIN: speech, and any tone below 4 kHz, comes
+// through as it went in. The samples come out three later than they went in, so the first three and the last three
+// of a recording don't come out at all
+#define VOICE_CLICK_MIN	3000
+typedef struct {
+	int16_t w[7];		// the last seven in, the oldest first: the one in the middle is the one judged
+	uint8_t have;
+	uint32_t resid;		// how far the samples let through lately stood out: 64 times their mean
+	uint32_t taken;		// clicks taken out since it was zeroed
+} voice_dg_t;
+// in: n samples, every step-th taken (2 for one input of the microphone's pairs). Returns the samples written
+int voice_deglitch(voice_dg_t *st, const int16_t *in, int n, int step, int16_t *out);
 // Two to one and one to two between the hardware's 16 kHz and the codec's 8 kHz, through one 47-tap half-band filter
 #define VOICE_FIR	47
 typedef struct {
 	int16_t h[VOICE_FIR];
 	uint8_t pos, phase;
 } voice_rs_t;
-// in: n samples, every step-th taken (2 for one input of the microphone's pairs). Returns the samples written
+// in: n samples, every step-th taken. Returns the samples written
 int voice_down(voice_rs_t *st, const int16_t *in, int n, int step, int16_t *out);
 int voice_up(voice_rs_t *st, const int16_t *in, int n, int16_t *out);	// writes 2 n
 // A recording made ready for the codec, in place: rumble filtered out, the key's clicks and the quiet ends cut off,

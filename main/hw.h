@@ -95,7 +95,8 @@ bool hw_cw_key(void);
 bool hw_mic_present(void);		// the microphone's converter answered at start-up
 // Turns the microphone on. gain: its amplifier's step, 0 (0 dB) to 14 (37.5 dB). False: none, or it didn't start
 bool hw_mic_start(uint8_t gain);
-// What it heard since the last call: up to max pairs of samples (its two inputs, one after the other), waiting
+// What it heard since the last call: up to max pairs of samples (the two inputs its converter sends, one after the
+// other: the board has more than one microphone, and which two these are is the board's business), waiting
 // timeout_ms at most. Returns the pairs
 int hw_mic_read(int16_t *pairs, int max, uint32_t timeout_ms);
 void hw_mic_stop(void);

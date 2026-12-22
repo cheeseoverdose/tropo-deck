@@ -885,9 +885,13 @@ static void vt_header(void *c, int *y)
 		g_printf(&F8, 8, y0 + ch * 22, th.fg, "Input %d", ch + 1);
 		v_bar(84, y0 + 3 + ch * 22, LCD_W - 96, 12, on ? st.level[ch] : 0, false);
 	}
+	char clicks[56];
+	snprintf(clicks, sizeof(clicks), "Clicks on its line, %u a second: taken out.", (unsigned)st.clicks);
 	const char *note = !hw_mic_present() ? "No microphone found." : !on ? "Waiting for the microphone." :
-			   st.clip ? "Too loud at times: turn the gain down." : "Talk: the microphone's input is the bar that moves.";
-	g_text(&F6, 8, y0 + 48, note, !hw_mic_present() || st.clip ? th.warn : th.dim);
+			   st.dead ? "Its converter is on, and sends nothing." :
+			   st.clip ? "Too loud at times: turn the gain down." :
+			   st.clicks >= 2 ? clicks : "Talk: the microphone's input is the bar that moves.";
+	g_text(&F6, 8, y0 + 48, note, !hw_mic_present() || (on && (st.dead || st.clip)) ? th.warn : th.dim);
 	g_text(&F6, 8, y0 + 62, "Speech should reach the middle, not the end.", th.dim);
 	g_hline(6, y0 + 78, LCD_W - 12, th.line);
 	*y += 82;

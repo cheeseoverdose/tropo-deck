@@ -504,10 +504,20 @@ static void speaker_init(void)
 }
 
 // ---- Microphone ---------------------------------------------------------------------------------------------------
-// Everest's ES7210 converter (I2C 0x40) with the microphone on its first inputs, clocked by an I2S of its own: this
-// end makes the clocks (MCLK 4.096 MHz, 16 kHz, 16 bits), the converter follows and sends inputs 1 and 2 as the left
-// and right of an ordinary I2S stream. It is set up each time it is turned on and powered down in between. The
-// register values are the ones Espressif's drivers for this chip write for these clocks.
+// Everest's ES7210 converter (I2C 0x40), clocked by an I2S of its own: this end makes the clocks (MCLK 4.096 MHz,
+// 16 kHz, 16 bits) and the converter follows. It is set up each time it is turned on and powered down in between.
+// The register values are the ones Espressif's drivers for this chip write for these clocks, and the ones LilyGO's
+// own test of the board leaves in it.
+//
+// The converter has four inputs and two data lines out: inputs 1 and 2 as the left and right of one I2S stream,
+// 3 and 4 of the other. LilyGO's schematic has a microphone on every input and joins both lines to the one pin
+// here through a resistor each, and doesn't say which resistor a board has. So all four inputs are turned on, at
+// one gain, as LilyGO's own code does: whichever line is wired, its two inputs are what comes, and voice.c takes
+// the louder. (With only inputs 1 and 2 on, boards are reported to give silence.)
+//
+// The master clock runs from start-up on, into a converter that is powered down: Espressif's own example sets the
+// chip up with the clock already there, and it is the same order here. Its harmonics nearest the radio's band are
+// at 430.080 and 434.176 MHz, 1.5 MHz or more from anything this radio listens to.
 #define MIC_ADDR	0x40
 #define MIC_RATE	16000
 
@@ -529,7 +539,7 @@ static bool mic_power_down(void)
 {
 	static const uint8_t down[][2] = {
 		{ 0x47, 0xFF }, { 0x48, 0xFF }, { 0x49, 0xFF }, { 0x4A, 0xFF },	// each input's amplifier and converter off
-		{ 0x4B, 0xFF }, { 0x4C, 0xFF },					// the microphones' bias off
+		{ 0x4B, 0xFF }, { 0x4C, 0xFF },					// the microphones' bias and the two pairs off
 		{ 0x01, 0x7F },							// every clock off
 		{ 0x06, 0x07 },							// the chip powered down
 	};
@@ -547,24 +557,26 @@ bool hw_mic_start(uint8_t gain)
 	if (!mic_reg(0x00, 0xFF))	// everything back to how the chip starts
 		return false;
 	vTaskDelay(pdMS_TO_TICKS(2));
+	const uint8_t g = (uint8_t)(0x10 | gain);	// an input's amplifier on, and its gain
 	const uint8_t up[][2] = {
 		{ 0x00, 0x41 },			// out of reset
 		{ 0x01, 0x1F },			// the converters' clocks held off while it is set up
 		{ 0x09, 0x30 }, { 0x0A, 0x30 },	// how long its start-up states last
+		// its high-pass filters, as Espressif's driver sets them: at this gain an input's own offset would
+		// otherwise take up most of the range (as real boards are reported to show)
+		{ 0x23, 0x2A }, { 0x22, 0x0A }, { 0x21, 0x2A }, { 0x20, 0x0A },
 		{ 0x40, 0xC3 },			// the analog side for a 3.3 V supply
 		{ 0x41, 0x70 }, { 0x42, 0x70 },	// the microphones' bias, 2.87 V
 		{ 0x07, 0x20 },			// oversampling
 		{ 0x02, 0xC1 },			// 4.096 MHz in, 16 kHz out: its clock doubler and DLL on, no division
 		{ 0x04, 0x01 }, { 0x05, 0x00 },	// 256 clocks to a sample
 		{ 0x11, 0x60 },			// 16 bits, I2S
-		{ 0x12, 0x00 },			// inputs 1 and 2 on the first data line, no TDM
-		{ 0x43, (uint8_t)(0x10 | gain) }, { 0x44, (uint8_t)(0x10 | gain) },	// inputs 1 and 2: amplifier on, its gain
-		{ 0x45, 0x00 }, { 0x46, 0x00 },	// inputs 3 and 4: nothing is on them
-		{ 0x4B, 0x00 }, { 0x4C, 0xFF },	// bias for 1 and 2 on, for 3 and 4 off
-		{ 0x01, 0x14 },			// the clocks of converters 1 and 2 on
+		{ 0x12, 0x00 },			// inputs 1 and 2 on the first data line, 3 and 4 on the second: no TDM
+		{ 0x43, g }, { 0x44, g }, { 0x45, g }, { 0x46, g },	// all four inputs alike
+		{ 0x4B, 0x00 }, { 0x4C, 0x00 },	// bias and power for both pairs
+		{ 0x01, 0x00 },			// every converter's clock on
 		{ 0x06, 0x00 },			// power up
-		{ 0x47, 0x00 }, { 0x48, 0x00 },	// inputs 1 and 2 on
-		{ 0x49, 0xFF }, { 0x4A, 0xFF },	// 3 and 4 off
+		{ 0x47, 0x00 }, { 0x48, 0x00 }, { 0x49, 0x00 }, { 0x4A, 0x00 },	// the four inputs on
 	};
 	if (!mic_regs(up, (int)(sizeof(up) / sizeof(up[0]))) || i2s_channel_enable(i2s_rx) != ESP_OK) {
 		(void)mic_power_down();
@@ -608,7 +620,8 @@ static void mic_init(void)
 		.gpio_cfg = { .mclk = PIN_MIC_MCLK, .bclk = PIN_MIC_BCK, .ws = PIN_MIC_WS, .dout = I2S_GPIO_UNUSED,
 			      .din = PIN_MIC_DIN },
 	};
-	// the data line out is left alone: pin 0 is the trackball's press
+	// No pin is given for data out. (LilyGO's note that the trackball's press on pin 0 can't be used with the
+	// microphone comes from an example of theirs that leaves that field at 0, which makes pin 0 the data out.)
 	mic_ok = i2s_new_channel(&cc, NULL, &i2s_rx) == ESP_OK && i2s_channel_init_std_mode(i2s_rx, &sc) == ESP_OK &&
 		 mic_power_down();
 	ESP_LOGI(TAG, "microphone: %s", mic_ok ? "found" : "its converter answered, but it didn't set up");

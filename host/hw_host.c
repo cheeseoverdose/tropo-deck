@@ -91,8 +91,10 @@ const int16_t *sim_mic;
 int sim_mic_pairs;
 bool sim_mic_fitted = true, sim_mic_fails;
 uint8_t sim_mic_gain;
+int sim_mic_starts;	// how many times it was turned on
+int sim_mic_dead;	// this many turnings-on from now, its converter sends one value over and over (-1: always)
 static int mic_at;
-static bool mic_on;
+static bool mic_on, mic_dead;
 bool sim_mic_on(void) { return mic_on; }
 bool hw_mic_present(void) { return sim_mic_fitted; }
 bool hw_mic_start(uint8_t gain)
@@ -100,8 +102,13 @@ bool hw_mic_start(uint8_t gain)
 	if (!sim_mic_fitted || sim_mic_fails || mic_on)
 		return false;
 	mic_on = true;
-	mic_at = 0;
+	mic_dead = sim_mic_dead != 0;
+	if (sim_mic_dead > 0)
+		sim_mic_dead--;
+	else
+		mic_at = 0;	// what a test gives it to hear is heard by the converter that works
 	sim_mic_gain = gain;
+	sim_mic_starts++;
 	return true;
 }
 int hw_mic_read(int16_t *pairs, int max, uint32_t timeout_ms)
@@ -109,14 +116,23 @@ int hw_mic_read(int16_t *pairs, int max, uint32_t timeout_ms)
 	(void)timeout_ms;
 	if (!mic_on)
 		return 0;
+	sim_ms += (uint32_t)max / 16u;
+	if (mic_dead) {
+		for (int i = 0; i < 2 * max; i++)
+			pairs[i] = -5;
+		return max;
+	}
 	int n = sim_mic_pairs - mic_at < max ? sim_mic_pairs - mic_at : max;
 	if (n < 0)
 		n = 0;
 	if (n)
 		memcpy(pairs, sim_mic + 2 * mic_at, sizeof(int16_t) * 2 * (size_t)n);
-	memset(pairs + 2 * n, 0, sizeof(int16_t) * 2 * (size_t)(max - n));
+	// past what the test gave it, a room with nothing in it: a converter that works still isn't silent to the last bit
+	for (int i = n; i < max; i++) {
+		pairs[2 * i] = (int16_t)((mic_at + i) % 3 - 1);
+		pairs[2 * i + 1] = (int16_t)((mic_at + i) % 5 == 0);
+	}
 	mic_at += n;
-	sim_ms += (uint32_t)max / 16u;
 	return max;
 }
 void hw_mic_stop(void) { mic_on = false; }
@@ -160,11 +176,12 @@ int hw_spk_write(const int16_t *pcm, int n, uint32_t timeout_ms)
 		spk_t = sim_ms;
 		room = SIM_SPK_RING - spk_fill;
 	}
-	int take = n < room ? n : room;
-	if (sim_spk_n + take > (int)(sizeof(sim_spk) / sizeof(sim_spk[0])))
-		take = (int)(sizeof(sim_spk) / sizeof(sim_spk[0])) - sim_spk_n;
-	memcpy(sim_spk + sim_spk_n, pcm, sizeof(int16_t) * (size_t)take);
-	sim_spk_n += take;
+	// It plays whatever it is given; what a test can look at afterwards is the first 70 s since it emptied sim_spk_n
+	int take = n < room ? n : room, keep = (int)(sizeof(sim_spk) / sizeof(sim_spk[0])) - sim_spk_n;
+	if (keep > take)
+		keep = take;
+	memcpy(sim_spk + sim_spk_n, pcm, sizeof(int16_t) * (size_t)keep);
+	sim_spk_n += keep;
 	spk_fill += take;
 	return take;
 }
