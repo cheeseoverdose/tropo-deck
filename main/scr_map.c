@@ -300,7 +300,7 @@ static void draw_info(const nav_view_t *v)
 {
 	char b[64], d[16], br[16];
 	g_fill(0, MAP_Y, LCD_W, 14, RGB(255, 255, 255));
-	station_t pick;
+	station_t pick = { 0 };
 	bool picked = false;
 	if (heard_mode) {
 		app_lock();

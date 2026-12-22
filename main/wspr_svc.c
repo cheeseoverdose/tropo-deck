@@ -323,7 +323,7 @@ void wspr_row(int i, char *label, size_t ln, char *value, size_t vn)
 		break;
 	case WSPR_ROW_STATUS:
 		if (WS.state == WSPR_ST_SENDING)
-			snprintf(value, vn, "sending %u/%u", (unsigned)R.wspr_sym, WSPR_SYMBOLS);
+			snprintf(value, vn, "sending %u/%u", (unsigned)R.wspr_sym, (unsigned)WSPR_SYMBOLS);
 		else if (WS.state == WSPR_ST_OFF)
 			snprintf(value, vn, "off");
 		else if (WS.next_in_ms == 0 && WS.why[0])

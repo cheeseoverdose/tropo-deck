@@ -139,7 +139,7 @@ static void home_header(void *c, int *y)
 			g_text(&F6, 110, *y + 14, b, th.dim);
 		}
 		snprintf(b, sizeof(b), "%dm  %u km/h", v.pos.alt_m == NAV_ALT_NONE ? 0 : v.pos.alt_m,
-			 v.pos.speed_kmh == NAV_SPEED_NONE ? 0 : v.pos.speed_kmh);
+			 v.pos.speed_kmh == NAV_SPEED_NONE ? 0u : (unsigned)v.pos.speed_kmh);
 		g_text(&F6, 110, *y + 26, b, th.dim);
 	} else {
 		g_text(&F6, 110, *y + 8, G.present ? "Waiting for a GPS fix" : "No GPS fitted", th.dim);
@@ -577,7 +577,7 @@ static void course_pick_next(void)
 	for (int i = 0; i < wn; i++)
 		pick_names[i] = wl[i].name;
 	static char title[32];
-	snprintf(title, sizeof(title), "Point %u (Back: done)", cnew.count + 1);
+	snprintf(title, sizeof(title), "Point %u (Back: done)", (unsigned)cnew.count + 1u);
 	ui_pick(title, pick_names, wn, 0, course_add_pt, NULL);
 }
 static void course_add_pt(int i, void *c)
