@@ -218,6 +218,8 @@ static void step(void)
 
 static void setup(int n, uint8_t calling, const uint8_t *tops)
 {
+	for (int i = 0; i < NST; i++)
+		tl_link_free(&S[i].L);	// what the scenario before left half done
 	memset(S, 0, sizeof(S));
 	nst = n;
 	nair = 0;
@@ -370,6 +372,7 @@ static void test_fm_timing(void)
 {
 	tl_cfg_t c = { .top = TL_L_FSK15K, .calling = TL_L_SHARED, .deliver = fm_deliver, .status = fm_status, .rand32 = rand_cb };
 	snprintf(c.mycall, sizeof(c.mycall), "%s", "ZL2DEK");
+	tl_link_free(&F);
 	tl_link_init(&F, &c);
 	tl_tx_t *tx = NULL;
 	tl_hdr_t a;

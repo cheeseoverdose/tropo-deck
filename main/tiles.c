@@ -258,10 +258,12 @@ static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *p
 	if (fmt == FMT_JPEG)
 		return jpeg_to(idx, len, px);
 	unsigned ncol = idx[0] ? idx[0] : 256;
+	size_t hdr = 1 + 2 * ncol;
+	if (len <= hdr)
+		return false;	// a tile cut short: its colors are not all there, or no picture follows them
 	uint16_t pal[256];
 	for (unsigned i = 0; i < ncol; i++)
 		pal[i] = (uint16_t)(idx[1 + 2 * i] | idx[2 + 2 * i] << 8);
-	size_t hdr = 1 + 2 * ncol;
 	if (!inflate_to(idx + hdr, len - hdr, zbuf, 256 * 256))
 		return false;
 	for (int i = 0; i < 256 * 256; i++)

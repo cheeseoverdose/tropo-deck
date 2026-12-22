@@ -9,13 +9,13 @@ TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion \
-	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui
+	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I$(TL)/include $< $(TLSRC) -lm -o $@
 
-$(BIN)/test_tiles: test_tiles.c ../main/tiles.c ../main/tiles.h ../components/tjpgd/tjpgd.c
+$(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/tiles.h ../components/tjpgd/tjpgd.c
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main -I../components/tjpgd test_tiles.c ../main/tiles.c ../components/tjpgd/tjpgd.c -lz -o $@
 
@@ -35,6 +35,7 @@ test: all
 	$(BIN)/test_kestrel
 	$(BIN)/test_voice
 	$(BIN)/test_voice_ui
+	$(BIN)/test_random
 	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json; \
 	else echo "page: not run (no node here)"; fi
 
@@ -81,6 +82,11 @@ $(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_kestrel $(BIN)/test_voice: $(
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $^ -lm -o $@
 
+# Everything that takes bytes from outside, given wrong ones by the thousand
+$(BIN)/test_random: test_random.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) ../main/tiles.c ../components/tjpgd/tjpgd.c $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a quad_jpeg.h
+	@mkdir -p $(BIN)
+	$(CC) $(SIMFLAGS) -Werror $(filter-out %.h,$^) -lz -lm -o $@
+
 $(BIN)/test_cw: test_cw.c hw_host.c ../main/cw.c ../main/cw.h
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror test_cw.c hw_host.c ../main/cw.c -lm -o $@
@@ -105,6 +111,13 @@ tbeam-shots: $(BIN)/tbeam-sim
 	cd $(BIN)/.. && ./build/tbeam-sim
 	python3 ppm2png.py $(BIN)/tbeam-shots
 
+# Every test again, and the T-Beam's screens, under the compiler's checks for misused memory (overruns, use after
+# free, leaks) and undefined behavior, in a folder of its own. Anything they find stops the run
+san:
+	$(MAKE) BIN=build-san CC="$(CC) -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
+		test build-san/tbeam-sim
+	./build-san/tbeam-sim > /dev/null
+
 clean:
-	rm -rf $(BIN)
-.PHONY: all test clean shots tbeam-shots
+	rm -rf $(BIN) build-san
+.PHONY: all test san clean shots tbeam-shots
