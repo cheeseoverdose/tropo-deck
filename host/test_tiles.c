@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
-// The tile reader (main/tiles.c): a topo pack and an aerial pack written here, read back through it
+// The tile reader (main/tiles.c): a topo pack, an aerial pack and a sea-floor pack written here, read back through it
 #define _DEFAULT_SOURCE
 #include "tiles.h"
 #include <stdio.h>
@@ -171,6 +171,34 @@ int main(void)
 	px = tiles_get(15, TX, TY, &empty);
 	CHECK(px && near(px[64 * 256 + 64], 200, 40, 40) && px[64 * 256 + 64] != tp[10 * 256 + 10]);
 
+	// And the sea floor: the topo pack's format, in its own folder, with its own tile
+	unsigned char st[sizeof(t)];
+	memcpy(st, t, sizeof(t));
+	st[3] = (unsigned char)RGB565(101, 165, 217);	// where the topo tile is red, deep water
+	st[4] = (unsigned char)(RGB565(101, 165, 217) >> 8);
+	CHECK(strcmp(tiles_layer_info(TILES_SEA), "None on the card") == 0 && !tiles_has(TILES_SEA));
+	CHECK(!tiles_use(TILES_SEA) && tiles_layer() == TILES_AERIAL);
+	snprintf(p, sizeof(p), "%s/maps/sea", root);
+	write_block(p, 0, st, 5 + zn);
+	{
+		char q[280];
+		snprintf(q, sizeof(q), "%s/info.txt", p);
+		FILE *o = fopen(q, "w");
+		fprintf(o, "Sea test\nmore\n");
+		fclose(o);
+	}
+	CHECK(tiles_open(root));
+	CHECK(tiles_has(TILES_SEA) && tiles_layer() == TILES_AERIAL);	// the pack in use stays the one in use
+	CHECK(strcmp(tiles_layer_info(TILES_SEA), "Sea test") == 0);
+	CHECK(tiles_layer_zmin(TILES_SEA) == 15 && tiles_layer_zmax(TILES_SEA) == 15);
+	CHECK(tiles_use(TILES_SEA) && tiles_layer() == TILES_SEA && strcmp(tiles_info(), "Sea test") == 0);
+	px = tiles_get(15, TX, TY, &empty);
+	CHECK(px && !empty && px[10 * 256 + 10] == RGB565(101, 165, 217) && px[10 * 256 + 200] == RGB565(206, 228, 242));
+	CHECK(!tiles_get(15, TX + 1, TY, &empty) && empty);	// no depths there: the map screen shows the topo tile
+	tp = tiles_get_from(TILES_TOPO, 15, TX, TY, &empty);
+	CHECK(tp && tp != px && tp[10 * 256 + 10] == RGB565(200, 40, 40));
+	snprintf(p, sizeof(p), "%s/maps/aerial", root);
+
 	// A broken photo: no tile, and no crash
 	unsigned char bad[64];
 	memcpy(bad, quad_jpeg, sizeof(bad));
@@ -179,12 +207,18 @@ int main(void)
 	CHECK(tiles_use(TILES_AERIAL));
 	CHECK(!tiles_get(15, TX, TY, &empty) && !empty);
 
-	// The aerial pack alone: the map starts on it
+	// No topo pack: the map starts on the aerial photos
 	snprintf(p, sizeof(p), "rm -rf %s/maps/topo", root);
 	CHECK(system(p) == 0);
 	tiles_use(TILES_TOPO);
 	CHECK(tiles_open(root));
 	CHECK(tiles_layer() == TILES_AERIAL && tiles_ready());
+
+	// The sea floor alone: on that
+	snprintf(p, sizeof(p), "rm -rf %s/maps/aerial", root);
+	CHECK(system(p) == 0);
+	CHECK(tiles_open(root));
+	CHECK(tiles_any() && tiles_layer() == TILES_SEA && tiles_ready());
 
 	snprintf(p, sizeof(p), "rm -rf %s", root);
 	CHECK(system(p) == 0);

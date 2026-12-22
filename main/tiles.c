@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
 //
-// The map tiles on the microSD card (docs/maps.md, written by tools/mappack/build_mappack.py), two packs:
+// The map tiles on the microSD card (docs/maps.md, written by tools/mappack/build_mappack.py), three packs:
 //   /maps/topo/<z>/<cx>_<cy>.tdp     LINZ Topo50 and Topo250
 //   /maps/aerial/<z>/<cx>_<cy>.tdp   LINZ's aerial photos
+//   /maps/sea/<z>/<cx>_<cy>.tdp      the sea floor: topo tiles with the depths drawn on their sea, only where
+//                                    there are depths (the map screen shows the topo pack everywhere else)
 // one file per block of 64 x 64 Web Mercator tiles (cx = x / 64, cy = y / 64). A file: "TDPK", version, zoom, the
 // tiles' format, the block, then 4096 index entries (offset, length; length 0: no tile, the sea), then the tiles.
-// Format 0 (topo): its palette (count, then RGB565 little endian) and the zlib-packed 256 x 256 palette indices.
+// Format 0 (topo, sea): its palette (count, then RGB565 little endian) and the zlib-packed 256 x 256 palette indices.
 // Format 1 (aerial): a baseline JPEG, 256 x 256 (components/tjpgd). Decoded tiles stay in PSRAM, the most recently
 // used kept, whichever pack they came from.
 #include "tiles.h"
@@ -62,6 +64,7 @@ typedef struct {
 static layer_t L[TILES_LAYERS] = {
 	[TILES_TOPO] = { .dir = "topo", .none = "No map pack on the card" },
 	[TILES_AERIAL] = { .dir = "aerial", .none = "None on the card" },
+	[TILES_SEA] = { .dir = "sea", .none = "None on the card" },
 };
 static int cur = TILES_TOPO;
 static ctile_t cache[CACHE];
@@ -74,7 +77,13 @@ uint8_t tiles_zmin(void) { return L[cur].zmin; }
 uint8_t tiles_zmax(void) { return L[cur].zmax; }
 const char *tiles_info(void) { return L[cur].info; }
 bool tiles_has(int layer) { return layer >= 0 && layer < TILES_LAYERS && L[layer].ready; }
-bool tiles_any(void) { return L[TILES_TOPO].ready || L[TILES_AERIAL].ready; }
+bool tiles_any(void)
+{
+	for (int i = 0; i < TILES_LAYERS; i++)
+		if (L[i].ready)
+			return true;
+	return false;
+}
 uint8_t tiles_layer_zmin(int layer) { return L[layer].zmin; }
 uint8_t tiles_layer_zmax(int layer) { return L[layer].zmax; }
 const char *tiles_layer_info(int layer) { return L[layer].info; }
@@ -137,8 +146,12 @@ bool tiles_open(const char *sd_root)
 		if (!cache[i].px)
 			cache[i].px = BIGALLOC(256 * 256 * 2);
 	tiles_flush();
-	if (!L[cur].ready)
-		cur = L[TILES_TOPO].ready || !L[TILES_AERIAL].ready ? TILES_TOPO : TILES_AERIAL;
+	if (!L[cur].ready) {	// the first pack there is: the topo maps if they are
+		cur = TILES_TOPO;
+		for (int i = TILES_LAYERS - 1; i >= 0; i--)
+			if (L[i].ready)
+				cur = i;
+	}
 	return tiles_any();
 }
 

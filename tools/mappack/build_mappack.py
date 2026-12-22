@@ -12,11 +12,16 @@ Island) and writes them where the T-Deck reads them, one file per block of 64 x 
     <out>/maps/topo/<z>/<x//64>_<y//64>.tdp     and  <out>/maps/topo/info.txt
     <out>/maps/aerial/<z>/<x//64>_<y//64>.tdp   and  <out>/maps/aerial/info.txt
 
+The sea floor (--sea) is a third pack, <out>/maps/sea/, for the east Coromandel coast and its islands: the topo map
+with depth contours, spot depths and names on its sea, from LINZ's and NIWA's open survey data (sea.py and
+sea_sources.py beside this script; docs/maps.md, Build the sea floor). It needs numpy as well, and both keys.
+
 Point --out at the microSD card (FAT32), or at a folder you copy to the card. Run it on your PC or the Pi:
 
     pip install requests pillow
     python3 build_mappack.py --out E:\\            (Windows, the card in E:; topo)
     python3 build_mappack.py --aerial --out E:\\   (the aerial photos)
+    python3 build_mappack.py --sea --out E:\\      (the sea floor; pip install numpy first)
     python3 build_mappack.py --out /media/sd      (Linux / Pi)
 
 The topo maps need a LINZ Data Service API key (data.linz.govt.nz), from LINZ_LDS_KEY or asked for. The aerial
@@ -1109,11 +1114,24 @@ def build(a, src, pool, outdir, islands):
     return lost, card
 
 
+def sea_run(a, net):
+    """--sea: the sea-floor pack. sea.py draws it and sea_sources.py gets the depths, the shore and the names;
+    they need numpy, which the other packs don't."""
+    try:
+        import sea
+    except ImportError as e:
+        raise Halt("The sea-floor map's own files (sea.py, sea_sources.py) should be beside this script: %s" % e)
+    if sea.np is None:
+        raise Halt("The sea-floor map needs numpy as well: python -m pip install numpy")
+    return sea.run(a, sys.modules[__name__], net)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, help="the microSD card's root, or a folder to copy to it")
-    ap.add_argument("--min-zoom", type=int, default=8)
-    ap.add_argument("--max-zoom", type=int, default=15, help="15 is Topo50 at about 3.8 m a pixel (the default)")
+    ap.add_argument("--min-zoom", type=int, default=None, help="8 (the sea floor: 10)")
+    ap.add_argument("--max-zoom", type=int, default=None,
+                    help="15 is Topo50 at about 3.8 m a pixel (the default; the sea floor: 16)")
     ap.add_argument("--topo50-from", type=int, default=13, help="the first zoom drawn from Topo50 (Topo250 below)")
     ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".tdeck-tiles"),
                     help="where downloaded tiles are kept on this computer")
@@ -1124,6 +1142,9 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=8, help="tiles on their way, or being packed, at once")
     ap.add_argument("--synthetic", action="store_true", help="fake tiles, no download (for testing)")
     ap.add_argument("--aerial", action="store_true", help="the aerial photos (LINZ Basemaps) instead of the topo maps")
+    ap.add_argument("--sea", action="store_true",
+                    help="the sea-floor map instead of the topo maps: depth contours, spot depths and names for "
+                         "the east Coromandel coast and its islands (docs/maps.md, The sea floor)")
     ap.add_argument("--quality", type=int, default=75, help="the aerial photos' JPEG quality")
     ap.add_argument("--max-fetch", type=int, default=None,
                     help="stop after asking LINZ this many times (aerial: 950000, under a standard key's "
@@ -1131,9 +1152,21 @@ def main(argv=None):
     ap.add_argument("--islands", choices=sorted(ISLANDS), default="both",
                     help="both (the default), north or south; Stewart Island comes with the South Island")
     ap.add_argument("--bbox", help="only lon0,lat0,lon1,lat1 (a smaller pack, or a test)")
+    ap.add_argument("--topo-top", type=int, default=15,
+                    help="the sea floor: the closest zoom of the topo maps on the card (closer in, the sea-floor "
+                         "tiles go over that zoom magnified, as the T-Deck shows it)")
+    ap.add_argument("--sea-data", default=None,
+                    help="the sea floor: a folder of depth files of your own to use first (GeoTIFFs, or the zips "
+                         "LINZ sends them in: LINZ's depth models, a survey LINZ sent you)")
     ap.add_argument("--verify", action="store_true",
                     help="read back every finished block on the card and make a damaged one again")
     a = ap.parse_args(argv)
+    if a.sea and a.aerial:
+        ap.error("--sea and --aerial are two packs: one run each")
+    if a.min_zoom is None:
+        a.min_zoom = 10 if a.sea else 8
+    if a.max_zoom is None:
+        a.max_zoom = 16 if a.sea else 15
     global BBOX, AREA
     AREA, islands = ISLANDS[a.islands]
     try:
@@ -1151,6 +1184,8 @@ def main(argv=None):
     if hasattr(signal, "SIGBREAK") and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGBREAK, signal.default_int_handler)  # Windows: Ctrl+Break stops it as Ctrl+C does
     try:
+        if a.sea:
+            return sea_run(a, net)
         say("Tropo Deck map builder %s: %s, %s" % (VERSION, "aerial photos" if a.aerial else "topo maps",
                                                        "part" if a.bbox else islands.lower()))
         key = None

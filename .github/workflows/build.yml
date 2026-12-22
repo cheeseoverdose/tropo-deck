@@ -7,7 +7,7 @@
 # warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
 # (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too, where
-# it's mostly run
+# it's mostly run, and so is its sea-floor map, against a made-up coast
 name: Build firmware
 
 on:
@@ -52,10 +52,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: What the script needs
-        run: python -m pip install requests pillow
+      - name: What the script needs (numpy for the sea-floor map only)
+        run: python -m pip install requests pillow numpy
       - name: The script against a pretend LINZ (no real request is made)
         run: python tools/mappack/test_build_mappack.py
+      - name: The sea-floor map against a made-up coast (no real request is made)
+        run: python tools/mappack/test_sea.py
 
   firmware:
     name: Firmware (${{ matrix.name }})

@@ -5,10 +5,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// The packs on the card: the topo maps and the aerial photos (tiles.c)
-enum { TILES_TOPO, TILES_AERIAL, TILES_LAYERS };
+// The packs on the card: the topo maps, the aerial photos and the sea floor (tiles.c)
+enum { TILES_TOPO, TILES_AERIAL, TILES_SEA, TILES_LAYERS };
 
-bool tiles_open(const char *sd_root);	// both packs; true if either is there
+bool tiles_open(const char *sd_root);	// every pack; true if any is there
 bool tiles_any(void);
 bool tiles_has(int layer);
 bool tiles_use(int layer);		// the pack the map draws from (false, and no change, if it isn't there)

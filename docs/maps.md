@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
-# Maps on the T-Deck: topo and aerial photos
+# Maps on the T-Deck: topo, aerial photos and the sea floor
 
 The map draws LINZ's Topo50 maps (zoom 13 to 15, about 3.8 m a pixel at the closest) and Topo250 (zoom 8 to 12) for the
 North and South Islands (Stewart Island included) from the microSD card. Zooming in past 15 magnifies the Topo50 tiles
 twice more. With the aerial pack on the card too, `a` on the map (or Settings > Map shows) switches between the topo
-map and LINZ's aerial photos; where a photo is missing the topo map shows instead. The T-Deck remembers which.
+map and LINZ's aerial photos; where a photo is missing the topo map shows instead. A third pack, the sea floor, puts
+depth contours, spot depths and names on the topo map's sea for one stretch of coast (below): `a` goes round the
+packs that are on the card, topo, aerial photos, sea floor. The T-Deck remembers which.
 
 ## Build the map pack (once, and again when LINZ updates the maps)
 
@@ -87,9 +89,73 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
 - Zoom 16 (about 1.9 m a pixel) is roughly four times zoom 15's tiles and space: `--max-zoom 16`, over two
   months on a standard key. Past zoom 15 the T-Deck magnifies the photos it has, as it does the topo maps.
 
+## Build the sea floor (the east Coromandel and its islands)
+
+The topo map with its sea filled in: depth tints, a contour for every metre where the survey is good enough for
+one, spot depths, and the names of reefs, rocks, pinnacles and bays. It covers the east Coromandel coast from just
+north of Kennedy Bay round to Whiritoa, the Mercury Islands, Cuvier Island, the Aldermen and Mayor Island (Tuhua),
+out to 5 km from the shore or 40 m of water, whichever comes first. Depths are metres below chart datum (about the
+lowest tide), as on a chart. **It is not a chart and it is not for navigation**: it is put together from open
+survey data of very different ages and quality, and nothing corrects it the way a chart is corrected.
+
+```
+pip install requests pillow numpy
+python3 tools/mappack/build_mappack.py --sea --out E:\ --sea-data C:\sea-data
+```
+
+It asks for two keys and saves neither: the LINZ Data Service key (the topo tiles it draws on, mostly on the PC
+already from the topo pack, and the official names) and the Basemaps key (the coastal LiDAR; just Enter leaves the
+LiDAR out). The pack goes in `maps/sea/`, zoom 10 to 16. Keep the topo pack on the card: the sea floor has tiles
+only where there are depths, and the T-Deck shows the topo map everywhere else.
+
+Where the depths come from, the finest grid first, each filling only what the ones before it left empty:
+
+1. **Depth files of your own** (`--sea-data`, a folder; leave it out if you have none). GeoTIFFs, or the zips the
+   LINZ Data Service sends them in, in NZTM, UTM 60S, longitude and latitude or NIWA's Mercator. Depths (positive
+   down) and heights (negative down) are told apart. Free from data.linz.govt.nz (Export, GeoTIFF), and worth
+   getting before the first run:
+   - Coromandel Peninsula, Mercury Bay and Mercury Islands Multibeam 5m Depth Model (a ship's survey, 2009-10)
+   - Great Mercury Island Bathymetric LiDAR 2.5m (2013)
+   - Whitianga Harbour Multibeam 1m (2013)
+
+   NIWA's Hauraki Gulf grid (20 m, 2025 revision, on Zenodo: `Hauraki_topobathy_DEM.tif`) is the one free grid
+   that may reach Cuvier Island. Anything LINZ sends you from its archive goes in the same folder. A file whose
+   heights are in NZVD2016 rather than chart datum needs `nzvd` somewhere in its name.
+2. **LINZ's coastal LiDAR, 1 m** (3D Coastal Mapping, 2024-26), fetched as height tiles from LINZ Basemaps and kept
+   in `~/.tdeck-tiles/sea`. When this was written it covered Kennedy Bay round to Whitianga and Hahei, Tairua to
+   Whangamata and Whiritoa, and Mayor Island. The script looks first at where there is any, so new areas LINZ
+   publishes are picked up by running it again.
+3. **NIWA's Bay of Plenty grid, 25 m** (Lamarche et al. 2018), from NIWA's image server: south of about 36 46 S, so
+   the Aldermen, Mayor Island and the gaps on the mainland coast. A coarse grid, filled in from old soundings near
+   the islands.
+
+What you see:
+
+- Zoom 15 and 16: a contour every metre, every fifth darker, every tenth darkest. Zoom 14: every 2 m. Zoom 13:
+  5 m. Zoom 12: 10 m. Further out: 20 m. On a steep face the fine contours give way to the darker ones.
+- Spot depths in metres; where the water is shallow and closely surveyed the tenths follow, small and low, as on
+  a chart (`7` with a small `6` is 7.6 m). What dries at low water is sand-coloured.
+- From a coarse grid the contours are broken, no closer than 5 m, and the spot depths are paler, with no tenths:
+  an estimate, not a survey. Where two surveys meet there can be a step.
+- Where nothing has depths, nothing is drawn: the plain topo map.
+- "Not for navigation" stays on the screen while the sea floor is the map.
+
+The names are the NZ Gazetteer's reefs, rocks, banks, passages, bays and points that the topo map doesn't already
+print, and the local names in `tools/mappack/sea_names.csv` (dive sites, fishing marks, the islands' own names).
+Add your own there, one line each; a name with no place yet is listed at the end of the run and left off the map.
+
+The last lines say where the depths came from, source by source, and the whole map is also saved as one picture
+to look over on the PC (`~/.tdeck-tiles/sea/overview.png`). Running it again asks for nothing it already has.
+Chart datum is taken as 1.26 m under NZVD2016 for the whole coast, from LINZ's figures for one tide gauge (mean sea
+level 1.14 m above chart datum and 0.12 m under NZVD2016), so the LiDAR's depths can be out by a hand's width or
+two. The area is set at the top of `tools/mappack/sea_sources.py` (`AREAS`).
+
+`python3 tools/mappack/test_sea.py` builds a made-up coast from pretend copies of every source and checks the
+map against it (no real request is made). `--synthetic --sea` makes that coast's pack for the simulator.
+
 ## How it is stored
 
-`maps/topo/<zoom>/<x/64>_<y/64>.tdp` (and `maps/aerial/...`): each file holds a block of 64 x 64 Web Mercator
+`maps/topo/<zoom>/<x/64>_<y/64>.tdp` (and `maps/aerial/...`, `maps/sea/...`): each file holds a block of 64 x 64 Web Mercator
 tiles, so no file gets near FAT32's 4 GB limit and the card never holds hundreds of thousands of small files. A file
 starts with a 32-byte header: `TDPK`, a version, the zoom, the tiles' format and the block, then (for the builder,
 the T-Deck doesn't read them) the builder's mark of a finished block at byte 16, a CRC-32 of everything after the
@@ -97,7 +163,7 @@ header at 24 and the number of tiles at 28. The mark is a hash of what the block
 packed and every tile looked at for it; all zeros means a tile wouldn't come and the block isn't finished. Then
 4096 entries (offset, length; length 0 for sea), then the tiles, in the entries' order. A topo tile (format 0) is
 up to 64 colours (RGB565) and zlib-packed palette indices, which keeps the lines and lettering of a topo map
-sharp; a photo tile (format 1) is a baseline JPEG, which the T-Deck decodes with ChaN's TJpgDec
+sharp (a sea-floor tile is the same: the topo tile with its sea drawn on); a photo tile (format 1) is a baseline JPEG, which the T-Deck decodes with ChaN's TJpgDec
 (`components/tjpgd`). `info.txt` in each pack says what it holds and when it was built (its first line is the
 Settings row) and carries LINZ's attribution.
 
@@ -107,3 +173,8 @@ Topo50 and Topo250 are Toitu Te Whenua LINZ's, CC BY 4.0; the map screen shows "
 imagery isn't LINZ's own copyright: it is open data LINZ publishes under CC BY 4.0, credited as LINZ asks, "Sourced
 from LINZ. CC BY 4.0", which the map shows over the photos. Topo50 is a 1:50,000 map: carry a printed map and a
 compass in the hills.
+
+The sea floor's depths are LINZ's (its hydrographic surveys and coastal LiDAR, CC BY 4.0) and NIWA's (the Bay of
+Plenty grid, Lamarche et al. 2018, NIWA chart 109; NIWA's grids come with NIWA's own terms, so read them before
+passing a pack on); its names are the NZ Gazetteer's (LINZ, CC BY 4.0) and local knowledge. The map shows "LINZ CC
+BY 4.0, NIWA" and "Not for navigation". Carry the chart.

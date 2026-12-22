@@ -328,15 +328,38 @@ int main(void)
 	shot("21_night");
 	S.night = false;
 	gfx_theme(false);
-	// The aerial photos: A on the map switches (and back, for what comes after); Settings shows both packs
+	// The aerial photos: A on the map switches; Settings shows every pack
 	ui_home();
 	scr_map_open(false);
 	keys((int[]){ 'a', 'c', 'i', 'i', 'i' }, 5);
 	shot("30_map_aerial");
+	// A again: the sea floor (tools/mappack/sea.py's made-up coast, which the walk follows). Out over the water at
+	// zoom 15; a zoom closer, which is closer than the topo maps go; the reef off the island, and closer still;
+	// further out; and the shore from where the walk ended
+	keys((int[]){ 'a', 'c', 'i' }, 3);
+	sim_ms += 5000;		// the toast that said which map has gone
+	for (int i = 0; i < 19; i++)
+		keys((int[]){ K_DOWN }, 1);
+	keys((int[]){ K_LEFT, K_LEFT, K_LEFT }, 3);
+	shot("32_sea_z15");
+	keys((int[]){ 'i' }, 1);
+	shot("33_sea_z16");
+	keys((int[]){ K_LEFT, K_LEFT, K_LEFT, K_LEFT, K_LEFT, K_LEFT, K_LEFT, K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 11);
+	shot("34_sea_z16_reef");
+	keys((int[]){ 'i' }, 1);
+	shot("35_sea_z17");
+	keys((int[]){ 'o', 'o', 'o' }, 3);
+	shot("36_sea_z14");
+	keys((int[]){ 'o' }, 1);
+	shot("37_sea_z13");
+	keys((int[]){ 'c', 'i', 'i' }, 3);
+	shot("38_sea_here");
+	// and A once more: back to the topo map, for what comes after
 	keys((int[]){ 'a' }, 1);
+	sim_ms += 5000;
 	ui_home();
 	scr_settings_open();
-	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 9);
+	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 10);
 	shot("31_settings_maps");
 	// the phone app's Wi-Fi screen
 	ui_home();

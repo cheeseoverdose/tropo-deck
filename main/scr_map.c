@@ -2,7 +2,8 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, with the track, waypoints, the way
+// The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, or the aerial photos, or the sea
+// floor (the topo map with depth contours, spot depths and names on its sea), with the track, waypoints, the way
 // to the target, where you are, and on the APRS map the stations heard. The trackball pans (a crosshair then marks the
 // middle); i and o zoom; c or Space comes back to you; Enter marks a waypoint (at the crosshair when panned). On the
 // APRS map n and p step through the stations heard that sent a position: the one picked is ringed, the map goes to
@@ -157,15 +158,39 @@ static void draw_scaled(const uint16_t *t, int sx, int sy, int f, int ox, int oy
 	}
 }
 
+// A square of tile t (part x part, from (px0, py0)) magnified f times, its top left at (sx, sy): what's on the screen
+static void draw_part(const uint16_t *t, int sx, int sy, int f, int px0, int py0, int part)
+{
+	int ox = sx < 0 ? (-sx) / f : 0, oy = sy < MAP_Y ? (MAP_Y - sy) / f : 0;
+	int w = part - ox, h = part - oy;
+	if (w > LCD_W / f + 2)
+		w = LCD_W / f + 2;
+	if (h > MAP_H / f + 2)
+		h = MAP_H / f + 2;
+	if (w > 0 && h > 0)
+		draw_scaled(t, sx + ox * f, sy + oy * f, f, px0 + ox, py0 + oy, w, h);
+}
+
 static void draw_tiles(void)
 {
 	if (!tiles_ready()) {
 		g_fill(0, MAP_Y, LCD_W, MAP_H, LAND);
 		return;
 	}
-	int zt = zv > tiles_zmax() ? tiles_zmax() : zv;
-	if (zt < tiles_zmin())
-		zt = tiles_zmin();
+	bool aerial = tiles_layer() == TILES_AERIAL, sea = tiles_layer() == TILES_SEA;
+	// The topo map is under the photos and under the sea floor: where they have no tile, it shows
+	bool topo = (aerial || sea) && tiles_has(TILES_TOPO);
+	int tlo = topo ? tiles_layer_zmin(TILES_TOPO) : 0, thi = topo ? tiles_layer_zmax(TILES_TOPO) : 0;
+	int zlo = tiles_zmin(), zhi = tiles_zmax();
+	if (sea && topo) {	// zoomed out past the sea floor's pack, the topo maps are the map
+		if (tlo < zlo)
+			zlo = tlo;
+		if (thi > zhi)
+			zhi = thi;
+	}
+	int zt = zv > zhi ? zhi : zv;
+	if (zt < zlo)
+		zt = zlo;
 	int f = 1 << (zv - zt > 0 ? zv - zt : 0);
 	double scale = ldexp(1.0, zt - zv);		// tile-zoom pixels per view pixel
 	double wx0 = cx * scale - (LCD_W / 2) * scale, wy0 = cy * scale - (MAP_H / 2) * scale;
@@ -183,13 +208,28 @@ static void draw_tiles(void)
 				g_fill(sx, sy, size, size, SEA);
 				continue;
 			}
-			bool empty;
-			const uint16_t *t = tiles_get((uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &empty);
-			bool aerial = tiles_layer() == TILES_AERIAL;
-			if (!t && aerial && zt >= tiles_layer_zmin(TILES_TOPO) && zt <= tiles_layer_zmax(TILES_TOPO)) {
-				// no photo here: the topo map, where there is one
-				bool e2;
-				t = tiles_get_from(TILES_TOPO, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &e2);
+			bool empty = false;
+			const uint16_t *t = NULL;
+			if (zt >= tiles_zmin() && zt <= tiles_zmax())
+				t = tiles_get((uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &empty);
+			if (!t && topo) {
+				// no photo or no depths here: the topo map, where there is one
+				bool e2 = false;
+				if (zt >= tlo && zt <= thi) {
+					t = tiles_get_from(TILES_TOPO, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &e2);
+				} else if (sea && zt > thi && zt - thi <= 4) {
+					// closer in than the topo maps go: the part of their closest tile, magnified
+					int k = zt - thi, part = 256 >> k;
+					const uint16_t *up = tiles_get_from(TILES_TOPO, (uint8_t)thi, (uint32_t)(tx >> k),
+									    (uint32_t)(ty >> k), &e2);
+					if (up) {
+						draw_part(up, sx, sy, f << k, (int)(tx & ((1 << k) - 1)) * part,
+							  (int)(ty & ((1 << k) - 1)) * part, part);
+						continue;
+					}
+				}
+				if (sea)
+					empty = e2;	// the topo map's own sea, or nothing at all
 			}
 			if (!t) {
 				g_fill(sx, sy, size, size, empty ? (aerial ? AERIAL_SEA : SEA) : LAND);
@@ -200,14 +240,7 @@ static void draw_tiles(void)
 				g_blit(sx, sy, 256, 256, t, 256);
 				g_noclip();
 			} else {
-				// only the part on the screen
-				int ox = sx < 0 ? (-sx) / f : 0, oy = sy < MAP_Y ? (MAP_Y - sy) / f : 0;
-				int w = 256 - ox, h = 256 - oy;
-				if (w > LCD_W / f + 2)
-					w = LCD_W / f + 2;
-				if (h > MAP_H / f + 2)
-					h = MAP_H / f + 2;
-				draw_scaled(t, sx + ox * f, sy + oy * f, f, ox, oy, w, h);
+				draw_part(t, sx, sy, f, 0, 0, 256);
 			}
 		}
 	}
@@ -419,10 +452,15 @@ static void map_draw(screen_t *s)
 	draw_me(&v);
 	draw_info(&v);
 	draw_scale();
-	if (tiles_layer() == TILES_AERIAL)	// LINZ's credit for its imagery, on a plate: grey on the photos is lost
+	if (tiles_layer() == TILES_AERIAL) {	// LINZ's credit for its imagery, on a plate: grey on the photos is lost
 		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "Sourced from LINZ. CC BY 4.0"), LCD_H - 9,
 			     "Sourced from LINZ. CC BY 4.0", RGB(240, 240, 240), RGB(40, 40, 40));
-	else
+	} else if (tiles_layer() == TILES_SEA) {	// whose depths they are; and a chart it is not
+		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "Not for navigation"), LCD_H - 19, "Not for navigation",
+			     RGB(255, 255, 255), RGB(170, 30, 30));
+		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "LINZ CC BY 4.0, NIWA"), LCD_H - 9, "LINZ CC BY 4.0, NIWA",
+			     RGB(240, 240, 240), RGB(40, 40, 40));
+	} else
 		g_text_r(&F5, LCD_W - 3, LCD_H - 9, "LINZ CC BY 4.0", RGB(60, 60, 60));
 	g_noclip();
 	if (heard_mode)
@@ -448,7 +486,7 @@ static void mark_here(void)
 		ui_toast(panned ? "Couldn't mark it" : "Needs a GPS fix");
 }
 
-// The topo maps or the aerial photos, remembered across restarts
+// The topo maps, the aerial photos or the sea floor, remembered across restarts
 static bool layer_loaded;
 
 static void layer_load(void)
@@ -459,27 +497,32 @@ static void layer_load(void)
 		tiles_use(l);
 }
 
+// The next pack that's on the card: topo, aerial photos, sea floor, and round again
 bool map_toggle_layer(void)
 {
+	static const char *const said[TILES_LAYERS] = { "Topo map", "Aerial photos", "Sea floor" };
 	if (!layer_loaded)
 		layer_load();
-	int want = tiles_layer() == TILES_AERIAL ? TILES_TOPO : TILES_AERIAL;
-	if (!tiles_use(want)) {
-		ui_toast(want == TILES_AERIAL ? "No aerial photos on the card" : "No topo maps on the card");
-		return false;
+	int was = tiles_layer();
+	for (int k = 1; k < TILES_LAYERS; k++) {
+		int want = (was + k) % TILES_LAYERS;
+		if (!tiles_use(want))
+			continue;
+		uint8_t l = (uint8_t)want;
+		hw_kv_set("maplayer", &l, 1);
+		ui_toast("%s", said[want]);
+		ui_dirty();
+		return true;
 	}
-	uint8_t l = (uint8_t)want;
-	hw_kv_set("maplayer", &l, 1);
-	ui_toast(want == TILES_AERIAL ? "Aerial photos" : "Topo map");
-	ui_dirty();
-	return true;
+	ui_toast(tiles_has(was) ? "No other map on the card" : "No map on the card");
+	return false;
 }
 
 const char *map_layer_name(void)
 {
 	if (!layer_loaded)
 		layer_load();
-	return tiles_layer() == TILES_AERIAL ? "Aerial photos" : "Topo";
+	return tiles_layer() == TILES_AERIAL ? "Aerial photos" : (tiles_layer() == TILES_SEA ? "Sea floor" : "Topo");
 }
 
 static bool map_key(screen_t *s, int k)
@@ -579,3 +622,4 @@ void scr_map_open(bool heard)
 bool map_ready(void) { return tiles_any(); }
 const char *map_info(void) { return tiles_layer_info(TILES_TOPO); }
 const char *map_aerial_info(void) { return tiles_layer_info(TILES_AERIAL); }
+const char *map_sea_info(void) { return tiles_layer_info(TILES_SEA); }

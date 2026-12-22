@@ -62,6 +62,7 @@ $(BIN)/test_cw: test_cw.c hw_host.c ../main/cw.c ../main/cw.h
 shots: $(BIN)/sim
 	python3 ../tools/mappack/build_mappack.py --synthetic --out /tmp/sdtest --min-zoom 9 --max-zoom 15 --bbox 175.50,-39.26,175.66,-39.14 > /dev/null
 	python3 ../tools/mappack/build_mappack.py --synthetic --aerial --out /tmp/sdtest --min-zoom 9 --max-zoom 15 --bbox 175.50,-39.26,175.66,-39.14 > /dev/null
+	python3 ../tools/mappack/build_mappack.py --synthetic --sea --out /tmp/sdtest > /dev/null
 	cd $(BIN)/.. && ./build/sim
 	python3 ppm2png.py $(BIN)/shots
 

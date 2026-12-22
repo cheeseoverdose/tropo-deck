@@ -182,10 +182,11 @@ void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint
 void aprs_on_status(int handle, int state, uint32_t done, uint32_t total, uint8_t level);
 
 // ---- Maps ---------------------------------------------------------------------------------------------------------
-bool map_ready(void);			// a tile pack is on the card (topo, aerial or both)
+bool map_ready(void);			// a tile pack is on the card (topo, aerial, sea floor or several)
 const char *map_info(void);		// the topo pack's info line
 const char *map_aerial_info(void);	// the aerial pack's
-bool map_toggle_layer(void);		// topo <-> aerial photos (a toast says which, or what's missing)
+const char *map_sea_info(void);		// the sea-floor pack's
+bool map_toggle_layer(void);		// topo -> aerial photos -> sea floor -> topo, those on the card (a toast says which)
 const char *map_layer_name(void);
 
 void ui_dirty_from_task(void);

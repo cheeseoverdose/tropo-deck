@@ -1,0 +1,666 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Tropo Deck Authors
+"""The sea-floor map (build_mappack.py --sea) against a pretend coast on this computer: the made-up coast of
+sea.py served the way each real source serves the real one (LINZ Basemaps' height tiles in the NZTM2000Quad grid,
+a GeoTIFF depth model, NIWA's image server, the topo map, the LINZ Data Service's names), then the whole map built
+from them and checked against the coast it was made from. No real server is asked for anything.
+
+    python3 tools/mappack/test_sea.py        (needs numpy and Pillow; requests only as the builder does)
+"""
+import argparse
+import http.server
+import io
+import json
+import os
+import re
+import shutil
+import struct
+import sys
+import tempfile
+import threading
+import warnings
+import zipfile
+import zlib
+from urllib.parse import unquote
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
+try:
+    import numpy as np
+except ImportError:
+    print("numpy isn't here: the sea-floor tests are passed over (python -m pip install numpy)")
+    sys.exit(0)
+import build_mappack as bm  # noqa: E402
+import sea  # noqa: E402
+import sea_sources as ss  # noqa: E402
+from PIL import Image, TiffImagePlugin  # noqa: E402
+
+warnings.filterwarnings("ignore", message="Corrupt EXIF data")  # Pillow reading back a tag it wrote itself here
+checks = fails = 0
+KEY = "k3yK3Yk3y0123456789abcdef"
+BMKEY = "c01bmKEYbmkeyBMKEY0123456789"
+said = []
+
+
+def check(ok, what):
+    global checks, fails
+    checks += 1
+    if not ok:
+        fails += 1
+        print("FAIL: %s" % what)
+    return ok
+
+
+def say(text=""):
+    said.append(text)
+
+
+# ---- The pretend coast, served every way the real one is --------------------------------------------------------
+M = sea.MadeUp()
+AREAS = (("the made-up coast", ((175.535, -39.235), (175.625, -39.235), (175.625, -39.165), (175.535, -39.165))),)
+LIDAR_DEEP = 11.0  # the pretend LiDAR sees the bottom to here
+NZTM = (173.0, 0.9996, 1600000.0, 10000000.0)
+UTM60 = (177.0, 0.9996, 500000.0, 10000000.0)
+
+
+def truth(lon, lat):
+    return M.depth(np.asarray(lon, dtype=np.float64), np.asarray(lat, dtype=np.float64))[0]
+
+
+def topo(z, x, y):
+    return Image.fromarray(M.topo(z, x, y, bm.SEA)).convert("RGBA")
+
+
+class Heights:
+    """LINZ Basemaps' elevation-coastal tiles: Terrain-RGB in the NZTM2000Quad grid, heights in NZVD2016, exactly
+    0.0 m where there is no LiDAR"""
+
+    def __init__(self):
+        self.asked = []
+
+    def __call__(self, z, x, y):
+        self.asked.append((z, x, y))
+        m = ss.QUAD_M0 / (1 << z)
+        e = ss.QUAD_E0 + (x * 256 + np.arange(256) + 0.5) * m
+        n = ss.QUAD_N0 - (y * 256 + np.arange(256) + 0.5) * m
+        ee, nn = np.meshgrid(e, n)
+        lon, lat = ss.tm_inverse(ee, nn, *NZTM)
+        d = truth(lon, lat)
+        h = -(d + ss.CD_BELOW_NZVD)  # NZVD2016
+        v = np.round((h.astype(np.float64) + 10000.0) / 0.1).astype(np.int64)
+        v[d > LIDAR_DEEP] = 100000  # too deep for the laser: LINZ's "nothing here"
+        a = np.zeros((256, 256, 4), dtype=np.uint8)
+        a[..., 0], a[..., 1], a[..., 2], a[..., 3] = (v >> 16) & 255, (v >> 8) & 255, v & 255, 255
+        return Image.fromarray(a)
+
+
+def geotiff(path, epsg, cell, box, depths=True, nodata=-9999.0, where=None):
+    """A depth model as LINZ exports one: a float GeoTIFF. box: (x0, y0, x1, y1) in the projection."""
+    proj = NZTM if epsg == 2193 else UTM60
+    nx, ny = int((box[2] - box[0]) / cell), int((box[3] - box[1]) / cell)
+    e = box[0] + (np.arange(nx) + 0.5) * cell
+    n = box[3] - (np.arange(ny) + 0.5) * cell
+    ee, nn = np.meshgrid(e, n)
+    lon, lat = ss.tm_inverse(ee, nn, *proj, ell=ss.GRS80 if epsg == 2193 else ss.WGS84)
+    d = truth(lon, lat).astype(np.float32)
+    v = d if depths else -d
+    if where is not None:
+        v = np.where(where(lon, lat, d), v, np.float32(nodata))
+    ifd = TiffImagePlugin.ImageFileDirectory_v2()
+    ifd[33550] = (float(cell), float(cell), 0.0)
+    ifd.tagtype[33550] = 12
+    ifd[33922] = (0.0, 0.0, 0.0, float(box[0]), float(box[3]), 0.0)
+    ifd.tagtype[33922] = 12
+    ifd[34735] = (1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg)
+    ifd.tagtype[34735] = 3
+    ifd[42113] = "%g" % nodata
+    ifd.tagtype[42113] = 2
+    Image.fromarray(v.astype(np.float32)).save(path, tiffinfo=ifd, compression="tiff_lzw")
+    return nx, ny
+
+
+class Niwa:
+    """NIWA's image server: heights (the sea floor below zero) on a grid of longitude and latitude"""
+
+    def __init__(self):
+        self.urls = []
+        self.down = False
+
+    def __call__(self, url):
+        self.urls.append(url)
+        if self.down:
+            return None
+        m = re.search(r"bbox=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+).*size=(\d+),(\d+)", url)
+        lon0, lat0, lon1, lat1 = (float(v) for v in m.groups()[:4])
+        nx, ny = int(m.group(5)), int(m.group(6))
+        lon = lon0 + (np.arange(nx) + 0.5) * (lon1 - lon0) / nx
+        lat = lat1 - (np.arange(ny) + 0.5) * (lat1 - lat0) / ny
+        ll, la = np.meshgrid(lon, lat)
+        h = -truth(ll, la).astype(np.float32)
+        h[ll > 175.70] = np.float32(-3.4028230607370965e38)  # past its edge
+        out = io.BytesIO()
+        Image.fromarray(h).save(out, "TIFF")
+        return out.getvalue()
+
+
+def tile_in(folder, z, x, y):
+    """A packed tile's picture (RGB array) from a pack folder, or None"""
+    path = os.path.join(folder, str(z), "%d_%d.tdp" % (x // 64, y // 64))
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if data[:4] != b"TDPK":
+        return None
+    off, length = struct.unpack_from("<II", data, 32 + ((y % 64) * 64 + (x % 64)) * 8)
+    if not length:
+        return None
+    t = data[off:off + length]
+    n = t[0] or 256
+    pal = np.array([((c >> 8) & 0xF8, (c >> 3) & 0xFC, (c << 3) & 0xF8)
+                    for c in struct.unpack_from("<%dH" % n, t, 1)], dtype=np.uint8)
+    idx = np.frombuffer(zlib.decompress(t[1 + 2 * n:]), dtype=np.uint8).reshape(256, 256)
+    return pal[idx]
+
+
+def near(img, colour, tol=10):
+    """How many pixels of a picture are (about) a colour: the T-Deck's 16-bit colours lose the last few bits"""
+    return int((np.abs(img.astype(np.int16) - np.array(colour, dtype=np.int16)).max(axis=2) <= tol).sum())
+
+
+def png(img):
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+class Pretend(http.server.BaseHTTPRequestHandler):
+    """LINZ's topo tiles, LINZ Basemaps' coastal heights, the LINZ Data Service's names and NIWA's image server,
+    all of the made-up coast"""
+    counts = {}
+    lock = threading.Lock()
+    names_down = False
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, body=b"", kind="image/png"):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        p = path.strip("/").split("/")
+        with self.lock:
+            self.counts[p[0]] = self.counts.get(p[0], 0) + 1
+        try:
+            if p[0] == "lds":  # /lds/<a-d>/<key>/<layer>/<z>/<x>/<y>.png
+                if p[2] != KEY:
+                    return self.reply(403)
+                return self.reply(200, png(topo(int(p[4]), int(p[5]), int(p[6].split(".")[0]))))
+            if p[0] == "elev":  # /elev/<z>/<x>/<y>.png?api=<key>&pipeline=terrain-rgb
+                if "api=%s" % BMKEY not in query:
+                    return self.reply(400)
+                if "pipeline=terrain-rgb" not in query:
+                    return self.reply(404)
+                return self.reply(200, png(self.heights(int(p[1]), int(p[2]), int(p[3].split(".")[0]))))
+            if p[0] == "wfs":  # /wfs/<key>?typeNames=layer-<n>&...
+                if p[1] != KEY or self.names_down:
+                    return self.reply(403)
+                start = int(re.search(r"startIndex=(\d+)", query).group(1))
+                layer = int(re.search(r"layer-(\d+)", query).group(1))
+                feats = []
+                if start == 0 and layer == ss.LAYER_GAZETTEER:
+                    for name, kind, t, u in (("Lee Reef", "Reef", 905, 770), ("Sample Bay", "Bay", 1500, 330),
+                                             ("Inner Passage", "Passage", 850, 300), ("Sample Head", "Point", 1080, -90),
+                                             ("Bird Island", "Island", 780, 520), ("Shag Cove", "Cove", 400, 60)):
+                        lo_, la_ = M.lonlat(float(t), float(u))
+                        feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lo_, la_]},
+                                      "properties": {"name": name, "feat_type": kind, "status": "Official Approved",
+                                                     "feat_id": len(feats) + 1}})
+                elif start == 0 and layer == ss.LAYER_TOPO50_NAMES:
+                    for i, name in enumerate(["Sample Bay", "Sample Head", "Bird Island"] + ["Hill %d" % k for k in range(30)]):
+                        lo_, la_ = M.lonlat(300.0 + 40 * i, -200.0)
+                        feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lo_, la_]},
+                                      "properties": {"name": name}})
+                return self.reply(200, json.dumps({"type": "FeatureCollection", "features": feats}).encode(),
+                                  "application/json")
+            if p[0] == "niwa":
+                return self.reply(200, Niwa()(self.path), "image/tiff")
+        except Exception:
+            return self.reply(500)
+        self.reply(404)
+
+
+Pretend.heights = staticmethod(Heights())
+
+
+def named(pack, t, u, z=16):
+    """Is there a name's black lettering on the tile of a place or the one to its right? (A name goes beside its
+    mark, which may be at the tile's edge.)"""
+    lo_, la_ = M.lonlat(float(t), float(u))
+    x, y = (int(v) // 256 for v in sea.lonlat_to_px(lo_, la_, z))
+    n = 0
+    for dx in (0, 1):
+        img = tile_in(pack, z, x + dx, y)
+        if img is not None:
+            n += near(img, sea.NAME, 4)
+    return n > 60
+
+
+def main():
+    work = tempfile.mkdtemp(prefix="sea-test-")
+    try:
+        run(work)
+        online(work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    print("%d checks, %d failed" % (checks, fails))
+    return 1 if fails else 0
+
+
+def run(work):
+    # ---- the map projections, against values worked out with PROJ --------------------------------------------
+    lon = np.array([175.705, 175.7767, 176.25])
+    lat = np.array([-36.833, -41.2784, -37.28])
+    for epsg, want in ((2193, ((1841231.027, 5920238.058), (1832551.31, 5426618.064), (1888149.921, 5869112.443))),
+                       (32760, ((384521.7, 5922870.805), (397551.686, 5429615.577), (433512.93, 5873801.996))),
+                       (3994, ((6369454.189, -3318138.092), (6375486.682, -3798115.503),
+                               (6415307.865, -3365062.834)))):
+        x, y = ss.CRS[epsg][1](lon, lat)
+        err = max(max(abs(float(x[i]) - w[0]), abs(float(y[i]) - w[1])) for i, w in enumerate(want))
+        check(err < 0.002, "EPSG:%d is within 2 mm of PROJ (%.4f m)" % (epsg, err))
+    e, n = ss.CRS[2193][1](lon, lat)
+    lo, la = ss.tm_inverse(e, n, *NZTM)
+    check(float(np.abs(lo - lon).max()) < 1e-8 and float(np.abs(la - lat).max()) < 1e-8, "NZTM there and back")
+    fx, fy = ss.quad_px(np.array([174.7767]), np.array([-41.2784]), 0)
+    check(abs(float(fx[0]) - 128.0001) < 0.001 and abs(float(fy[0]) - 128.0) < 0.001,
+          "the NZTM2000Quad grid's middle is the Beehive, as LINZ says")
+
+    # ---- Terrain-RGB --------------------------------------------------------------------------------------------
+    a = np.zeros((256, 256, 4), dtype=np.uint8)
+    hgt = np.linspace(3.0, -3.0, 256)[None, :].repeat(256, axis=0)
+    v = np.round((hgt + 10000.0) / 0.1).astype(np.int64)
+    a[..., 0], a[..., 1], a[..., 2], a[..., 3] = (v >> 16) & 255, (v >> 8) & 255, v & 255, 255
+    a[200:, :] = (1, 134, 160, 255)  # no data: exactly 0.0 m
+    h = ss.terrain(Image.fromarray(a))
+    check(h is not None and abs(float(h[10, 0]) - 3.0) < 0.06 and abs(float(h[10, 255]) + 3.0) < 0.06,
+          "heights come out of a Terrain-RGB tile")
+    check(bool(np.isnan(h[230, 100])) and bool(np.isnan(h[230, 10])), "LINZ's exactly-0.0 'nothing here' is nothing")
+    zero_col = int(np.argmin(np.abs(hgt[0])))
+    check(bool(np.isfinite(h[10, zero_col - 1:zero_col + 2]).all()), "but the beach at 0.0 m is kept")
+    a[:] = (1, 134, 160, 255)
+    check(ss.terrain(Image.fromarray(a)) is None, "an empty height tile is none")
+    a[..., 3] = 0
+    check(ss.terrain(Image.fromarray(a)) is None, "nor is a transparent one")
+
+    # ---- GeoTIFF depth models -----------------------------------------------------------------------------------
+    data = os.path.join(work, "data")
+    os.makedirs(data)
+    c_lon, c_lat = M.lonlat(900.0, 500.0)
+    ue, un = ss.CRS[32760][1](np.array([c_lon]), np.array([c_lat]))
+    ue, un = float(ue[0]), float(un[0])
+    # a ship's survey, 5 m, as depths (positive down), UTM 60S: the deeper water only, west of t = 1300
+    geotiff(os.path.join(data, "made-up-multibeam-5m-depth-model.tif"), 32760, 5.0,
+            (ue - 2200, un - 2200, ue + 2200, un + 2200),
+            where=lambda lo_, la_, d: (d > 6.0) & (M._tu(lo_, la_)[2] < 1300))
+    ne, nn = ss.CRS[2193][1](np.array([c_lon]), np.array([c_lat]))
+    ne, nn = float(ne[0]), float(nn[0])
+    # an old LiDAR flight, 2.5 m, as heights (negative down), NZTM, zipped as LINZ sends things
+    tif = os.path.join(work, "old-lidar-2.5m.tif")
+    geotiff(tif, 2193, 2.5, (ne - 600, nn - 600, ne + 600, nn + 600), depths=False)
+    with zipfile.ZipFile(os.path.join(data, "lds-old-bathymetric-lidar-25m-GTiff.zip"), "w") as zf:
+        zf.write(tif, "old-bathymetric-lidar-2.5m.tif")
+        zf.writestr("readme.txt", "not a picture")
+    with open(os.path.join(data, "photo.tif"), "wb") as f:
+        Image.new("RGB", (8, 8)).save(f, "TIFF")
+    with open(os.path.join(data, "broken.tif"), "wb") as f:
+        f.write(b"II*\x00 not really")
+    rasters = ss.local_rasters(data, os.path.join(work, "unzipped"), say)
+    names = [r.name for r in rasters]
+    check(names == ["made-up-multibeam-5m-depth-model.tif", "old-bathymetric-lidar-2.5m.tif"],
+          "the depth files are found, the zipped one too, the ship's survey before the old LiDAR (%s)" % names)
+    check(sum("left out" in s for s in said) == 2, "a photo and a broken file are left out, and said")
+    if len(rasters) == 2:
+        mb, old = rasters
+        check(mb.epsg == 32760 and abs(mb.cell - 5.0) < 1e-6 and mb.quality == sea.Q_SURVEY, "the survey's grid")
+        check(old.epsg == 2193 and abs(old.cell - 2.5) < 1e-6, "the LiDAR's grid")
+        files = ss.Files(rasters, say)
+        lon2, lat2 = sea.tile_lonlat(16, *[int(v) // 256 for v in sea.lonlat_to_px(c_lon, c_lat, 16)])
+        q = ss.Query(lon2, lat2)
+        got = files.sample(mb, q)
+        want = truth(lon2, lat2)
+        ok = np.isfinite(got)
+        check(mb.sign == 1.0 and ok.sum() > 20000 and float(np.percentile(np.abs(got - want)[ok], 99)) < 0.3,
+              "depths out of a depth model (positive down) match the coast")
+        got = files.sample(old, q)
+        ok = np.isfinite(got)
+        check(old.sign == -1.0 and ok.sum() > 20000 and float(np.percentile(np.abs(got - want)[ok], 99)) < 0.3,
+              "and out of a model of heights (negative down)")
+        far = ss.Query(lon2 + 1.0, lat2)
+        check(files.sample(mb, far) is None, "a file has nothing for a tile it doesn't cover")
+
+    # ---- NIWA's grid --------------------------------------------------------------------------------------------
+    niwa_get = Niwa()
+    niwa = ss.NiwaGrid(niwa_get, os.path.join(work, "niwa"), say, box=(175.0, -40.0, 176.0, -39.0))
+    lon2, lat2 = sea.tile_lonlat(16, *[int(v) // 256 for v in sea.lonlat_to_px(*M.lonlat(1900.0, 700.0), 16)])
+    got = niwa.sample(ss.Query(lon2, lat2))
+    want = truth(lon2, lat2)
+    check(got is not None and not np.isnan(got).any() and float(np.median(np.abs(got - want))) < 0.2
+          and float(np.percentile(np.abs(got - want), 95)) < 1.0, "NIWA's 25 m grid gives the depths, coarsely")
+    check(len(niwa_get.urls) == 1 and "rasterFunction" in unquote(niwa_get.urls[0]) and "F32" in niwa_get.urls[0],
+          "asked for as plain numbers, not NIWA's colour picture")
+    niwa2 = ss.NiwaGrid(Niwa(), os.path.join(work, "niwa"), say, box=(175.0, -40.0, 176.0, -39.0))
+    niwa2.sample(ss.Query(lon2, lat2))
+    check(not niwa2.get.urls, "a square of the grid is kept on the PC and not asked for twice")
+    check(niwa.sample(ss.Query(lon2 + 3.0, lat2)) is None, "nothing outside what the grid covers")
+    down = Niwa()
+    down.down = True
+    niwa3 = ss.NiwaGrid(down, os.path.join(work, "niwa-down"), say, box=(175.0, -40.0, 176.0, -39.0))
+    check(niwa3.sample(ss.Query(lon2, lat2)) is None and any("didn't come" in s for s in said),
+          "NIWA not answering is said, and the map goes on without it")
+
+    # ---- the limits: 5 km from the chosen coast ---------------------------------------------------------------
+    coast = ss.Coast(topo, [], None, areas=AREAS, west=None, sea_rgb=bm.SEA, say=say)
+    coast.limits()
+
+    def within(t, u):
+        lo_, la_ = M.lonlat(t, u)
+        return bool(coast.within(np.array([lo_]), np.array([la_]))[0])
+    check(within(1000.0, 300.0) and within(1000.0, 3000.0) and within(1000.0, 4700.0),
+          "the sea out to 5 km from the shore is in the map")
+    check(not within(2600.0, 5900.0) and not within(1000.0, 9000.0), "and past 5 km it isn't")
+    check(tuple(coast.sea_rgb) == tuple(bm.SEA), "the sea's colour is read off the topo map")
+    cut = ss.Coast(topo, [], None, areas=AREAS, west=((175.58, -39.0), (175.58, -39.4)), say=say)
+    cut.limits()
+    check(bool(cut.within(np.array([175.60]), np.array([-39.21]))[0])
+          and not bool(cut.within(np.array([175.56]), np.array([-39.215]))[0]),
+          "nothing west of the line that keeps the other coast out")
+    lo_, la_ = M.lonlat(1000.0, 800.0)
+    check(not bool(cut.within(np.array([lo_]), np.array([la_]), land=True)[1][0])
+          and bool(cut.within(np.array([M.LON0]), np.array([M.LAT0]), land=True)[1][0]),
+          "the topo map's land and sea are told apart")
+
+    class Failed(Exception):
+        pass
+
+    def patchy(z, x, y):
+        if (x + y) % 7 == 0:
+            raise Failed("no answer")
+        return topo(z, x, y)
+    try:
+        ss.Coast(patchy, [], None, areas=AREAS, west=None, say=say, stop=bm.Halt).limits()
+        check(False, "topo tiles that won't come stop the run")
+    except bm.Halt as e:
+        check("wouldn't come" in str(e) and "again" in str(e), "topo tiles that won't come stop the run, in words")
+    try:
+        ss.Coast(lambda z, x, y: None, [], None, areas=AREAS, west=None, say=say, stop=bm.Halt).limits()
+        check(False, "a topo map with no land stops the run")
+    except bm.Halt as e:
+        check("no land" in str(e), "a topo map with no land stops the run, in words")
+
+    # ---- the whole map, from all of it (2 km out, to keep this short: 40 m of water is nearer than that) ------
+    sea.SHORE_M = 2000.0
+    heights = Heights()
+    lidar = ss.Lidar(heights, say, workers=4)
+    sources = [ss._FileSource(ss.Files(rasters, say), r) for r in rasters] + [lidar, niwa]
+    points = [M.lonlat(t, u) + (text, "p", 1) for text, t, u in M.names]
+    coast = ss.Coast(topo, sources, lambda: (points + [(170.0, -39.0, "Far Away Reef", "p", 1)], ["Nowhere Rock"]),
+                     areas=AREAS, west=None, sea_rgb=bm.SEA, say=say, title="Made-up coast", credit="Made up")
+    out = os.path.join(work, "sd", "maps", "sea")
+    a = argparse.Namespace(min_zoom=10, max_zoom=16, colors=64, topo_top=15)
+    overview = os.path.join(work, "overview.png")
+    total, size, lost = sea.build(a, bm, coast, out, os.path.join(work, "depths"), say=say, overview=overview)
+    check(total > 100 and lost == 0, "the pack is made (%d tiles)" % total)
+    check(all(os.path.isdir(os.path.join(out, str(z))) for z in range(10, 17)), "every zoom from 10 to 16")
+    check(os.path.exists(overview), "and the whole map as one picture")
+    looks = [t for t in heights.asked if t[0] == ss.Lidar.LOOK]
+    fine = {t for t in heights.asked if t[0] == ss.Lidar.Z}
+    check(looks and len(fine) < 0.5 * 256 * len(set(looks)),
+          "LiDAR tiles are only asked for where a first look showed some (%d looks, %d tiles)"
+          % (len(set(looks)), len(fine)))
+    check(any("Nowhere Rock" in s for s in said), "a local name with no place yet is said")
+
+    store = sea.Depths(os.path.join(work, "depths"))
+    for zdir in os.listdir(os.path.join(work, "depths")):
+        for xdir in os.listdir(os.path.join(work, "depths", zdir)):
+            for f in os.listdir(os.path.join(work, "depths", zdir, xdir)):
+                store.have.setdefault(int(zdir), set()).add((int(xdir), int(f.split(".")[0])))
+    errs = {"lidar": [], "files": [], "niwa": []}
+    stray = 0
+    for x, y in sorted(store.have[16]):
+        dep, qual, inside = store.get(16, x, y)
+        lon2, lat2 = sea.tile_lonlat(16, x, y)
+        want = truth(lon2, lat2)
+        t = M._tu(lon2, lat2)[2]
+        ok = np.isfinite(dep) & inside & (want > -2.0) & (want < 40.0)
+        if not ok.any():
+            continue
+        err = np.abs(dep - want)
+        shallow = ok & (want < LIDAR_DEEP - 0.5) & (qual == sea.Q_SURVEY)
+        deep = ok & (want > LIDAR_DEEP + 0.5)
+        ship = deep & (qual == sea.Q_SURVEY)
+        coarse = deep & (qual == sea.Q_ESTIMATE)
+        for key, sel in (("lidar", shallow), ("files", ship), ("niwa", coarse)):
+            if sel.any():
+                errs[key].append(err[sel])
+        stray += int((ship & (t > 1900)).sum())  # past the ship's survey and the old LiDAR flight
+    worst = {k: (float(np.percentile(np.concatenate(v), 99)) if v else 99.0) for k, v in errs.items()}
+    seen = {k: sum(len(e) for e in v) for k, v in errs.items()}
+    check(seen["lidar"] > 10000 and worst["lidar"] < 0.3,
+          "the shallows are the LiDAR's, within a foot of the coast (%.2f m)" % worst["lidar"])
+    check(seen["files"] > 10000 and worst["files"] < 0.4,
+          "the deeper water is the ship's survey where it reaches (%.2f m)" % worst["files"])
+    check(seen["niwa"] > 10000 and worst["niwa"] < 2.0,
+          "and NIWA's coarse grid everywhere else, marked as an estimate (%.2f m)" % worst["niwa"])
+    check(stray == 0, "no survey-grade depth where only the coarse grid reaches")
+    check(sum(coast.filled.values()) > 0 and len([k for k, v in coast.filled.items() if v]) >= 3,
+          "where the depths came from is counted, source by source")
+    del said[:]
+    coast.report()
+    text = "\n".join(said)
+    m = re.search(r"(\d+)%  the made-up coast \((\d+)% surveyed\)", text)
+    check(m and int(m.group(1)) >= 95 and 5 < int(m.group(2)) < 80,
+          "how much of the area's water has depths, and how much is surveyed, is said (%s)" % (m.group(0) if m else text))
+    check("Little or nothing" not in text, "and nothing is called thin that isn't")
+    bare = ss.Coast(topo, [lidar], None, areas=AREAS, west=None, sea_rgb=bm.SEA, say=say)
+    for x, y in bare.tiles(13):
+        bare.sample(*sea.tile_lonlat(13, x, y))
+    del said[:]
+    bare.report()
+    check(any("Little or nothing covers the made-up coast" in s for s in said),
+          "an area with hardly any depths is pointed out, with where to get some")
+
+    # a tile in surveyed water: whole-metre contours, spot depths, tints; one in coarse water: no 1 m contours
+    def packed_at(t, u, z):
+        lo_, la_ = M.lonlat(t, u)
+        x, y = (int(v) // 256 for v in sea.lonlat_to_px(lo_, la_, z))
+        return tile_in(out, z, x, y)
+    img = packed_at(600.0, 700.0, 16)
+    check(img is not None and near(img, sea.MINOR) > 150 and near(img, sea.INDEX) > 30,
+          "surveyed water is drawn with a contour every metre")
+    check(img is not None and near(img, sea.SOUNDING) > 20, "and spot depths")
+    img = packed_at(1900.0, 900.0, 16)
+    check(img is not None and near(img, sea.MINOR, 6) < 15 and near(img, sea.INDEX) + near(img, sea.MAJOR) > 20,
+          "coarse water has no metre contours, only the broken 5 and 10 m ones")
+    img = packed_at(1000.0, 3000.0, 16)
+    check(img is None, "past 40 m there is no tile: the T-Deck shows the topo map")
+    img = packed_at(700.0, 500.0, 13)
+    check(img is not None and near(img, (236, 238, 220)) > 20, "the land is the topo map's own, untouched")
+    with_names = sum(named(out, t, u) for _, t, u in M.names)
+    check(with_names == len(M.names), "the names are on the map (%d of %d)" % (with_names, len(M.names)))
+
+    # ---- the names ------------------------------------------------------------------------------------------------
+    feats = [
+        {"properties": {"name": "Lee Reef", "feat_type": "Reef", "status": "Official Approved", "feat_id": 1},
+         "geometry": {"type": "Point", "coordinates": [175.80, -36.60]}},
+        {"properties": {"name": "Old Lee Reef", "feat_type": "Reef", "status": "Unofficial Replaced", "feat_id": 1},
+         "geometry": {"type": "Point", "coordinates": [175.80, -36.60]}},
+        {"properties": {"name": "Ahikopua Point", "feat_type": "Point", "status": "Official Assigned", "feat_id": 2},
+         "geometry": {"type": "Point", "coordinates": [-36.61, 175.79]}},  # the other way round
+        {"properties": {"name": "Coralie Bay", "feat_type": "Bay", "status": "Unofficial Recorded", "feat_id": 3},
+         "geometry": {"type": "Point", "coordinates": [175.799, -36.603]}},
+        {"properties": {"name": "Mohi Mountain", "feat_type": "Hill", "status": "Official Approved", "feat_id": 4},
+         "geometry": {"type": "Point", "coordinates": [175.78, -36.60]}},
+        {"properties": {"name": "Never Fail Rock", "feat_type": "Rock", "status": "Official Approved", "feat_id": 5},
+         "geometry": {"type": "MultiPoint", "coordinates": [[175.87, -36.66]]}},
+    ]
+    official = ss.official_names(feats)
+    check(sorted(o[0] for o in official) == ["Ahikopua Point", "Coralie Bay", "Lee Reef", "Mohi Mountain",
+                                             "Never Fail Rock"], "one name a place, and not a replaced one")
+    check(all(o[2] > 170 and o[3] < 0 for o in official), "longitude and latitude are told apart")
+    rows = [("Kingfish Pt", None, None, "a", 2, "Ahikopua Point"), ("Roger's Spot", -36.622, 175.925, "p", 1, ""),
+            ("The Book Case", None, None, "p", 2, ""), ("Never Fail Rock", None, None, "p", 0, "")]
+    pts, unplaced = ss.choose_names(rows, official, {"ahikopua point", "coralie bay", "never fail rock"})
+    texts = sorted(p[2] for p in pts)
+    check(texts == ["Kingfish Pt", "Lee Reef", "Roger's Spot"],
+          "the local names, and the official ones the topo map doesn't print (%s)" % texts)
+    check(unplaced == ["The Book Case"], "a local name nobody has placed is reported, not guessed")
+    kp = next(p for p in pts if p[2] == "Kingfish Pt")
+    check(abs(kp[0] - 175.79) < 1e-6 and abs(kp[1] + 36.61) < 1e-6, "a local name takes its place from the official one")
+    pts, _ = ss.choose_names(rows, official, None)
+    texts = sorted(p[2] for p in pts)
+    check(texts == ["Kingfish Pt", "Lee Reef", "Never Fail Rock", "Roger's Spot"],
+          "with no list of what the topo map prints, bays and points are left to it (%s)" % texts)
+    pts, unplaced = ss.choose_names(rows, None, None)
+    check([p[2] for p in pts] == ["Roger's Spot"] and len(unplaced) == 3, "with no Gazetteer, the placed local names")
+    check(ss.plain("Te Whanga\u0101 Bay's") == "te whangaa bays", "names are compared without macrons or apostrophes")
+
+    asked = []
+
+    def ask(url):
+        asked.append(url)
+        if "bbox=-37" in url and "cql" not in url:
+            return 400, b"<error/>", None
+        start = int(re.search(r"startIndex=(\d+)", url).group(1))
+        body = {"features": feats if start == 0 else []}
+        return 200, json.dumps(body).encode(), None
+    wfs = ss.Wfs(ask, KEY, lambda s: None)
+    got = wfs.features(ss.LAYER_GAZETTEER, (175.5, -37.0, 176.0, -36.5))
+    check(len(got) == 6 and len(asked) == 2, "the names come by the second way of asking when the first is refused")
+
+    def refuse(url):
+        return 403, b"", None
+    try:
+        ss.Wfs(refuse, KEY, lambda s: None).features(ss.LAYER_GAZETTEER, (175.5, -37.0, 176.0, -36.5))
+        check(False, "a refused key stops the names")
+    except ss.NotUsable as e:
+        check("403" in str(e) and KEY not in str(e), "a refusal is said with its number and without the key")
+    csv_rows = ss.read_names(os.path.join(HERE, "sea_names.csv"))
+    check(len(csv_rows) > 40 and all(r[3] in ("p", "a") for r in csv_rows), "sea_names.csv reads (%d names)" % len(csv_rows))
+    placed = [r for r in csv_rows if r[1] is not None]
+    check(placed and all(-37.6 < r[1] < -36.3 and 175.4 < r[2] < 176.5 for r in placed),
+          "and every place in it is on this coast")
+
+    # ---- the real area's outlines make sense ------------------------------------------------------------------
+    real_coast = ss.Coast(lambda z, x, y: None, [], None, say=say)
+    b = real_coast.bounds()
+    check(175.40 < b[0] < 175.50 and 176.33 < b[2] < 176.40 and -37.42 < b[1] < -37.36 and -36.40 < b[3] < -36.34,
+          "the map's outer bounds are the east Coromandel and its islands (%s)" % (b,))
+
+    # ---- the builder's own command ----------------------------------------------------------------------------------
+    sd = os.path.join(work, "sd2")
+    real_say, bm.say = bm.say, say
+    try:
+        code = bm.main(["--synthetic", "--sea", "--out", sd])
+    finally:
+        bm.say = real_say
+    info = ""
+    try:
+        with open(os.path.join(sd, "maps", "sea", "info.txt"), encoding="utf-8") as f:
+            info = f.read()
+    except OSError:
+        pass
+    check(code == 0 and "Not for navigation" in info and "zoom 10-16" in info, "--synthetic --sea makes a pack")
+    first = info.split("\n")[0]
+    check(0 < len(first) <= 24, "its first line fits the T-Deck's Settings (%r)" % first)
+    check(tile_in(os.path.join(sd, "maps", "sea"), 15, *[int(v) // 256 for v in sea.lonlat_to_px(M.LON0, M.LAT0, 15)])
+          is not None, "with a tile where the firmware's pretend walk starts")
+    check(not any(KEY in s for s in said), "no key in anything said")
+    sea.SHORE_M = 5000.0
+
+
+def online(work):
+    """The command itself, as it runs on the PC: every source asked over the network (a pretend one, here)"""
+    try:
+        import requests  # noqa: F401
+    except ImportError:
+        print("requests isn't here: the builder's own run against the pretend servers is passed over")
+        return
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pretend)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = "http://127.0.0.1:%d" % server.server_address[1]
+    keep = (bm.URL, ss.ELEV_URL, ss.WFS_URL, ss.NIWA_BOP, ss.NIWA_BOP_BOX, ss.AREAS, ss.WEST, bm.say, dict(os.environ))
+    sea.SHORE_M = 2000.0
+    bm.URL = at + "/lds/{s}/{key}/{layer}/{z}/{x}/{y}.png"
+    ss.ELEV_URL = at + "/elev/{z}/{x}/{y}.png?api={key}&pipeline=terrain-rgb"
+    ss.WFS_URL = at + "/wfs/{key}?typeNames=layer-{layer}&count={count}&startIndex={start}{where}"
+    ss.NIWA_BOP = at + "/niwa"
+    ss.NIWA_BOP_BOX = (175.0, -40.0, 176.0, -39.0)
+    ss.AREAS, ss.WEST = AREAS, None
+    bm.say = say
+    os.environ["LINZ_LDS_KEY"] = KEY
+    os.environ["LINZ_BASEMAPS_KEY"] = "https://basemaps.linz.govt.nz/v1/tiles/aerial/3857/1/1/1.webp?api=" + BMKEY
+    sd, cache = os.path.join(work, "sd3"), os.path.join(work, "cache")
+    args = ["--sea", "--out", sd, "--cache", cache, "--sea-data", os.path.join(work, "data"), "--rate", "400"]
+    small = args + ["--min-zoom", "12", "--max-zoom", "13"]
+    try:
+        del said[:]
+        code = bm.main(args)
+        text = "\n".join(said)
+        pack = os.path.join(sd, "maps", "sea")
+        check(code == 0, "the real command runs from the pretend servers (%s)" % (said[-1] if said else ""))
+        check(all(os.path.isdir(os.path.join(pack, str(z))) for z in range(10, 17)), "and packs every zoom")
+        check("coastal LiDAR" in text and "NIWA" in text and "made-up-multibeam" in text and "Where the depths" in text,
+              "it says where the depths came from")
+        check(os.path.isdir(os.path.join(cache, "sea", "elevation-coastal", "14"))
+              and os.path.isdir(os.path.join(cache, "sea", "niwa-bop25"))
+              and os.path.exists(os.path.join(cache, "sea", "overview.png")), "what it downloaded is kept on the PC")
+        m = re.search(r"Names: (\d+) on the map", text)
+        check(m and int(m.group(1)) == 3, "the Gazetteer's sea names the topo map doesn't print are on it (%s)"
+              % (m.group(0) if m else "nothing said"))
+        check(named(pack, 905, 770), "Lee Reef is named on the map")
+        check(KEY not in text and BMKEY not in text, "neither key is in anything said")
+        first = dict(Pretend.counts)
+        check(first.get("elev", 0) > 100 and first.get("lds", 0) > 60 and first.get("niwa", 0) >= 1
+              and first.get("wfs", 0) >= 2, "all four servers were asked (%s)" % first)
+        del said[:]
+        code = bm.main(args)
+        again = {k: Pretend.counts.get(k, 0) - first.get(k, 0) for k in first}
+        check(code == 0 and again["elev"] <= 1 and again["lds"] <= 1 and again["niwa"] == 0,
+              "a second run asks for no tile it has (%s)" % again)
+
+        # the names not coming is no reason to stop
+        Pretend.names_down = True
+        del said[:]
+        code = bm.main(small)
+        check(code == 0 and any("names didn't come" in s for s in said), "without the Gazetteer the map is still made")
+        Pretend.names_down = False
+
+        # a Basemaps key that's refused is said plainly, and nothing is written over
+        os.environ["LINZ_BASEMAPS_KEY"] = "wrong"
+        shutil.rmtree(os.path.join(cache, "sea", "elevation-coastal"))
+        del said[:]
+        code = bm.main(small)
+        check(code == 1 and any("Basemaps refused the key" in s for s in said), "a refused Basemaps key stops it, in words")
+        # and with no Basemaps key at all the LiDAR is left out
+        os.environ["LINZ_BASEMAPS_KEY"] = ""
+        del said[:]
+        code = bm.main(small)
+        check(code == 0 and any("LiDAR is left out" in s for s in said), "with no Basemaps key the map is made without LiDAR")
+    finally:
+        (bm.URL, ss.ELEV_URL, ss.WFS_URL, ss.NIWA_BOP, ss.NIWA_BOP_BOX, ss.AREAS, ss.WEST, bm.say, env) = keep
+        os.environ.clear()
+        os.environ.update(env)
+        sea.SHORE_M = 5000.0
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

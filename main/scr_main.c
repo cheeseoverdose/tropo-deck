@@ -1082,14 +1082,14 @@ void scr_radio_open(void)
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 LIST(setl);
-enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
+enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_SEA, S_DELMSG, S_ABOUT, S_N };
 static int set_count(void *c) { (void)c; return S_N; }
 static void set_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	static const char *const n[S_N] = { "Brightness", "Keyboard light", "Night colors", "Beep for messages",
 					    "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
-					    "Aerial photos", "Delete all messages", "About" };
+					    "Aerial photos", "Sea floor", "Delete all messages", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	switch (i) {
 	case S_BRIGHT: snprintf(r->value, sizeof(r->value), "%u", S.brightness); break;
@@ -1108,6 +1108,7 @@ static void set_row(void *c, int i, row_t *r)
 	case S_LAYER: snprintf(r->value, sizeof(r->value), "%s", map_layer_name()); break;
 	case S_MAP: snprintf(r->value, sizeof(r->value), "%.24s", map_info()); r->flags = ROW_DIM; break;
 	case S_AERIAL: snprintf(r->value, sizeof(r->value), "%.24s", map_aerial_info()); r->flags = ROW_DIM; break;
+	case S_SEA: snprintf(r->value, sizeof(r->value), "%.24s", map_sea_info()); r->flags = ROW_DIM; break;
 	default: break;
 	}
 }

@@ -9,7 +9,7 @@ Ham radio and maps firmware for LilyGO's 70 cm radios, the third part of **Tropo
 |---|---|
 | [Tropo](https://github.com/cheeseoverdose/tropo) | Firmware for the Baofeng DM-32UV |
 | [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi) | A Raspberry Pi beside the DM-32UV, run from a phone, an iPad or a computer |
-| **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands and LINZ's aerial photos, navigation, APRS messages, stations and weather |
+| **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands, LINZ's aerial photos and a sea-floor map of the east Coromandel, navigation, APRS messages, stations and weather |
 | **Tropo Beam** (this, its other build) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`) |
 
 All of them share one 70 cm channel. A short **speed header** opens every transmission and says how fast the
@@ -30,7 +30,7 @@ warning, which `.github/workflows/build.yml` checks on every push.
 
 | | |
 |---|---|
-| Maps | LINZ Topo50 and Topo250 for the North and South Islands (or one) from the microSD card (`docs/maps.md`), and LINZ's aerial photos to switch to; track, waypoints, the way to go, where you are, crosshair panning, scale bar |
+| Maps | LINZ Topo50 and Topo250 for the North and South Islands (or one) from the microSD card (`docs/maps.md`), and LINZ's aerial photos to switch to; a sea-floor layer for the east Coromandel and its islands (depth contours, spot depths and names from open survey data; not for navigation); track, waypoints, the way to go, where you are, crosshair panning, scale bar |
 | Navigation | the DM-32UV's engine: Record tracks (on at every start, after a reliable lock), track spacing, waypoints (mark, mark at the crosshair, rename, delete, nearest first), courses (make, follow, reverse), Back to start, TracBack, pointer, trip computer with sunrise and sunset, true or magnetic north |
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it; DM-32UVs marked as shared-level only |
@@ -72,7 +72,7 @@ This replaces whatever firmware is on it; LilyGO's or Meshtastic can always be f
 
 Keys: the trackball moves, pressing it is OK, holding it (or `$`) opens a screen's menu; Enter is OK and Backspace
 goes back. Map: `i` / `o` zoom, `c` or Space comes back to you, `g` goes to the crosshair, `h` the heard map, `a`
-topo or aerial photos, Enter marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 and Space is 0.
+topo, aerial photos or the sea floor, Enter marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 and Space is 0.
 
 ## Build it
 
@@ -89,7 +89,8 @@ The radio link's, the modem's, the map reader's and the inbox's tests and the sc
 its buttons). GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests
 and the T-Beam's screens, then both boards' firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
 and its parts with their SHA-256 sums. It also runs the map builder's own tests
-(`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ) on Windows and Linux.
+(`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ; `tools/mappack/test_sea.py`: the sea-floor
+map against a made-up coast) on Windows and Linux.
 
 | Folder | |
 |---|---|
@@ -98,7 +99,7 @@ and its parts with their SHA-256 sums. It also runs the map builder's own tests
 | `components/tlink/` | the link: frames, speed header, Reed-Solomon, the state machine, the shared level's audio modem (for the DM-32UV too) |
 | `components/tnb/` | the DM-32UV firmware's navigation, APRS, NMEA and weather modules, unchanged (`NOTICE.md` says from where) |
 | `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles |
-| `tools/mappack/` | the map pack builder |
+| `tools/mappack/` | the map pack builder (topo, aerial photos, and the sea floor: `sea.py`, `sea_sources.py`, `sea_names.csv`) |
 | `docs/` | the air protocol, maps, the T-Beam 1W |
 | `host/` | tests and the screen simulator |
 
