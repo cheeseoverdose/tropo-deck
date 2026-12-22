@@ -218,6 +218,12 @@ int main(void)
 	scr_settings_open();
 	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 9);
 	shot("31_settings_maps");
+	// the phone app's Wi-Fi screen
+	ui_home();
+	scr_phone_open();
+	sim_ms += 61000;
+	keys((int[]){ K_NONE }, 1);
+	shot("40_phone_app");
 	// the link queue: the message and its retries went to the link as UI frames on the calling level
 	printf("queued on the link: %u\n", tl_link_queued(&LINK));
 	return 0;

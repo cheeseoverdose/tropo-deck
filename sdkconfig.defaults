@@ -21,3 +21,9 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=15
 # No Bluetooth: nothing here uses it
 CONFIG_BT_ENABLED=n
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# The radio's own Wi-Fi for the companion app (main/web.c): an access point, Wi-Fi and network buffers in PSRAM
+# where they fit, sockets for the page's requests, and room for a phone's request headers
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_LWIP_MAX_SOCKETS=12
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

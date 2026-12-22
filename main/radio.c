@@ -13,7 +13,8 @@
 //
 // The task is the link's PHY (docs/air-link.md): it listens on the calling level, hands each header to tl_link,
 // switches to the level a header announces for its blocks, and sends what tl_link_poll gives it after listening
-// first. Nothing stays keyed for 2 minutes: each burst is under 10 s and a guard stops any transmission at 120 s.
+// first. Nothing stays keyed past the owner's limit (APP_AIR_MAX_MS, 2 min 30 s): each burst is under 10 s and a
+// guard stops any transmission that reaches it.
 #include "app.h"
 #include "hw_bus.h"
 #include <string.h>
@@ -380,7 +381,7 @@ static void do_tx(const tl_tx_t *tx)
 		for (unsigned i = 0; i < tx->nblk && ok; i++) {
 			ok = tx_one(tx->level, false, tx->blk[i], tx->blen);
 			R.keyed_ms = hw_ms() - t0;
-			if (R.keyed_ms > 120000u) {	// the 2-minute rule, whatever happens
+			if (R.keyed_ms > APP_AIR_MAX_MS) {	// the owner's limit, whatever happens
 				standby();
 				break;
 			}

@@ -155,6 +155,62 @@ int main(void)
 		fits = fits && strlen(lines[i]) <= INBOX_LINE;
 	check(fits && same_file(path, body, 8192), "the longest name: kept, its line within the list's width");
 
+	// Sending: the message this side builds is one the other side keeps
+	{
+		static uint8_t out[INBOX_HEAD_MAX + 4000];
+		char safe[INBOX_NAME + 1];
+		uint32_t head = inbox_file_begin("C:\\photos\\Hut at dusk.jpg", out);
+		check(head == 6 + 15 && out[0] == 1 && out[1] == 15 && memcmp(out + 2, "Hut_at_dusk.jpg", 15) == 0,
+		      "a file to send: its name without the path, safe for a card");
+		memcpy(out + head, body, 4000);
+		inbox_file_end(out, 4000);
+		nlines = 0;
+		check(inbox_file("ZL2BBB-7", out, head + 4000, root, "card", note, NULL, path, sizeof(path)) &&
+		      same_file(path, body, 4000) && strstr(path, "/inbox/Hut_at_dusk.jpg") != NULL,
+		      "... and the other side keeps it whole under that name");
+		out[head + 17] ^= 1;
+		check(!inbox_file("ZL2BBB-7", out, head + 4000, root, "card", note, NULL, path, sizeof(path)),
+		      "... or sees that it was damaged");
+		check(inbox_safe_name("../../etc/passwd", safe) == 6 && strcmp(safe, "passwd") == 0, "a path is left off");
+		check(inbox_safe_name("..", safe) == 4 && strcmp(safe, "file") == 0, "a name of dots becomes \"file\"");
+		check(inbox_safe_name("", safe) == 4 && strcmp(safe, "file") == 0, "so does no name");
+		check(inbox_safe_name("caf\xC3\xA9 menu.txt", safe) == 14 && strcmp(safe, "caf___menu.txt") == 0,
+		      "letters a card may not take become _");
+		char longn[200];
+		memset(longn, 'a', sizeof(longn));
+		memcpy(longn + 150, ".jpeg", 6);
+		check(inbox_safe_name(longn, safe) == INBOX_NAME && strcmp(safe + INBOX_NAME - 5, ".jpeg") == 0 && safe[0] == 'a',
+		      "a long name is cut to the link's length and keeps its ending");
+		memset(longn, 'b', 150);
+		longn[150] = 0;
+		check(inbox_safe_name(longn, safe) == INBOX_NAME, "a long name with no ending is cut");
+		head = inbox_file_begin(longn, out);
+		check(head == INBOX_HEAD_MAX, "the longest head");
+	}
+
+	// What is in inbox/, for the companion app
+	{
+		inbox_ent_t e[40];
+		int k = inbox_list(root, e, 40);
+		int ridge = -1, sorted = 1;
+		for (int i = 0; i < k; i++) {
+			if (strcmp(e[i].name, "ridge.webp") == 0)
+				ridge = i;
+			if (i && strcmp(e[i - 1].name, e[i].name) >= 0)
+				sorted = 0;
+		}
+		check(k == 7 && sorted, "the files kept, in order");
+		check(ridge >= 0 && e[ridge].size == 5000, "... with their sizes");
+		check(inbox_list(root, e, 3) == 3, "no more than asked for");
+		check(inbox_list("/nonexistent-folder-xyz", e, 40) == 0 && inbox_list(NULL, e, 40) == 0, "none where there is no inbox");
+		check(inbox_path(root, "ridge.webp", path, sizeof(path)) && same_file(path, body, 5000), "a file's path by its name");
+		check(!inbox_path(root, "../settings", path, sizeof(path)) && !inbox_path(root, "a/b", path, sizeof(path)) &&
+		      !inbox_path(root, ".hidden", path, sizeof(path)) && !inbox_path(root, "", path, sizeof(path)) &&
+		      !inbox_path(root, "a\\b", path, sizeof(path)) && !inbox_path(NULL, "x", path, sizeof(path)),
+		      "nothing outside inbox/ can be named");
+		check(!inbox_path(root, "ridge.webp", path, 10), "a path that doesn't fit");
+	}
+
 	snprintf(want, sizeof(want), "rm -rf %s", root);
 	if (system(want) != 0)
 		printf("  (couldn't remove %s)\n", root);

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
-// The T-Beam's settings page over its own Wi-Fi: on only while the Wi-Fi screen is open, and off by itself
-// TB_WIFI_MIN minutes after the phone's last request. An access point named after the callsign, WPA2 with the eight
-// digits shown on the screen; the phone's captive-portal check opens the page by itself (any name it looks up is
-// answered with the T-Beam's address).
+// Copyright (c) 2026 The Tropo Deck Authors
+// The T-Beam's Wi-Fi as its Wi-Fi screen uses it (web.h has the Wi-Fi itself, shared with the T-Deck): its settings
+// page and the companion app, on only while the screen is open, and off by itself TB_WIFI_MIN minutes after the
+// phone's last request. An access point named after the callsign, WPA2 with the eight digits shown on the screen;
+// the phone's captive-portal check opens the page by itself (any name it looks up is answered with the T-Beam's
+// address).
 #ifndef TB_WEB_H
 #define TB_WEB_H
 

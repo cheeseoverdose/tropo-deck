@@ -46,7 +46,7 @@ It disconnects the battery, so with a USB cable plugged in the T-Beam stays on e
 | Messages | the newest message; hold IO17 for all of them, new ones, replies and deleting |
 | Stations | the station heard last, its distance and bearing; hold IO17 for the list: go to it, message it, details |
 
-The menu (from Home): Mark waypoint, Go to, Send position, New message, Record track, **Wi-Fi settings**, Radio,
+The menu (from Home): Mark waypoint, Go to, Send position, New message, Record track, **Wi-Fi: phone app**, Radio,
 Screen, Replies, Track and waypoints, Trip computer, About.
 
 ## Settings
@@ -56,10 +56,12 @@ time: IO17 and BOOT change the digit, holding IO17 moves to the next one (past t
 one before (past the first: left as it was). Text goes a character at a time from a strip: IO17 and BOOT move along
 it, holding IO17 uses the character, **DEL** takes the last one off, **OK** is done, **aA** switches case.
 
-**The easy way is the Wi-Fi page.** Menu > **Wi-Fi settings** turns the T-Beam's Wi-Fi on and shows its name
+**The easy way is the Wi-Fi page.** Menu > **Wi-Fi: phone app** turns the T-Beam's Wi-Fi on and shows its name
 (Tropo- and your callsign), password (eight digits, made up the first time) and address. Join it from the phone;
 the page opens by itself, or go to http://192.168.4.1. It has every setting on the buttons, and the set replies as
-eight boxes to type in. **Save** sends them to the T-Beam, which checks them as the buttons do.
+eight boxes to type in. **Save** sends them to the T-Beam, which checks them as the buttons do. **Files and
+messages** at its top opens the companion app: files and messages to stations on the link, and the files that
+came (`docs/companion.md`).
 
 The Wi-Fi is off unless that screen is open. Leaving the screen (hold BOOT) turns it off, and it turns itself off
 10 minutes after the phone's last request.
@@ -82,7 +84,7 @@ The Wi-Fi is off unless that screen is open. Leaving the screen (hold BOOT) turn
   amplifier to settle), and has the LNA off whenever it transmits.
 - **Heat:** the fan runs while it transmits and for 30 s after, and whenever the amplifier is at 45 C or more. At
   70 C it stops transmitting (the status bar says HOT) until it is back down to 60 C; messages wait and go then.
-  Nothing stays keyed over 2 minutes, as on every Tropo radio.
+  Nothing stays keyed over 2 min 30 s, as on every Tropo radio.
 
 Pins and parts are in `main/tbeam/hw_tbeam1w.c`, from LilyGO's own board definition.
 

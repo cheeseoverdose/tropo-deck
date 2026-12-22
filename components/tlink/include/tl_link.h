@@ -33,9 +33,11 @@
 						// joins, it still has the sync ahead of it
 #define TL_FM_ACK_WAIT_MS	500		// its own ACK of a burst of ours comes this much later: its transmitter's
 						// start and a 200 ms lead-in before the header
-#define TL_MAX_BURST_MS	9000u		// one burst's blocks, at most (under the 2-minute rule with lots to spare)
+#define TL_MAX_BURST_MS	9000u		// one burst's blocks, at most (far inside the owner's 2 min 30 s on the air)
 
-enum { TL_ST_QUEUED, TL_ST_SENDING, TL_ST_SENT, TL_ST_DELIVERED, TL_ST_FAILED };
+// A message of ours: queued, a burst going, sent once (UI), acknowledged whole, given up or cancelled, or ended
+// because the rest of it couldn't fit in its time on the air (tl_link_set_air_max)
+enum { TL_ST_QUEUED, TL_ST_SENDING, TL_ST_SENT, TL_ST_DELIVERED, TL_ST_FAILED, TL_ST_NO_AIR };
 
 typedef struct {
 	char call[TL_CALL_LEN];
@@ -96,6 +98,9 @@ typedef struct {
 	tl_rset_t todo;		// not yet acknowledged (reliable) or not yet sent (UI)
 	uint8_t tries;
 	uint32_t queued_ms;
+	uint32_t air_ms;	// its bursts on the air so far, those sent again included
+	uint32_t air_max_ms;	// ... at most (0: no limit)
+	bool stop;		// cancelled while a burst of it was going: it ends at its next turn
 } tl_out_t;
 
 typedef struct {
@@ -151,6 +156,7 @@ typedef struct {
 	tl_tx_t tx;
 	enum { TL_TX_NONE, TL_TX_DATA, TL_TX_UI, TL_TX_ACK } tx_what;
 	int tx_oi;
+	uint32_t tx_air_ms;	// the burst in tx on the air, header and blocks
 	uint8_t last_level;	// the level of the last burst to or from anyone
 	int16_t last_rssi;
 	uint32_t stat_tx, stat_rx, stat_bad_hdr, stat_bad_blk;
@@ -166,8 +172,22 @@ void tl_link_set_noise(tl_link_t *L, int dbm);
 // big, or a reliable message to everyone)
 int tl_link_send(tl_link_t *L, const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len, bool reliable,
 		 uint32_t now);
+// Ends a message with TL_ST_FAILED: now, or after the burst of it that is on the air and that burst's answer. False:
+// no such message
 bool tl_link_cancel(tl_link_t *L, int handle);
 unsigned tl_link_queued(const tl_link_t *L);
+
+// A message's bursts may add up to ms on the air at most (0: no limit). It ends with TL_ST_NO_AIR instead of a burst
+// that would run over, or as soon as the rest couldn't fit at the level in use even with nothing lost: so a file too
+// big for a slow station costs one short burst, not its whole time
+bool tl_link_set_air_max(tl_link_t *L, int handle, uint32_t ms);
+uint32_t tl_link_air_ms(const tl_link_t *L, int handle);	// its time on the air so far (0: no such message)
+// The least time len bytes are on the air in bursts at level behind headers on calling: every block once. first: the
+// first burst's blocks at most (0: as many as a burst holds)
+uint32_t tl_least_air_ms(uint8_t calling, uint8_t level, uint32_t len, unsigned first);
+// ... to call, as far as is known now. A station that hasn't named a level yet and may have fast ones is reckoned at
+// the fastest both ends could use after a short first burst: what might fit isn't refused
+uint32_t tl_link_least_air_ms(const tl_link_t *L, const char *call, uint32_t len);
 
 // The radio, listening on the calling level, asks whether to send now. True: send *tx, then call tl_link_tx_done
 bool tl_link_poll(tl_link_t *L, uint32_t now, tl_tx_t **tx);

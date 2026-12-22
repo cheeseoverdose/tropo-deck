@@ -8,7 +8,7 @@ TL = ../components/tlink
 TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
-all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox
+all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -28,17 +28,26 @@ test: all
 	$(BIN)/test_smodem
 	$(BIN)/test_tiles
 	$(BIN)/test_inbox
+	$(BIN)/test_companion $(BIN)/companion-state.json
+	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json; \
+	else echo "page: not run (no node here)"; fi
 
 # The screens, drawn on the computer with a test map pack
 TNB = ../components/tnb
-APPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/tiles.c ../main/scr_map.c \
-	../main/scr_main.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c
+APPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/tiles.c ../main/scr_map.c \
+	../main/scr_main.c ../main/scr_extra.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c
 TNBSRC = $(wildcard $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
 SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include -I../components/tjpgd
 
-$(BIN)/sim: sim_main.c hw_host.c radio_host.c $(APPSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/sim: sim_main.c hw_host.c radio_host.c web_host.c $(APPSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) $^ -lz -lm -o $@
+
+# The companion app's side of the radio, with the real link and the real services under it
+COMPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/tnb_glue.c
+$(BIN)/test_companion: test_companion.c hw_host.c radio_host.c $(COMPSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(SIMFLAGS) -Werror $^ -lm -o $@
 
 shots: $(BIN)/sim
 	python3 ../tools/mappack/build_mappack.py --synthetic --out /tmp/sdtest --min-zoom 9 --max-zoom 15 --bbox 175.50,-39.26,175.66,-39.14 > /dev/null
@@ -47,7 +56,7 @@ shots: $(BIN)/sim
 	python3 ppm2png.py $(BIN)/shots
 
 # The T-Beam 1W's screens, drawn on the computer by pressing its two buttons
-TBSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/tnb_glue.c ../main/tbeam/oled.c \
+TBSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/tnb_glue.c ../main/tbeam/oled.c \
 	../main/tbeam/tb_ui.c ../main/tbeam/tb_edit.c ../main/tbeam/tb_screens.c ../main/tbeam/tb_settings.c
 TBFLAGS = $(SIMFLAGS) -DKD_TBEAM1W=1 -I../main/tbeam
 

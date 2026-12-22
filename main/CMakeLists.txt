@@ -5,16 +5,17 @@
 # One firmware, two boards (main/Kconfig.projbuild): the services, the radio and the link are shared; each board has
 # its own hardware layer and screens. The requirements are the same for both, as ESP-IDF reads them before it reads
 # the board choice.
-set(shared radio.c tnb_glue.c app_common.c gps.c aprs_svc.c inbox.c)
+# web.c and companion.c: the radio's own Wi-Fi and the companion app's page on it (docs/companion.md), on both
+set(shared radio.c tnb_glue.c app_common.c gps.c aprs_svc.c inbox.c companion.c web.c)
 if(CONFIG_KD_BOARD_TBEAM1W)
     # The T-Beam 1W: the 128 x 64 OLED and two buttons, a breadcrumb map, settings on the buttons or over its own Wi-Fi
     set(board tbeam/tb_main.c tbeam/hw_tbeam1w.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c tbeam/tb_edit.c
               tbeam/tb_settings.c tbeam/tb_json.c tbeam/tb_web.c)
-    set(embed tbeam/settings.html)
+    set(embed tbeam/settings.html companion.html)
     set(board_def KD_TBEAM1W=1)
 else()
-    set(board app_main.c hw_tdeck.c tiles.c scr_map.c scr_main.c ui/gfx.c ui/ui.c)
-    set(embed)
+    set(board app_main.c hw_tdeck.c tiles.c scr_map.c scr_main.c scr_extra.c ui/gfx.c ui/ui.c)
+    set(embed companion.html)
     set(board_def KD_TBEAM1W=0)
 endif()
 

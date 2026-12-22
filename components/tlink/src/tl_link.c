@@ -314,13 +314,37 @@ bool tl_link_cancel(tl_link_t *L, int handle)
 		tl_out_t *o = &L->out[i];
 		if (!o->used || o->handle != handle)
 			continue;
-		if ((L->wait.active && L->wait.oi == (int)i) || (L->tx_what != TL_TX_NONE && L->tx_oi == (int)i))
-			return false;	// on the air: let this burst finish
+		if ((L->wait.active && L->wait.oi == (int)i) || (L->tx_what != TL_TX_NONE && L->tx_oi == (int)i)) {
+			o->stop = true;	// on the air: this burst and its answer finish, then it ends (tl_link_poll)
+			return true;
+		}
 		status(L, o, TL_ST_FAILED, o->len - tl_rset_total(&o->todo), 0);
 		out_free(o);
 		return true;
 	}
 	return false;
+}
+
+static tl_out_t *out_find(const tl_link_t *L, int handle)
+{
+	for (unsigned i = 0; i < TL_MAX_OUT; i++)
+		if (L->out[i].used && L->out[i].handle == handle)
+			return (tl_out_t *)&L->out[i];
+	return NULL;
+}
+
+bool tl_link_set_air_max(tl_link_t *L, int handle, uint32_t ms)
+{
+	tl_out_t *o = out_find(L, handle);
+	if (o)
+		o->air_max_ms = ms;
+	return o != NULL;
+}
+
+uint32_t tl_link_air_ms(const tl_link_t *L, int handle)
+{
+	const tl_out_t *o = out_find(L, handle);
+	return o ? o->air_ms : 0;
 }
 
 unsigned tl_link_queued(const tl_link_t *L)
@@ -332,34 +356,100 @@ unsigned tl_link_queued(const tl_link_t *L)
 }
 
 // ---- Sending ------------------------------------------------------------------------------------------------------
-static void build_burst(tl_link_t *L, int oi, uint32_t now)
+#define TL_FIRST_BLK 2		// a reliable message's first burst to a station that hasn't named a level yet
+
+// A burst's shape at level with left bytes still to go: its blocks' length (all of a burst's are as long as its
+// longest; the last bytes by themselves get a block only as long as they need), a block's data, the blocks it holds
+static void burst_shape(uint8_t level, uint32_t left, unsigned *blen, unsigned *cap, unsigned *nmax)
+{
+	unsigned maxb = tl_levels[level].max_blen;
+	unsigned over = TL_BLK_HEAD + 2 + tl_blk_par(level);
+	unsigned bl = maxb;
+	if (left + over < maxb)
+		bl = left + over;
+	if (bl < over + 1)
+		bl = over + 1;
+	unsigned per = tl_airtime_us(level, bl, 0) + 600u;
+	unsigned n = (TL_MAX_BURST_MS * 1000u) / per;
+	if (n < 1)
+		n = 1;
+	if (n > TL_MAX_BLK)
+		n = TL_MAX_BLK;
+	*blen = bl;
+	*cap = tl_blk_cap(level, (uint8_t)bl);
+	*nmax = n;
+}
+
+// A burst on the air: its header on the calling level, then n blocks of blen at level
+static uint32_t burst_air_us(uint8_t calling, uint8_t level, unsigned n, unsigned blen)
+{
+	return tl_hdr_airtime_us(calling) + n * tl_airtime_us(level, blen, 0);
+}
+
+uint32_t tl_least_air_ms(uint8_t calling, uint8_t level, uint32_t len, unsigned first)
+{
+	uint64_t us = 0;
+	uint32_t left = len;
+	while (left > 0) {
+		unsigned blen, cap, nmax;
+		burst_shape(level, left, &blen, &cap, &nmax);
+		if (first && nmax > first)
+			nmax = first;
+		first = 0;
+		uint32_t blocks = (left + cap - 1u) / cap;
+		if (blocks > nmax)
+			blocks = nmax;
+		us += burst_air_us(calling, level, blocks, blen);
+		left = blocks * cap >= left ? 0 : left - blocks * cap;
+	}
+	return (uint32_t)((us + 999u) / 1000u);
+}
+
+uint32_t tl_link_least_air_ms(const tl_link_t *L, const char *call, uint32_t len)
+{
+	const tl_peer_t *p = tl_link_peer(L, call);
+	bool heard = p && p->heard_ms != 0;
+	uint8_t cap = heard ? cap_of(p->top, L->cfg.top) : L->cfg.top;
+	uint8_t level = tl_link_level_for(L, call);
+	if (p && p->asked)
+		return tl_least_air_ms(L->cfg.calling, level, len, 0);
+	if (cap == TL_L_SHARED || tl_rung(cap) <= tl_rung(level))
+		return tl_least_air_ms(L->cfg.calling, level, len, TL_FIRST_BLK);	// nothing faster to hope for
+	// the first burst as it will go; the rest at the fastest level both may have
+	unsigned blen, bcap, nmax;
+	burst_shape(level, len, &blen, &bcap, &nmax);
+	uint32_t blocks = (len + bcap - 1u) / bcap;
+	if (blocks > TL_FIRST_BLK)
+		blocks = TL_FIRST_BLK;
+	if (blocks > nmax)
+		blocks = nmax;
+	uint32_t ms = ms_of_us(burst_air_us(L->cfg.calling, level, blocks, blen));
+	uint32_t rest = blocks * bcap >= len ? 0 : len - blocks * bcap;
+	return ms + (rest ? tl_least_air_ms(L->cfg.calling, cap, rest, 0) : 0);
+}
+
+// False: the message has ended instead (out of its time on the air)
+static bool build_burst(tl_link_t *L, int oi, uint32_t now)
 {
 	tl_out_t *o = &L->out[oi];
 	uint8_t level = o->reliable ? tl_link_level_for(L, o->dst) : L->cfg.calling;
-	unsigned maxb = tl_levels[level].max_blen;
-	unsigned over = TL_BLK_HEAD + 2 + tl_blk_par(level);
 	uint32_t left = tl_rset_total(&o->todo);
-	unsigned blen = maxb;
-	if (left + over < maxb)
-		blen = left + over;
-	if (blen < over + 1)
-		blen = over + 1;
-	uint16_t cap = tl_blk_cap(level, (uint8_t)blen);
-	unsigned per = tl_airtime_us(level, blen, 0) + 600u;
-	unsigned nmax = (TL_MAX_BURST_MS * 1000u) / per;
-	if (nmax < 1)
-		nmax = 1;
-	if (nmax > TL_MAX_BLK)
-		nmax = TL_MAX_BLK;
+	unsigned blen, bcap, nmax;
+	burst_shape(level, left, &blen, &bcap, &nmax);
+	uint16_t cap = (uint16_t)bcap;
 	// A reliable message to a station not yet asked for a level: a short first burst finds it out
+	bool settled = true;	// the level is the one this message stays near: the receiver named it, or there is no other
 	if (o->reliable) {
 		const tl_peer_t *p = tl_link_peer(L, o->dst);
-		if ((!p || !p->asked) && nmax > 2)
-			nmax = 2;
+		if ((!p || !p->asked) && nmax > TL_FIRST_BLK)
+			nmax = TL_FIRST_BLK;
+		bool fm = (p && p->heard_ms != 0 && p->top == TL_L_SHARED) || L->cfg.top == TL_L_SHARED;
+		settled = fm || (p && p->asked);
 	}
 
 	uint8_t burst = L->next_burst++;
 	unsigned n = 0;
+	uint32_t going = 0;
 	for (unsigned ri = 0; ri < o->todo.n && n < nmax; ri++) {
 		uint32_t off = o->todo.r[ri].a;
 		while (off < o->todo.r[ri].b && n < nmax) {
@@ -374,8 +464,21 @@ static void build_burst(tl_link_t *L, int oi, uint32_t now)
 			L->tx.blk[n] = L->blkbuf[n];
 			n++;
 			off += dl;
+			going += dl;
 		}
 	}
+	uint32_t air = ms_of_us(burst_air_us(L->cfg.calling, level, n, blen));
+	if (o->air_max_ms) {
+		// this burst, and the least the rest needs after it where that is known
+		uint32_t rest = left > going ? left - going : 0;
+		uint32_t more = settled && rest ? tl_least_air_ms(L->cfg.calling, level, rest, 0) : 0;
+		if (o->air_ms + air + more > o->air_max_ms) {
+			status(L, o, TL_ST_NO_AIR, o->len - left, level);
+			out_free(o);
+			return false;
+		}
+	}
+	L->tx_air_ms = air;
 
 	tl_hdr_t h;
 	memset(&h, 0, sizeof(h));
@@ -403,6 +506,7 @@ static void build_burst(tl_link_t *L, int oi, uint32_t now)
 	L->last_level = level;
 	status(L, o, TL_ST_SENDING, o->len - left, level);
 	(void)now;
+	return true;
 }
 
 static void ack_timeout(tl_link_t *L, uint32_t now)
@@ -501,7 +605,14 @@ bool tl_link_poll(tl_link_t *L, uint32_t now, tl_tx_t **tx)
 	}
 	if (pick < 0)
 		return false;
-	build_burst(L, pick, now);
+	if (L->out[pick].stop) {	// cancelled while its last burst was going
+		tl_out_t *o = &L->out[pick];
+		status(L, o, TL_ST_FAILED, o->len - tl_rset_total(&o->todo), 0);
+		out_free(o);
+		return false;
+	}
+	if (!build_burst(L, pick, now))
+		return false;
 	*tx = &L->tx;
 	return true;
 }
@@ -520,6 +631,8 @@ void tl_link_tx_deferred(tl_link_t *L, uint32_t now)
 void tl_link_tx_done(tl_link_t *L, uint32_t now)
 {
 	L->stat_tx++;
+	if ((L->tx_what == TL_TX_DATA || L->tx_what == TL_TX_UI) && L->out[L->tx_oi].used)
+		L->out[L->tx_oi].air_ms += L->tx_air_ms;
 	switch (L->tx_what) {
 	case TL_TX_ACK:
 		// Give the sender the floor for its next burst

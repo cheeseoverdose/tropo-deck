@@ -288,7 +288,7 @@ int main(void)
 	for (int i = 0; i < 11; i++)
 		KEYS(K_NEXT);
 	shot("menu_end");
-	KEYS(K_PREV, K_PREV, K_PREV, K_PREV, K_PREV, K_PREV);	// Wi-Fi settings
+	KEYS(K_PREV, K_PREV, K_PREV, K_PREV, K_PREV, K_PREV);	// Wi-Fi: phone app
 	KEYS(K_OK);
 	shot("wifi_on");
 	sim_ms += 45000;

@@ -61,6 +61,7 @@ void app_main(void)
 	uint32_t last = 0;
 	for (;;) {
 		ui_run_once();
+		scr_extra_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

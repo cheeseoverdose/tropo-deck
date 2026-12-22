@@ -34,12 +34,13 @@ and every screen has been drawn. The build for the ESP32-S3 is GitHub's to do (`
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it; DM-32UVs marked as shared-level only |
 | Weather | the APRS weather stations heard, the nearest within 30 km (a Tropo Pi's Kestrel among them), on Home and the Weather page |
+| Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
 | From the link | a text from another station's computer in the Messages list; a file checked (CRC-32) and kept in `inbox/` on the card, or in the radio's flash without one |
-| Radio | the speed header and automatic levels from LoRa SF9 (0.3 kbit/s) to 15 kbit/s FSK; the shared 1 kbit/s level for DM-32UVs; listen before talk; nothing keyed over 2 minutes; frequency, power, calling level, fastest level, frequency trim, position beacons |
+| Radio | the speed header and automatic levels from LoRa SF9 (0.3 kbit/s) to 15 kbit/s FSK; the shared 1 kbit/s level for DM-32UVs; listen before talk; nothing keyed over 2 min 30 s; frequency, power, calling level, fastest level, frequency trim, position beacons |
 | Other | night colours, keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus) |
 
-Not yet: sending files and pictures from these radios (the link carries them and they are received; there is no
-screen to pick one), mail over the link, the elevation page, a phone page over Wi-Fi on the T-Deck. SSTV and DMR
+Not yet: picking a file to send on the radio's own screen (the phone app sends them), mail over the link, the
+elevation page. SSTV and DMR
 can't be done: the radio chip doesn't do FM audio.
 
 ## Flash it (Windows, Chrome or Edge)

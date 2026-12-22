@@ -19,6 +19,12 @@
 #endif
 #define APP_VERSION "0.1"
 
+// The owner's rule for every Tropo radio: nothing is on the air longer than this, whatever it is. One file's bursts
+// add up to it at most (companion.h), a WSPR transmission is inside it, and the radio task ends any transmission
+// that reaches it (radio.c)
+#define APP_AIR_MAX_MS 150000u
+#define APP_AIR_MAX_TEXT "2 min 30 s"
+
 // ---- Settings (saved in NVS) ----------------------------------------------------------------------------------------
 enum { BAND_433, BAND_868, BAND_915 };
 typedef struct {
@@ -73,6 +79,9 @@ const char *top_note(uint8_t level);		// a reminder for a wide level chosen as t
 // ---- Time ---------------------------------------------------------------------------------------------------------
 uint32_t app_time(void);		// seconds since 2000-01-01 UTC, 0 until the GPS has given it
 void app_set_time(uint32_t t);
+bool app_time_ms(uint32_t *t, uint32_t *ms);	// ... and the milliseconds into that second; false until it is known
+// The time from a phone's clock (milliseconds of Unix time), for a radio whose GPS has no fix. True: taken
+bool app_time_from_phone(uint64_t unix_ms);
 void app_local(uint32_t t, int *h, int *m);	// New Zealand time (summer time by itself)
 void app_fmt_time(uint32_t t, char *buf, int n);	// "14:05"
 void app_fmt_ago(uint32_t t, char *buf, int n);	// "5 min ago"
@@ -179,6 +188,8 @@ void scr_pointer_open(void);
 void scr_waypoints_open(void);
 void scr_weather_open(void);
 void scr_about_open(void);
+void scr_phone_open(void);		// the phone app: the radio's own Wi-Fi (the T-Deck; the T-Beam has its Wi-Fi screen)
+void scr_extra_poll(void);		// from the main loop
 
 // Formatting
 void fmt_dist(char *b, int n, uint32_t m);	// "850 m", "12.4 km"

@@ -20,7 +20,28 @@ typedef void (*inbox_note_fn)(void *ctx, const char *src, const char *line);
 
 // A text (TL_PT_TEXT: UTF-8): its lines, in order. Characters the screens can't draw become '?'
 void inbox_text(const char *src, const uint8_t *data, uint32_t len, inbox_note_fn note, void *ctx);
+// A file's name as the link carries it and a card keeps it: at most INBOX_NAME printable ASCII characters, none of a
+// path's or that a FAT card won't take, nothing hidden; a long name keeps its ending (".jpg"). "file" for one with
+// nothing usable in it. Returns its length
+unsigned inbox_safe_name(const char *name, char out[INBOX_NAME + 1]);
+
 // A file (TL_PT_FILE: version 1, the name's length, the name, the content's CRC-32 little endian, the content).
+// To send one: inbox_file_begin writes the message's first bytes for name into msg (INBOX_HEAD_MAX at most) and
+// returns their number; the content goes straight after them; inbox_file_end then fills in its CRC
+#define INBOX_HEAD_MAX	(6u + INBOX_NAME)
+uint32_t inbox_file_begin(const char *name, uint8_t *msg);
+void inbox_file_end(uint8_t *msg, uint32_t content_len);
+
+// What is in inbox/ under root: names in order, with their sizes. Returns how many (max at most)
+typedef struct {
+	char name[INBOX_NAME + 8];	// a number may stand before a name that was there already
+	uint32_t size;
+} inbox_ent_t;
+int inbox_list(const char *root, inbox_ent_t *ents, int max);
+// The path of name in inbox/ under root. False: not a name a file there can have
+bool inbox_path(const char *root, const char *name, char *path, unsigned max);
+
+// A file that came:
 // root: the folder files are kept under, or NULL (nowhere); where: what the line calls it ("card", "radio").
 // True when it is kept: path (of max bytes) then has where
 bool inbox_file(const char *src, const uint8_t *data, uint32_t len, const char *root, const char *where,

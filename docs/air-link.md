@@ -132,7 +132,7 @@ the same length; the header gives it.
 2. **Header** on the calling level.
 3. **Gap** of 4 ms: the receiver switches to the announced level (about a millisecond on the SX1262).
 4. **Blocks**, back to back, at that level; each has its own preamble and sync. A burst is at most 16 blocks and
-   9 seconds. Nothing stays keyed for 2 minutes: the T-Deck's radio stops any transmission at 120 s whatever happens.
+   9 seconds. Nothing stays keyed past 2 min 30 s: the radio stops any transmission that reaches it, whatever happens.
 5. **ACK** (DATA only): 25 ms after the burst, on the calling level, the receiver sends an ACK header: the bitmap of
    blocks that arrived, the signal it heard, and the **next level**, which it chooses (to and from an FM radio the
    times are longer: 5.1):

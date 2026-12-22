@@ -9,6 +9,7 @@
 #include "aprs/ax25.h"
 #include "aprs/aprs_fmt.h"
 #include "inbox.h"
+#include "companion.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -317,9 +318,10 @@ void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint
 	ui_dirty_from_task();
 }
 
+// A message of ours on the link moved on. APRS frames go out once and aren't followed; the companion app's files are
 void aprs_on_status(int handle, int state, uint32_t done, uint32_t total, uint8_t level)
 {
-	(void)handle; (void)state; (void)done; (void)total; (void)level;
+	companion_on_status(handle, state, done, total, level);
 }
 
 // ---- Position beacons ---------------------------------------------------------------------------------------------

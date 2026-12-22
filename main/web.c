@@ -1,0 +1,454 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Kerchunk Deck Authors
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// The radio's own Wi-Fi: an access point (WPA2, channel 6, two phones at most), a DNS answer of 192.168.4.1 for
+// every name (so the phone's captive-portal check finds the page and opens it), and a small HTTP server.
+//
+// The companion app (companion.html, built into the firmware; docs/companion.md):
+//   GET  /app                       the page ("/" too on the T-Deck; the T-Beam has its settings page there)
+//   GET  /api/app                   the state as JSON (companion_json)
+//   POST /api/app/file?to=&name=    a file to send: the body is its content
+//   POST /api/app/msg?to=           an APRS message: the body is its text
+//   POST /api/app/cancel?id=        stops a send
+//   GET  /api/app/get?name=         a file that came, from inbox/
+//   POST /api/app/delete?name=      removes one
+//   POST /api/app/time?ms=          the phone's clock, for a radio whose GPS hasn't given the time
+//   anything else                   a redirect to the page
+// Every POST needs the header X-Tropo: 1 (web_from_page). Every request keeps the Wi-Fi on for WEB_MIN more
+// minutes. All of it stops when the radio's Wi-Fi screen closes (web_stop).
+#include "web.h"
+#include "web_http.h"
+#include "companion.h"
+#include "app.h"
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_wifi.h"
+#include "esp_netif.h"
+#include "esp_event.h"
+#include "esp_http_server.h"
+#include "esp_mac.h"
+#include "esp_log.h"
+#include "lwip/sockets.h"
+
+static const char *TAG = "web";
+extern const char app_start[] asm("_binary_companion_html_start");
+extern const char app_end[] asm("_binary_companion_html_end");
+
+static bool on, inited;
+static httpd_handle_t httpd;
+static esp_netif_t *netif;
+static volatile bool dns_run, dns_alive;
+static char ssid[33];
+static volatile uint32_t last_ms;
+static volatile int clients;
+
+bool web_on(void) { return on; }
+const char *web_ssid(void) { return ssid; }
+int web_clients(void) { return clients; }
+void web_hit(void) { last_ms = hw_ms(); }
+
+uint32_t web_left_s(void)
+{
+	if (!on)
+		return 0;
+	uint32_t idle = (hw_ms() - last_ms) / 1000u, max = WEB_MIN * 60u;
+	return idle >= max ? 0 : max - idle;
+}
+
+static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+	(void)arg;
+	(void)base;
+	(void)data;
+	if (id == WIFI_EVENT_AP_STACONNECTED)
+		clients++;
+	else if (id == WIFI_EVENT_AP_STADISCONNECTED && clients > 0)
+		clients--;
+	last_ms = hw_ms();
+	ui_dirty_from_task();
+}
+
+// ---- DNS: every name is the radio ---------------------------------------------------------------------------------
+static void dns_task(void *arg)
+{
+	(void)arg;
+	int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(53), .sin_addr.s_addr = htonl(INADDR_ANY) };
+	struct timeval tv = { .tv_sec = 0, .tv_usec = 500000 };
+	if (s >= 0) {
+		setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+		if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0) {
+			close(s);
+			s = -1;
+		}
+	}
+	uint8_t q[512];
+	while (dns_run && s >= 0) {
+		struct sockaddr_in from;
+		socklen_t fl = sizeof(from);
+		int n = recvfrom(s, q, sizeof(q) - 16, 0, (struct sockaddr *)&from, &fl);
+		if (n < 12 || (q[2] & 0x80) || q[4] != 0 || q[5] != 1)
+			continue;	// not one question
+		int i = 12;
+		while (i < n && q[i])
+			i += q[i] + 1;
+		if (i + 5 > n)
+			continue;
+		uint16_t qtype = (uint16_t)((q[i + 1] << 8) | q[i + 2]);
+		int end = i + 5;	// past the name's end, QTYPE and QCLASS
+		q[2] = 0x84 | (q[2] & 0x01);	// a response, authoritative, the RD bit kept
+		q[3] = 0x00;
+		q[6] = 0;
+		q[7] = 0;
+		q[8] = q[9] = q[10] = q[11] = 0;
+		int len = end;
+		if (qtype == 1) {	// an A record: 192.168.4.1; other types get none
+			static const uint8_t ans[16] = { 0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 168, 4, 1 };
+			memcpy(q + end, ans, sizeof(ans));
+			q[7] = 1;
+			len += (int)sizeof(ans);
+		}
+		sendto(s, q, (size_t)len, 0, (struct sockaddr *)&from, fl);
+	}
+	if (s >= 0)
+		close(s);
+	dns_alive = false;
+	vTaskDelete(NULL);
+}
+
+// ---- What the pages share -----------------------------------------------------------------------------------------
+esp_err_t web_send_json(httpd_req_t *r, const char *s)
+{
+	httpd_resp_set_type(r, "application/json");
+	httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+	return httpd_resp_sendstr(r, s);
+}
+
+esp_err_t web_refuse(httpd_req_t *r, const char *status, const char *msg)
+{
+	char b[200];
+	snprintf(b, sizeof(b), "{\"ok\":false,\"error\":\"%s\"}", msg);
+	httpd_resp_set_status(r, status);
+	return web_send_json(r, b);
+}
+
+bool web_from_page(httpd_req_t *r)
+{
+	char hv[8] = "";
+	if (httpd_req_get_hdr_value_str(r, "X-Tropo", hv, sizeof(hv)) == ESP_OK && strcmp(hv, "1") == 0)
+		return true;
+	web_refuse(r, "403 Forbidden", "From the radio's own page only");
+	return false;
+}
+
+bool web_body(httpd_req_t *r, char *buf, size_t len)
+{
+	size_t got = 0;
+	int idle = 0;
+	while (got < len) {
+		int n = httpd_req_recv(r, buf + got, len - got);
+		if (n == HTTPD_SOCK_ERR_TIMEOUT && ++idle < 6)
+			continue;	// a slow phone: a few more waits
+		if (n <= 0)
+			return false;
+		idle = 0;
+		got += (size_t)n;
+		web_hit();
+	}
+	return true;
+}
+
+// The value of key in the request's query, decoded. False: not there
+static bool query(httpd_req_t *r, const char *key, char *out, size_t max)
+{
+	char q[420];
+	return httpd_req_get_url_query_str(r, q, sizeof(q)) == ESP_OK && companion_query(q, key, out, max);
+}
+
+static const char *status_for(int e)
+{
+	switch (e) {
+	case COMP_E_BIG:
+	case COMP_E_AIR:
+	case COMP_E_TEXT: return "413 Content Too Large";
+	case COMP_E_BUSY:
+	case COMP_E_RADIO:
+	case COMP_E_NOCALL: return "409 Conflict";
+	case COMP_E_MEM: return "500 Internal Server Error";
+	default: return "400 Bad Request";
+	}
+}
+
+// ---- The companion app --------------------------------------------------------------------------------------------
+static esp_err_t h_app(httpd_req_t *r)
+{
+	web_hit();
+	httpd_resp_set_type(r, "text/html; charset=utf-8");
+	httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+	return httpd_resp_send(r, app_start, app_end - app_start - 1);	// EMBED_TXTFILES adds a 0 at the end
+}
+
+static esp_err_t h_state(httpd_req_t *r)
+{
+	web_hit();
+	char *buf = malloc(COMP_JSON_MAX);
+	if (!buf)
+		return httpd_resp_send_500(r);
+	size_t n = companion_json(buf, COMP_JSON_MAX);
+	// the Wi-Fi's own part goes in front of the closing brace
+	if (n > 1 && n + 48 < COMP_JSON_MAX)
+		snprintf(buf + n - 1, COMP_JSON_MAX - n + 1, ",\"wifi_left_s\":%lu}", (unsigned long)web_left_s());
+	esp_err_t e = n ? web_send_json(r, buf) : httpd_resp_send_500(r);
+	free(buf);
+	return e;
+}
+
+static esp_err_t h_file(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char to[24], name[200];
+	if (!query(r, "to", to, sizeof(to)) || !query(r, "name", name, sizeof(name)))
+		return web_refuse(r, "400 Bad Request", "Which station, and what is the file called?");
+	uint32_t len = (uint32_t)r->content_len;
+	int e = r->content_len > COMP_FILE_MAX ? COMP_E_BIG : companion_file_check(to, len);
+	if (e)
+		return web_refuse(r, status_for(e), companion_err(e));
+	uint8_t *msg = malloc(INBOX_HEAD_MAX + len);
+	if (!msg)
+		return web_refuse(r, status_for(COMP_E_MEM), companion_err(COMP_E_MEM));
+	uint32_t head = inbox_file_begin(name, msg);
+	if (!web_body(r, (char *)msg + head, len)) {
+		free(msg);
+		return ESP_FAIL;
+	}
+	inbox_file_end(msg, len);
+	int id = 0;
+	e = companion_send_file(to, msg, head + len, &id);
+	free(msg);
+	if (e)
+		return web_refuse(r, status_for(e), companion_err(e));
+	char b[40];
+	snprintf(b, sizeof(b), "{\"ok\":true,\"id\":%d}", id);
+	ui_dirty_from_task();
+	return web_send_json(r, b);
+}
+
+static esp_err_t h_msg(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char to[24], text[420];
+	if (!query(r, "to", to, sizeof(to)))
+		return web_refuse(r, "400 Bad Request", "Which station?");
+	if (r->content_len == 0 || r->content_len >= sizeof(text))
+		return web_refuse(r, status_for(r->content_len ? COMP_E_TEXT : COMP_E_EMPTY),
+				  companion_err(r->content_len ? COMP_E_TEXT : COMP_E_EMPTY));
+	if (!web_body(r, text, r->content_len))
+		return ESP_FAIL;
+	text[r->content_len] = 0;
+	int e = companion_send_msg(to, text);
+	if (e)
+		return web_refuse(r, status_for(e), companion_err(e));
+	ui_dirty_from_task();
+	return web_send_json(r, "{\"ok\":true}");
+}
+
+static esp_err_t h_cancel(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char id[12];
+	if (!query(r, "id", id, sizeof(id)) || !companion_cancel(atoi(id)))
+		return web_refuse(r, "404 Not Found", "That one isn't going any more");
+	return web_send_json(r, "{\"ok\":true}");
+}
+
+// The path of a file in inbox/ by the request's name; false: answered with why not
+static bool inbox_named(httpd_req_t *r, char *name, size_t nmax, char *path, unsigned pmax)
+{
+	const char *root = hw_sd_ok() ? hw_sd_root() : hw_flash_root();
+	if (query(r, "name", name, nmax) && inbox_path(root, name, path, pmax))
+		return true;
+	web_refuse(r, "404 Not Found", "No such file");
+	return false;
+}
+
+static esp_err_t h_get(httpd_req_t *r)
+{
+	web_hit();
+	char name[INBOX_NAME + 8], path[200], cd[40 + INBOX_NAME + 8];
+	if (!inbox_named(r, name, sizeof(name), path, sizeof(path)))
+		return ESP_OK;
+	FILE *f = fopen(path, "rb");
+	char *buf = f ? malloc(4096) : NULL;
+	if (!buf) {
+		if (f)
+			fclose(f);
+		return web_refuse(r, "404 Not Found", "No such file");
+	}
+	// the name passed inbox_path: printable ASCII with no quote in it
+	snprintf(cd, sizeof(cd), "attachment; filename=\"%s\"", name);
+	httpd_resp_set_type(r, "application/octet-stream");
+	httpd_resp_set_hdr(r, "Content-Disposition", cd);
+	httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+	esp_err_t e = ESP_OK;
+	size_t n;
+	while (e == ESP_OK && (n = fread(buf, 1, 4096, f)) > 0) {
+		e = httpd_resp_send_chunk(r, buf, (ssize_t)n);
+		web_hit();
+	}
+	fclose(f);
+	free(buf);
+	if (e == ESP_OK)
+		e = httpd_resp_send_chunk(r, NULL, 0);
+	return e;
+}
+
+static esp_err_t h_delete(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char name[INBOX_NAME + 8], path[200];
+	if (!inbox_named(r, name, sizeof(name), path, sizeof(path)))
+		return ESP_OK;
+	if (remove(path) != 0)
+		return web_refuse(r, "404 Not Found", "No such file");
+	return web_send_json(r, "{\"ok\":true}");
+}
+
+static esp_err_t h_time(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char ms[24];
+	if (!query(r, "ms", ms, sizeof(ms)))
+		return web_refuse(r, "400 Bad Request", "No time");
+	bool used = app_time_from_phone(strtoull(ms, NULL, 10));
+	return web_send_json(r, used ? "{\"ok\":true,\"used\":true}" : "{\"ok\":true,\"used\":false}");
+}
+
+static esp_err_t h_other(httpd_req_t *r)
+{
+	// a phone's captive-portal check, or any other address: to the page
+	web_hit();
+	httpd_resp_set_status(r, "302 Found");
+	httpd_resp_set_hdr(r, "Location", "http://" WEB_IP "/");
+	httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+	return httpd_resp_send(r, NULL, 0);
+}
+
+// ---- On and off ---------------------------------------------------------------------------------------------------
+bool web_start(const char *password)
+{
+	if (on)
+		return true;
+	if (strlen(password) < 8)
+		return false;
+	if (!inited) {
+		esp_netif_init();
+		esp_event_loop_create_default();
+		esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL);
+		inited = true;
+	}
+	if (S.call[0]) {
+		snprintf(ssid, sizeof(ssid), "Tropo-%s", S.call);
+	} else {
+		uint8_t mac[6] = { 0 };
+		esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+		snprintf(ssid, sizeof(ssid), "Tropo-%02X%02X", mac[4], mac[5]);
+	}
+	netif = esp_netif_create_default_wifi_ap();
+	wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+	if (!netif || esp_wifi_init(&cfg) != ESP_OK) {
+		ESP_LOGW(TAG, "Wi-Fi didn't start");
+		if (netif)
+			esp_netif_destroy_default_wifi(netif);
+		netif = NULL;
+		return false;
+	}
+	esp_wifi_set_storage(WIFI_STORAGE_RAM);
+	wifi_config_t wc;
+	memset(&wc, 0, sizeof(wc));
+	snprintf((char *)wc.ap.ssid, sizeof(wc.ap.ssid), "%s", ssid);
+	wc.ap.ssid_len = (uint8_t)strlen(ssid);
+	snprintf((char *)wc.ap.password, sizeof(wc.ap.password), "%s", password);
+	wc.ap.channel = 6;
+	wc.ap.max_connection = 2;
+	wc.ap.authmode = WIFI_AUTH_WPA2_PSK;
+	esp_wifi_set_mode(WIFI_MODE_AP);
+	esp_wifi_set_config(WIFI_IF_AP, &wc);
+	if (esp_wifi_start() != ESP_OK) {
+		esp_wifi_deinit();
+		esp_netif_destroy_default_wifi(netif);
+		netif = NULL;
+		return false;
+	}
+	httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
+	hc.uri_match_fn = httpd_uri_match_wildcard;
+	hc.max_uri_handlers = 24;
+	hc.stack_size = 8192;
+	hc.lru_purge_enable = true;
+	hc.recv_wait_timeout = 10;	// a file coming up from a phone at the edge of the Wi-Fi
+	if (httpd_start(&httpd, &hc) == ESP_OK) {
+#if KD_TBEAM1W
+		tb_web_pages(httpd);	// its settings page has "/"
+#else
+		static const httpd_uri_t root = { .uri = "/", .method = HTTP_GET, .handler = h_app };
+		httpd_register_uri_handler(httpd, &root);
+#endif
+		static const httpd_uri_t u[] = {
+			{ .uri = "/app", .method = HTTP_GET, .handler = h_app },
+			{ .uri = "/api/app", .method = HTTP_GET, .handler = h_state },
+			{ .uri = "/api/app/file", .method = HTTP_POST, .handler = h_file },
+			{ .uri = "/api/app/msg", .method = HTTP_POST, .handler = h_msg },
+			{ .uri = "/api/app/cancel", .method = HTTP_POST, .handler = h_cancel },
+			{ .uri = "/api/app/get", .method = HTTP_GET, .handler = h_get },
+			{ .uri = "/api/app/delete", .method = HTTP_POST, .handler = h_delete },
+			{ .uri = "/api/app/time", .method = HTTP_POST, .handler = h_time },
+			{ .uri = "/*", .method = HTTP_GET, .handler = h_other },	// the last: whatever nothing above took
+		};
+		for (unsigned i = 0; i < sizeof(u) / sizeof(u[0]); i++)
+			httpd_register_uri_handler(httpd, &u[i]);
+	}
+	dns_run = true;
+	dns_alive = true;
+	if (xTaskCreate(dns_task, "dns", 3072, NULL, 4, NULL) != pdPASS)
+		dns_alive = false;
+	clients = 0;
+	last_ms = hw_ms();
+	on = true;
+	ESP_LOGI(TAG, "on: %s", ssid);
+	return true;
+}
+
+void web_stop(void)
+{
+	if (!on)
+		return;
+	on = false;
+	dns_run = false;
+	for (int i = 0; i < 20 && dns_alive; i++)
+		hw_delay_ms(50);	// its socket times out every half second
+	if (httpd) {
+		httpd_stop(httpd);
+		httpd = NULL;
+	}
+	esp_wifi_stop();
+	esp_wifi_deinit();
+	if (netif) {
+		esp_netif_destroy_default_wifi(netif);
+		netif = NULL;
+	}
+	clients = 0;
+	ESP_LOGI(TAG, "off");
+}

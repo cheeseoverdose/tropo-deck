@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<title>Tropo</title>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 The Tropo Deck Authors -->
+<!-- The companion app: the page a T-Deck or a T-Beam serves over its own Wi-Fi (main/web.c, docs/companion.md).
+     Files and messages to stations on the link, and the files that came. Nothing here comes from the internet: the
+     phone is on the radio's Wi-Fi alone. Everything a station sent is put on the page as text, never as markup. -->
+<style>
+:root { --bg:#101418; --card:#1a2026; --line:#2a323a; --fg:#e6eee9; --dim:#8a969e; --accent:#66bb6a; --warn:#ffb74d;
+  --bad:#ef5350; --radius:14px; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header { position:sticky; top:0; z-index:5; background:var(--bg); padding:calc(env(safe-area-inset-top) + 10px) 16px 8px;
+  border-bottom:1px solid var(--line); }
+header h1 { font-size:20px; margin:0; display:flex; justify-content:space-between; align-items:baseline; }
+header h1 small { font-size:13px; color:var(--dim); font-weight:400; }
+#radio { font-size:13px; color:var(--dim); margin-top:2px; }
+main { padding:14px 14px calc(env(safe-area-inset-bottom) + 30px); max-width:560px; margin:0 auto; }
+.card { background:var(--card); border-radius:var(--radius); padding:14px; margin-bottom:14px; }
+.card h2 { font-size:13px; margin:0 0 10px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+input[type=text], select, textarea { font:inherit; color:var(--fg); background:#222a31; border:1px solid var(--line);
+  border-radius:10px; padding:9px 10px; min-height:44px; width:100%; margin-bottom:8px; }
+input[type=file] { font:inherit; color:var(--dim); width:100%; margin-bottom:8px; }
+button { appearance:none; border:0; border-radius:12px; background:var(--accent); color:#0b1a0c; font:inherit; font-weight:600;
+  padding:12px 16px; min-height:48px; width:100%; }
+button:disabled { opacity:.45; }
+button.small { width:auto; min-height:38px; padding:7px 12px; font-size:14px; background:#222a31; color:var(--fg);
+  border:1px solid var(--line); font-weight:500; }
+button.small.bad { color:var(--bad); }
+p.note { margin:0 0 10px; color:var(--dim); font-size:13px; }
+p.say { margin:8px 0 0; font-size:14px; min-height:20px; }
+.ok { color:var(--accent); } .err { color:var(--bad); } .warn { color:var(--warn); }
+.row { border-top:1px solid var(--line); padding:10px 0; }
+.row:first-child { border-top:0; padding-top:0; }
+.row .top { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+.row .top b { font-weight:600; overflow-wrap:anywhere; }
+.row .sub { color:var(--dim); font-size:13px; overflow-wrap:anywhere; }
+.row .acts { display:flex; gap:8px; margin-top:8px; }
+.bar { height:6px; background:#222a31; border-radius:3px; margin:8px 0 4px; overflow:hidden; }
+.bar i { display:block; height:100%; background:var(--accent); width:0; }
+.bar.stopped i { background:var(--dim); }
+.msg { border-top:1px solid var(--line); padding:8px 0; }
+.msg:first-child { border-top:0; }
+.msg .who { font-size:13px; color:var(--dim); display:flex; justify-content:space-between; gap:8px; }
+.msg .text { overflow-wrap:anywhere; }
+.msg.out .text { color:var(--accent); }
+.empty { color:var(--dim); font-size:14px; }
+a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600; padding:4px 0; }
+#count { float:right; color:var(--dim); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="title">Tropo</span><small id="left"></small></h1>
+  <div id="radio">Connecting to the radio…</div>
+</header>
+<main>
+  <div class="card"><h2>To</h2>
+    <select id="to"></select>
+    <input type="text" id="other" placeholder="Callsign, like ZL1ABC-7" autocapitalize="characters" autocomplete="off"
+      autocorrect="off" spellcheck="false" maxlength="9" hidden>
+    <p class="note" id="tonote"></p>
+  </div>
+
+  <div class="card"><h2>Send a file</h2>
+    <input type="file" id="file">
+    <p class="note" id="filenote">A file goes to one station, acknowledged block by block. Its time on the air is limited,
+      so how big it may be depends on the station.</p>
+    <button id="sendfile" disabled>Send file</button>
+    <p class="say" id="filesay"></p>
+    <div id="jobs"></div>
+  </div>
+
+  <div class="card"><h2>Message <span id="count"></span></h2>
+    <input type="text" id="text" placeholder="An APRS message" maxlength="200" autocomplete="off">
+    <button id="sendmsg" disabled>Send message</button>
+    <p class="say" id="msgsay"></p>
+    <div id="msgs"></div>
+  </div>
+
+  <div class="card"><h2>Files received</h2>
+    <p class="note" id="where"></p>
+    <div id="inbox"></div>
+  </div>
+
+  <div class="card" id="setcard" hidden><h2>This radio</h2>
+    <a class="go" href="/">Radio settings ›</a>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let st = null, lastOk = 0, timer = null, toPicked = "", uploading = false;
+let fileMsg = null;	// what became of the last hand-over, shown until another file or station is picked
+
+// An element with text in it: what stations send never becomes markup
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function size(n) {
+  return n < 1000 ? n + " B" : n < 100000 ? (n / 1000).toFixed(1) + " KB" : Math.round(n / 1000) + " KB";
+}
+function ago(s) {
+  return s < 60 ? s + " s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
+}
+function say(id, text, cls) {
+  const e = $(id);
+  e.textContent = text;
+  e.className = "say " + (cls || "");
+}
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "X-Tropo": "1" }, body: body, cache: "no-store" });
+  let j = null;
+  try { j = await r.json(); } catch (e) { /* not JSON: the radio went away */ }
+  if (!r.ok || !j || !j.ok) throw new Error(j && j.error ? j.error : "The radio didn't answer");
+  return j;
+}
+
+// The station picked, as typed or chosen
+function target() {
+  return ($("to").value === "+" ? $("other").value : $("to").value).trim().toUpperCase();
+}
+function station(call) {
+  return st ? st.stations.find((s) => s.call === call) : null;
+}
+function fits(call) {
+  const s = station(call);
+  return s ? s.fits : st ? st.fits_unknown : 0;
+}
+
+function drawTo() {
+  const sel = $("to"), cur = sel.value || toPicked;
+  sel.textContent = "";
+  for (const s of st.stations) {
+    const o = el("option", "", s.call + (s.fm ? " · FM radio" : "") + " · heard " + ago(s.ago));
+    o.value = s.call;
+    sel.appendChild(o);
+  }
+  const o = el("option", "", st.stations.length ? "Another station…" : "Type a callsign…");
+  o.value = "+";
+  sel.appendChild(o);
+  sel.value = [...sel.options].some((x) => x.value === cur) ? cur : sel.options[0].value;
+  toPicked = sel.value;
+  $("other").hidden = sel.value !== "+";
+  const t = target(), s = station(t);
+  let note = "";
+  if (s) {
+    note = (s.fm ? "A radio on the shared level (a DM-32UV with its computer): " : "A LilyGO radio: ") + "files up to " +
+      size(s.fits) + (s.asked ? " at " + s.level + "." : ". Its speed is found out in the first burst.") +
+      " Signal " + s.rssi + " dBm.";
+  } else if (t) {
+    note = "Not heard yet. Up to " + size(st.fits_unknown) + " may go if it turns out to be a fast radio; a file too big for it " +
+      "is stopped after one short burst.";
+  } else {
+    note = st.stations.length ? "" : "No station heard on the link yet.";
+  }
+  if (st.radio.fm_hears === false) note += " This radio's calling level is one a DM-32UV can't hear.";
+  $("tonote").textContent = note;
+}
+
+function drawFile() {
+  const f = $("file").files[0], t = target();
+  let ok = !!f && !!t && !uploading, text = "", cls = "";
+  if (f && f.size === 0) { ok = false; text = "That file is empty."; cls = "err"; }
+  else if (f && t && f.size > fits(t)) {
+    ok = false;
+    text = size(f.size) + " is too big for " + t + ": " + size(fits(t)) + " at most.";
+    cls = "err";
+  } else if (f && t) {
+    text = size(f.size) + " to " + t + ".";
+  }
+  if (st && (!st.radio.on || !st.radio.ok)) { ok = false; text = "The radio is off."; cls = "warn"; }
+  if (st && !st.call) { ok = false; text = "Set this radio's callsign first."; cls = "warn"; }
+  $("sendfile").disabled = !ok;
+  if (uploading) return;
+  if (fileMsg) say("filesay", fileMsg.text, fileMsg.cls);
+  else say("filesay", text, cls);
+}
+
+function drawJobs() {
+  const box = $("jobs");
+  box.textContent = "";
+  for (const j of st.jobs) {
+    const row = el("div", "row");
+    const top = el("div", "top");
+    top.appendChild(el("b", "", j.name));
+    top.appendChild(el("span", "sub", "to " + j.to));
+    row.appendChild(top);
+    const bar = el("div", "bar" + (j.going || j.state === "delivered" ? "" : " stopped"));
+    const fill = el("i");
+    fill.style.width = (j.size ? Math.round(100 * j.done / j.size) : 0) + "%";
+    bar.appendChild(fill);
+    row.appendChild(bar);
+    let line = size(j.done) + " of " + size(j.size);
+    if (j.state === "sending") line += " · " + j.level;
+    line += " · " + j.air_s + " s on the air";
+    if (j.note) line += " · " + j.note;
+    row.appendChild(el("div", "sub " + (j.state === "delivered" ? "ok" : j.going ? "" : "warn"), line));
+    if (j.going) {
+      const acts = el("div", "acts"), b = el("button", "small bad", "Stop");
+      b.onclick = async () => {
+        b.disabled = true;
+        try { await post("/api/app/cancel?id=" + j.id); } catch (e) { /* it ended by itself */ }
+        refresh();
+      };
+      acts.appendChild(b);
+      row.appendChild(acts);
+    }
+    box.appendChild(row);
+  }
+}
+
+function drawMsgs() {
+  const box = $("msgs");
+  box.textContent = "";
+  if (!st.messages.length) box.appendChild(el("div", "empty", "No messages yet."));
+  const words = { acked: "received", rejected: "refused", failed: "no answer", sent: "sent" };
+  for (const m of st.messages) {
+    const row = el("div", "msg " + (m.in ? "in" : "out"));
+    const who = el("div", "who");
+    who.appendChild(el("span", "", (m.in ? "From " : "To ") + m.peer));
+    who.appendChild(el("span", "", (m.t ? m.t + " " : "") + (m.in ? "" : "· " + (words[m.state] || m.state))));
+    row.appendChild(who);
+    row.appendChild(el("div", "text", m.text));
+    box.appendChild(row);
+  }
+}
+
+function drawInbox() {
+  const box = $("inbox");
+  box.textContent = "";
+  $("where").textContent = st.inbox.length ? "Kept in inbox/ on the " + (st.where === "card" ? "radio's card." : "radio itself.")
+    : "Files other stations send are kept on the " + (st.where === "card" ? "radio's card" : "radio itself") + " and listed here.";
+  for (const f of st.inbox) {
+    const row = el("div", "row");
+    const top = el("div", "top");
+    top.appendChild(el("b", "", f.name));
+    top.appendChild(el("span", "sub", size(f.size)));
+    row.appendChild(top);
+    const acts = el("div", "acts");
+    const get = el("button", "small", "Save to this device");
+    get.onclick = () => { location.href = "/api/app/get?name=" + encodeURIComponent(f.name); };
+    const del = el("button", "small bad", "Delete");
+    del.onclick = async () => {
+      if (!confirm("Delete " + f.name + " from the radio?")) return;
+      try { await post("/api/app/delete?name=" + encodeURIComponent(f.name)); } catch (e) { alert(e.message); }
+      refresh();
+    };
+    acts.appendChild(get);
+    acts.appendChild(del);
+    row.appendChild(acts);
+    box.appendChild(row);
+  }
+}
+
+function draw() {
+  $("title").textContent = st.app + (st.call ? " · " + st.call : "");
+  document.title = st.app;
+  const r = st.radio;
+  $("radio").textContent = !r.ok ? "No radio chip found" : !r.on ? "Radio off" :
+    r.mhz + " MHz · " + r.state + (r.err ? " · " + r.err : "");
+  const left = st.wifi_left_s;
+  $("left").textContent = left === undefined ? "" : "Wi-Fi off in " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+  $("setcard").hidden = !st.settings;
+  const a = st.limits.air_s;
+  $("filenote").textContent = "A file goes to one station, acknowledged block by block. It may be on the air for " +
+    Math.floor(a / 60) + " min" + (a % 60 ? " " + a % 60 + " s" : "") + " at most, so how big it may be depends on the station.";
+  drawTo();
+  drawFile();
+  drawJobs();
+  drawMsgs();
+  drawInbox();
+  drawText();
+  if (typeof drawMore === "function") drawMore();
+}
+
+function drawText() {
+  const n = $("text").value.length, max = st ? st.limits.text : 67;
+  $("count").textContent = n ? n + " / " + max : "";
+  $("count").className = n > max ? "err" : "";
+  $("sendmsg").disabled = !n || n > max || !target() || !st || !st.call;
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    const r = await fetch("/api/app", { cache: "no-store" });
+    st = await r.json();
+    lastOk = Date.now();
+    draw();
+  } catch (e) {
+    if (Date.now() - lastOk > 6000)
+      $("radio").textContent = "Lost the radio. Is its Wi-Fi screen still open, and this device on its Wi-Fi?";
+  }
+  timer = setTimeout(refresh, st && st.jobs.some((j) => j.going) ? 1000 : 2500);
+}
+
+$("to").onchange = () => { toPicked = $("to").value; fileMsg = null; if (st) draw(); if ($("to").value === "+") $("other").focus(); };
+$("other").oninput = () => { fileMsg = null; if (st) { drawTo(); drawFile(); drawText(); } };
+$("file").onchange = () => { fileMsg = null; if (st) drawFile(); };
+$("text").oninput = drawText;
+
+$("sendfile").onclick = async () => {
+  const f = $("file").files[0], t = target();
+  if (!f || !t) return;
+  uploading = true;
+  $("sendfile").disabled = true;
+  say("filesay", "Handing " + f.name + " to the radio…");
+  try {
+    await post("/api/app/file?to=" + encodeURIComponent(t) + "&name=" + encodeURIComponent(f.name), f);
+    $("file").value = "";
+    fileMsg = { text: "The radio has it. It goes when the channel is clear.", cls: "ok" };
+  } catch (e) {
+    fileMsg = { text: e.message, cls: "err" };
+  }
+  uploading = false;
+  refresh();
+};
+
+$("sendmsg").onclick = async () => {
+  const t = target(), text = $("text").value;
+  $("sendmsg").disabled = true;
+  try {
+    await post("/api/app/msg?to=" + encodeURIComponent(t), text);
+    $("text").value = "";
+    say("msgsay", "Sent to " + t + ".", "ok");
+  } catch (e) {
+    say("msgsay", e.message, "err");
+  }
+  refresh();
+};
+$("text").onkeydown = (e) => { if (e.key === "Enter" && !$("sendmsg").disabled) $("sendmsg").click(); };
+
+// The phone's clock, for a radio whose GPS hasn't given the time (the radio takes it only then)
+post("/api/app/time?ms=" + Date.now()).catch(() => {});
+refresh();
+</script>
+</body>
+</html>

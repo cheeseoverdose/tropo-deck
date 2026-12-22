@@ -163,6 +163,29 @@ void app_set_time(uint32_t t)
 
 uint32_t app_time(void) { return t_base ? t_base + (hw_ms() - ms_base) / 1000u : 0; }
 
+bool app_time_ms(uint32_t *t, uint32_t *ms)
+{
+	if (!t_base)
+		return false;
+	uint32_t el = hw_ms() - ms_base;
+	*t = t_base + el / 1000u;
+	*ms = el % 1000u;
+	return true;
+}
+
+// 2000-01-01 00:00:00 UTC in Unix time
+#define UNIX_2000 946684800ull
+
+bool app_time_from_phone(uint64_t unix_ms)
+{
+	// a GPS that has the time is the better clock, and sets it again every second anyway
+	if ((G.present && G.fix) || unix_ms / 1000u <= UNIX_2000 + 800000000ull || unix_ms / 1000u > UNIX_2000 + 0xFFFFFFFFull)
+		return false;
+	t_base = (uint32_t)(unix_ms / 1000u - UNIX_2000);
+	ms_base = hw_ms() - (uint32_t)(unix_ms % 1000u);
+	return true;
+}
+
 void app_local(uint32_t t, int *h, int *m)
 {
 	int32_t q = nav_nz_utc_q(t);	// quarter hours

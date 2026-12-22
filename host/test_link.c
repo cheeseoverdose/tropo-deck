@@ -36,6 +36,7 @@ typedef struct {
 	uint32_t delivered_bytes, last_len;
 	uint8_t last_data[300000];
 	int last_state, last_handle;
+	uint32_t last_done;
 	uint32_t level_ms[TL_L_COUNT];
 } st_t;
 
@@ -75,9 +76,10 @@ static void deliver_cb(void *ctx, const char *src, const char *dst, uint8_t ptyp
 static void status_cb(void *ctx, int handle, int state, uint32_t done, uint32_t total, uint8_t level)
 {
 	st_t *s = ctx;
-	(void)done; (void)total; (void)level;
+	(void)total; (void)level;
 	s->last_state = state;
 	s->last_handle = handle;
+	s->last_done = done;
 }
 
 static void add_air(int from, uint8_t level, bool hdr, const uint8_t *buf, uint16_t len, uint64_t t0, uint64_t dur)
@@ -266,6 +268,50 @@ static double transfer(uint32_t len, double max_s)
 	bool ok = S[1].delivered > before && S[1].last_len == len && memcmp(S[1].last_data, big, len) == 0 &&
 		  S[0].last_state == TL_ST_DELIVERED;
 	return ok ? (now_us - t0) / 1e6 : -1;
+}
+
+static uint32_t air_of(const st_t *s)
+{
+	uint32_t t = 0;
+	for (int i = 0; i < TL_L_COUNT; i++)
+		t += s->level_ms[i];
+	return t;
+}
+
+// Sends len bytes from 0 to 1 with max_ms on the air at most, until it ends; the state it ended in. *counted: the
+// link's own count of its time on the air, as last read while it was going
+static int limited(uint32_t len, uint32_t max_ms, double max_s, uint32_t *counted)
+{
+	for (uint32_t i = 0; i < len; i++)
+		big[i] = (uint8_t)(xr());
+	uint64_t t0 = now_us;
+	int h = tl_link_send(&S[0].L, S[1].call, TL_PT_FILE, big, len, true, (uint32_t)(now_us / 1000));
+	if (h < 0 || !tl_link_set_air_max(&S[0].L, h, max_ms))
+		return -1;
+	*counted = 0;
+	while (now_us - t0 < (uint64_t)(max_s * 1e6)) {
+		uint32_t a = tl_link_air_ms(&S[0].L, h);
+		if (a)
+			*counted = a;
+		step();
+		if (S[0].last_handle == h && S[0].last_state != TL_ST_QUEUED && S[0].last_state != TL_ST_SENDING)
+			return S[0].last_state;
+	}
+	return -1;
+}
+
+// The most bytes that fit in ms on the air to call, by the link's own reckoning
+static uint32_t most_bytes(const tl_link_t *L, const char *call, uint32_t ms)
+{
+	uint32_t lo = 0, hi = TL_MAX_MSG;
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo + 1) / 2;
+		if (tl_link_least_air_ms(L, call, mid) <= ms)
+			lo = mid;
+		else
+			hi = mid - 1;
+	}
+	return lo;
 }
 
 static void levels_used(const char *who, const st_t *s)
@@ -635,6 +681,108 @@ int main(void)
 		check(S[1].delivered == 2, "the small one delivered too");
 		printf("    big one %.1f s; collisions seen: bad headers %u, bad blocks %u\n", t, S[1].L.stat_bad_hdr,
 		       S[1].L.stat_bad_blk);
+	}
+
+	printf("A message's time on the air (2 min 30 s at most)\n");
+	{
+		uint8_t fm2[NST] = { TL_L_FSK15K, TL_L_SHARED, TL_L_FSK15K, TL_L_FSK15K };
+		uint32_t counted = 0;
+		// a station never heard: only what could never fit is refused before anything is sent
+		setup(2, TL_L_SHARED, fm2);
+		set_all(-95);
+		uint32_t unknown = most_bytes(&S[0].L, S[1].call, 150000);
+		check(unknown > 100000, "a station not heard yet is reckoned at the fastest level both may have");
+		uint32_t tx0 = S[0].L.stat_tx;
+		int st = limited(30000, 150000, 400, &counted);
+		uint32_t spent = air_of(&S[0]);
+		check(st == TL_ST_NO_AIR, "30 KB to an FM radio not heard before: ended, out of time on the air");
+		check(S[0].L.stat_tx - tx0 == 1 && spent < 5000, "... after one short burst");
+		check(S[1].delivered == 0 && tl_link_queued(&S[0].L) == 0, "nothing delivered, nothing left queued");
+		printf("    one burst, %.1f s on the air, then stopped\n", spent / 1000.0);
+		// now it is known to be an FM radio: the same file is refused with nothing sent
+		uint32_t fm_most = most_bytes(&S[0].L, S[1].call, 150000);
+		printf("    to an FM radio (the shared level): %u bytes fit in 2 min 30 s\n", fm_most);
+		check(fm_most > 9000 && fm_most < 17000, "some 14 KB fit at the shared level");
+		check(tl_link_least_air_ms(&S[0].L, S[1].call, fm_most) <= 150000 &&
+		      tl_link_least_air_ms(&S[0].L, S[1].call, fm_most + 1) > 150000, "the reckoning turns over at that size");
+		tx0 = S[0].L.stat_tx;
+		st = limited(30000, 150000, 60, &counted);
+		check(st == TL_ST_NO_AIR && S[0].L.stat_tx == tx0, "30 KB to a known FM radio: ended before a burst");
+		// what fits goes, and the link's count of its air is the channel's
+		uint32_t a0 = air_of(&S[0]);
+		st = limited(fm_most, 150000, 900, &counted);
+		uint32_t used = air_of(&S[0]) - a0;
+		check(st == TL_ST_DELIVERED && S[1].last_len == fm_most && memcmp(S[1].last_data, big, fm_most) == 0,
+		      "the most that fits is delivered intact");
+		printf("    %u bytes: %.1f s on the air (the link counted %.1f s before its last burst)\n", fm_most,
+		       used / 1000.0, counted / 1000.0);
+		check(used <= 150500, "in 2 min 30 s on the air");
+		check(counted <= used && counted + 10000 > used, "the link's count is the time the channel was held");
+
+		// two fast radios: a big file fits, and one that can't is stopped once the level is known
+		setup(2, TL_L_SHARED, NULL);
+		set_all(-95);
+		a0 = air_of(&S[0]);
+		st = limited(150000, 150000, 900, &counted);
+		used = air_of(&S[0]) - a0;
+		check(st == TL_ST_DELIVERED && S[1].last_len == 150000, "150 KB between two fast radios: delivered");
+		printf("    150 KB: %.1f s on the air\n", used / 1000.0);
+		check(used <= 150500, "in 2 min 30 s on the air");
+		uint32_t fast_most = most_bytes(&S[0].L, S[1].call, 150000);
+		printf("    at the level it reached (%s): %u bytes fit\n",
+		       tl_levels[tl_link_level_for(&S[0].L, S[1].call)].name, fast_most);
+		check(fast_most > 150000, "more than that would fit");
+		setup(2, TL_L_SHARED, NULL);
+		set_all(-112);	// the calling level gets through; of the data levels, LoRa at 2.6 kbit/s and slower
+		a0 = air_of(&S[0]);
+		st = limited(60000, 150000, 900, &counted);
+		used = air_of(&S[0]) - a0;
+		printf("    60 KB on a weak link: ended %s after %.1f s on the air, at %s\n",
+		       st == TL_ST_NO_AIR ? "out of time" : st == TL_ST_DELIVERED ? "delivered" : "failed", used / 1000.0,
+		       tl_levels[tl_link_level_for(&S[0].L, S[1].call)].name);
+		check(st == TL_ST_NO_AIR && used < 15000, "60 KB on a weak link: stopped early, once its level was known");
+		check(S[1].delivered == 0, "nothing delivered");
+		// a limit that a message meets part way: it never runs over
+		setup(2, TL_L_SHARED, fm2);
+		set_all(-95);
+		limited(400, 150000, 60, &counted);	// the FM radio is known now
+		a0 = air_of(&S[0]);
+		rssi_tab[0][1] = -140;	// and then out of range: every burst is sent again
+		st = limited(3000, 20000, 900, &counted);
+		used = air_of(&S[0]) - a0;
+		check(st == TL_ST_NO_AIR || st == TL_ST_FAILED, "a message that isn't getting through ends");
+		check(used <= 20000, "... within its time on the air");
+	}
+
+	printf("Cancelling a message while it is going\n");
+	setup(2, TL_L_SHARED, NULL);
+	set_all(-95);
+	{
+		for (uint32_t i = 0; i < 180000; i++)
+			big[i] = (uint8_t)xr();
+		int h = tl_link_send(&S[0].L, S[1].call, TL_PT_FILE, big, 180000, true, (uint32_t)(now_us / 1000));
+		while (!(S[0].last_handle == h && S[0].last_state == TL_ST_SENDING && S[0].last_done > 20000))
+			step();
+		while (S[0].st != P_TX)
+			step();		// a burst of it is on the air
+		uint64_t t0 = now_us;
+		check(tl_link_cancel(&S[0].L, h), "cancelled with a burst on the air");
+		check(tl_link_queued(&S[0].L) == 1, "... which finishes");
+		while (S[0].last_state != TL_ST_FAILED && now_us - t0 < 30000000u)
+			step();
+		check(S[0].last_state == TL_ST_FAILED && S[0].last_handle == h, "then the message ends");
+		check(now_us - t0 < 12000000u, "within that burst and its answer");
+		check(tl_link_queued(&S[0].L) == 0 && S[1].delivered == 0, "nothing more is sent, nothing delivered");
+		uint32_t a0 = air_of(&S[0]);
+		for (int k = 0; k < 20000; k++)
+			step();
+		check(air_of(&S[0]) == a0, "the channel stays quiet");
+		check(!tl_link_cancel(&S[0].L, h), "it can't be cancelled twice");
+		h = tl_link_send(&S[0].L, S[1].call, TL_PT_TEXT, big, 500, true, (uint32_t)(now_us / 1000));
+		check(tl_link_cancel(&S[0].L, h) && S[0].last_state == TL_ST_FAILED && tl_link_queued(&S[0].L) == 0,
+		      "one still waiting ends at once");
+		double t = transfer(2000, 60);
+		check(t > 0, "the next message goes as usual");
 	}
 
 	printf("%s\n", fails ? "SOME CHECKS FAILED" : "all link checks passed");

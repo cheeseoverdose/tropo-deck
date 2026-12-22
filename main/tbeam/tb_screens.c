@@ -1421,7 +1421,7 @@ static void about_open(void)
 	tb_info("About", t);
 }
 
-// ---- Wi-Fi settings -----------------------------------------------------------------------------------------------
+// ---- Wi-Fi: the phone app and the settings page -----------------------------------------------------------------------------------------------
 static tscreen_t wifi;
 static void wifi_draw(tscreen_t *s)
 {
@@ -1457,7 +1457,7 @@ static void wifi_leave(tscreen_t *s)
 static void wifi_open(void)
 {
 	memset(&wifi, 0, sizeof(wifi));
-	wifi.title = "Wi-Fi settings";
+	wifi.title = "Wi-Fi: phone app";
 	wifi.draw = wifi_draw;
 	wifi.tick = wifi_tick;
 	wifi.leave = wifi_leave;
@@ -1473,7 +1473,7 @@ static void menu_row(void *c, int i, trow_t *r)
 {
 	(void)c;
 	static const char *const n[M_N] = { "Mark waypoint", "Go to", "Send position", "New message", "Record track",
-					    "Wi-Fi settings", "Radio", "Screen", "Replies", "Track, waypoints",
+					    "Wi-Fi: phone app", "Radio", "Screen", "Replies", "Track, waypoints",
 					    "Trip computer", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	if (i == M_LOG) {
