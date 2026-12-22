@@ -419,6 +419,10 @@ static void rx_blocks(const tl_rxplan_t *p)
 			unsigned len;
 			int rssi;
 			read_packet(raw, &len, &rssi);
+			if (cur_type == 1 && len != p->blen) {	// someone else's LoRa packet: not one of this burst's
+				R.bad_count++;
+				continue;
+			}
 			got++;
 			R.rx_count++;
 			R.last_rssi = (int16_t)rssi;
@@ -426,13 +430,13 @@ static void rx_blocks(const tl_rxplan_t *p)
 				R.bad_count++;
 				continue;
 			}
-			const uint8_t *b = raw, *bf = NULL;
+			const uint8_t *bf = NULL;
 			if (man) {
 				tl_man_decode(raw, p->blen, data, bad);
-				b = data;
 				bf = bad;
+			} else {
+				memcpy(data, raw, p->blen);
 			}
-			memcpy(data, b, p->blen);
 			app_lock();
 			tl_link_rx_block(&LINK, data, bf, rssi, hw_ms());
 			app_unlock();
@@ -458,6 +462,10 @@ static void on_header_irq(void)
 	R.last_rx_ms = hw_ms() ? hw_ms() : 1;
 	if (irq & 0x0040)
 		return;
+	if (cur_type == 1 && len != TL_HDR_LEN) {	// someone else's LoRa packet (the sync word is a common one)
+		R.bad_count++;
+		return;
+	}
 	const uint8_t *bf = NULL;
 	if (tl_levels[S.calling].mod == TL_MOD_MANCH) {
 		tl_man_decode(raw, TL_HDR_LEN, data, bad);
@@ -532,7 +540,7 @@ static void wspr_tx(void)
 	uint32_t began = hw_ms();
 	int k = 0;
 	bool hot = false;
-	for (; k < WSPR_SYMBOLS && !wjob_cancel; k++) {
+	for (; k < WSPR_SYMBOLS && !wjob_cancel && S.radio_on; k++) {	// stopped from its screen, or the radio switched off
 		sleep_until_us(t0 + (int64_t)k * 8192 * 1000000 / 12000);
 		if (!hw_rf_tx_ok()) {
 			hot = true;
@@ -608,7 +616,7 @@ static void cw_run(void)
 {
 	uint32_t hz = CW.hz, began = 0, unkey_ms = hw_ms(), cleared = hw_ms();
 	int8_t pw = CW.power_dbm;
-	bool keyed = false;
+	bool keyed = false, sent = false;
 	cw_tune();
 	rx_start();
 	while (cw_on() && S.radio_on) {
@@ -629,6 +637,7 @@ static void cw_run(void)
 				hw_rf_mode(HW_RF_TX);	// the LNA off before DIO2 switches the amplifier in
 				cmd(0xD1, NULL, 0);	// SetTxContinuousWave
 				keyed = true;
+				sent = true;
 				began = now;
 				R.state = RADIO_TX;
 			}
@@ -664,7 +673,8 @@ static void cw_run(void)
 	if (keyed)
 		R.air_ms += hw_ms() - began;
 	R.keyed_ms = 0;
-	R.tx_count++;
+	if (sent)
+		R.tx_count++;
 	ulTaskNotifyTake(pdTRUE, 0);
 	set_freq();	// the link's frequency and power again
 }

@@ -15,6 +15,7 @@
 
 extern uint32_t sim_ms;
 extern bool sim_bt_ok;
+extern int sim_bt_starts;
 void sim_gps(const char *line);
 void ui_dirty_from_task(void) {}
 
@@ -136,8 +137,15 @@ int main(void)
 	kestrel_dev(&d);
 	kestrel_status(&st);
 	check(kestrel_available() && !d.on && !d.known && st.state == KS_OFF && strcmp(st.text, "Off") == 0, "as it comes: off");
+	check(sim_bt_starts == 0, "Bluetooth isn't started while the Kestrel is off");
 	check(!kestrel_reading(&got, &ms) && !weather_local(&wx, hw_ms()), "no reading, no weather of the radio's own");
 	kestrel_set_on(true);
+	check(sim_bt_starts == 1 && kestrel_available(), "turning the Kestrel on starts it");
+	kestrel_set_on(false);
+	kestrel_set_on(true);
+	kestrel_find(true);
+	kestrel_find(false);
+	check(sim_bt_starts == 1, "and it is started once only");
 	kestrel_status(&st);
 	kesc_wants(&w);
 	check(st.state == KS_NONE && strstr(st.text, "Looking for a Kestrel") && w.dev.on && !w.dev.known && !w.forget,
@@ -225,10 +233,20 @@ int main(void)
 	kestrel_init();
 	kestrel_dev(&d);
 	check(d.on && d.known && memcmp(d.addr, kes1, 6) == 0 && kestrel_send_wx(), "the Kestrel and its settings are kept");
+	check(sim_bt_starts == 2, "a radio switched on with the Kestrel on starts Bluetooth itself");
 	sim_bt_ok = false;
 	kestrel_init();
 	kestrel_status(&st);
 	check(!kestrel_available() && strcmp(st.text, "Bluetooth didn't start") == 0, "Bluetooth that didn't start is said");
+	kestrel_set_on(false);
+	kestrel_init();
+	kestrel_status(&st);
+	check(sim_bt_starts == 3 && kestrel_available() && strcmp(st.text, "Off") == 0, "off, it isn't tried at all");
+	kestrel_find(true);
+	kestrel_status(&st);
+	check(sim_bt_starts == 4 && !kestrel_available(), "a search for one tries it, and says when it didn't start");
+	kestrel_find(false);
+	kestrel_set_on(true);
 	// the Find list never outgrows its room
 	sim_bt_ok = true;
 	kestrel_init();

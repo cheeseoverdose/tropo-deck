@@ -42,8 +42,8 @@ typedef struct {
 } kes_found_t;
 
 // ---- For the screens ----------------------------------------------------------------------------------------------
-void kestrel_init(void);		// the stored settings; then the stack (kestrel_stack_start)
-bool kestrel_available(void);		// the stack started
+void kestrel_init(void);		// the stored settings; Bluetooth itself starts when the Kestrel is first wanted
+bool kestrel_available(void);		// false: Bluetooth was tried and didn't start
 void kestrel_dev(kes_dev_t *out);
 void kestrel_status(kes_status_t *out);
 void kestrel_set_on(bool on);		// on with no Kestrel chosen: the first one heard is taken

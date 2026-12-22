@@ -60,7 +60,7 @@ void app_main(void)
 	radio_start();
 	wspr_start();
 	cw_start();
-	kestrel_init();	// the Kestrel DROP over Bluetooth: its settings, then the stack
+	kestrel_init();	// the Kestrel DROP over Bluetooth: its settings; the stack only if the Kestrel is on
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	ui_init();
 	screens_start();

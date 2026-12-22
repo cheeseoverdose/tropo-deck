@@ -357,7 +357,7 @@ static void k_act(void *c, int i)
 	kestrel_dev(&d);
 	switch (i) {
 	case K_ON:
-		if (!kestrel_available()) {
+		if (!d.on && !kestrel_available()) {	// (turning it off always works)
 			ui_toast("Bluetooth didn't start");
 			break;
 		}

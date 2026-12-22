@@ -540,7 +540,7 @@ size_t cw_json(char *buf, size_t max, uint32_t since, uint32_t now)
 			 "\"seq\":%lu,\"events\":[",
 			 mode_on ? "true" : "false", mhz, (unsigned)CW.wpm, (int)CW.power_dbm, (unsigned)CW.over_db,
 			 (int)hw_rf_min_dbm(), (int)hw_rf_max_dbm(), cw_sending() ? "true" : "false", carrier ? "true" : "false",
-			 noise_q8 / 256, sig_dbm, note, heard.text, keyed.text, (unsigned long)now, (unsigned long)upto);
+			 (int)(noise_q8 / 256), sig_dbm, note, heard.text, keyed.text, (unsigned long)now, (unsigned long)upto);
 	bool ok = n > 0 && (size_t)n < max;
 	for (int i = 0; ok && i < k; i++) {
 		int w = snprintf(buf + n, max - (size_t)n, "%s[%lu,%lu,%u,%u]", i ? "," : "", (unsigned long)ev[i].seq,

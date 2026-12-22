@@ -377,7 +377,10 @@ static esp_err_t h_cw_on(httpd_req_t *r)
 		return web_refuse(r, "409 Conflict", "A WSPR transmission is going");
 	if (on && companion_going())
 		return web_refuse(r, "409 Conflict", "A file is still going: stop it first");
-	cw_by_page = on && !cw_on();
+	if (!on)
+		cw_by_page = false;
+	else if (!cw_on())
+		cw_by_page = true;	// asked for again while on (a second phone): whoever turned it on still owns it
 	cw_mode(on, hw_ms());
 	ui_dirty_from_task();
 	return web_send_json(r, "{\"ok\":true}");

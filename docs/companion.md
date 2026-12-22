@@ -6,7 +6,7 @@ internet: the radio is a Wi-Fi access point and serves the page itself.
 
 **Not yet run on a radio.** The parts that decide what may be sent, the sending itself over the link, the state the
 page is given and the page's own script pass their tests on a computer (`make -C host test`). The Wi-Fi and the web
-server (`main/web.c`) have only been checked for syntax here; GitHub's ESP32 build compiles them.
+server (`main/web.c`) build for the ESP32-S3 without a warning, and have not run.
 
 ## Open it
 

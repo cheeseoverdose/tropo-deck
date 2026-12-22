@@ -23,7 +23,8 @@ It grew from Kerchunk Deck (github.com/cheeseoverdose/kerchunk-deck, MIT) and sp
 
 **Status: not yet run on a T-Deck or a T-Beam.** The radio link, the modem for the DM-32UV's level, the map reader
 and the handling of what comes over the link pass their tests on a computer, where both boards' programs also build
-and every screen has been drawn. The build for the ESP32-S3 is GitHub's to do (`.github/workflows/build.yml`).
+and every screen has been drawn. Both boards' firmware builds for the ESP32-S3 with ESP-IDF v5.5.7 without a
+warning, which `.github/workflows/build.yml` checks on every push.
 
 ## What it does
 

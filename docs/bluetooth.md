@@ -9,8 +9,12 @@ talks to, and the T-Deck only ever reads it. The T-Beam's build has no Bluetooth
 
 **Not yet run on a radio.** What the Kestrel sends, the app's side of it, the weather module and the beacon pass
 their tests on a computer (`make -C host test`). The part that drives the Bluetooth stack
-(`main/kestrel_nimble.c`) is the same sequence of calls that Kerchunk Deck used, cut down to this one device; it has
-only been checked for syntax here, and GitHub's ESP32 build compiles it.
+(`main/kestrel_nimble.c`) is the same sequence of calls that Kerchunk Deck used, cut down to this one device; it
+builds for the ESP32-S3 without a warning, and that is all that is known of it.
+
+Bluetooth stays off until it is wanted: it starts the first time the Kestrel is turned on or its **Device** list is
+opened (and when the radio is switched on with the Kestrel already on). After that it idles, with nothing scanned
+for and nothing connected, whenever the Kestrel is off. A T-Deck that never uses a Kestrel never starts it.
 
 ## Using it
 

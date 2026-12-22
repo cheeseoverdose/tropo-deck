@@ -4,4 +4,5 @@
 #include "kestrel.h"
 
 bool sim_bt_ok = true;
-bool kestrel_stack_start(void) { return sim_bt_ok; }
+int sim_bt_starts;
+bool kestrel_stack_start(void) { sim_bt_starts++; return sim_bt_ok; }

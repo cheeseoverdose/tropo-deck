@@ -5,7 +5,8 @@ it, and so does another Tropo radio.
 
 **Not yet run on a radio.** Morse's coding, the decoder (at 8, 15 and 28 words a minute, and with an unsteady
 fist), finding a carrier in noise, the limit on one over and the page's sound timing pass their tests on a
-computer (`make -C host test`). The part that drives the radio chip has only been checked for syntax here.
+computer (`make -C host test`). The part that drives the radio chip builds for the ESP32-S3 without a warning,
+and has not run.
 
 ## What it is, and what it isn't
 
@@ -16,7 +17,8 @@ The radio chip (SX1262) has no CW mode and no audio, so:
   strength every 4 ms. A carrier that comes and goes is taken as keying: timed, decoded to letters, and played as a
   tone. It hears *a carrier*, not a pitch, so anything in the filter keys it, and two stations at once are a
   jumble. It needs the signal 8 dB above the noise (you can set 4 to 20): an ear at a proper CW receiver digs 10
-  to 15 dB deeper. Good for across town or line of sight, not for weak-signal work.
+  to 15 dB deeper. Good for across town or line of sight, not for weak-signal work. A carrier that stays for ten
+  seconds without a break is taken as the new noise level, so something that comes on and stays doesn't block it.
 - **SSB can't be done** at all: there is no way to put audio on the carrier.
 
 **In CW mode the radio is off the link**: no messages, files or APRS until you leave it. CW mode ends when its
@@ -44,7 +46,8 @@ contact: closed is key down. A paddle needs a keyer in front of it; there is no 
 the pin is also the one that puts the board in flashing mode if it is held closed while the board is reset, so
 keep the key up when you switch on.
 
-The key works while CW mode is on. Its timing is read every 4 ms.
+The key works while CW mode is on. Its contact is read every 4 ms and counts once it has held for 6 ms, so a
+bouncing contact keys once.
 
 ## On the radio
 

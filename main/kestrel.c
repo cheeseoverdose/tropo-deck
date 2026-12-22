@@ -18,7 +18,7 @@ typedef struct {
 } kes_store_t;
 static kes_store_t cfg;
 
-static bool stack_ok;
+static bool stack_ok, stack_tried;
 static kes_status_t st;
 static kes_found_t found[KES_FOUND];
 static int nfound;
@@ -36,8 +36,19 @@ static void save(void)
 static void idle_text(void)
 {
 	st.state = !cfg.dev.on ? KS_OFF : cfg.dev.known ? KS_LOOKING : KS_NONE;
-	snprintf(st.text, sizeof(st.text), "%s", !stack_ok ? "Bluetooth didn't start" : !cfg.dev.on ? "Off" :
+	snprintf(st.text, sizeof(st.text), "%s", stack_tried && !stack_ok ? "Bluetooth didn't start" : !cfg.dev.on ? "Off" :
 		 cfg.dev.known ? "Looking for it" : "Looking for a Kestrel DROP");
+}
+
+// Bluetooth is brought up the first time something needs it (the Kestrel turned on, or a search for one) and then
+// stays up, idle when there is nothing to do. A T-Deck that never uses a Kestrel never spends the memory or the
+// battery on it. Called from the screens' task only, and never with the lock held: the stack takes a moment to start
+static void need_stack(void)
+{
+	if (stack_tried)
+		return;
+	stack_tried = true;
+	stack_ok = kestrel_stack_start();
 }
 
 void kestrel_init(void)
@@ -46,12 +57,14 @@ void kestrel_init(void)
 	if (!hw_kv_get("kestrel", &cfg, sizeof(cfg)) || cfg.version != KES_VERSION)
 		memset(&cfg, 0, sizeof(cfg));
 	cfg.dev.name[sizeof(cfg.dev.name) - 1] = 0;
-	stack_ok = kestrel_stack_start();
+	stack_tried = stack_ok = false;
+	if (cfg.dev.on)
+		need_stack();
 	idle_text();
 	app_wx_sources();
 }
 
-bool kestrel_available(void) { return stack_ok; }
+bool kestrel_available(void) { return !stack_tried || stack_ok; }
 
 void kestrel_dev(kes_dev_t *out)
 {
@@ -69,6 +82,8 @@ void kestrel_status(kes_status_t *out)
 
 void kestrel_set_on(bool on)
 {
+	if (on)
+		need_stack();
 	app_lock();
 	cfg.dev.on = on;
 	save();
@@ -92,6 +107,8 @@ void kestrel_forget(void)
 
 void kestrel_find(bool on)
 {
+	if (on)
+		need_stack();
 	app_lock();
 	find_on = on;	// the list keeps what was heard: kestrel_found gives the last half minute's
 	app_unlock();
@@ -132,6 +149,7 @@ static void take(const uint8_t addr[6], uint8_t type, const char *name)
 
 void kestrel_take(const kes_found_t *f)
 {
+	need_stack();
 	app_lock();
 	cfg.dev.on = true;
 	take(f->addr, f->addr_type, f->name);
