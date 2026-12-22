@@ -11,6 +11,7 @@
 #include "tl_link.h"
 #include "navigate/navigate.h"
 #include "weather/weather.h"
+#include "wspr.h"
 
 #if KD_TBEAM1W
 #define APP_NAME "Tropo Beam"	// the T-Beam 1W's build
@@ -108,6 +109,9 @@ typedef struct {
 	uint32_t tx_count, rx_count, bad_count;
 	uint32_t keyed_ms;		// this transmission so far
 	uint32_t air_ms;		// everything sent since start-up
+	uint32_t last_rx_ms;		// when a header was last heard on the link (0: never)
+	uint8_t wspr_sym;		// a WSPR transmission going: the symbol being sent, 1..162 (0: none)
+	uint32_t wspr_count;		// WSPR transmissions sent whole since start-up
 	char err[32];
 } radio_state_t;
 extern radio_state_t R;
@@ -116,6 +120,17 @@ void radio_start(void);			// its own task
 void radio_reconfigure(void);		// after a settings change
 // Queues a message on the link (locks inside); returns its handle or -1
 int radio_send(const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len, bool reliable);
+// A WSPR transmission for the radio task to send (wspr_svc.c builds it): a bare carrier stepped through the tones.
+// The link hears nothing while it goes (110.6 s)
+typedef struct {
+	uint8_t sym[WSPR_SYMBOLS];
+	uint32_t start_ms;		// hw_ms() when the first symbol starts
+	uint32_t hz;			// the middle of the four tones
+	int8_t power_dbm;		// output power
+	int16_t drift_hz;		// the carrier is moved by this much, evenly, from the first symbol to the last
+} wspr_job_t;
+bool radio_wspr(const wspr_job_t *job);	// false: one is waiting or going
+void radio_wspr_cancel(void);		// the one waiting isn't sent; the one going stops at its next symbol
 
 // ---- APRS over the link: messages, stations, positions, weather ------------------------------------------------
 #define MSG_TEXT 67
@@ -189,6 +204,7 @@ void scr_waypoints_open(void);
 void scr_weather_open(void);
 void scr_about_open(void);
 void scr_phone_open(void);		// the phone app: the radio's own Wi-Fi (the T-Deck; the T-Beam has its Wi-Fi screen)
+void scr_wspr_open(void);		// the WSPR beacon
 void scr_extra_poll(void);		// from the main loop
 
 // Formatting

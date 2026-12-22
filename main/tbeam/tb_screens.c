@@ -10,6 +10,7 @@
 #include "tb_settings.h"
 #include "tb_web.h"
 #include "app.h"
+#include "wspr_svc.h"
 #include "navigate/nav_geo.h"
 #include <stdio.h>
 #include <string.h>
@@ -1421,6 +1422,58 @@ static void about_open(void)
 	tb_info("About", t);
 }
 
+// ---- WSPR beacon (docs/wspr.md): sending only; the same rows as the T-Deck's screen ------------------------------------
+static tlist_t wsl;
+static int ws_count(void *c) { (void)c; return WSPR_ROW_N; }
+static void ws_row(void *c, int i, trow_t *r)
+{
+	(void)c;
+	wspr_row(i, r->label, sizeof(r->label), r->value, sizeof(r->value));
+	if (i == WSPR_ROW_STATUS || i == WSPR_ROW_SENT)
+		r->flags = TROW_DIM;
+}
+static void ws_act(void *c, int i)
+{
+	(void)c;
+	switch (i) {
+	case WSPR_ROW_BEACON: {
+		int sel = 0;
+		for (int k = 0; k < WSPR_EVERY_N; k++)
+			if (wspr_every[k] == W.every_min)
+				sel = k;
+		tb_pick("WSPR beacon", wspr_every_names, WSPR_EVERY_N, sel, wspr_ui_pick, NULL);
+		break;
+	}
+	case WSPR_ROW_ONCE:
+		if (WS.state == WSPR_ST_SENDING || WS.state == WSPR_ST_READY) {
+			wspr_stop();
+			tb_toast("Stopped");
+		} else {
+			wspr_once();
+			tb_toast("At the next even minute");
+		}
+		break;
+	case WSPR_ROW_STATUS:
+		if (WS.why[0])
+			tb_info("WSPR", WS.why);
+		else if (WS.msg[0])
+			tb_info("WSPR", WS.msg);
+		break;
+	case WSPR_ROW_AUDIO: tb_edit_num("Audio offset", W.audio_hz, WSPR_AUDIO_MIN, WSPR_AUDIO_MAX, 0, "Hz", wspr_ui_num, "audio"); break;
+	case WSPR_ROW_POWER: tb_edit_num("WSPR power", W.power_dbm, hw_rf_min_dbm(), hw_rf_max_dbm(), 0, "dBm", wspr_ui_num, "power"); break;
+	case WSPR_ROW_DRIFT: tb_edit_num("Drift fix", W.drift_hz, -200, 200, 0, "Hz", wspr_ui_num, "drift"); break;
+	case WSPR_ROW_LOC: tb_edit_text("Locator", W.loc, 6, TB_ED_CALL, wspr_ui_text, "loc"); break;
+	default: break;
+	}
+}
+static void ws_tick(tscreen_t *s) { (void)s; tb_dirty(); }
+static void wspr_open(void)
+{
+	tlist_init(&wsl, "WSPR beacon", ws_count, ws_row, ws_act, NULL);
+	wsl.s.tick = ws_tick;
+	tlist_open(&wsl);
+}
+
 // ---- Wi-Fi: the phone app and the settings page -----------------------------------------------------------------------------------------------
 static tscreen_t wifi;
 static void wifi_draw(tscreen_t *s)
@@ -1467,14 +1520,14 @@ static void wifi_open(void)
 
 // ---- The menu -----------------------------------------------------------------------------------------------------
 static tlist_t menu;
-enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_N };
+enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_N };
 static int menu_count(void *c) { (void)c; return M_N; }
 static void menu_row(void *c, int i, trow_t *r)
 {
 	(void)c;
 	static const char *const n[M_N] = { "Mark waypoint", "Go to", "Send position", "New message", "Record track",
 					    "Wi-Fi: phone app", "Radio", "Screen", "Replies", "Track, waypoints",
-					    "Trip computer", "About" };
+					    "Trip computer", "About", "WSPR beacon" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	if (i == M_LOG) {
 		nav_view_t v;
@@ -1516,6 +1569,7 @@ static void menu_act(void *c, int i)
 	case M_TRACK: track_open(); break;
 	case M_TRIP: trip_open(); break;
 	case M_ABOUT: about_open(); break;
+	case M_WSPR: wspr_open(); break;
 	}
 }
 static void menu_open(void)

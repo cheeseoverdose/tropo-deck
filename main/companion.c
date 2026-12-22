@@ -5,6 +5,7 @@
 // tests (host/test_companion.c).
 #include "companion.h"
 #include "app.h"
+#include "wspr_svc.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -492,6 +493,15 @@ size_t companion_json(char *buf, size_t max)
 	jb_raw(&j, "]");
 	// ... and to one not heard yet
 	jb_fmt(&j, ",\"fits_unknown\":%lu", (unsigned long)(most_msg("N0CALL") > INBOX_HEAD_MAX ? most_msg("N0CALL") - INBOX_HEAD_MAX : 0));
+
+	// the WSPR beacon
+	{
+		char w[640];
+		if (wspr_json(w, sizeof(w))) {
+			jb_raw(&j, ",\"wspr\":");
+			jb_raw(&j, w);
+		}
+	}
 
 	// the sends
 	jb_raw(&j, ",\"jobs\":[");

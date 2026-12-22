@@ -3,6 +3,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // Start-up: the hardware, the stored settings and data, the services, then the UI loop on this task
 #include "app.h"
+#include "wspr_svc.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "freertos/FreeRTOS.h"
@@ -55,6 +56,7 @@ void app_main(void)
 	gps_start();
 	aprs_start();
 	radio_start();
+	wspr_start();
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	ui_init();
 	screens_start();

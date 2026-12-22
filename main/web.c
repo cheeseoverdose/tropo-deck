@@ -14,12 +14,15 @@
 //   GET  /api/app/get?name=         a file that came, from inbox/
 //   POST /api/app/delete?name=      removes one
 //   POST /api/app/time?ms=          the phone's clock, for a radio whose GPS hasn't given the time
+//   POST /api/wspr?every=&audio=&power=&drift=&loc=   the WSPR beacon's settings, any of them (docs/wspr.md)
+//   POST /api/wspr/once             one WSPR transmission in the next slot;  POST /api/wspr/stop  stops it
 //   anything else                   a redirect to the page
 // Every POST needs the header X-Tropo: 1 (web_from_page). Every request keeps the Wi-Fi on for WEB_MIN more
 // minutes. All of it stops when the radio's Wi-Fi screen closes (web_stop).
 #include "web.h"
 #include "web_http.h"
 #include "companion.h"
+#include "wspr_svc.h"
 #include "app.h"
 #include <string.h>
 #include <stdio.h>
@@ -337,6 +340,46 @@ static esp_err_t h_time(httpd_req_t *r)
 	return web_send_json(r, used ? "{\"ok\":true,\"used\":true}" : "{\"ok\":true,\"used\":false}");
 }
 
+// The WSPR beacon's settings: whichever are in the query. All are checked before any is kept
+static esp_err_t h_wspr(httpd_req_t *r)
+{
+	static const char *const keys[] = { "every", "audio", "power", "drift", "loc" };
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	char v[16], why_not[64];
+	wspr_cfg_t before = W;
+	for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		if (!query(r, keys[i], v, sizeof(v)))
+			continue;
+		if (!wspr_set(keys[i], v, why_not, sizeof(why_not))) {
+			W = before;
+			return web_refuse(r, "400 Bad Request", why_not);
+		}
+	}
+	wspr_save();
+	ui_dirty_from_task();
+	return web_send_json(r, "{\"ok\":true}");
+}
+
+static esp_err_t h_wspr_once(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	wspr_once();
+	return web_send_json(r, "{\"ok\":true}");
+}
+
+static esp_err_t h_wspr_stop(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	wspr_stop();
+	return web_send_json(r, "{\"ok\":true}");
+}
+
 static esp_err_t h_other(httpd_req_t *r)
 {
 	// a phone's captive-portal check, or any other address: to the page
@@ -415,6 +458,9 @@ bool web_start(const char *password)
 			{ .uri = "/api/app/get", .method = HTTP_GET, .handler = h_get },
 			{ .uri = "/api/app/delete", .method = HTTP_POST, .handler = h_delete },
 			{ .uri = "/api/app/time", .method = HTTP_POST, .handler = h_time },
+			{ .uri = "/api/wspr", .method = HTTP_POST, .handler = h_wspr },
+			{ .uri = "/api/wspr/once", .method = HTTP_POST, .handler = h_wspr_once },
+			{ .uri = "/api/wspr/stop", .method = HTTP_POST, .handler = h_wspr_stop },
 			{ .uri = "/*", .method = HTTP_GET, .handler = h_other },	// the last: whatever nothing above took
 		};
 		for (unsigned i = 0; i < sizeof(u) / sizeof(u[0]); i++)

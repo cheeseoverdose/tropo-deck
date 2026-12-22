@@ -4,6 +4,7 @@
 // Draws the T-Deck's screens on a computer, with a walk from a fake GPS, a few stations and messages heard, and the
 // test map pack: host/build/shots/*.ppm (make -C host shots turns them into PNGs)
 #include "app.h"
+#include "wspr_svc.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "aprs/ax25.h"
@@ -108,6 +109,7 @@ int main(void)
 	tiles_open(hw_sd_root());
 	gps_start();
 	aprs_start();
+	wspr_start();
 	radio_start();
 	ui_init();
 	screens_start();
@@ -224,6 +226,10 @@ int main(void)
 	sim_ms += 61000;
 	keys((int[]){ K_NONE }, 1);
 	shot("40_phone_app");
+	ui_home();
+	scr_wspr_open();
+	keys((int[]){ K_NONE }, 1);
+	shot("41_wspr");
 	// the link queue: the message and its retries went to the link as UI frames on the calling level
 	printf("queued on the link: %u\n", tl_link_queued(&LINK));
 	return 0;

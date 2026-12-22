@@ -23,6 +23,7 @@
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "rom/ets_sys.h"
 
 static const char *TAG = "radio";
@@ -451,6 +452,7 @@ static void on_header_irq(void)
 	int rssi;
 	read_packet(raw, &len, &rssi);
 	R.last_rssi = (int16_t)rssi;
+	R.last_rx_ms = hw_ms() ? hw_ms() : 1;
 	if (irq & 0x0040)
 		return;
 	const uint8_t *bf = NULL;
@@ -467,6 +469,99 @@ static void on_header_irq(void)
 	R.rx_count++;
 	if (more)
 		rx_blocks(&plan);
+}
+
+// ---- WSPR: a bare carrier stepped through the message's tones (wspr.h, docs/wspr.md) ------------------------------
+// The chip's synthesizer moves in steps of 32 MHz / 2^25 = 0.954 Hz, so the four tones, 1.465 Hz apart, sit on the
+// nearest steps (0, 2, 3 and 5 above the lowest: within 0.26 Hz of true, which the reference decoder takes with
+// about 1 dB lost). Each symbol is a new frequency and the carrier command again, as RadioLib does it for its
+// direct modes. The oscillator's drift while it sends can be corrected by a setting: whole steps added evenly
+// from the first symbol to the last.
+#define SX_STEP_UHZ 953674u	// 32 MHz / 2^25, in microhertz
+static wspr_job_t wjob;
+static volatile bool wjob_pending, wjob_cancel;
+
+bool radio_wspr(const wspr_job_t *job)
+{
+	if (wjob_pending || R.wspr_sym || !R.present)
+		return false;
+	wjob = *job;
+	wjob_cancel = false;
+	wjob_pending = true;
+	return true;
+}
+
+void radio_wspr_cancel(void)
+{
+	wjob_pending = false;
+	wjob_cancel = true;
+}
+
+static void sleep_until_us(int64_t at)
+{
+	int64_t left = at - esp_timer_get_time();
+	if (left > 3000)
+		vTaskDelay(pdMS_TO_TICKS((uint32_t)((left - 1500) / 1000)));
+	while (esp_timer_get_time() < at)
+		ets_delay_us(50);
+}
+
+static void wspr_tx(void)
+{
+	int steps[4];
+	wspr_tone_steps(SX_STEP_UHZ, steps, NULL);
+	// the middle of the tones, with the board's frequency correction, in synthesizer steps
+	uint32_t f = wjob.hz;
+	f = (uint32_t)((int64_t)f - (int64_t)f * S.trim_cppm / 100000000LL);
+	int32_t mid = (int32_t)(((uint64_t)f << 25) / 32000000u);
+	int32_t low = mid - (steps[0] + steps[1] + steps[2] + steps[3] + 2) / 4;
+	int8_t p = app_bench() ? -9 : hw_rf_drive_dbm(wjob.power_dbm);
+	if (p > 22)
+		p = 22;
+	if (p < -9)
+		p = -9;
+	uint8_t tp[2] = { (uint8_t)p, PA_RAMP };
+	// when the first symbol starts, on the microsecond clock
+	int64_t t0 = esp_timer_get_time() + (int64_t)(int32_t)(wjob.start_ms - hw_ms()) * 1000;
+	standby();
+	cmd(0x8E, tp, 2);
+	hw_rf_mode(HW_RF_TX);	// the LNA off before DIO2 switches the amplifier in
+	uint32_t began = hw_ms();
+	int k = 0;
+	bool hot = false;
+	for (; k < WSPR_SYMBOLS && !wjob_cancel; k++) {
+		sleep_until_us(t0 + (int64_t)k * 8192 * 1000000 / 12000);
+		if (!hw_rf_tx_ok()) {
+			hot = true;
+			break;
+		}
+		// the drift correction so far, to the nearest step
+		int64_t corr_uhz = (int64_t)wjob.drift_hz * 1000000 * k / WSPR_SYMBOLS;
+		int32_t corr = (int32_t)((corr_uhz + (corr_uhz >= 0 ? SX_STEP_UHZ / 2 : -(int64_t)(SX_STEP_UHZ / 2))) / SX_STEP_UHZ);
+		uint32_t frf = (uint32_t)(low + steps[wjob.sym[k] & 3] + corr);
+		uint8_t b[4] = { (uint8_t)(frf >> 24), (uint8_t)(frf >> 16), (uint8_t)(frf >> 8), (uint8_t)frf };
+		cmd(0x86, b, 4);
+		cmd(0xD1, NULL, 0);	// SetTxContinuousWave
+		R.state = RADIO_TX;
+		R.wspr_sym = (uint8_t)(k + 1);
+		R.keyed_ms = hw_ms() - began;
+		if (k % 8 == 0)
+			ui_dirty_from_task();
+	}
+	if (k == WSPR_SYMBOLS)
+		sleep_until_us(t0 + (int64_t)WSPR_SYMBOLS * 8192 * 1000000 / 12000);	// the last symbol's own time
+	standby();
+	R.air_ms += hw_ms() - began;
+	R.tx_count++;
+	if (k == WSPR_SYMBOLS)
+		R.wspr_count++;
+	else
+		snprintf(R.err, sizeof(R.err), "%s", hot ? "WSPR stopped: too hot" : "WSPR stopped");
+	R.wspr_sym = 0;
+	R.keyed_ms = 0;
+	ulTaskNotifyTake(pdTRUE, 0);
+	set_freq();	// the link's frequency and power again
+	ui_dirty_from_task();
 }
 
 // ---- The task -----------------------------------------------------------------------------------------------------
@@ -529,6 +624,25 @@ static void radio_task(void *arg)
 		}
 		if (got == pdTRUE || gpio_get_level(PIN_DIO1))
 			on_header_irq();
+		// A WSPR transmission whose slot has come: it goes when the link isn't in the middle of something, or is
+		// passed up when that takes more than two seconds (a receiver still decodes one that late)
+		if (wjob_pending) {
+			int32_t in = (int32_t)(wjob.start_ms - hw_ms());
+			if (in < -2000) {
+				wjob_pending = false;
+				snprintf(R.err, sizeof(R.err), "WSPR passed up: link busy");
+			} else if (in < 150) {
+				app_lock();
+				bool quiet = !LINK.rx.active && !LINK.ack.due && LINK.tx_what == TL_TX_NONE;
+				app_unlock();
+				if (quiet) {
+					wjob_pending = false;
+					wspr_tx();
+					listen_calling();
+					continue;
+				}
+			}
+		}
 		// the idle noise, as the lowest reading over 5 s
 		uint8_t r = 0;
 		cmd_read(0x15, &r, 1);

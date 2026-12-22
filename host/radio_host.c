@@ -42,3 +42,17 @@ int radio_send(const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len
 {
 	return tl_link_send(&LINK, dst, ptype, data, len, reliable, hw_ms());
 }
+
+// WSPR: the job is kept for a test to look at; nothing is sent
+wspr_job_t sim_wspr_job;
+int sim_wspr_jobs;
+bool sim_wspr_refuse;
+bool radio_wspr(const wspr_job_t *job)
+{
+	if (sim_wspr_refuse || R.wspr_sym)
+		return false;
+	sim_wspr_job = *job;
+	sim_wspr_jobs++;
+	return true;
+}
+void radio_wspr_cancel(void) {}

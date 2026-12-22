@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The T-Deck's screens beyond maps, messages and the radio's settings: the phone app's Wi-Fi.
+// The T-Deck's screens beyond maps, messages and the radio's settings: the phone app's Wi-Fi, the WSPR beacon.
 #include "app.h"
 #include "web.h"
+#include "wspr_svc.h"
 #include "ui.h"
 #include <stdio.h>
 #include <string.h>
@@ -78,9 +79,76 @@ void scr_phone_open(void)
 	list_open(&wifi);
 }
 
-// From the main loop: whatever closed the screen, the Wi-Fi goes off with it
+// From the main loop: whatever closed the screen, the Wi-Fi goes off with it; the WSPR beacon keeps its schedule
 void scr_extra_poll(void)
 {
 	if (web_on() && ui_top() != &wifi.s)
 		web_stop();
+	wspr_poll();
+}
+
+// ---- WSPR beacon (docs/wspr.md): sending only -----------------------------------------------------------------------
+static list_t wsl;
+static int ws_count(void *c) { (void)c; return WSPR_ROW_N; }
+static void ws_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	wspr_row(i, r->label, sizeof(r->label), r->value, sizeof(r->value));
+	if (i == WSPR_ROW_STATUS || i == WSPR_ROW_SENT)
+		r->flags = ROW_DIM;
+}
+static void ws_act(void *c, int i)
+{
+	(void)c;
+	switch (i) {
+	case WSPR_ROW_BEACON: {
+		int sel = 0;
+		for (int k = 0; k < WSPR_EVERY_N; k++)
+			if (wspr_every[k] == W.every_min)
+				sel = k;
+		ui_pick("WSPR beacon", wspr_every_names, WSPR_EVERY_N, sel, wspr_ui_pick, NULL);
+		break;
+	}
+	case WSPR_ROW_ONCE:
+		if (WS.state == WSPR_ST_SENDING || WS.state == WSPR_ST_READY) {
+			wspr_stop();
+			ui_toast("Stopped");
+		} else {
+			wspr_once();
+			ui_toast("One goes at the next even minute");
+		}
+		break;
+	case WSPR_ROW_AUDIO:
+		ui_edit_num("Audio offset", W.audio_hz, WSPR_AUDIO_MIN, WSPR_AUDIO_MAX, 10, 0, "Hz", wspr_ui_num, "audio");
+		break;
+	case WSPR_ROW_POWER:
+		ui_edit_num("WSPR power", W.power_dbm, hw_rf_min_dbm(), hw_rf_max_dbm(), 1, 0, "dBm", wspr_ui_num, "power");
+		break;
+	case WSPR_ROW_DRIFT:
+		ui_edit_num("Drift correction", W.drift_hz, -200, 200, 1, 0, "Hz", wspr_ui_num, "drift");
+		break;
+	case WSPR_ROW_LOC:
+		ui_edit_hint("Used without a GPS fix: RF72 or RF72mq. Empty for none");
+		ui_edit_text("Locator", W.loc, 6, ED_TEXT, wspr_ui_text, "loc");
+		break;
+	default: break;
+	}
+}
+static void ws_header(void *c, int *y)
+{
+	(void)c;
+	char mhz[20];
+	uint32_t hz = wspr_hz();
+	snprintf(mhz, sizeof(mhz), "%lu.%06lu", (unsigned long)(hz / 1000000u), (unsigned long)(hz % 1000000u));
+	g_printf(&F6, 8, *y, th.fg, "%s MHz (dial 432.300 USB). Sends only.", mhz);
+	g_text(&F6, 8, *y + 13, WS.why[0] ? WS.why : WS.msg[0] ? WS.msg : "A receiver with WSJT-X hears it.", WS.why[0] ? th.warn : th.dim);
+	*y += 29;
+}
+static void ws_tick(screen_t *s) { (void)s; ui_dirty(); }
+void scr_wspr_open(void)
+{
+	list_init(&wsl, "WSPR beacon", ws_count, ws_row, ws_act, NULL);
+	wsl.header = ws_header;
+	wsl.s.tick = ws_tick;
+	list_open(&wsl);
 }

@@ -5,6 +5,7 @@
 // The same services as the T-Deck (the link, APRS messages and stations, texts and files from the link, navigation),
 // without the topo maps.
 #include "app.h"
+#include "wspr_svc.h"
 #include "tb_ui.h"
 #include "tb_settings.h"
 #include "tb_web.h"
@@ -52,12 +53,14 @@ void app_main(void)
 	gps_start();
 	aprs_start();
 	radio_start();
+	wspr_start();
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	tb_screens_start();
 	uint32_t last = 0;
 	for (;;) {
 		tb_ui_run_once();
 		tb_screens_poll();
+		wspr_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

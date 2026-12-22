@@ -3,6 +3,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // Home, navigation, messages, stations, weather, radio and settings screens
 #include "app.h"
+#include "wspr_svc.h"
 #include "ui/ui.h"
 #include "navigate/nav_geo.h"
 #include "aprs/aprs_fmt.h"
@@ -50,14 +51,14 @@ void app_status_bar(const char *title)
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
 LIST(home);
-enum { H_MAP, H_APRS, H_NAV, H_MSG, H_STA, H_WX, H_PHONE, H_RADIO, H_SET, H_ABOUT, H_N };
+enum { H_MAP, H_APRS, H_NAV, H_MSG, H_STA, H_WX, H_PHONE, H_WSPR, H_RADIO, H_SET, H_ABOUT, H_N };
 
 static int home_count(void *c) { (void)c; return H_N; }
 static void home_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	static const char *const names[H_N] = { "Map", "APRS map", "Navigate", "Messages", "Stations heard", "Weather",
-						 "Phone app", "Radio", "Settings", "About" };
+						 "Phone app", "WSPR beacon", "Radio", "Settings", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
 	if (i == H_APRS) {	// how many of the stations heard the APRS map can show
 		int n = 0;
@@ -74,6 +75,10 @@ static void home_row(void *c, int i, row_t *r)
 		snprintf(r->value, sizeof(r->value), "no map pack");
 	if (i == H_PHONE)
 		snprintf(r->value, sizeof(r->value), "files over Wi-Fi");
+	if (i == H_WSPR) {
+		char l[8];
+		wspr_row(WSPR_ROW_STATUS, l, sizeof(l), r->value, sizeof(r->value));
+	}
 	if (i == H_RADIO && !R.present)
 		snprintf(r->value, sizeof(r->value), "not found");
 	if (i == H_RADIO && R.present && !S.call[0])
@@ -90,6 +95,7 @@ static void home_act(void *c, int i)
 	case H_STA: scr_stations_open(); break;
 	case H_WX: scr_weather_open(); break;
 	case H_PHONE: scr_phone_open(); break;
+	case H_WSPR: scr_wspr_open(); break;
 	case H_RADIO: scr_radio_open(); break;
 	case H_SET: scr_settings_open(); break;
 	default: scr_about_open(); break;

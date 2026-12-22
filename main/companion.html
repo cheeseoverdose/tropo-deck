@@ -53,6 +53,11 @@ p.say { margin:8px 0 0; font-size:14px; min-height:20px; }
 .empty { color:var(--dim); font-size:14px; }
 a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600; padding:4px 0; }
 #count { float:right; color:var(--dim); font-size:13px; }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+.grid label { font-size:13px; color:var(--dim); }
+.grid input { margin-top:3px; }
+.card > .acts { display:flex; gap:8px; align-items:stretch; }
+.card > .acts button.small { min-height:48px; flex:0 0 auto; }
 </style>
 </head>
 <body>
@@ -87,6 +92,21 @@ a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600
   <div class="card"><h2>Files received</h2>
     <p class="note" id="where"></p>
     <div id="inbox"></div>
+  </div>
+
+  <div class="card" id="wsprcard" hidden><h2>WSPR beacon</h2>
+    <p class="note" id="wsprnote"></p>
+    <select id="w-every"><option value="0">Off</option><option value="4">Every 4 minutes</option>
+      <option value="10">Every 10 minutes</option><option value="20">Every 20 minutes</option>
+      <option value="60">Every 60 minutes</option></select>
+    <div class="grid">
+      <label>Audio offset, Hz<input type="text" id="w-audio" inputmode="numeric"></label>
+      <label>Power, dBm<input type="text" id="w-power" inputmode="numeric"></label>
+      <label>Drift correction, Hz<input type="text" id="w-drift" inputmode="text"></label>
+      <label>Locator without GPS<input type="text" id="w-loc" autocomplete="off" autocapitalize="characters" maxlength="6"></label>
+    </div>
+    <div class="acts"><button id="w-save">Save</button><button id="w-once" class="small">Send one</button></div>
+    <p class="say" id="wsprsay"></p>
   </div>
 
   <div class="card" id="setcard" hidden><h2>This radio</h2>
@@ -339,6 +359,55 @@ $("sendmsg").onclick = async () => {
   refresh();
 };
 $("text").onkeydown = (e) => { if (e.key === "Enter" && !$("sendmsg").disabled) $("sendmsg").click(); };
+
+// ---- The WSPR beacon -----------------------------------------------------------------------------------------------
+let wsprTouched = false;	// the boxes hold what the owner is typing, not what the radio last said
+function drawMore() {
+  const w = st.wspr;
+  $("wsprcard").hidden = !w;
+  if (!w) return;
+  let line = "Sends this radio's callsign, locator and power on " + w.mhz + " MHz (dial " + w.dial_mhz +
+    " USB), 110.6 s at a time. These radios can't receive WSPR: a receiver running WSJT-X does. ";
+  if (w.state === "sending") line += "Sending now: symbol " + w.symbol + " of 162.";
+  else if (w.state === "ready") line += "Starts in " + w.next_s + " s.";
+  else if (w.state === "waiting" && !w.why) line += "Next in " + Math.floor(w.next_s / 60) + ":" + String(w.next_s % 60).padStart(2, "0") + ".";
+  else if (w.state === "off") line += "The beacon is off.";
+  if (w.msg) line += " Message: " + w.msg + ".";
+  if (w.sent) line += " Sent " + w.sent + " since the radio started.";
+  $("wsprnote").textContent = line;
+  if (!wsprTouched) {
+    $("w-every").value = String(w.every);
+    $("w-audio").value = w.audio;
+    $("w-power").value = w.power;
+    $("w-drift").value = w.drift;
+    $("w-loc").value = w.loc_set;
+    $("w-loc").placeholder = w.loc ? (w.loc_gps ? w.loc + " (GPS)" : w.loc) : "RF72";
+  }
+  const busy = w.state === "sending" || w.state === "ready";
+  $("w-once").textContent = busy ? "Stop" : w.once ? "One is asked for" : "Send one";
+  $("w-once").disabled = !busy && w.once;
+  if (!wsprTouched) say("wsprsay", w.why || (w.call_ok ? "" : "This radio's callsign can't go in a WSPR message."), w.why || !w.call_ok ? "warn" : "");
+}
+for (const id of ["w-every", "w-audio", "w-power", "w-drift", "w-loc"]) $(id).oninput = () => { wsprTouched = true; };
+$("w-every").onchange = () => { wsprTouched = true; };
+$("w-save").onclick = async () => {
+  const q = "every=" + encodeURIComponent($("w-every").value) + "&audio=" + encodeURIComponent($("w-audio").value.trim()) +
+    "&power=" + encodeURIComponent($("w-power").value.trim()) + "&drift=" + encodeURIComponent($("w-drift").value.trim()) +
+    "&loc=" + encodeURIComponent($("w-loc").value.trim());
+  try {
+    await post("/api/wspr?" + q);
+    wsprTouched = false;
+    say("wsprsay", "Saved.", "ok");
+  } catch (e) {
+    say("wsprsay", e.message, "err");
+  }
+  refresh();
+};
+$("w-once").onclick = async () => {
+  const busy = st && st.wspr && (st.wspr.state === "sending" || st.wspr.state === "ready");
+  try { await post(busy ? "/api/wspr/stop" : "/api/wspr/once"); } catch (e) { say("wsprsay", e.message, "err"); }
+  refresh();
+};
 
 // The phone's clock, for a radio whose GPS hasn't given the time (the radio takes it only then)
 post("/api/app/time?ms=" + Date.now()).catch(() => {});
