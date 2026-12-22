@@ -1144,7 +1144,7 @@ static void e_calling(int i, void *c)
 	if (i < 0 || i >= CALLING_N || !tb_set_calling(calling_levels[i]))
 		return;
 	if (S.calling != TL_L_SHARED)	// a reminder each time one of them is chosen
-		tb_toast("No DM-32UV hears this");
+		tb_toast(tl_wide(S.calling) ? "No DM-32UV; 150 kHz wide" : "No DM-32UV hears this");
 }
 static void e_top(int i, void *c)
 {

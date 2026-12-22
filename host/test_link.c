@@ -12,7 +12,7 @@
 #include "tl_link.h"
 
 #define NST 4
-#define MAXAIR 64
+#define MAXAIR 512	// transmissions kept 2 s: the fastest levels send some 90 a second
 
 typedef struct {
 	int from;
@@ -468,13 +468,14 @@ int main(void)
 	levels_used("sender", &S[0]);
 
 	check(tl_calling_ok(TL_L_SHARED) && tl_calling_ok(TL_L_LORA7) && tl_calling_ok(TL_L_LORA11) &&
-	      tl_calling_ok(TL_L_LORA12) && tl_calling_ok(TL_L_LORA12N), "the five calling levels");
+	      tl_calling_ok(TL_L_LORA12) && tl_calling_ok(TL_L_LORA12N) && tl_calling_ok(TL_L_FSK100K),
+	      "the six calling levels");
 	check(tl_weak(TL_L_LORA10) && tl_weak(TL_L_LORA11) && tl_weak(TL_L_LORA12) && tl_weak(TL_L_LORA12N) &&
 	      !tl_weak(TL_L_SHARED) && !tl_weak(TL_L_LORA9) && !tl_weak(TL_L_LORA7) && !tl_weak(TL_L_FSK15K),
 	      "which levels are weak-signal ones");
 	check(tl_floor_rung(TL_L_LORA12N) == 0 && tl_ladder[0] == TL_L_LORA12N, "the narrow level is the ladder's bottom");
 	check(!tl_calling_ok(TL_L_LORA9) && !tl_calling_ok(TL_L_LORA10) && !tl_calling_ok(TL_L_FSK15K) &&
-	      !tl_calling_ok(TL_L_COUNT), "and no other");
+	      !tl_calling_ok(TL_L_FSK300K) && !tl_calling_ok(TL_L_COUNT), "and no other");
 	check(tl_floor_rung(TL_L_SHARED) == tl_rung(TL_L_LORA9) && tl_floor_rung(TL_L_LORA7) == tl_rung(TL_L_LORA9),
 	      "blocks stop at LoRa SF9 on the usual calling levels");
 	check(tl_floor_rung(TL_L_LORA11) == tl_rung(TL_L_LORA11) && tl_floor_rung(TL_L_LORA12) == tl_rung(TL_L_LORA12),
@@ -516,12 +517,12 @@ int main(void)
 		uint8_t wide[NST] = { TL_L_FSK100K, TL_L_FSK100K, TL_L_FSK100K, TL_L_FSK100K };
 		uint8_t mixed[NST] = { TL_L_FSK100K, TL_L_FSK15K, TL_L_FSK100K, TL_L_FSK100K };
 		uint8_t mid[NST] = { TL_L_FSK38K, TL_L_FSK100K, TL_L_FSK38K, TL_L_FSK38K };
-		printf("Very strong link (-75 dBm), both tops 100 kbit/s, 200 KB\n");
+		printf("Very strong link (-75 dBm), both tops 100 kbit/s, 190 KB\n");
 		setup(2, TL_L_SHARED, wide);
 		set_all(-75);
-		t = transfer(200000, 600);
+		t = transfer(190000, 600);
 		check(t > 0, "delivered intact");
-		printf("    %.1f s, %.1f kbit/s of data; level now %s\n", t, t > 0 ? 200000 * 8 / t / 1000 : 0,
+		printf("    %.1f s, %.1f kbit/s of data; level now %s\n", t, t > 0 ? 190000 * 8 / t / 1000 : 0,
 		       tl_levels[tl_link_level_for(&S[0].L, S[1].call)].name);
 		check(tl_link_level_for(&S[0].L, S[1].call) == TL_L_FSK100K, "climbed to 100k");
 		levels_used("sender", &S[0]);
@@ -546,12 +547,50 @@ int main(void)
 		t = transfer(20000, 600);
 		check(t > 0, "delivered intact");
 		check(!tl_wide(tl_link_level_for(&S[0].L, S[1].call)), "kept to the 25 kHz levels");
-		check(tl_wide(TL_L_FSK38K) && tl_wide(TL_L_FSK100K) && !tl_wide(TL_L_FSK15K) && !tl_wide(TL_L_SHARED),
-		      "which levels are wide");
+		check(tl_wide(TL_L_FSK38K) && tl_wide(TL_L_FSK100K) && tl_wide(TL_L_FSK300K) && !tl_wide(TL_L_FSK15K) &&
+		      !tl_wide(TL_L_SHARED), "which levels are wide");
+		// The chip's fastest, 300 kbit/s: with the shared calling level the header and the ACK are most of a burst's
+		// time; with the fast calling level (100 kbit/s) they are a few milliseconds
+		uint8_t full[NST] = { TL_L_FSK300K, TL_L_FSK300K, TL_L_FSK300K, TL_L_FSK300K };
+		printf("Very strong link (-70 dBm), both tops 300 kbit/s, shared calling level, 190 KB\n");
+		setup(2, TL_L_SHARED, full);
+		set_all(-70);
+		t = transfer(190000, 600);
+		check(t > 0, "delivered intact");
+		printf("    %.1f s, %.1f kbit/s of data; level now %s\n", t, t > 0 ? 190000 * 8 / t / 1000 : 0,
+		       tl_levels[tl_link_level_for(&S[0].L, S[1].call)].name);
+		check(tl_link_level_for(&S[0].L, S[1].call) == TL_L_FSK300K, "climbed to 300k");
+		levels_used("sender", &S[0]);
+		printf("The same, on the fast calling level (100 kbit/s headers), 190 KB\n");
+		setup(2, TL_L_FSK100K, full);
+		set_all(-70);
+		t = transfer(190000, 600);
+		check(t > 0, "delivered intact");
+		printf("    %.1f s, %.1f kbit/s of data; level now %s\n", t, t > 0 ? 190000 * 8 / t / 1000 : 0,
+		       tl_levels[tl_link_level_for(&S[0].L, S[1].call)].name);
+		check(tl_link_level_for(&S[0].L, S[1].call) == TL_L_FSK300K, "climbed to 300k");
+		check(t > 0 && 190000 * 8 / t > 100000, "over 100 kbit/s of data");
+		levels_used("sender", &S[0]);
+		printf("The fast calling level with the tops left at 15 kbit/s: the blocks go at 100 kbit/s, no slower\n");
+		setup(2, TL_L_FSK100K, NULL);
+		set_all(-70);
+		t = transfer(50000, 300);
+		check(t > 0, "delivered intact");
+		check(S[0].L.cfg.top == TL_L_FSK100K && tl_link_level_for(&S[0].L, S[1].call) == TL_L_FSK100K,
+		      "the calling level is the top");
+		check(tl_floor_rung(TL_L_FSK100K) == tl_rung(TL_L_FSK100K), "and the floor");
+		printf("The fast calling level at -108 dBm: too weak for it, nothing gets through\n");
+		setup(2, TL_L_FSK100K, full);
+		set_all(-108);
+		t = transfer(500, 60);
+		check(t < 0 && S[0].last_state == TL_ST_FAILED, "fails cleanly");
 		check(tl_top_ok(TL_L_SHARED) && tl_top_ok(TL_L_LORA9) && tl_top_ok(TL_L_FSK15K) && tl_top_ok(TL_L_FSK100K) &&
-		      !tl_top_ok(TL_L_LORA10) && !tl_top_ok(TL_L_LORA12N) && !tl_top_ok(TL_L_COUNT), "what a top level may be");
-		check(tl_ladder[TL_LADDER_FAST] == TL_L_LORA9 && tl_ladder[TL_LADDER_LEN - 1] == TL_L_FSK100K &&
+		      tl_top_ok(TL_L_FSK300K) && !tl_top_ok(TL_L_LORA10) && !tl_top_ok(TL_L_LORA12N) && !tl_top_ok(TL_L_COUNT),
+		      "what a top level may be");
+		check(tl_ladder[TL_LADDER_FAST] == TL_L_LORA9 && tl_ladder[TL_LADDER_LEN - 1] == TL_L_FSK300K &&
 		      tl_rung(TL_L_SHARED) == tl_rung(TL_L_FSK4K8), "the ladder's fast part starts at LoRa SF9");
+		check(tl_hdr_airtime_us(TL_L_FSK100K) < 6000u && tl_hdr_airtime_us(TL_L_SHARED) > 200000u,
+		      "a header on the fast calling level is a few milliseconds");
 	}
 
 	printf("Fading link during a 120 KB transfer (-95 down to -114 dBm and back)\n");

@@ -28,9 +28,12 @@ Every transmission opens with a **header** on the **calling level**. Blocks of d
 | 10 LoRa 25 narrow | LoRa SF12, 10.4 kHz, CR 4/5 | 25 bit/s | 80 | -145 dBm | T-Deck, weak signal |
 | 11 38k wide | GFSK 38400 bit/s, +-9.6 kHz, BT 0.5 | 38.4 kbit/s | 255 | -107 dBm | T-Deck, about 60 kHz wide |
 | 12 100k wide | GFSK 100000 bit/s, +-25 kHz, BT 0.5 | 100 kbit/s | 255 | -103 dBm | T-Deck, about 150 kHz wide |
+| 13 300k wide | GFSK 300000 bit/s, +-75 kHz, BT 0.5 | 300 kbit/s | 255 | -98 dBm | T-Deck, about 450 kHz wide (the chip's fastest) |
 
 "T-Deck" in the last column is any LilyGO radio with the SX1262 (the T-Beam 1W too). The numbers are the ones on the
-air: levels 7 to 12 came after 0 to 6 and were numbered after them, so a level never changes its number.
+air: levels 7 to 13 came after 0 to 6 and were numbered after them, so a level never changes its number. The widths
+are by Carson's rule (twice the deviation plus the bit rate); most of the power is in about the bit rate's width
+(some 310 kHz at 300 kbit/s).
 
 The **calling level** is level 0 by default, so DM-32UVs hear every header. A group of LilyGO radios only can choose
 another one, and DM-32UVs then hear nothing (the radios say so on the screen when one is chosen):
@@ -38,16 +41,23 @@ another one, and DM-32UVs then hear nothing (the radios say so on the screen whe
 - level 2 (LoRa SF7), for more reach;
 - level 8 (LoRa SF11), 9 (LoRa SF12) or 10 (LoRa SF12 in 10.4 kHz), the **weak-signal** calling levels: every header,
   block and ACK is slow enough to be heard 10, 13 and 16 dB deeper than level 2. A header alone is 4.9 s, 8.9 s
-  and 17.8 s on the air, and a full block 10.8 s, 19.7 s and 39.4 s, so they are for positions and short messages.
+  and 17.8 s on the air, and a full block 10.8 s, 19.7 s and 39.4 s, so they are for positions and short messages;
+- level 12 (100 kbit/s), the **fast** calling level, for radios near each other: the header and the ACK take a few
+  milliseconds instead of a quarter of a second each, which is what lets the wide levels move data at their own
+  speed. Its header has a sync word of its own (`TL_SYNC_FSK_HDR`), so other stations' blocks don't set off a
+  radio that is listening for headers. In the link's model, 190 KB at the 300k level moves at 38 kbit/s with the
+  shared calling level and at 143 kbit/s with the fast one.
 
 A radio's **top level** is the fastest it has: 0 for a DM-32UV ("shared level only"), 6 for a LilyGO radio (or lower
-if its owner caps it), 11 or 12 when its owner has chosen a **wide** level. The wide levels use more spectrum than a
-25 kHz channel, so they are never used unless both ends have set their top level to one.
+if its owner caps it), 11, 12 or 13 when its owner has chosen a **wide** level. The wide levels use more spectrum
+than a 25 kHz channel, so they are never used unless both ends have set their top level to one. New Zealand's band
+plan has no place for wide data: its owner picks a frequency that is clear (the radios offer 432.450 MHz, in the
+plan's experimental block, and 432.500 MHz, which centers the 300k level inside 432.325 to 432.675 MHz).
 
-The levels form a ladder, slowest to fastest: 10, 9, 8, 7, 1, 2, 3, 4, 5, 6, 11, 12. A link moves one rung at a time.
-Level 0 stands for the 4.8k rung when a LilyGO radio steps from it. Blocks never go slower than the header that
-announces them: the ladder's bottom is level 1 on the shared and LoRa SF7 calling levels, and the calling level
-itself on a weak-signal one.
+The levels form a ladder, slowest to fastest: 10, 9, 8, 7, 1, 2, 3, 4, 5, 6, 11, 12, 13. A link moves one rung at a
+time. Level 0 stands for the 4.8k rung when a LilyGO radio steps from it. Blocks never go slower than the header
+that announces them: the ladder's bottom is level 1 on the shared and LoRa SF7 calling levels, and the calling level
+itself on a weak-signal one or the fast one (where the top level is at least the calling level too).
 
 Before it sends on a LoRa calling level, a radio also checks that no LoRa packet is arriving (the chip has detected
 a preamble): a weak LoRa signal is under the noise, where listening for signal strength says nothing.

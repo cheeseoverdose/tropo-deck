@@ -25,10 +25,12 @@ const tl_level_t tl_levels[TL_L_COUNT] = {
 	// the time to read one block out of the chip before the next one's bytes arrive (about 2.5 ms)
 	[TL_L_FSK38K] = { TL_MOD_FSK, 38400, 9600, 0, 96, 255, -107, 38400, "38k wide" },
 	[TL_L_FSK100K] = { TL_MOD_FSK, 100000, 25000, 0, 240, 255, -103, 100000, "100k wide" },
+	[TL_L_FSK300K] = { TL_MOD_FSK, 300000, 75000, 0, 720, 255, -98, 300000, "300k wide" },
 };
 
 const uint8_t tl_ladder[TL_LADDER_LEN] = { TL_L_LORA12N, TL_L_LORA12, TL_L_LORA11, TL_L_LORA10, TL_L_LORA9, TL_L_LORA7,
-					   TL_L_LORA5, TL_L_FSK4K8, TL_L_FSK9K6, TL_L_FSK15K, TL_L_FSK38K, TL_L_FSK100K };
+					   TL_L_LORA5, TL_L_FSK4K8, TL_L_FSK9K6, TL_L_FSK15K, TL_L_FSK38K, TL_L_FSK100K,
+					   TL_L_FSK300K };
 
 int tl_rung(uint8_t level)
 {
@@ -43,17 +45,18 @@ int tl_rung(uint8_t level)
 bool tl_calling_ok(uint8_t level)
 {
 	return level == TL_L_SHARED || level == TL_L_LORA7 || level == TL_L_LORA11 || level == TL_L_LORA12 ||
-	       level == TL_L_LORA12N;
+	       level == TL_L_LORA12N || level == TL_L_FSK100K;
 }
 
 bool tl_weak(uint8_t level) { return level >= TL_L_LORA10 && level <= TL_L_LORA12N; }
-bool tl_wide(uint8_t level) { return level == TL_L_FSK38K || level == TL_L_FSK100K; }
+bool tl_wide(uint8_t level) { return level == TL_L_FSK38K || level == TL_L_FSK100K || level == TL_L_FSK300K; }
 bool tl_top_ok(uint8_t level) { return level < TL_L_COUNT && !tl_weak(level); }
 
 int tl_floor_rung(uint8_t calling)
 {
-	int nine = tl_rung(TL_L_LORA9), own = tl_rung(calling);
-	return calling != TL_L_SHARED && own < nine ? own : nine;
+	if (calling == TL_L_SHARED || calling == TL_L_LORA7 || calling >= TL_L_COUNT)
+		return tl_rung(TL_L_LORA9);
+	return tl_rung(calling);
 }
 
 // ---- Manchester ---------------------------------------------------------------------------------------------------
@@ -374,7 +377,9 @@ uint32_t tl_airtime_us(uint8_t level, unsigned n, unsigned pre)
 
 uint32_t tl_hdr_airtime_us(uint8_t calling)
 {
-	return tl_airtime_us(calling, TL_HDR_LEN, tl_levels[calling].mod == TL_MOD_MANCH ? TL_HDR_PREAMBLE : 8);
+	uint8_t mod = tl_levels[calling < TL_L_COUNT ? calling : 0].mod;
+	// the header's preamble: the shared level's chips, a LoRa level's 8 symbols, an FSK level's own bits
+	return tl_airtime_us(calling, TL_HDR_LEN, mod == TL_MOD_MANCH ? TL_HDR_PREAMBLE : mod == TL_MOD_LORA ? 8 : 0);
 }
 
 uint32_t tl_blocks_airtime_us(uint8_t level, unsigned nblk, unsigned blen)

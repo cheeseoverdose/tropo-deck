@@ -99,7 +99,7 @@ static int thermal_dbm(uint8_t calling)
 {
 	// -174 dBm/Hz + 6 dB noise figure + 10 log10(receive bandwidth)
 	if (tl_levels[calling].mod != TL_MOD_LORA)
-		return -126;
+		return tl_wide(calling) ? -115 : -126;	// the fast calling level listens in 187 kHz
 	return tl_levels[calling].rate < 15000u ? -128 : -125;	// LoRa in 10.4 kHz, or in 20.8 kHz
 }
 
@@ -224,6 +224,9 @@ static void fix_levels(tl_link_t *L)
 		L->cfg.top = TL_L_FSK15K;
 	if (L->cfg.top == TL_L_SHARED && tl_weak(L->cfg.calling))
 		L->cfg.top = TL_L_LORA9;
+	// on the fast calling level the blocks are at least as fast as the header
+	if (tl_wide(L->cfg.calling) && (L->cfg.top == TL_L_SHARED || tl_rung(L->cfg.top) < tl_rung(L->cfg.calling)))
+		L->cfg.top = L->cfg.calling;
 }
 
 // ---- Setup --------------------------------------------------------------------------------------------------------

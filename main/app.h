@@ -57,12 +57,12 @@ typedef struct {
 	const char *what;		// what the band plan keeps it for
 	const char *tag;		// ... in a word or two, for a small screen
 } freq_spot_t;
-#define FREQ_SPOTS 4
+#define FREQ_SPOTS 5
 extern const freq_spot_t freq_spots[FREQ_SPOTS];	// the default first
 const freq_spot_t *freq_spot(uint32_t hz);	// the band plan's entry for hz, or NULL
 void fmt_freq_mhz(char *b, int n, uint32_t hz);	// "432.650", "432.5625"
 // The calling levels (tl_calling_ok), slowest last. Only the shared one is heard by a DM-32UV
-#define CALLING_N 5
+#define CALLING_N 6
 extern const uint8_t calling_levels[CALLING_N];
 int calling_index(uint8_t level);		// its place in calling_levels (0 for one that isn't there)
 const char *calling_name(uint8_t level);	// "Weak signal: LoRa SF11 (no DM-32UV)"

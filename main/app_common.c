@@ -87,6 +87,7 @@ const freq_spot_t freq_spots[FREQ_SPOTS] = {
 	{ 432575000u, "APRS and simplex data", "APRS/data" },
 	{ 432550000u, "narrow digital modes", "narrow modes" },
 	{ 432450000u, "experimental modes (wide levels)", "experimental" },
+	{ 432500000u, "FM calling (centers the 300k level)", "300k center" },
 };
 
 const freq_spot_t *freq_spot(uint32_t hz)
@@ -113,10 +114,13 @@ const char *top_note(uint8_t level)
 		return "38k is about 60 kHz wide: use a clear frequency";
 	if (level == TL_L_FSK100K)
 		return "100k is about 150 kHz wide: use a clear frequency";
+	if (level == TL_L_FSK300K)
+		return "300k is about 450 kHz wide: check the band is clear";
 	return NULL;
 }
 
-const uint8_t calling_levels[CALLING_N] = { TL_L_SHARED, TL_L_LORA7, TL_L_LORA11, TL_L_LORA12, TL_L_LORA12N };
+const uint8_t calling_levels[CALLING_N] = { TL_L_SHARED, TL_L_LORA7, TL_L_LORA11, TL_L_LORA12, TL_L_LORA12N,
+					    TL_L_FSK100K };
 
 int calling_index(uint8_t level)
 {
@@ -130,14 +134,15 @@ const char *calling_name(uint8_t level)
 {
 	static const char *const n[CALLING_N] = {
 		"Shared (works with DM-32UVs)", "LoRa SF7 (farther, no DM-32UV)", "Weak signal: LoRa SF11 (no DM-32UV)",
-		"Weaker: LoRa SF12 (no DM-32UV)", "Weakest: SF12 narrow (no DM-32UV)" };
+		"Weaker: LoRa SF12 (no DM-32UV)", "Weakest: SF12 narrow (no DM-32UV)",
+		"Fast: 100k, close range (no DM-32UV)" };
 	return n[calling_index(level)];
 }
 
 const char *calling_short(uint8_t level)
 {
 	static const char *const n[CALLING_N] = { "Shared (DM-32UV)", "LoRa 7 (far)", "LoRa 11 (weak)", "LoRa 12 (weak)",
-						   "LoRa 12 narrow" };
+						   "LoRa 12 narrow", "100k (fast)" };
 	return n[calling_index(level)];
 }
 

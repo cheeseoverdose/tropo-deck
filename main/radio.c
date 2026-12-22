@@ -251,6 +251,7 @@ static void configure(uint8_t level, bool hdr, unsigned len)
 	case TL_L_FSK15K: bw = 0x15; break;	// 23.4 kHz
 	case TL_L_FSK38K: bw = 0x1B; break;	// 78.2 kHz (+-9.6 kHz at 38.4 kbit/s is 57.6 kHz, and the drift)
 	case TL_L_FSK100K: bw = 0x12; break;	// 187.2 kHz (+-25 kHz at 100 kbit/s is 150 kHz, and the drift)
+	case TL_L_FSK300K: bw = 0x09; break;	// 467 kHz, the chip's widest (+-75 kHz at 300 kbit/s is 450 kHz)
 	default: bw = 0x0E; break;		// 14.6 kHz: the shared level (+-4 kHz at 2000 chips/s, with drift)
 	}
 	uint8_t mp[8] = { (uint8_t)(br >> 16), (uint8_t)(br >> 8), (uint8_t)br, 0x09 /* BT 0.5 */, bw,
@@ -261,7 +262,7 @@ static void configure(uint8_t level, bool hdr, unsigned len)
 	uint8_t pp[9] = { (uint8_t)(pre >> 8), (uint8_t)pre, 0x05 /* detect 16 bits */, 32, 0x00, 0x00 /* fixed */,
 			  (uint8_t)len, 0x01 /* no CRC: ours is inside */, man ? 0x00 : 0x01 /* whitening */ };
 	cmd(0x8C, pp, 9);
-	uint32_t sync = man ? tl_man_word16(hdr ? TL_SYNC_HDR_WORD : TL_SYNC_BLK_WORD) : TL_SYNC_FSK;
+	uint32_t sync = man ? tl_man_word16(hdr ? TL_SYNC_HDR_WORD : TL_SYNC_BLK_WORD) : hdr ? TL_SYNC_FSK_HDR : TL_SYNC_FSK;
 	uint8_t sw[4] = { (uint8_t)(sync >> 24), (uint8_t)(sync >> 16), (uint8_t)(sync >> 8), (uint8_t)sync };
 	reg_write(0x06C0, sw, 4);
 }
@@ -309,7 +310,9 @@ static bool tx_one(uint8_t level, bool hdr, const uint8_t *data, unsigned n)
 	configure(level, hdr, len);
 	buf_write(out, (int)len);
 	irq_clear();
-	uint32_t air = tl_airtime_us(level, n, hdr ? (tl_levels[level].mod == TL_MOD_MANCH ? hdr_pre_chips() : 8) : 0);
+	// the header's preamble: the shared level's chips, a LoRa level's 8 symbols; an FSK level's own bits, as a block's
+	uint32_t air = tl_airtime_us(level, n, !hdr ? 0 : tl_levels[level].mod == TL_MOD_MANCH ? hdr_pre_chips() :
+				     tl_levels[level].mod == TL_MOD_LORA ? 8 : 0);
 	uint32_t to = (air * 3 / 2 + 200000u) / 16u;	// units of 15.625 us (x 1/16 is a little longer: safe)
 	if (to > 0xFFFFFF)
 		to = 0xFFFFFF;

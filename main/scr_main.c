@@ -961,7 +961,10 @@ static void set_calling(int i, void *c)
 	S.calling = calling_levels[i];
 	settings_save();
 	radio_reconfigure();
-	if (S.calling != TL_L_SHARED)	// a reminder each time one of them is chosen
+	// a reminder each time one of them is chosen
+	if (tl_wide(S.calling))
+		ui_toast("No DM-32UV hears this; about 150 kHz wide");
+	else if (S.calling != TL_L_SHARED)
 		ui_toast(CALLING_NO_DM32 ": LilyGO radios only");
 }
 static const char *top_names[TL_LADDER_FAST_LEN];
