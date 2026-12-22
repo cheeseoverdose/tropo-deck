@@ -24,6 +24,6 @@ idf_component_register(
     EMBED_TXTFILES ${embed}
     REQUIRES tlink tnb esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_i2s
              esp_driver_sdspi esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition esp_rom vfs log wear_levelling
-             bt esp_hw_support esp_wifi esp_netif esp_event esp_http_server lwip json)
+             bt esp_hw_support esp_wifi esp_netif esp_event esp_http_server lwip json tjpgd)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${board_def})

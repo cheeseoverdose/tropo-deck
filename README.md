@@ -3,7 +3,7 @@
 # Kerchunk Deck
 
 Firmware for the LilyGO T-Deck and T-Deck Plus (433 MHz): Tramper Nav Basic's navigation and ballistics with full
-North Island Topo50 maps, and APRS messaging with DM-32UVs on a shared 70 cm channel. Between T-Decks, a short
+Topo50 maps of the North and South Islands, and APRS messaging with DM-32UVs on a shared 70 cm channel. Between T-Decks, a short
 **speed header** opens every transmission and the receiving radio picks the speed for the next one, so a link runs
 as fast as the signal allows and drops back on its own when it fades.
 
@@ -20,7 +20,7 @@ See `docs/tbeam-1w.md`. Not yet run on a T-Beam either.
 
 | | |
 |---|---|
-| Maps | LINZ Topo50 and Topo250 for the whole North Island from the microSD card (`docs/maps.md`); track, waypoints, the way to go, where you are, crosshair panning, scale bar |
+| Maps | LINZ Topo50 and Topo250 for the North and South Islands (or one) from the microSD card (`docs/maps.md`), and LINZ's aerial photos to switch to; track, waypoints, the way to go, where you are, crosshair panning, scale bar |
 | Navigation | the DM-32UV's engine: Record tracks (on at every start, after a reliable lock), track spacing, waypoints (mark, mark at the crosshair, rename, delete, nearest first), courses (make, follow, reverse), Back to start, TracBack, pointer, trip computer with sunrise and sunset, true or magnetic north |
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it; DM-32UVs marked as shared-level only |
@@ -58,8 +58,8 @@ This replaces whatever firmware is on it; LilyGO's or Meshtastic can always be f
 4. Put the map pack on the card (`docs/maps.md`).
 
 Keys: the trackball moves, pressing it is OK, holding it (or `$`) opens a screen's menu; Enter is OK and Backspace
-goes back. Map: `i` / `o` zoom, `c` or Space comes back to you, `g` goes to the crosshair, `h` the heard map, Enter
-marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 and Space is 0.
+goes back. Map: `i` / `o` zoom, `c` or Space comes back to you, `g` goes to the crosshair, `h` the heard map, `a`
+topo or aerial photos, Enter marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 and Space is 0.
 
 ## Build it
 
@@ -75,7 +75,8 @@ The radio link, modem and Bluetooth tests and the screen drawings run on a PC: `
 `make -C host shots` (the T-Deck's; needs zlib and Pillow) and `make -C host tbeam-shots` (the T-Beam's, by pressing
 its buttons). GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests
 and the T-Beam's screens, then both boards' firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
-and its parts with their SHA-256 sums.
+and its parts with their SHA-256 sums. It also runs the map builder's own tests
+(`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ) on Windows and Linux.
 
 | Folder | |
 |---|---|
@@ -83,6 +84,7 @@ and its parts with their SHA-256 sums.
 | `main/tbeam/` | the T-Beam 1W's hardware, OLED drawing, screens, settings and Wi-Fi page |
 | `components/tlink/` | the link: frames, speed header, Reed-Solomon, the state machine, the shared level's audio modem (for the DM-32UV too) |
 | `components/tnb/` | Tramper Nav Basic's navigation, ballistics, APRS, NMEA and weather modules, unchanged |
+| `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles |
 | `tools/mappack/` | the map pack builder |
 | `docs/` | the air protocol, maps, Bluetooth devices, the T-Beam 1W |
 | `host/` | tests and the screen simulator |
