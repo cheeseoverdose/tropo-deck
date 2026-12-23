@@ -1155,6 +1155,9 @@ def main(argv=None):
     ap.add_argument("--topo-top", type=int, default=15,
                     help="the sea floor: the closest zoom of the topo maps on the card (closer in, the sea-floor "
                          "tiles go over that zoom magnified, as the T-Deck shows it)")
+    ap.add_argument("--shore-km", type=float, default=None, help="the sea floor: how far out from the shore (10)")
+    ap.add_argument("--max-depth", type=float, default=None,
+                    help="the sea floor: how deep, in metres (40): the map stops at whichever of the two comes first")
     ap.add_argument("--sea-data", default=None,
                     help="the sea floor: a folder of depth files of your own (GeoTIFFs, or the zips LINZ sends them "
                          "in: LINZ's depth models, a survey LINZ sent you; and sounder logs: GPX, CSV or NMEA)")

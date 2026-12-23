@@ -622,6 +622,8 @@ def run(work):
     check(ss.Sounder(good, True).sample(ss.Query(lon2 + 1.0, lat2)) is None, "nothing for a tile with no soundings")
 
     # ---- the limits: 5 km from the chosen coast ---------------------------------------------------------------
+    check(sea.SHORE_M == 10000.0 and sea.MAX_DEPTH == 40.0, "the map goes to 10 km or 40 m unless it's told otherwise")
+    sea.SHORE_M = 5000.0
     coast = ss.Coast(topo, [], None, areas=AREAS, west=None, sea_rgb=bm.SEA, say=say)
     coast.limits()
 
@@ -721,8 +723,8 @@ def run(work):
     del said[:]
     coast.report()
     text = "\n".join(said)
-    m = re.search(r"(\d+)%  the made-up coast \((\d+)% surveyed\)", text)
-    check(m and int(m.group(1)) >= 95 and 5 < int(m.group(2)) < 80,
+    m = re.search(r"(\d+)%  the made-up coast \((\d+)% surveyed; (\d+)% is deeper than 40 m and left off\)", text)
+    check(m and int(m.group(1)) >= 95 and 5 < int(m.group(2)) < 80 and 5 < int(m.group(3)) < 60,
           "how much of the area's water has depths, and how much is surveyed, is said (%s)" % (m.group(0) if m else text))
     check("Little or nothing" not in text, "and nothing is called thin that isn't")
     bare = ss.Coast(topo, [lidar], None, areas=AREAS, west=None, sea_rgb=bm.SEA, say=say)
@@ -861,9 +863,21 @@ def run(work):
     check(placed and all(-37.6 < r[1] < -36.3 and 175.4 < r[2] < 176.5 for r in placed),
           "and every place in it is on this coast")
 
+    # ---- which area a place counts towards, out to 10 km
+    real_coast = ss.Coast(lambda z, x, y: None, [], None, say=say)
+    where = [real_coast.area_of(*v).split(",")[0] for v in (
+        (175.75, -36.40), (175.80, -36.52), (175.86, -36.62), (175.78, -36.80), (175.98, -37.10), (176.09, -36.88),
+        (176.15, -37.05), (176.18, -37.22), (175.95, -37.38))]
+    check(where == ["Cuvier Island", "the Mercury Islands", "the Mercury Islands", "the east Coromandel coast",
+                    "the east Coromandel coast", "the Aldermen Islands", "the Aldermen Islands", "Mayor Island (Tuhua)",
+                    "the east Coromandel coast"], "the water between two areas counts towards the nearer (%s)" % where)
+
     # ---- the real area's outlines make sense ------------------------------------------------------------------
     real_coast = ss.Coast(lambda z, x, y: None, [], None, say=say)
     b = real_coast.bounds()
+    sea.SHORE_M = 5000.0
+    b = real_coast.bounds()
+    sea.SHORE_M = 2000.0
     check(175.40 < b[0] < 175.50 and 176.33 < b[2] < 176.40 and -37.42 < b[1] < -37.36 and -36.40 < b[3] < -36.34,
           "the map's outer bounds are the east Coromandel and its islands (%s)" % (b,))
 
@@ -886,7 +900,7 @@ def run(work):
     check(tile_in(os.path.join(sd, "maps", "sea"), 15, *[int(v) // 256 for v in sea.lonlat_to_px(M.LON0, M.LAT0, 15)])
           is not None, "with a tile where the firmware's pretend walk starts")
     check(not any(KEY in s for s in said), "no key in anything said")
-    sea.SHORE_M = 5000.0
+    sea.SHORE_M = 10000.0
 
 
 def online(work):
@@ -967,6 +981,41 @@ def online(work):
         check(not os.listdir(os.path.join(sd, "maps", "sea")) and KEY not in text and BMKEY not in text,
               "and draws nothing, and shows no key")
 
+        # --shore-km and --max-depth: the map stops where they say, deeper or shallower, and a narrower run clears up
+        def colour_at(t, u, z=13):
+            wx, wy = (int(v) for v in sea.lonlat_to_px(*M.lonlat(float(t), float(u)), z))
+            img = tile_in(pack, z, wx // 256, wy // 256)
+            return None if img is None else tuple(int(v) for v in img[wy % 256, wx % 256])
+
+        def bare(t, u):  # nothing drawn there: the topo map's plain sea
+            c = colour_at(t, u)
+            return c is None or max(abs(p - q) for p, q in zip(c, bm.SEA)) <= 8
+        us = np.arange(300.0, 1950.0, 10.0)
+        d = np.array([float(truth(*M.lonlat(2600.0, float(u)))) for u in us])
+        at25, at45 = float(us[np.argmin(np.abs(d - 25.0))]), float(us[np.argmin(np.abs(d - 46.0))])
+        code = bm.main(small)
+        check(code == 0 and not bare(2600.0, at25) and bare(2600.0, at45),
+              "to 40 m: 25 m of water is drawn, %.0f m isn't" % truth(*M.lonlat(2600.0, at45)))
+        stale, theirs = os.path.join(pack, "13", "9999_9999.tdp"), os.path.join(pack, "13", "notes.txt")
+        for name in (stale, theirs):
+            with open(name, "w") as f:
+                f.write("x")
+        del said[:]
+        code = bm.main(small + ["--shore-km", "1.5", "--max-depth", "15"])
+        with open(os.path.join(pack, "info.txt"), encoding="utf-8") as f:
+            info = f.read()
+        check(code == 0 and bare(2600.0, at25) and not bare(600.0, 200.0) and "1.5 km from shore or 15 m deep" in info,
+              "with --max-depth 15 the map stops at 15 m, and says so")
+        check(any("out to 1.5 km from the shore or 15 m" in s for s in said)
+              and any("deeper than 15 m and left off" in s for s in said), "and how much that left off")
+        check(not os.path.exists(stale) and os.path.exists(theirs), "a wider run's leftover file goes, nobody else's does")
+        sea.SHORE_M = 2000.0
+        code = bm.main(small + ["--max-depth", "80"])
+        check(code == 0 and not bare(2600.0, at45), "with --max-depth 80 the deeper water is drawn too")
+        sea.MAX_DEPTH = 40.0
+        code = bm.main(small + ["--shore-km", "50"])
+        check(code == 1 and any("from 1 to 20" in s for s in said), "a limit that makes no sense is refused in words")
+
         # DOC not answering at all, and no earlier copy: the last thing before the depths is the warning
         os.remove(os.path.join(cache, "sea", "closed.json"))
         layer, ss.DOC_LAYER = ss.DOC_LAYER, at + "/nothing-here"
@@ -1021,7 +1070,7 @@ def online(work):
         ss.DOC_LAYER, ss.DOC_ITEM, ss.DOC_GPX, ss.CLOSED_HERE = keep_doc
         os.environ.clear()
         os.environ.update(env)
-        sea.SHORE_M = 5000.0
+        sea.SHORE_M, sea.MAX_DEPTH = 10000.0, 40.0
         server.shutdown()
 
 

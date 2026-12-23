@@ -6,8 +6,8 @@
 A third pack beside the topo maps and the aerial photos, <out>/maps/sea/<z>/<x//64>_<y//64>.tdp, in the topo
 pack's own format: the topo map with the sea filled in. Depth tints, a contour for every metre where the survey
 is good enough for one, spot depths, and the names of the reefs, rocks and bays. It covers the east Coromandel
-coast and its islands (AREAS), out to 5 km from the shore or 40 m of water, whichever comes first. Depths are
-metres below chart datum, about the lowest tide, as on a chart.
+coast and its islands (AREAS), out to 10 km from the shore or 40 m of water, whichever comes first (--shore-km and
+--max-depth set others). Depths are metres below chart datum, about the lowest tide, as on a chart.
 
 This file is the drawing: what a tile of depths looks like. The depths themselves come from the sources in
 sea_sources.py. Not for navigation: it is made from open survey data of very different ages and quality, and
@@ -16,6 +16,7 @@ none of it is corrected the way a chart is.
 import collections
 import math
 import os
+import re
 import unicodedata
 import zlib
 
@@ -26,14 +27,14 @@ except ImportError:  # said in plain words by build_mappack.py
 from PIL import Image, ImageDraw, ImageFont
 
 MAX_DEPTH = 40.0  # metres below chart datum: the map stops there,
-SHORE_M = 5000.0  # or this far from the shore, whichever comes first
+SHORE_M = 10000.0  # or this far from the shore, whichever comes first (run() sets both from the command)
 DRIES = 2.5  # the shore is painted up to this far above chart datum (about high water at springs)
 PAD = 16  # pixels of a tile's neighbours that are looked at when it's drawn (contours, spot depths, names)
 
 Q_NONE, Q_ESTIMATE, Q_SURVEY = 0, 1, 2  # how good a depth is: none, a coarse grid or a chart, a modern survey
 NODATA = -32768  # in the kept depths (tenths of a metre)
 
-# Depth tints, the shallowest first: what dries at low water, then 0-2, 2-5, 5-10, 10-20, 20-30 and 30-40 m
+# Depth tints, the shallowest first: what dries at low water, then 0-2, 2-5, 5-10, 10-20, 20-30 and past 30 m
 TINT_EDGES = (0.0, 2.0, 5.0, 10.0, 20.0, 30.0)
 TINTS = ((230, 232, 196), (214, 241, 243), (191, 230, 241), (168, 216, 238), (144, 199, 233), (121, 182, 226),
          (101, 165, 217))
@@ -729,6 +730,7 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
             blocks.setdefault((x // bm.BLOCK, y // bm.BLOCK), []).append((x, y))
         zdir = os.path.join(outdir, str(z))
         count = 0
+        wrote = set()
         for cx, cy in sorted(blocks):
             tiles = sorted(blocks[(cx, cy)], key=lambda t: (t[1], t[0]))
             items = {}
@@ -760,6 +762,11 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
                 sig = bm.block_sig("td%s|sea|%s|c%d" % (bm.VERSION, field.title, a.colors), "sea", z, tiles)
                 size += bm.write_block(zdir, z, cx, cy, items, bm.FMT_PALETTE, bm.NOSIG if missing else sig)
                 count += len(items)
+                wrote.add("%d_%d.tdp" % (cx, cy))
+        if count and not lost:  # what an earlier run with wider limits left at this zoom isn't this map's
+            for f in os.listdir(zdir):
+                if re.match(r"\d+_\d+\.tdp$", f) and f not in wrote:
+                    os.remove(os.path.join(zdir, f))
         say("zoom %d: %s" % (z, bm.plural(count, "tile")))
         total += count
     if overview and whole:
@@ -778,18 +785,28 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
 
 def run(a, bm, net):
     """build_mappack.py --sea. Returns the exit code."""
+    global SHORE_M, MAX_DEPTH
     import shutil
     import tempfile
     import time
     started = time.time()
     if not 11 <= a.max_zoom <= 17 or a.min_zoom > a.max_zoom or a.min_zoom < 8:
         raise bm.Halt("The sea floor's zooms: --max-zoom from 11 to 17 (16 is 2 m a pixel), --min-zoom from 8")
+    if a.shore_km is not None:
+        if not 1.0 <= a.shore_km <= 20.0:
+            raise bm.Halt("--shore-km goes from 1 to 20")
+        SHORE_M = a.shore_km * 1000.0
+    if a.max_depth is not None:
+        if not 5.0 <= a.max_depth <= 200.0:
+            raise bm.Halt("--max-depth goes from 5 to 200 metres")
+        MAX_DEPTH = a.max_depth
     outdir = os.path.join(a.out, "maps", "sea")
     try:
         os.makedirs(outdir, exist_ok=True)
     except OSError as e:
         raise bm.Halt("Can't make the folder %s: %s. Is that the card's drive letter?" % (outdir, e.strerror or e))
     bm.say("Tropo Deck map builder %s: the sea floor" % bm.VERSION)
+    bm.say("It goes out to %g km from the shore or %g m of water, whichever comes first." % (SHORE_M / 1000, MAX_DEPTH))
     bm.say("The map goes to %s (%s)." % (outdir, bm.free_text(outdir)))
     overview = None
     if a.synthetic:
@@ -814,7 +831,7 @@ def run(a, bm, net):
         with open(os.path.join(outdir, "info.txt"), "w", encoding="utf-8") as f:
             # The first line is what the T-Deck's Settings shows (24 characters)
             f.write("%s %s\n" % (field.title[:13], time.strftime("%Y-%m-%d")))
-            f.write("Sea floor: metres below chart datum, to %d km from shore or %d m deep\n"
+            f.write("Sea floor: metres below chart datum, to %g km from shore or %g m deep\n"
                     % (SHORE_M / 1000, MAX_DEPTH))
             f.write("%s\n" % field.credit)
             f.write("Not for navigation\n")

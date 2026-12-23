@@ -1561,7 +1561,8 @@ class Coast:
         self.filled = collections.Counter()
         self.water = collections.Counter()  # for each area: its water within the limits, in pixels,
         self.known = collections.Counter()  # how much of that has a depth,
-        self.surveyed = collections.Counter()  # and how much a surveyed one
+        self.surveyed = collections.Counter()  # how much a surveyed one,
+        self.deep = collections.Counter()  # and how much is deeper than the map goes
         self.bases = collections.OrderedDict()
 
     # -- the limits
@@ -1674,13 +1675,15 @@ class Coast:
         return ok & self.inside[y, x]
 
     def area_of(self, lon, lat):
-        """Which area a place belongs to (the islands before the mainland): its name"""
-        pad = (sea.SHORE_M + 500.0) / 110950.0
+        """Which area a place belongs to: the nearest (of two as near, an island before the mainland). Its name."""
+        best = None
         for name, poly in reversed(self.areas):
             lons, lats = [p[0] for p in poly], [p[1] for p in poly]
-            if min(lons) - pad * 1.25 <= lon <= max(lons) + pad * 1.25 and min(lats) - pad <= lat <= max(lats) + pad:
-                return name
-        return self.areas[0][0]
+            dx = max(min(lons) - lon, 0.0, lon - max(lons)) * math.cos(math.radians(lat))
+            dy = max(min(lats) - lat, 0.0, lat - max(lats))
+            if best is None or math.hypot(dx, dy) < best[0]:
+                best = (math.hypot(dx, dy), name)
+        return best[1]
 
     def tiles(self, z):
         """The tiles at zoom z that the limits touch; the LiDAR for them is fetched now, several tiles at once"""
@@ -1729,6 +1732,8 @@ class Coast:
         self.water[area] += int(water.sum())
         self.known[area] += int((water & np.isfinite(dep)).sum())
         self.surveyed[area] += int((water & (qual >= sea.Q_SURVEY)).sum())
+        with np.errstate(invalid="ignore"):
+            self.deep[area] += int((water & (dep > sea.MAX_DEPTH)).sum())
         return dep, qual, inside
 
     # -- the topo map underneath
@@ -1780,19 +1785,21 @@ class Coast:
             if n:
                 self.say("  %4.1f%%  %s%s" % (100.0 * n / total, s.name,
                                              "" if s.quality >= sea.Q_SURVEY else "  (coarse: broken contours)"))
-        self.say("How much of each area's water, out to %d km, has depths:" % (sea.SHORE_M / 1000))
+        self.say("How much of each area's water, out to %g km, has depths:" % (sea.SHORE_M / 1000))
         thin = []
         for name, _ in self.areas:
             w = self.water.get(name, 0)
             if not w:
                 continue
             known, good = 100.0 * self.known.get(name, 0) / w, 100.0 * self.surveyed.get(name, 0) / w
-            self.say("  %3.0f%%  %s (%.0f%% surveyed)" % (known, name, good))
+            self.say("  %3.0f%%  %s (%.0f%% surveyed; %.0f%% is deeper than %g m and left off)"
+                     % (known, name, good, 100.0 * self.deep.get(name, 0) / w, sea.MAX_DEPTH))
             if known < 60.0:
                 thin.append(name)
         if thin:
             self.say("Little or nothing covers %s. docs/maps.md (Build the sea floor) lists the free depth files to "
                      "put in the --sea-data folder." % " or ".join(thin))
+        self.say("--shore-km and --max-depth change how far out and how deep it goes.")
 
 
 def real(a, bm, net):
