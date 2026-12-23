@@ -231,6 +231,11 @@ int main(void)
 	view.taken = &corner;
 	view.ntaken = 1;
 	CHECK(names_place(&view, put) == 1 && put[0].by == 0 && put[0].from == '<' && put[0].tx == 140 - 72);
+	// but not for other names: a big one that is where it was, and all round about
+	CHECK(list("# names 1\n-36.6400\t175.8500\ta<-36.6400,175.8690\t0\t12\t22\tA Big One|Of Many|Lines|All Round|About It|As It Is\n"
+		   "-36.6400\t175.8720\ta<-36.6400,175.8690\t1\t12\t22\tAn Island\n", 0) == 2);
+	n = names_place(&view, put);
+	CHECK(n == 2 && put[0].w && put[0].tx == 140 - 72 && !put[1].w && wrongs(n) == 0);
 
 	// an island bigger than the map, its name printed off it: over the island itself
 	CHECK(list("# names 1\n-36.6400\t175.8700\ta<-36.6400,175.8300\t1\t12\t22\tBig Island\n", 0) == 1);
