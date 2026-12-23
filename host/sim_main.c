@@ -476,7 +476,15 @@ int main(void)
 	shot("37_sea_z13");
 	keys((int[]){ 'c', 'i', 'i' }, 3);
 	shot("38_sea_here");
-	// and A once more: back to the topo map, for what comes after
+	// A once more: the same map in its dark colours (colours.txt), here and out over the reef
+	keys((int[]){ 'a' }, 1);
+	sim_ms += 5000;
+	keys((int[]){ K_NONE }, 1);
+	shot("39_sea_dark");
+	keys((int[]){ 'o', 'o', 'o' }, 3);	// and from further out: past the pack's edge the screen is filled as dark
+	shot("39b_sea_dark_far");
+	keys((int[]){ 'i', 'i', 'i' }, 3);
+	// and again: back to the topo map, for what comes after
 	keys((int[]){ 'a' }, 1);
 	sim_ms += 5000;
 	ui_home();

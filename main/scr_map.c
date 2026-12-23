@@ -21,7 +21,7 @@
 #define MAP_Y UI_BAR
 #define MAP_H (LCD_H - UI_BAR)
 #define ZMIN 5
-#define ZMAX_DIGITAL 17
+#define ZMAX_DIGITAL 18	// a zoom past the closest the sea floor has: that one magnified
 
 static screen_t scr;
 static bool heard_mode;
@@ -30,7 +30,7 @@ static bool panned;
 static double cx, cy;		// the middle, world pixels at zoom zv
 static int zv = 14;		// the view's zoom (above the pack's top it magnifies)
 static int32_t clat, clon;	// the middle as lat/lon (1e-7)
-static const uint16_t SEA = RGB(206, 228, 242), LAND = RGB(238, 236, 226);
+static const uint16_t PALE_SEA = RGB(206, 228, 242), PALE_LAND = RGB(238, 236, 226);
 static const uint16_t AERIAL_SEA = RGB(36, 60, 84);	// the sea beside the aerial photos
 
 static double world_n(int z) { return 256.0 * (double)(1u << z); }
@@ -196,16 +196,22 @@ static void draw_part(const uint16_t *t, int sx, int sy, int f, int px0, int py0
 		draw_scaled(t, sx + ox * f, sy + oy * f, f, px0 + ox, py0 + oy, w, h);
 }
 
+// From this zoom in (a metre a pixel) the sea floor has tiles only where a survey is that fine (tools/mappack/sea.py)
+#define SEA_DETAIL_Z 17
+
 static void draw_tiles(void)
 {
 	if (!tiles_ready()) {
-		g_fill(0, MAP_Y, LCD_W, MAP_H, LAND);
+		g_fill(0, MAP_Y, LCD_W, MAP_H, PALE_LAND);
 		return;
 	}
 	bool aerial = tiles_layer() == TILES_AERIAL, sea = tiles_layer() == TILES_SEA;
 	// The topo map is under the photos and under the sea floor: where they have no tile, it shows
 	bool topo = (aerial || sea) && tiles_has(TILES_TOPO);
 	int tlo = topo ? tiles_layer_zmin(TILES_TOPO) : 0, thi = topo ? tiles_layer_zmax(TILES_TOPO) : 0;
+	// where no pack has a tile the screen is filled: under the dark sea floor with its sea and its land, not the pale ones
+	const uint16_t *other = tiles_dark_names();
+	const uint16_t SEA = other ? other[DARK_SEA] : PALE_SEA, LAND = other ? other[DARK_PAPER] : PALE_LAND;
 	int zlo = tiles_zmin(), zhi = tiles_zmax();
 	if (sea && topo) {	// zoomed out past the sea floor's pack, the topo maps are the map
 		if (tlo < zlo)
@@ -237,6 +243,22 @@ static void draw_tiles(void)
 			const uint16_t *t = NULL;
 			if (zt >= tiles_zmin() && zt <= tiles_zmax())
 				t = tiles_get((uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &empty);
+			if (!t && sea && zt >= SEA_DETAIL_Z) {
+				// no survey that fine here: the zoom before it, magnified
+				bool done = false;
+				for (int k = 1; k <= zt - SEA_DETAIL_Z + 1 && zt - k >= tiles_zmin() && !done; k++) {
+					bool e3 = false;
+					int part = 256 >> k;
+					const uint16_t *up = tiles_get((uint8_t)(zt - k), (uint32_t)(tx >> k), (uint32_t)(ty >> k), &e3);
+					if (up) {
+						draw_part(up, sx, sy, f << k, (int)(tx & ((1 << k) - 1)) * part,
+							  (int)(ty & ((1 << k) - 1)) * part, part);
+						done = true;
+					}
+				}
+				if (done)
+					continue;
+			}
 			if (!t && topo) {
 				// no photo or no depths here: the topo map, where there is one
 				bool e2 = false;
@@ -384,7 +406,9 @@ static void draw_names(void)
 	const nview_t v = { .zoom = zv, .view = { 0, MAP_Y, LCD_W, LCD_H }, .taken = taken,
 			    .ntaken = sizeof(taken) / sizeof(taken[0]), .at = to_screen, .size = name_size, .gap = 6 };
 	int n = names_place(&v, put);
-	const uint16_t white = RGB(255, 255, 255), black = RGB(0, 0, 0);
+	const uint16_t *other = tiles_dark_names();	// on the dark sea floor: light letters, dark round them
+	const uint16_t white = other ? other[DARK_HALO] : RGB(255, 255, 255), black = other ? other[DARK_INK] : RGB(0, 0, 0);
+	const uint16_t water = other ? other[DARK_WATER] : RGB(0, 56, 150), shut = other ? other[DARK_CLOSED] : RGB(190, 16, 16);
 	for (int i = n - 1; i >= 0; i--) {	// the most important last, on top
 		const nput_t *p = &put[i];
 		if (p->cross) {
@@ -398,7 +422,7 @@ static void draw_names(void)
 		for (int k = 0; k < 9; k++)	// white all round, so it reads on any depth
 			if (k != 4)
 				name_text(p, k % 3 - 1, k / 3 - 1, white);
-		name_text(p, 0, 0, p->n->kind == 'w' ? RGB(0, 56, 150) : p->n->kind == 'x' ? RGB(190, 16, 16) : black);
+		name_text(p, 0, 0, p->n->kind == 'w' ? water : p->n->kind == 'x' ? shut : black);
 	}
 }
 
@@ -589,15 +613,39 @@ static void layer_load(void)
 	layer_loaded = true;
 	if (hw_kv_get("maplayer", &l, 1))
 		tiles_use(l);
+	if (hw_kv_get("mapdark", &l, 1))
+		tiles_set_dark(l == 1);
 }
 
-// The next pack that's on the card: topo, aerial photos, sea floor, and round again
+static void dark_keep(bool on)
+{
+	uint8_t l = on;
+	if (tiles_set_dark(on) || !on)
+		hw_kv_set("mapdark", &l, 1);
+}
+
+// The next pack that's on the card: topo, aerial photos, sea floor, the sea floor in its other colours if it has any,
+// and round again
 bool map_toggle_layer(void)
 {
 	static const char *const said[TILES_LAYERS] = { "Topo map", "Aerial photos", "Sea floor" };
 	if (!layer_loaded)
 		layer_load();
 	int was = tiles_layer();
+	if (was == TILES_SEA && !tiles_dark() && tiles_dark_has()) {
+		dark_keep(true);
+		ui_toast("Sea floor: %s", tiles_dark_name());
+		ui_dirty();
+		return true;
+	}
+	if (was == TILES_SEA && tiles_dark()) {	// and on from there; with no other pack, back to its own colours
+		dark_keep(false);
+		ui_dirty();
+		if (!tiles_has(TILES_TOPO) && !tiles_has(TILES_AERIAL)) {
+			ui_toast("%s", said[TILES_SEA]);
+			return true;
+		}
+	}
 	for (int k = 1; k < TILES_LAYERS; k++) {
 		int want = (was + k) % TILES_LAYERS;
 		if (!tiles_use(want))
@@ -616,7 +664,8 @@ const char *map_layer_name(void)
 {
 	if (!layer_loaded)
 		layer_load();
-	return tiles_layer() == TILES_AERIAL ? "Aerial photos" : (tiles_layer() == TILES_SEA ? "Sea floor" : "Topo");
+	return tiles_layer() == TILES_AERIAL ? "Aerial photos" :
+	       (tiles_layer() == TILES_SEA ? (tiles_dark() ? "Sea floor, dark" : "Sea floor") : "Topo");
 }
 
 static bool map_key(screen_t *s, int k)

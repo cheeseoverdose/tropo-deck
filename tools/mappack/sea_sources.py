@@ -3,20 +3,25 @@
 # Copyright (c) 2026 The Tropo Deck Authors
 """Where the sea-floor map's depths, shore and names come from (build_mappack.py --sea; sea.py draws them).
 
-The depths, the finest grid first, each filling only what the ones before it left empty:
+The depths, the finest first, each filling only what the ones before it left empty, and brought to them where they
+meet (sea_join.py):
 
   * depth files of your own (--sea-data: a folder of GeoTIFFs, or the zips LINZ sends them in). LINZ's depth
     models on the LINZ Data Service are free, and so is anything LINZ sends you from its archive;
   * sounder logs of your own in the same folder (GPX, CSV or NMEA), brought to chart datum with LINZ's tide
     tables for Whitianga, close beside where the boat went;
   * LINZ's coastal LiDAR, 1 m (3D Coastal Mapping, 2024-26), as height tiles from LINZ Basemaps;
-  * NIWA's Bay of Plenty grid, 25 m (Lamarche et al. 2018), from NIWA's image server: a coarse grid, so its
-    contours are drawn broken and no closer than 5 m;
+  * NIWA's Hauraki Gulf grid, 20 m (Mackay 2025, on Zenodo): the Coromandel's north and east as far as Cuvier Island;
+  * NIWA's Bay of Plenty grid, 25 m (Lamarche et al. 2018), from NIWA's image server: south of 36 46 S;
   * LINZ's chart soundings and depth contours (the LINZ Data Service), with the depths between them worked out
-    from them: an estimate too, and the only free source round Cuvier Island and the outer Mercury Islands.
+    from them: an estimate, and what there is round the outer Mercury Islands;
+  * the ocean grid of the Global Multi-Resolution Topography (GMRT), a value every kilometre or so, set to the charts'
+    soundings: the open sea beyond all of those.
+
+A rock or a shoal on LINZ's charts that a grid runs over is put back in it.
 
 The shore is the topo map's own: the map goes SHORE_M out from the land the areas below pick out (the topo
-tiles say what is land), and stops at MAX_DEPTH. The names are the NZ Gazetteer's (LINZ) that the topo map
+tiles say what is land). The names are the NZ Gazetteer's (LINZ) that the topo map
 doesn't already print, and the local ones in sea_names.csv.
 
 The areas closed to fishing (marine reserves, and the high protection areas of 2025) are the Department of
@@ -29,14 +34,17 @@ import collections
 import csv
 import datetime
 import getpass
+import hashlib
 import io
 import json
 import math
 import os
 import re
+import struct
 import unicodedata
 import time
 import zipfile
+import zlib
 from xml.etree import ElementTree
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
@@ -45,6 +53,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import sea
+import sea_join
 import sea_print
 
 # ---- What the map covers ---------------------------------------------------------------------------------------
@@ -57,8 +66,10 @@ AREAS = (
     ("the Aldermen Islands", ((176.03, -37.00), (176.12, -37.00), (176.12, -36.93), (176.03, -36.93))),
     ("Mayor Island (Tuhua)", ((176.21, -37.33), (176.30, -37.33), (176.30, -37.24), (176.21, -37.24))),
 )
-# Nothing west of this line (north to south): the Firth of Thames side of the peninsula is another map
-WEST = ((175.52, -36.20), (175.52, -36.80), (175.60, -36.80), (175.60, -37.60))
+# Nothing west of this line (north to south): along Great Barrier Island, over to Cape Colville, and down the peninsula. The
+# Hauraki Gulf and the Firth of Thames, on the other side of it, are another map
+WEST = ((175.41, -35.50), (175.41, -36.20), (175.335, -36.40), (175.335, -36.47), (175.45, -36.60), (175.52, -36.80),
+        (175.60, -36.80), (175.60, -38.20))
 
 CD_BELOW_NZVD = 1.26  # metres: chart datum under NZVD2016 on this coast (mean sea level is about 1.14 m above
 #                       chart datum at Whitianga and Tauranga, and 0.12 m under NZVD2016)
@@ -66,6 +77,15 @@ ELEV_URL = ("https://basemaps.linz.govt.nz/v1/tiles/elevation-coastal/NZTM2000Qu
             "?api={key}&pipeline=terrain-rgb")
 NIWA_BOP = "https://gis.niwa.co.nz/raster/rest/services/Bay_of_Plenty_25m_DTM/ImageServer"
 NIWA_BOP_BOX = (175.62, -38.10, 178.28, -36.77)  # what that grid covers (lon0, lat0, lon1, lat1)
+# NIWA's Hauraki Gulf BathyTopo Digital Elevation Model (K. Mackay 2025, CC BY 4.0): one file, 223 MB, and its MD5
+HAURAKI = "https://zenodo.org/api/records/15887269/files/Hauraki_topobathy_DEM.tif/content"
+HAURAKI_PAGE = "https://zenodo.org/records/15887269"
+HAURAKI_FILE = "Hauraki_topobathy_DEM.tif"
+HAURAKI_SIZE, HAURAKI_MD5 = 222.9e6, "5c582a02eea1102c012b6edf08024cb4"
+HAURAKI_BOX = (174.34, -37.31, 175.83, -35.67)
+# The Global Multi-Resolution Topography synthesis (Ryan et al. 2009, CC BY 4.0): asked for the map's box at once
+GMRT = ("https://www.gmrt.org/services/GridServer?north=%.4f&west=%.4f&east=%.4f&south=%.4f&layer=topo&format=geotiff"
+        "&mresolution=200")
 WFS_URL = ("https://data.linz.govt.nz/services;key={key}/wfs?service=WFS&version=2.0.0&request=GetFeature"
            "&typeNames=layer-{layer}&outputFormat=json&srsName=EPSG:4326&count={count}&startIndex={start}{where}")
 LAYER_GAZETTEER = 51681  # NZ Place Names (NZGB)
@@ -74,6 +94,10 @@ GAZETTEER_ARC = ("https://services.arcgis.com/xdsHIIxuCWByZiCB/ArcGIS/rest/servi
                  "FeatureServer/0")
 LAYER_SOUNDINGS = 50866  # Sounding points (Hydro, 1:22k - 1:90k): the 1:45,000 electronic charts, Cuvier's among them
 LAYER_CONTOURS = 50554  # Depth contour polyline (Hydro, 1:22k - 1:90k)
+LAYER_FAR_SOUNDINGS = 50506  # the same of the smaller charts (1:90k - 1:350k), which go further out
+LAYER_FAR_CONTOURS = 50448
+# Rocks, wrecks and obstructions under the water, of the charts of harbours, of the coast close to and of the coast
+LAYERS_ROCKS = (50755, 50626, 50513, 50763, 50633, 50518, 50709, 50586, 50478)
 LAYER_SEA_NAMES = 50604  # Sea area/named water area points (Hydro, 1:22k - 1:90k): the names printed on the chart
 LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo map prints,
 LAYER_TOPO250_NAMES = 50164  # and the 1:250,000 one, the map when it's zoomed well out
@@ -97,9 +121,80 @@ CLOSED_HERE = (
     ("Te Whanganui-o-Hei / Cathedral Cove Marine Reserve", (("cathedral",), ("whanganui", "hei"))),
     ("Tuhua (Mayor Island) Marine Reserve", (("tuhua",), ("mayor",))),
 )
-SURVEY_CELL = 10.0  # metres: a grid this fine or finer counts as a survey (whole contours, tenths in the shallows)
+# The Bay of Plenty Regional Council's, where nothing may be taken either (since 11 August 2021). The first one's corners are
+# as LINZ gave them to mariners (Notices to Mariners, 17 September 2021); the other two's aren't known here, so what they
+# are round has a sign on it and no line
+MOTITI = "Motiti Protection Area"
+CLOSED_MORE = ((MOTITI + " / Otaiti (Astrolabe Reef)", (
+    (176.41650, -37.52417), (176.44200, -37.52683), (176.42550, -37.58150), (176.36183, -37.60067), (176.35000, -37.59133),
+    (176.34600, -37.58017))),)
+CLOSED_SIGNS = ((MOTITI + " / Motuhaku Island (Schooner Rocks)", 176.52656, -37.60798),
+                (MOTITI + " / Motunau Island (Plate Island)", 176.56019, -37.66229))
+# How far out a survey's depths may be, 19 times in 20 (metres), as LINZ says of each: where two cover the same water the
+# better one is the map, whichever is finer. By words in the file's name; then what is usual of its kind and its year
+STATED = ((("bay-of-plenty", "multibeam", "2012"), 0.2), (("whitianga-harbour", "multibeam"), 0.2),
+          (("mercury", "multibeam", "2009"), 0.4), (("great-barrier", "multibeam", "2008"), 0.7),
+          (("motiti", "lidar"), 0.47), (("great-mercury", "lidar"), 0.5),
+          (("auckland", "disposal", "2008"), 0.9), (("explosives", "dumping", "2008"), 0.7))
+USUAL = {"multibeam": 0.3, "old multibeam": 0.4, "lidar": 0.5, "coastal lidar": 0.35, "sounder": 0.5}
 
-Image.MAX_IMAGE_PIXELS = None  # a depth model is a big picture, and it's the user's own file
+
+def stated(name):
+    """How far out LINZ says a survey's depths may be, for the ones known here by their names; None for any other"""
+    low = re.sub(r"[^a-z0-9]+", "-", name.lower())
+    for words, metres in STATED:
+        if all(w in low for w in words):
+            return metres
+    return None
+
+
+def said_of(text):
+    """The same out of the words that come with a file: the LINZ Data Service puts a layer's description in the zip beside
+    it ("Vertical accuracy is +/- 0.2m (95%)"). None where they don't say"""
+    m = re.search(r"vertical\s+accuracy\s*(?:is|of|was|=|:)?\s*(?:approximately|approx\.?|about|better\s+than|within)?\s*"
+                  r"(?:\+\s*/?\s*-|\u00b1|&#177;|&#xb1;|&plusmn;)?\s*(\d+(?:\.\d+)?)\s*m(?![a-z])", text, re.I)
+    if not m:
+        return None
+    metres = float(m.group(1))
+    return metres if 0.02 <= metres <= 30.0 else None
+
+
+def datum_of(text):
+    """What the same words say a file's depths are measured from: "cd" (chart datum, or the lowest astronomical tide LINZ's
+    depth models have, which is the same to a hand's width), "nzvd" (NZVD2016, as the land's heights are), another datum as
+    they name it, or None where they don't say"""
+    m = re.search(r"vertical\s+datum\s*(?:is|:|=)?\s*([^.\n<;]{3,60})", text, re.I)
+    if not m:
+        return None
+    name = " ".join(m.group(1).split())
+    low = name.lower()
+    if "lowest astronomical" in low or "chart datum" in low or re.search(r"\b(lat|cd)\b", low):
+        return "cd"
+    if "nzvd" in low or "new zealand vertical datum" in low:
+        return "nzvd"
+    return name
+
+
+def how_good(name, cell):
+    """(how far out a depth file's depths may be, the year of its survey or 0), from its name"""
+    low = re.sub(r"[^a-z0-9]+", "-", name.lower())
+    years = [int(y) for y in re.findall(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)", low)]
+    year = max(years) if years else 0
+    metres = stated(name)
+    if metres is not None:
+        return metres, year
+    if "lidar" in low:
+        return USUAL["lidar"], year
+    return USUAL["multibeam" if year >= 2013 else "old multibeam"], year
+
+
+BEST, BEST_CELL = 0.3, 2.5  # metres: a survey out by no more than this, on a grid this fine, gets a line every half metre
+SURVEY_CELL = 10.0  # metres: a grid this fine or finer counts as a survey (whole contours, tenths in the shallows),
+GRID_CELL = 30.0  # one up to this as a grid (a contour every 2 m), and a coarser one as an estimate (broken contours)
+# How a source is brought to a better one where they meet (sea_join.spread()): over how many metres a usual difference dies
+# out, over how many the rest of a bigger one does, and how many metres of depth is usual
+JOIN = {sea.Q_BEST: (120.0, 60.0, 1.0), sea.Q_SURVEY: (120.0, 60.0, 1.0), sea.Q_GRID: (600.0, 120.0, 2.5), sea.Q_ESTIMATE: (1500.0, 300.0, 8.0),
+        sea.Q_ROUGH: (1900.0, 600.0, 15.0)}
 
 
 # ---- Map projections: only the few that New Zealand's depth files come in -------------------------------------
@@ -175,6 +270,7 @@ CRS = {
                                                        np.asarray(lat, dtype=np.float64))),
 }
 CRS[4167] = CRS[4326]  # NZGD2000
+SLOW = (2193, 32760, 32759)  # the ones that take a long sum for each place
 CITED = ((2193, ("new zealand transverse mercator", "nztm")), (32760, ("utm zone 60s", "utm_zone_60s")),
          (32759, ("utm zone 59s", "utm_zone_59s")), (3994, ("mercator 41", "mercator_41")))
 
@@ -209,6 +305,35 @@ def bilinear(grid, fx, fy):
         weight += np.where(ok, wt, 0.0).astype(np.float32)
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(weight > 0.3, total / np.maximum(weight, 1e-6), np.nan).astype(np.float32)
+
+
+def cubic(grid, fx, fy):
+    """The same, along a smooth curve through the values (Catmull and Rom's): the contours of a coarse grid come out round,
+    and it still has every value it was given. Where any of the sixteen values round a place is missing, as bilinear()"""
+    h, w = grid.shape
+    x0 = np.floor(fx).astype(np.int64)
+    y0 = np.floor(fy).astype(np.int64)
+    inner = (x0 >= 1) & (x0 < w - 2) & (y0 >= 1) & (y0 < h - 2)
+    if not inner.any():
+        return bilinear(grid, fx, fy)
+
+    def weights(t):
+        t2, t3 = t * t, t * t * t
+        return (0.5 * (2 * t2 - t3 - t), 0.5 * (3 * t3 - 5 * t2 + 2), 0.5 * (4 * t2 - 3 * t3 + t), 0.5 * (t3 - t2))
+    wx, wy = weights((fx - x0).astype(np.float32)), weights((fy - y0).astype(np.float32))
+    xs, ys = np.clip(x0, 1, max(1, w - 3)), np.clip(y0, 1, max(1, h - 3))
+    out = np.zeros(fx.shape, dtype=np.float32)
+    for j in range(4):
+        row = np.zeros(fx.shape, dtype=np.float32)
+        for i in range(4):
+            row += grid[ys + j - 1, xs + i - 1] * wx[i]
+        out += row * wy[j]
+    # never shallower or deeper than the four values round the place: a curve through a step would go past it
+    four = [grid[ys + j, xs + i] for j in (0, 1) for i in (0, 1)]
+    with np.errstate(invalid="ignore"):
+        out = np.clip(out, np.minimum.reduce(four), np.maximum.reduce(four))
+    ok = inner & np.isfinite(out)
+    return out if ok.all() else np.where(ok, out, bilinear(grid, fx, fy))
 
 
 def grow(mask, r):
@@ -258,8 +383,41 @@ class Query:
 
     def xy(self, epsg):
         if epsg not in self._xy:
-            self._xy[epsg] = CRS[epsg][1](self.lon, self.lat)
+            self._xy[epsg] = self._quick(epsg) if epsg in SLOW else CRS[epsg][1](self.lon, self.lat)
         return self._xy[epsg]
+
+    def _quick(self, epsg):
+        """The same of a grid of places (a tile's), for the projections that take long: worked out at every few of them, no
+        more than 500 m apart, and in a straight line between, which is within a centimetre"""
+        lon, lat = self.lon, self.lat
+        h, w = lon.shape if lon.ndim == 2 else (0, 0)
+        if h < 24 or w < 24 or not ((lon[0] == lon[-1]).all() and (lat[:, 0] == lat[:, -1]).all()):
+            return CRS[epsg][1](lon, lat)
+        wide = max(abs(float(lon[0, -1] - lon[0, 0])) * 88000.0 / (w - 1), abs(float(lat[-1, 0] - lat[0, 0])) * 111000.0 / (h - 1))
+        step = int(min(16.0, 500.0 / max(wide, 1e-6)))
+        if step < 4:
+            return CRS[epsg][1](lon, lat)
+
+        def some(n):
+            at = np.unique(np.append(np.arange(0, n, step), n - 1))
+            k = np.clip(np.searchsorted(at, np.arange(n), side="right") - 1, 0, len(at) - 2)
+            t = (np.arange(n) - at[k]) / (at[k + 1] - at[k]).astype(np.float64)
+            a = np.zeros((n, len(at)))
+            a[np.arange(n), k], a[np.arange(n), k + 1] = 1.0 - t, t
+            return at, a
+        (ix, ax), (iy, ay) = some(w), some(h)
+        x, y = CRS[epsg][1](*np.meshgrid(lon[0, ix], lat[iy, 0]))
+        return ay @ x @ ax.T, ay @ y @ ax.T
+
+    @classmethod
+    def round(cls, z, x, y, metres):
+        """The box of a tile and what is within some metres of it"""
+        n = float(1 << z)
+        lat1, lat0 = (math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * v / n)))) for v in (y, y + 1))
+        d = metres / 110950.0
+        e = d / math.cos(math.radians(lat0))
+        return cls(*np.meshgrid(np.array([x / n * 360.0 - 180.0 - e, (x + 1) / n * 360.0 - 180.0 + e]),
+                                np.array([lat1 + d, lat0 - d])))
 
     def corners(self, epsg):
         """The tile's outline in a projection: (x0, y0, x1, y1), cheaply (its corners and middle)"""
@@ -281,20 +439,161 @@ class Nothing(NotUsable):
     """A server that answered, and has nothing there"""
 
 
-class Raster:
-    """A GeoTIFF of depths or heights. Opened for its size and place only; its numbers are read when a tile first
-    needs them."""
+class Tiff:
+    """A TIFF picture's numbers, a strip or a tile of it at a time as they are wanted: a depth model can be a good deal bigger
+    than the computer's memory. Pillow would read all of it."""
+    TYPES = {1: "B", 3: "H", 4: "I", 6: "b", 8: "h", 9: "i", 11: "f", 12: "d", 16: "Q", 17: "q", 18: "Q"}
+    KEEP = 600 << 20  # bytes of the latest blocks of every file that are kept
+    kept = collections.OrderedDict()
+    size_kept = 0
 
     def __init__(self, path):
         self.path = path
+        with open(path, "rb") as f:
+            head = f.read(16)
+            if head[:2] not in (b"II", b"MM"):
+                raise NotUsable("it isn't a TIFF picture")
+            self.end = "<" if head[:2] == b"II" else ">"
+            magic, = struct.unpack_from(self.end + "H", head, 2)
+            if magic == 42:
+                at, = struct.unpack_from(self.end + "I", head, 4)
+                self.big = False
+            elif magic == 43:
+                at, = struct.unpack_from(self.end + "Q", head, 8)
+                self.big = True
+            else:
+                raise NotUsable("it isn't a TIFF picture")
+            self.tags = self._tags(f, at)
+        t = self.tags
+        self.width, self.height = int(t[256][0]), int(t[257][0])
+        bits, self.bands = int(t.get(258, (1,))[0]), int(t.get(277, (1,))[0])
+        kind = {1: "u", 2: "i", 3: "f"}.get(int(t.get(339, (1,))[0]))
+        if bits not in (8, 16, 32, 64) or kind is None or (kind == "f" and bits < 32):
+            raise NotUsable("its numbers are of a kind this doesn't read (%d bits)" % bits)
+        self.dtype = np.dtype("%s%s%d" % (self.end, kind, bits // 8))
+        self.packed, self.predictor = int(t.get(259, (1,))[0]), int(t.get(317, (1,))[0])
+        if self.packed not in (1, 5, 8, 32773, 32946, 50000):
+            raise NotUsable("it is compressed in a way this doesn't read: export it again as an ordinary GeoTIFF")
+        if 322 in t:
+            self.bw, self.bh = int(t[322][0]), int(t[323][0])
+            self.at, self.long = t[324], t[325]
+        else:
+            self.bw, self.bh = self.width, min(self.height, int(t.get(278, (self.height,))[0]))
+            self.at, self.long = t[273], t.get(279)
+            if self.long is None:
+                self.long = (self.bw * self.bh * self.dtype.itemsize * self.bands,)
+        if self.packed == 1 and 322 not in t and self.bh > 1024 and (self.bh >= self.height or self.bh % 512 == 0):
+            # great strips, as they are (a whole depth model in one, often): read as strips of 512 rows, which are where
+            # they'd be if it had been written so
+            row = self.bw * self.dtype.itemsize * self.bands
+            at, long = [], []
+            for a0, top in zip(self.at, range(0, self.height, self.bh)):
+                rows = min(self.bh, self.height - top)
+                at += [a0 + r * row for r in range(0, rows, 512)]
+                long += [min(512, rows - r) * row for r in range(0, rows, 512)]
+            self.bh, self.at, self.long = 512, at, long
+        self.nx, self.ny = -(-self.width // self.bw), -(-self.height // self.bh)
+        if len(self.at) < self.nx * self.ny or len(self.long) < self.nx * self.ny:
+            raise NotUsable("it isn't whole")
+        self.tiled = 322 in t
+
+    def _tags(self, f, at):
+        """The first picture's tags: number -> its values"""
+        out = {}
+        f.seek(at)
+        if self.big:
+            n, = struct.unpack(self.end + "Q", f.read(8))
+            raw, one, fits = f.read(20 * min(n, 500)), 20, 8
+        else:
+            n, = struct.unpack(self.end + "H", f.read(2))
+            raw, one, fits = f.read(12 * n), 12, 4
+        for i in range(len(raw) // one):
+            tag, kind = struct.unpack_from(self.end + "HH", raw, i * one)
+            count, = struct.unpack_from(self.end + ("Q" if self.big else "I"), raw, i * one + 4)
+            size = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 16: 8, 17: 8, 18: 8}.get(kind, 0)
+            if not size or not count:
+                continue
+            data = raw[i * one + one - fits:(i + 1) * one]
+            if size * count > fits:
+                f.seek(struct.unpack(self.end + ("Q" if self.big else "I"), data)[0])
+                data = f.read(size * count)
+            if kind == 2:
+                out[tag] = data[:count].split(b"\0")[0].decode("latin-1")
+            elif kind in self.TYPES:
+                out[tag] = struct.unpack(self.end + "%d%s" % (count, self.TYPES[kind]), data[:size * count])
+        return out
+
+    def _unpack(self, data, rows, across):
+        """The bytes of a block, whatever they were packed with"""
+        if self.packed == 1:
+            return data
+        if self.packed in (8, 32946):
+            return zlib.decompressobj().decompress(data)
+        # The rest are left to the library in Pillow, as a little picture of bytes of their own
+        tags = [(256, 4, across), (257, 4, rows), (258, 3, 8), (259, 3, self.packed), (262, 3, 1), (273, 4, 8 + 2 + 10 * 12 + 4),
+                (277, 3, 1), (278, 4, rows), (279, 4, len(data)), (339, 3, 1)]
+        head = struct.pack(self.end + "2sHIH", b"II" if self.end == "<" else b"MM", 42, 8, len(tags))
+        for tag, kind, v in tags:
+            head += struct.pack(self.end + "HHI", tag, kind, 1) + (
+                struct.pack(self.end + "HH", v, 0) if kind == 3 else struct.pack(self.end + "I", v))
+        with Image.open(io.BytesIO(head + b"\0\0\0\0" + data)) as im:
+            return np.asarray(im).tobytes()
+
+    def block(self, k):
+        """One strip or tile, as numbers (rows x columns, the first band of them)"""
+        key = (self.path, k)
+        if key in Tiff.kept:
+            Tiff.kept.move_to_end(key)
+            return Tiff.kept[key]
+        j, i = divmod(k, self.nx)
+        rows = self.bh if self.tiled else min(self.bh, self.height - j * self.bh)
+        size = self.dtype.itemsize
+        across = self.bw * self.bands * size
+        if not self.long[k]:  # one with nothing in it isn't in the file
+            a = None
+        else:
+            with open(self.path, "rb") as f:
+                f.seek(self.at[k])
+                data = f.read(self.long[k])
+            data = self._unpack(data, rows, across)
+            if len(data) < rows * across:
+                raise ValueError("a block is cut short")
+            if self.predictor == 3:  # floating point: each row's first bytes together, then its second ones, each less the last
+                b = np.frombuffer(data, np.uint8, rows * across).reshape(rows, -1, self.bands)
+                b = np.cumsum(b, axis=1, dtype=np.uint8).reshape(rows, size, self.bw * self.bands)
+                a = np.ascontiguousarray(b.transpose(0, 2, 1)).view(">f%d" % size)[..., 0].reshape(rows, self.bw, self.bands)
+            else:
+                a = np.frombuffer(data, self.dtype, rows * self.bw * self.bands).reshape(rows, self.bw, self.bands)
+                if self.predictor == 2:
+                    whole = a.view(self.dtype.str.replace("f", "u")) if self.dtype.kind == "f" else a
+                    a = np.cumsum(whole, axis=1, dtype=whole.dtype.newbyteorder("=")).view(self.dtype.newbyteorder("="))
+            a = a[..., 0].astype(np.float32)
+        Tiff.kept[key] = a
+        Tiff.size_kept += 0 if a is None else a.nbytes
+        while Tiff.size_kept > self.KEEP and len(Tiff.kept) > 1:
+            old = Tiff.kept.popitem(last=False)[1]
+            Tiff.size_kept -= 0 if old is None else old.nbytes
+        return a
+
+
+class Raster:
+    """A GeoTIFF of depths or heights. Opened for its size and place only; its numbers are read when a tile first
+    needs them, and only those round it. said: how far out LINZ says its depths may be, where the file came with that;
+    datum: "nzvd" where it came with word that it is in NZVD2016 (its name can say so too)"""
+
+    def __init__(self, path, said=None, datum=None):
+        self.path = path
         self.name = os.path.basename(path)
         try:
-            with Image.open(path) as im:
-                tags = dict(im.tag_v2) if hasattr(im, "tag_v2") else {}
-                self.size = im.size
+            self.tiff = Tiff(path)
+        except NotUsable:
+            raise
         except Exception as e:
-            raise NotUsable("it isn't a TIFF picture that can be read (%s). If its numbers are 64-bit, export it "
-                            "again as 32-bit floating point" % type(e).__name__)
+            raise NotUsable("it isn't a TIFF picture that can be read (%s)" % type(e).__name__)
+        tags = self.tiff.tags
+        self.size = (self.tiff.width, self.tiff.height)
+        if self.tiff.bands > 1:
+            raise NotUsable("it is a picture (%d bands), not a grid of depths" % self.tiff.bands)
         scale, tie, matrix = tags.get(33550), tags.get(33922), tags.get(34264)
         if scale and tie and len(tie) >= 6:
             self.dx, self.dy = float(scale[0]), float(scale[1])
@@ -318,15 +617,26 @@ class Raster:
             self.nodata = None
         geographic = self.epsg in (4326, 4167)
         self.cell = self.dx * (111320.0 * 0.8 if geographic else 1.0)  # metres, near enough (longitude at 37 S)
-        self.quality = sea.Q_SURVEY if self.cell <= SURVEY_CELL else sea.Q_ESTIMATE
         low = self.name.lower()
-        # an early LiDAR flight is noisier than a ship's survey of the same water: it comes after one
-        self.rank = self.cell + (4.0 if "lidar" in low and self.cell >= 2.0 else 0.0)
-        self.shift = CD_BELOW_NZVD if "nzvd" in low else 0.0
+        label = os.path.join(os.path.basename(os.path.dirname(path)), self.name)
+        self.accuracy, self.year = how_good(label, self.cell)
+        if said is None:
+            said = stated(label)
+        self.sure = said is not None  # it is LINZ's own figure, not what is usual for a survey of its kind and year
+        if self.sure:
+            self.accuracy = said
+        self.quality = sea.Q_SURVEY if self.cell <= SURVEY_CELL else sea.Q_GRID if self.cell <= GRID_CELL else \
+            sea.Q_ESTIMATE
+        if self.cell <= BEST_CELL and self.accuracy <= BEST and self.sure:
+            self.quality = sea.Q_BEST  # good enough for a line every half metre: on LINZ's word only, not on a guess
+        # a survey by how good it is, then the newer, then the finer; a grid by how fine
+        self.rank = self.accuracy - self.year * 1e-5 + self.cell * 1e-4 if self.quality >= sea.Q_SURVEY else self.cell
+        self.shift = CD_BELOW_NZVD if "nzvd" in low or datum == "nzvd" else 0.0
         self.box = (self.x0, self.y0 - self.size[1] * self.dy, self.x0 + self.size[0] * self.dx, self.y0)
-        self.data = None
         self.sign = None
-        self.used = 0
+        self.some = {}  # of the blocks that have been read: where in each there is anything, by squares of SQUARE cells
+
+    SQUARE = 32
 
     @staticmethod
     def _geokeys(tags):
@@ -352,60 +662,170 @@ class Raster:
         raise NotUsable("it is in a map projection this doesn't know (EPSG:%s): export it in NZTM (EPSG:2193)"
                         % code)
 
-    def bytes(self):
-        return self.size[0] * self.size[1] * 4
-
-    def load(self):
+    def _block(self, k):
+        """A block of its numbers, NaN where there are none; None for one with nothing in it"""
+        if self.some.get(k, True) is None:
+            return None
         try:
-            with Image.open(self.path) as im:
-                a = np.asarray(im)
+            a = self.tiff.block(k)
         except Exception as e:
             raise NotUsable("its numbers can't be read (%s)" % type(e).__name__)
-        if a.ndim != 2:
-            raise NotUsable("it is a picture (%d bands), not a grid of depths" % (a.shape[2] if a.ndim == 3 else 0))
-        a = a.astype(np.float32)
-        for top in range(0, a.shape[0], 1024):  # a strip at a time: a depth model can be a very big picture
-            part = a[top:top + 1024]
-            bad = ~np.isfinite(part) | (part > 15000.0) | (part < -15000.0)
+        if k not in self.some:
+            if a is not None:
+                bad = ~np.isfinite(a) | (a > 15000.0) | (a < -15000.0)
+                if self.nodata is not None:
+                    bad |= a == np.float32(self.nodata)
+                if bad.all():
+                    a = None
+                else:
+                    n = self.SQUARE
+                    good = np.zeros((-(-a.shape[0] // n) * n, -(-a.shape[1] // n) * n), dtype=bool)
+                    good[:a.shape[0], :a.shape[1]] = ~bad
+                    self.some[k] = good.reshape(good.shape[0] // n, n, good.shape[1] // n, n).any(axis=(1, 3))
+            if a is None:
+                self.some[k] = None
+        return a
+
+    def load(self):
+        """Read enough of it to know what its numbers are. heights (the sea floor below zero) or depths (the sea floor above
+        zero)? A grid of depths has next to nothing below zero: only what dries"""
+        if self.sign is not None:
+            return
+        n = self.tiff.nx * self.tiff.ny
+        below = known = read = 0
+        # its blocks from here and there in it, until there is enough to go by
+        step = next(s for s in range(max(1, int(n * 0.618)), n + 1) if math.gcd(s, n) == 1) if n > 1 else 1
+        for i in range(n):
+            a = self._block(i * step % n)
+            if a is None:
+                continue
+            part = a[::4, ::4]
+            part = part[np.isfinite(part) & (np.abs(part) <= 15000.0)]
             if self.nodata is not None:
-                bad |= part == np.float32(self.nodata)
-            part[bad] = np.nan
-        some = a[::8, ::8]
-        some = some[np.isfinite(some)]
-        if not len(some):
+                part = part[part != np.float32(self.nodata)]
+            below, known, read = below + int((part < 0).sum()), known + part.size, read + 1
+            if read >= 40 and known >= 20000:
+                break
+        if not known:
             raise NotUsable("it is empty")
-        # heights (the sea floor below zero) or depths (the sea floor above zero)? A grid of depths has next to
-        # nothing below zero: only what dries
-        self.sign = -1.0 if float((some < 0).mean()) > 0.02 else 1.0
-        self.data = a
+        self.sign = -1.0 if below > 0.02 * known else 1.0
+
+    def apart(self, q):
+        """Is a tile clear of the whole file?"""
+        c = q.corners(self.epsg)
+        return c[2] < self.box[0] or c[0] > self.box[2] or c[3] < self.box[1] or c[1] > self.box[3]
+
+    def _blocks(self, x0, y0, x1, y1):
+        """The blocks with any of some cells in them: (which, its left, its top)"""
+        t = self.tiff
+        for j in range(max(0, y0 // t.bh), min(t.ny, (y1 - 1) // t.bh + 1)):
+            for i in range(max(0, x0 // t.bw), min(t.nx, (x1 - 1) // t.bw + 1)):
+                yield j * t.nx + i, i * t.bw, j * t.bh
+
+    def near(self, q):
+        """Has it anything for a tile?"""
+        if self.apart(q):
+            return False
+        c, n = q.corners(self.epsg), self.SQUARE
+        x0, x1 = (int(math.floor((v - self.x0) / self.dx)) for v in (c[0], c[2]))
+        y0, y1 = (int(math.floor((self.y0 - v) / self.dy)) for v in (c[3], c[1]))
+        for k, left, top in self._blocks(x0, y0, x1 + 1, y1 + 1):
+            if k not in self.some:
+                self._block(k)
+            has = self.some[k]
+            if has is not None and has[max(0, y0 - top) // n:max(0, y1 - top) // n + 1,
+                                       max(0, x0 - left) // n:max(0, x1 - left) // n + 1].any():
+                return True
+        return False
+
+    def window(self, x0, y0, w, h):
+        """Some of its cells, NaN where there is nothing; None when there is nothing in any"""
+        out = None
+        for k, left, top in self._blocks(x0, y0, x0 + w, y0 + h):
+            a = self._block(k)
+            if a is None:
+                continue
+            ax, ay = max(x0, left), max(y0, top)
+            bx, by = min(x0 + w, left + a.shape[1], self.size[0]), min(y0 + h, top + a.shape[0], self.size[1])
+            if ax >= bx or ay >= by:
+                continue
+            if out is None:
+                out = np.full((h, w), np.nan, dtype=np.float32)
+            out[ay - y0:by - y0, ax - x0:bx - x0] = a[ay - top:by - top, ax - left:bx - left]
+        if out is not None:
+            with np.errstate(invalid="ignore"):
+                bad = np.abs(out) > 15000.0
+                if self.nodata is not None:
+                    bad |= out == np.float32(self.nodata)
+            out[bad] = np.nan
+        return out
 
     def sample(self, q):
         """Depths (metres below chart datum) at a tile's places, or None when it has nothing there"""
-        c = q.corners(self.epsg)
-        if c[2] < self.box[0] or c[0] > self.box[2] or c[3] < self.box[1] or c[1] > self.box[3]:
+        if self.apart(q):
             return None
-        if self.data is None:
-            self.load()
+        self.load()
         x, y = q.xy(self.epsg)
-        v = bilinear(self.data, (x - self.x0) / self.dx - 0.5, (self.y0 - y) / self.dy - 0.5)
+        fx, fy = (x - self.x0) / self.dx - 0.5, (self.y0 - y) / self.dy - 0.5
+        x0, y0 = max(-3, int(math.floor(fx.min())) - 2), max(-3, int(math.floor(fy.min())) - 2)
+        x1, y1 = min(self.size[0] + 3, int(math.floor(fx.max())) + 4), min(self.size[1] + 3, int(math.floor(fy.max())) + 4)
+        grid = self.window(x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
+        if grid is None:
+            return None
+        v = (bilinear if self.quality >= sea.Q_SURVEY else cubic)(grid, fx - x0, fy - y0)
         return v * self.sign - self.shift
 
 
+def _words(read, names):
+    """What the notes among some files say of a survey: (how far out its depths may be, said_of(); what they are measured
+    from, datum_of()), each None if no note says, or they don't agree. read(name) gives a file's bytes"""
+    metres, datums = set(), set()
+    for name in names:
+        if not name.lower().endswith((".txt", ".xml", ".htm", ".html", ".md")):
+            continue
+        try:
+            text = read(name)[:400000].decode("utf-8", "replace")
+        except (OSError, KeyError, RuntimeError, zipfile.BadZipFile):
+            continue
+        metres.add(said_of(text))
+        datums.add(datum_of(text))
+    metres.discard(None)
+    datums.discard(None)
+    return (metres.pop() if len(metres) == 1 else None, datums.pop() if len(datums) == 1 else None)
+
+
 def local_rasters(folder, unzip_to, say):
-    """The depth files in a folder (and in its zips, opened beside the downloaded tiles): Rasters, finest first"""
+    """The depth files in a folder (and in its zips, opened beside the downloaded tiles): Rasters, finest first. LINZ's
+    own word on how good each is comes with it, in the zip or in a file of the same name beside it"""
     paths = []
+    said = {}  # a file's path -> how far out LINZ says it may be
+
+    def beside(path):  # a note of a loose file's own: the same name, another ending
+        stem = os.path.splitext(path)[0]
+
+        def read(name):
+            with open(name, "rb") as f:
+                return f.read(400000)
+        return _words(read, [stem + e for e in (".txt", ".xml") if os.path.isfile(stem + e)])
     for root, _, files in os.walk(folder):
         for f in sorted(files):
             full = os.path.join(root, f)
             if f.lower().endswith((".tif", ".tiff")):
                 paths.append(full)
+                said[full] = beside(full)
             elif f.lower().endswith(".zip"):
                 try:
                     with zipfile.ZipFile(full) as z:
+                        small = [m.filename for m in z.infolist() if m.file_size < 4000000]
                         for m in z.infolist():
                             base = os.path.basename(m.filename)
                             if not base.lower().endswith((".tif", ".tiff")):
                                 continue
+                            # the notes in its own folder of the zip (several layers can be exported as one), or the zip's
+                            own = [n for n in small if os.path.dirname(n) == os.path.dirname(m.filename)]
+                            words = _words(z.read, own)
+                            if words == (None, None):
+                                words = _words(z.read, small)
                             to = os.path.join(unzip_to, os.path.splitext(f)[0], base)
                             if not os.path.exists(to) or os.path.getsize(to) != m.file_size:
                                 os.makedirs(os.path.dirname(to), exist_ok=True)
@@ -417,52 +837,64 @@ def local_rasters(folder, unzip_to, say):
                                         dst.write(chunk)
                                 os.replace(to + ".tmp", to)
                             paths.append(to)
+                            said[to] = words
                 except (OSError, zipfile.BadZipFile) as e:
                     say("  %s can't be opened (%s): left out" % (f, type(e).__name__))
     out = []
     for p in paths:
+        metres, datum = said.get(p) or (None, None)
         try:
-            r = Raster(p)
+            r = Raster(p, metres, datum)
         except NotUsable as e:
             say("  %s is left out: %s" % (os.path.basename(p), e))
             continue
         out.append(r)
-        say("  %s: a %.4g m grid in %s, %d x %d" % (r.name, r.cell, CRS[r.epsg][0], r.size[0], r.size[1]))
+        say("  %s: a %.4g m grid in %s, %d x %d; its depths good to %.2g m (%s)" % (
+            r.name, r.cell, CRS[r.epsg][0], r.size[0], r.size[1], r.accuracy,
+            "as LINZ says" if r.sure else "what is usual for one like it: LINZ's own figure isn't known here"))
+        if datum == "nzvd":
+            say("    its note says it is in NZVD2016: brought to chart datum, %.2f m under that" % CD_BELOW_NZVD)
+        elif datum not in (None, "cd"):
+            say("    its note says its depths are from \"%s\", which isn't chart datum: they are used as they are, and "
+                "may be out by the difference" % datum)
     return sorted(out, key=lambda r: (r.rank, r.name))
 
 
-class Files:
-    """The user's depth files as one source, no more of them in memory at once than fits"""
-    ROOM = 1500 << 20  # bytes
+class _FileSource:
+    """A depth file as a source. One that turns out not to be readable is left out from then on, and said to be"""
 
-    def __init__(self, rasters, say):
-        self.rasters = rasters
+    def __init__(self, raster, say):
+        self.raster = raster
         self.say = say
-        self.loaded = []
+        self.name = "%s (%.4g m)" % (raster.name, raster.cell)
+        self.rank = raster.rank
+        self.quality = raster.quality
+        self.join = JOIN[self.quality]
+        self.fine = self.quality >= sea.Q_SURVEY
+        self.bad = False
 
-    def sample(self, raster, q):
+    def _try(self, what, q, nothing):
+        if self.bad:
+            return nothing
         try:
-            if raster.data is None:
-                c = q.corners(raster.epsg)
-                b = raster.box
-                if c[2] < b[0] or c[0] > b[2] or c[3] < b[1] or c[1] > b[3]:
-                    return None
-                while self.loaded and sum(r.bytes() for r in self.loaded) + raster.bytes() > self.ROOM:
-                    self.loaded.pop(0).data = None
-                raster.load()
-                self.loaded.append(raster)
-            return raster.sample(q)
+            return what(q)
         except NotUsable as e:
-            self.say("  %s is left out: %s" % (raster.name, e))
-            raster.box = (1.0, 1.0, 0.0, 0.0)  # nothing is in it from now on
-            return None
+            self.say("  %s is left out: %s" % (self.raster.name, e))
+            self.bad = True
+            return nothing
+
+    def sample(self, q):
+        return self._try(self.raster.sample, q, None)
+
+    def near(self, q):
+        return self._try(self.raster.near, q, False)
 
 
 # ---- LINZ's coastal LiDAR, from LINZ Basemaps ---------------------------------------------------------------------
-def terrain(img):
+def terrain(img, reach=4):
     """The heights in a Terrain-RGB tile (metres, NaN where there are none). Where LINZ has no data the tile says
     exactly 0.0 m, which is also what the beach says where it crosses that height: those are kept only where
-    higher and lower ground both lie within four pixels (10 m)."""
+    higher and lower ground both lie within reach pixels (10 m)."""
     a = np.asarray(img.convert("RGBA")).astype(np.int32)
     v = (a[..., 0] << 16) | (a[..., 1] << 8) | a[..., 2]
     h = (v * 0.1 - 10000.0).astype(np.float32)
@@ -470,19 +902,22 @@ def terrain(img):
     ok = (a[..., 3] == 255) & ~zero
     if not ok.any():
         return None
-    beach = zero & grow(ok & (h > 0.0), 4) & grow(ok & (h < 0.0), 4)
+    beach = zero & grow(ok & (h > 0.0), reach) & grow(ok & (h < 0.0), reach) if zero.any() else zero
     h[beach] = 0.05
     h[~(ok | beach)] = np.nan
     return h
 
 
 class Lidar:
-    """LINZ's coastal LiDAR, a 1 m grid in NZVD2016, asked for as NZTM2000Quad tiles of 2.4 m pixels: as fine as
-    the T-Deck's closest zoom shows. fetch(z, x, y) gives a tile's picture, or None for none."""
+    """LINZ's coastal LiDAR, a 1 m grid in NZVD2016, asked for as NZTM2000Quad tiles of 0.6 m pixels: every value of
+    it. fetch(z, x, y) gives a tile's picture, or None for none."""
     name = "LINZ coastal LiDAR, 1 m (2024-26)"
-    rank = 1.0
+    rank = USUAL["coastal lidar"] - 0.02025  # (2025's)
     quality = sea.Q_SURVEY
-    Z = 14  # 2.39 m a pixel
+    join = JOIN[sea.Q_SURVEY]
+    fine = True
+    Z = 16  # 0.6 m a pixel: LINZ's tiles take the nearest value of its 1 m grid, and at this zoom none of them is left out
+    ZS = (16, 15, 14)  # (if LINZ doesn't have that zoom: the next ones)
     LOOK = 10  # the zoom looked at first, to see where there is any LiDAR at all: 38 m a pixel
 
     def __init__(self, fetch, say, workers=8):
@@ -518,6 +953,12 @@ class Lidar:
         if not self.have:
             self.say("  none in this area")
             return 0
+        if not self._there(sorted(self.have)[len(self.have) // 2]):  # LINZ hasn't this zoom: the one before it
+            lower = [z for z in self.ZS if z < self.Z]
+            if lower:
+                self.say("  LINZ doesn't send it at zoom %d: asking at zoom %d" % (self.Z, lower[0]))
+                self.Z, self.have = lower[0], set()
+                return self.plan(boxes)
         self.say("  %s of it to get (kept on this computer afterwards)" % sea_plural(len(self.have), "tile"))
         done = 0
         for _ in self._all(self.Z, sorted(self.have)):
@@ -528,6 +969,16 @@ class Lidar:
             self.say("  %s of LiDAR wouldn't come: those squares are filled from the coarser depths this time. "
                      "Run it again to get them." % sea_plural(self.lost, "tile"))
         return len(self.have)
+
+    def _there(self, t):
+        """Does a tile that should have LiDAR in it come with any, at this zoom?"""
+        try:
+            img = self.fetch(self.Z, *t)
+            return img is not None and terrain(img, 4 << max(0, self.Z - 14)) is not None
+        except Exception as e:
+            if type(e).__name__ in ("Halt", "Stopped", "FetchLimit", "KeyboardInterrupt"):
+                raise
+            return False
 
     def _all(self, z, tiles):
         """Fetch many tiles at once: yields (x, y, picture or None)"""
@@ -560,18 +1011,27 @@ class Lidar:
             return self.mem[key]
         try:
             img = self.fetch(self.Z, x, y)
-            h = None if img is None else terrain(img)
+            h = None if img is None else terrain(img, 4 << max(0, self.Z - 14))
         except Exception as e:
             if type(e).__name__ in ("Halt", "Stopped", "FetchLimit"):
                 raise
             h = None
         self.mem[key] = h
-        if len(self.mem) > 64:
+        if len(self.mem) > 600:
             self.mem.popitem(last=False)
         return h
 
-    def sample(self, q):
+    def near(self, q):
+        """Is there any LiDAR for a tile?"""
         if not self.have:
+            return False
+        e0, n0, e1, n1 = q.corners(2193)
+        m = QUAD_M0 / (1 << self.Z) * 256.0
+        return any((x, y) in self.have for y in range(int((QUAD_N0 - n1) // m), int((QUAD_N0 - n0) // m) + 1)
+                   for x in range(int((e0 - QUAD_E0) // m), int((e1 - QUAD_E0) // m) + 1))
+
+    def sample(self, q):
+        if not self.near(q):
             return None
         e, n = q.xy(2193)
         m = QUAD_M0 / (1 << self.Z)
@@ -599,7 +1059,9 @@ class NiwaGrid:
     in quarter-degree squares of longitude and latitude. get(url) gives the bytes of a TIFF, or None."""
     name = "NIWA Bay of Plenty grid, 25 m (2018)"
     rank = 25.0
-    quality = sea.Q_ESTIMATE
+    quality = sea.Q_GRID
+    join = JOIN[sea.Q_GRID]
+    fine = False
     STEP = 0.00025  # degrees a pixel: about 22 m east-west and 28 m north-south here
     SIDE = 0.25  # degrees a square
     EDGE = 2  # pixels of its neighbours round each square
@@ -635,10 +1097,12 @@ class NiwaGrid:
         except OSError:
             pass
         grid = self._read(data)
-        if grid is None:
+        if grid is None and data != b"none":
             data = self.get(self.url(i, j))
             grid = self._read(data)
-            if grid is not None:
+            if grid is None and self.empty:  # it answered, and has nothing there: not asked again
+                data = b"none"
+            if grid is not None or data == b"none":
                 try:
                     os.makedirs(self.folder, exist_ok=True)
                     with open(path + ".tmp", "wb") as f:
@@ -654,7 +1118,8 @@ class NiwaGrid:
         return grid
 
     def _read(self, data):
-        if not data:
+        self.empty = False  # what came was a grid, with no depth in it
+        if not data or data == b"none":
             return None
         try:
             a = np.asarray(Image.open(io.BytesIO(data)))
@@ -665,7 +1130,8 @@ class NiwaGrid:
             return None
         a = a.astype(np.float32)
         a[~np.isfinite(a) | (np.abs(a) > 15000.0)] = np.nan
-        return a if np.isfinite(a).any() else None
+        self.empty = not np.isfinite(a).any()
+        return None if self.empty else a
 
     def sample(self, q):
         b, box = q.box, self.box
@@ -681,7 +1147,7 @@ class NiwaGrid:
                 fy = ((j + 1) * self.SIDE - q.lat) / self.STEP + self.EDGE - 0.5
                 mine = (q.lon >= i * self.SIDE) & (q.lon < (i + 1) * self.SIDE) & \
                        (q.lat >= j * self.SIDE) & (q.lat < (j + 1) * self.SIDE)
-                v = np.where(mine, -bilinear(grid, fx, fy), np.nan)
+                v = np.where(mine, -cubic(grid, fx, fy), np.nan)
                 out = v if out is None else np.where(np.isfinite(out), out, v)
         return out
 
@@ -924,8 +1390,10 @@ class Sounder:
 
     def __init__(self, points, exact):
         self.name = "your own sounder logs" + ("" if exact else ", tide not known")
-        self.rank = 8.0 if exact else 30.0
+        self.rank = USUAL["sounder"] if exact else 30.0
         self.quality = sea.Q_SURVEY if exact else sea.Q_ESTIMATE
+        self.join = JOIN[self.quality]
+        self.fine = True
         n = 256.0 * (1 << self.Z)
         px = ((points[:, 0] + 180.0) / 360.0 * n).astype(np.int64)
         py = ((1.0 - np.arcsinh(np.tan(np.radians(points[:, 1]))) / math.pi) / 2.0 * n).astype(np.int64)
@@ -959,6 +1427,14 @@ class Sounder:
         if len(self.mem) > 64:
             self.mem.popitem(last=False)
         return got
+
+    def near(self, q):
+        """Did the boat go anywhere near a tile?"""
+        n = float(1 << self.Z)
+        x0, x1 = ((v + 180.0) / 360.0 * n for v in (q.box[0], q.box[2]))
+        y0, y1 = ((1.0 - math.asinh(math.tan(math.radians(v))) / math.pi) / 2.0 * n for v in (q.box[3], q.box[1]))
+        return any((x, y) in self.at for y in range(int(y0 - 0.2), int(y1 + 0.2) + 1)
+                   for x in range(int(x0 - 0.2), int(x1 + 0.2) + 1))
 
     def sample(self, q):
         n = 256.0 * (1 << self.Z)
@@ -1075,6 +1551,8 @@ class Chart:
     name = "LINZ chart soundings and contours, interpolated"
     rank = 40.0
     quality = sea.Q_ESTIMATE
+    join = JOIN[sea.Q_ESTIMATE]
+    fine = False
     Z = 12  # the grid: 31 m a cell
     REACH = 2000.0  # metres
 
@@ -1138,7 +1616,222 @@ class Chart:
         n = 256.0 * (1 << self.Z)
         fx = (q.lon + 180.0) / 360.0 * n - self.origin[0] - 0.5
         fy = (1.0 - np.arcsinh(np.tan(np.radians(q.lat))) / math.pi) / 2.0 * n - self.origin[1] - 0.5
-        return bilinear(self.grid, fx, fy)
+        if fx.max() < 0 or fy.max() < 0 or fx.min() > self.grid.shape[1] or fy.min() > self.grid.shape[0]:
+            return None
+        return cubic(self.grid, fx, fy)
+
+
+class Offshore:
+    """The open sea, beyond the grids and the close charts: an ocean grid, moved up or down to agree with every sounding and
+    contour the charts have, less and less with the distance from one. ocean: a source of that grid's depths, or None (then
+    there is only what lies between soundings no more than REACH apart); get() gives chart_points() of every chart, or raises
+    NotUsable"""
+    name = "GMRT ocean grid, set to LINZ's chart soundings"
+    rank = 400.0
+    quality = sea.Q_ROUGH
+    join = None  # nothing is coarser
+    fine = False
+    Z = 10  # 122 m a cell
+    REACH = 6000.0  # metres
+
+    def __init__(self, ocean, get, box, land, say):
+        self.ocean = ocean
+        self.get = get
+        self.box = box
+        self.land = land
+        self.say = say
+        self.grid = None
+        self.tried = False
+
+    def build(self):
+        self.tried = True
+        ax, ay = sea.lonlat_to_px(self.box[0], self.box[3], self.Z)
+        bx, by = sea.lonlat_to_px(self.box[2], self.box[1], self.Z)
+        x0, y0, w, h = int(ax), int(ay), int(bx) - int(ax) + 1, int(by) - int(ay) + 1
+        n = 256.0 * (1 << self.Z)
+        lon = (np.arange(w) + x0 + 0.5) / n * 360.0 - 180.0
+        lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (np.arange(h) + y0 + 0.5) / n))))
+        lon, lat = np.meshgrid(lon, lat)
+        base = None if self.ocean is None else self.ocean.sample(Query(lon, lat))
+        if base is not None and not np.isfinite(base).any():
+            base = None
+        try:
+            pts = self.get()
+        except NotUsable:
+            pts = np.zeros((0, 4))
+        px = ((pts[:, 0] + 180.0) / 360.0 * n).astype(np.int64) - x0
+        py = ((1.0 - np.arcsinh(np.tan(np.radians(pts[:, 1]))) / math.pi) / 2.0 * n).astype(np.int64) - y0
+        ok = (px >= 0) & (px < w) & (py >= 0) & (py < h)
+        total, count = np.zeros((h, w)), np.zeros((h, w))
+        np.add.at(total, (py[ok], px[ok]), pts[ok, 2])
+        np.add.at(count, (py[ok], px[ok]), 1.0)
+        known = count > 0
+        value = (total / np.maximum(count, 1.0)).astype(np.float32)
+        if base is not None:
+            known &= np.isfinite(base)
+            value = np.where(known, value - np.nan_to_num(base), 0.0).astype(np.float32)
+        if known.sum() < 20 and base is None:
+            self.say("  Neither the ocean grid nor the charts' soundings came: the open sea is left empty this time. Run it "
+                     "again later.")
+            return
+        if known.any():
+            cell = 156543.03392 / (1 << self.Z) * math.cos(math.radians((self.box[1] + self.box[3]) / 2))
+            r = max(1, int(self.REACH / cell / 4))
+            between = sea_join.tent(fill_between(value, known), 1)
+            near = np.clip(sea_join.tent(spread(known, self.REACH / cell * 0.75).astype(np.float32), r) * 1.02, 0.0, 1.0)
+            self.grid = (np.where(near > 0.5, between, np.nan) if base is None else base + between * near).astype(np.float32)
+        else:
+            self.grid = base.astype(np.float32)
+        self.origin = (x0, y0)
+
+    def sample(self, q):
+        if not self.tried:
+            self.build()
+        return None if self.grid is None else Chart.sample(self, q)
+
+
+class Shoals:
+    """What the charts have standing up from the sea floor: rocks, wrecks and shallow soundings that a grid runs over. Each is
+    put back in it as a cone, one in SLOPE steep. points: (longitude, latitude, depth); ground(lon, lat): the depths without
+    them"""
+    SLOPE = 5.0
+    ROUND = 60.0  # metres: a chart's soundings aren't placed closer than this, so a slope that near may be what it is on
+    LEAST = 1.5  # metres: one that stands up less than this (and a twentieth of the depth) isn't worth it
+    WIDEST = 300.0
+
+    def __init__(self, points, ground):
+        self.at = collections.defaultdict(list)  # by tiles of zoom 13: (longitude, latitude, depth, how far it reaches)
+        self.count = 0
+        p = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        if not len(p):
+            return
+        k = 1.0 / (111320.0 * np.cos(np.radians(p[:, 1])))
+        least = here = None
+        for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (0.7, 0.7), (0.7, -0.7), (-0.7, 0.7), (-0.7, -0.7)):
+            d = ground(p[:, 0:1] + (dx * self.ROUND * k)[:, None], p[:, 1:2] + dy * self.ROUND / 110950.0)[0][:, 0]
+            here = d if here is None else here
+            least = d if least is None else np.fmin(least, d)
+        with np.errstate(invalid="ignore"):
+            up = here - p[:, 2]
+            stands = np.isfinite(here) & (least - p[:, 2] > self.LEAST + 0.05 * np.abs(p[:, 2]))
+        for lon, lat, d, u in np.column_stack([p, up])[stands].tolist():
+            r = min(self.WIDEST, u * self.SLOPE)
+            x, y = sea.lonlat_to_px(lon, lat, 13)
+            m = r / (156543.03392 / (1 << 13) * math.cos(math.radians(lat)))
+            for ty in range(int((y - m) // 256), int((y + m) // 256) + 1):
+                for tx in range(int((x - m) // 256), int((x + m) // 256) + 1):
+                    self.at[(tx, ty)].append((lon, lat, d, r))
+            self.count += 1
+
+    def lift(self, lon, lat, dep, qual):
+        """Put them in some depths (in place). How high each stands is the chart's; its shape isn't known, so what it changes
+        is an estimate"""
+        if not self.at:
+            return
+        x0, y0 = sea.lonlat_to_px(float(lon.min()), float(lat.max()), 13)
+        x1, y1 = sea.lonlat_to_px(float(lon.max()), float(lat.min()), 13)
+        some = {s for ty in range(int(y0) >> 8, (int(y1) >> 8) + 1) for tx in range(int(x0) >> 8, (int(x1) >> 8) + 1)
+                for s in self.at.get((tx, ty), ())}
+        for slon, slat, d, r in some:
+            c = math.cos(math.radians(slat)) * 111320.0
+            if slon + r / c < lon.min() or slon - r / c > lon.max() or slat + r / 110950.0 < lat.min() or \
+                    slat - r / 110950.0 > lat.max():
+                continue
+            far = np.hypot((lon - slon) * c, (lat - slat) * 110950.0)
+            with np.errstate(invalid="ignore"):
+                cone = np.where(far < r, d + far / self.SLOPE, np.inf)
+                up = cone < dep
+                np.copyto(dep, np.where(up, cone, dep).astype(dep.dtype))
+                np.copyto(qual, np.where(up & (qual > sea.Q_ESTIMATE), sea.Q_ESTIMATE, qual).astype(qual.dtype))
+
+
+def rock_points(features):
+    """The rocks, wrecks and obstructions among a chart's features: [(longitude, latitude, the depth over it or None)]. Those
+    that stay dry, or cover and uncover, are left to the topo map, which has them"""
+    out = []
+    for f in features:
+        p = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+        xy = feature_point(f)
+        try:
+            level = int(float(p.get("watlev") or 3))
+        except (TypeError, ValueError):
+            level = 3
+        try:
+            over = float(p["valsou"])
+        except (KeyError, TypeError, ValueError):
+            over = None
+        if xy is None or level in (1, 2, 4) or (over is not None and not -1.0 < over < 2000.0):
+            continue
+        if over is not None and over < 0.05:
+            over = None
+        out.append((xy[0], xy[1], over))
+    return out
+
+
+def apart(points, metres):
+    """Points without those within some metres of one before them"""
+    seen, out = {}, []
+    step = metres / 110950.0
+    for p in points:
+        k = math.cos(math.radians(p[1]))
+        i, j = int(p[0] * k / step), int(p[1] / step)
+        if any(math.hypot((p[0] - a) * k, p[1] - b) < step for di in (-1, 0, 1) for dj in (-1, 0, 1)
+               for a, b in seen.get((i + di, j + dj), ())):
+            continue
+        seen.setdefault((i, j), []).append((p[0], p[1]))
+        out.append(p)
+    return out
+
+
+def fetch_big(requests, url, path, size, md5, say, nap, agent):
+    """A big file, kept with the tiles: a part at a time, going on from where an earlier try stopped. Raises NotUsable when it
+    won't come. nap(0): raises when the run is to stop."""
+    part = path + ".part"
+    why = "no answer"
+    for attempt in range(8):
+        have = os.path.getsize(part) if os.path.exists(part) else 0
+        ask = {"User-Agent": agent}
+        if have:
+            ask["Range"] = "bytes=%d-" % have
+        wait = 5.0 * (attempt + 1)
+        try:
+            with requests.get(url, headers=ask, stream=True, timeout=(15, 90)) as r:
+                if r.status_code == 200:
+                    have = 0  # all of it again
+                elif r.status_code == 429:
+                    wait = min(300.0, float(r.headers.get("Retry-After") or 60))
+                if r.status_code in (200, 206):
+                    told = have
+                    with open(part, "ab" if have else "wb") as f:
+                        for chunk in r.iter_content(1 << 20):
+                            nap(0)
+                            f.write(chunk)
+                            have += len(chunk)
+                            if have - told >= 25e6:
+                                told = have
+                                say("  %.0f of %.0f MB" % (have / 1e6, size / 1e6))
+                elif r.status_code != 416:  # (416: all of it is here already)
+                    why = "HTTP %d" % r.status_code
+                    if r.status_code in (401, 403, 404, 410):
+                        break
+                    nap(wait)
+                    continue
+        except OSError as e:  # what requests raises is one too
+            why = type(e).__name__
+            nap(wait)
+            continue
+        h = hashlib.md5()
+        with open(part, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 22), b""):
+                h.update(chunk)
+        if md5 is None or h.hexdigest() == md5:
+            os.replace(part, path)
+            return path
+        why = "it came damaged, or cut short"
+        if have >= size * 0.999 or attempt > 3:
+            os.remove(part)
+        nap(wait)
+    raise NotUsable(why)
 
 
 # ---- The names --------------------------------------------------------------------------------------------------
@@ -1625,16 +2318,75 @@ def sea_plural(n, one):
     return "%d %s%s" % (n, one, "" if n == 1 else "s")
 
 
+def biggest(mask):
+    """The largest piece of a mask that hangs together (side by side, or one above the other), as a mask"""
+    h, w = mask.shape
+    edge = np.zeros((h, w + 2), dtype=np.int8)
+    edge[:, 1:-1] = mask
+    edge = np.diff(edge, axis=1)
+    row, first = np.nonzero(edge == 1)  # the runs of each row
+    last = np.nonzero(edge == -1)[1]
+    n = len(row)
+    if not n:
+        return np.zeros_like(mask)
+    width = w + 2
+    start, stop = row * width + first, row * width + last
+    # the runs of the next row that a run touches: from the first that ends past its start to the last that begins before its end
+    lo = np.searchsorted(stop, (row + 1) * width + first, side="right")
+    hi = np.searchsorted(start, (row + 1) * width + last, side="left")
+    many = np.maximum(hi - lo, 0)
+    a = np.repeat(np.arange(n), many)
+    b = np.repeat(lo, many) + (np.arange(int(many.sum())) - np.repeat(np.cumsum(many) - many, many))
+    up = list(range(n))
+
+    def top(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    for i, j in zip(a.tolist(), b.tolist()):
+        i, j = top(i), top(j)
+        if i != j:
+            up[max(i, j)] = min(i, j)
+    of = np.array([top(i) for i in range(n)])
+    size = np.bincount(of, weights=(last - first).astype(np.float64), minlength=n)
+    keep = of == int(size.argmax())
+    out = np.zeros((h, w + 2), dtype=np.int8)
+    np.add.at(out, (row[keep], first[keep]), 1)
+    np.add.at(out, (row[keep], last[keep]), -1)
+    return np.cumsum(out, axis=1, dtype=np.int8)[:, :w].astype(bool)
+
+
+def how_far(mask, most):
+    """How many cells each is from the nearest of the mask's, up to most (further: most + 1)"""
+    h, w = mask.shape
+    col = np.arange(w, dtype=np.float32)[None, :]
+    left = np.maximum.accumulate(np.where(mask, col, -1e6), axis=1)
+    right = np.minimum.accumulate(np.where(mask, col, 1e6)[:, ::-1], axis=1)[:, ::-1]
+    side = np.minimum(np.minimum(col - left, right - col), most + 1.0).astype(np.float32) ** 2
+    out = side.copy()
+    for dy in range(1, int(most) + 1):
+        np.minimum(out[dy:], side[:-dy] + dy * dy, out=out[dy:])
+        np.minimum(out[:-dy], side[dy:] + dy * dy, out=out[:-dy])
+    return np.minimum(np.sqrt(out), most + 1.0)
+
+
 class Coast(sea_print.Printed):
     """The sea floor of a coast. topo(z, x, y) gives a topo tile's picture (RGBA) or None where the topo map has
     none; sources are tried finest first; names() gives (points, unplaced). series: the topo maps that go under it
     (sea_print.Series, the one furthest out first); without them topo's own tile goes under at every zoom."""
     every = False
-    MASK_Z = 13  # the zoom the topo map is read at to tell land from sea (15 m a pixel)
-    SHORE_Z = 11  # and the zoom the map's limits are kept at (49 m a pixel)
+    MASK_Z = 13  # the zoom the topo map is read at to tell land from sea (15 m a pixel),
+    WATER_Z = 12  # the one what is sea is kept at (31 m),
+    SHORE_Z = 11  # how far inland a place is (61 m),
+    LIMIT_Z = 10  # and the map's limits (122 m a pixel)
+    TILE_Z = 16  # and the zoom whose tiles are known to have sea in them, or not
+    LOOK_IN = 2600.0  # metres: how far inland it is worked out how far inland a place is
 
     closed = ()  # the areas closed to fishing (sea.Closed)
+    signs = ()  # and those with only a name: (name, longitude, latitude)
     closed_note = ""  # what info.txt says of them
+    hazards = None  # a function that gives (soundings: (lon, lat, depth), rocks: (lon, lat, depth or None)) off the charts
 
     def __init__(self, topo, sources, names=None, areas=AREAS, west=WEST, sea_rgb=(206, 228, 242), say=print,
                  title="Coromandel", credit="", stop=RuntimeError, series=None):
@@ -1649,15 +2401,18 @@ class Coast(sea_print.Printed):
         self.say = say
         self.title = title
         self.credit = credit
-        self.inside = None  # the map's limits: a picture at SHORE_Z, True within SHORE_M of the chosen coast
+        self.inside = None  # the map's limits: a picture at LIMIT_Z, 1 within SHORE_M of the chosen coast, soft at the edge
         self.origin = None  # its top left corner, in tiles at SHORE_Z
-        self.land = None  # the same picture's land
+        self.land = None  # what is land, at SHORE_Z
+        self.joins = None  # the sources brought to each other where they meet, once they're all there
+        self.shoals = None
+        self.rocks = ()  # the charts' rocks: (longitude, latitude, the depth over it or None)
         self.filled = collections.Counter()
-        self.water = collections.Counter()  # for each area: its water within the limits, in pixels,
-        self.known = collections.Counter()  # how much of that has a depth,
-        self.surveyed = collections.Counter()  # how much a surveyed one,
-        self.deep = collections.Counter()  # and how much is deeper than the map goes
+        self.water = collections.Counter()  # for each area: its water within the limits, in cells,
+        self.good = collections.Counter()  # and (area, quality): how much of it has depths that good
+        self.counted = set()
         self.series = tuple(series or (sea_print.Series(topo, z, (z,), sea_print.EM, ()) for z in range(5, 20)))
+        self.grids = {}
         self._start()
 
     # -- the limits
@@ -1667,168 +2422,435 @@ class Coast(sea_print.Printed):
         pad_lat = (sea.SHORE_M + 1500.0) / 110950.0
         lat0, lat1 = min(p[1] for p in pts) - pad_lat, max(p[1] for p in pts) + pad_lat
         pad_lon = (sea.SHORE_M + 1500.0) / (111320.0 * math.cos(math.radians((lat0 + lat1) / 2)))
-        return min(p[0] for p in pts) - pad_lon, lat0, max(p[0] for p in pts) + pad_lon, lat1
+        lon0 = min(p[0] for p in pts) - pad_lon
+        if self.west:
+            lon0 = max(lon0, min(p[0] for p in self.west) - 0.02)
+        return lon0, lat0, max(p[0] for p in pts) + pad_lon, lat1
+
+    def _shore(self, z, tx0, ty0, nx, ny):
+        """Read the topo map's tiles (nx x ny of them from tx0, ty0): what is land, a row of tiles at a time"""
+        missing = []
+
+        def tile(t):
+            try:
+                img = self.topo(z, *t)
+            except Exception as e:
+                if type(e).__name__ != "Failed":  # the builder's "this tile wouldn't come"
+                    raise
+                missing.append(t)
+                return None
+            if img is None:
+                return None
+            rgba = img.convert("RGBA")
+            return np.asarray(rgba.resize((256, 256)) if rgba.size != (256, 256) else rgba)
+
+        def blues(t):
+            """How often each blue is in a tile: the commonest is the sea's, as the topo map really has it"""
+            try:
+                a = tile(t)
+            except Exception as e:  # Halt and Stopped as well: they are raised again in the main thread
+                return e
+            if a is None:
+                return None
+            a = a[::4, ::4]
+            a = a[(a[..., 3] > 127) & (a[..., 2].astype(np.int16) >= a[..., 0].astype(np.int16) + 10)]
+            return collections.Counter(map(tuple, (a[:, :3] >> 1 << 1).tolist()))
+        seen = collections.Counter()
+        tiles = [(tx0 + i, ty0 + j) for j in range(ny) for i in range(nx)]
+        with ThreadPoolExecutor(max_workers=max(1, self.workers)) as pool:
+            for n, got in enumerate(pool.map(blues, tiles)):
+                if isinstance(got, Exception):
+                    raise got
+                if got:
+                    seen.update(got)
+                if n and n % 1000 == 0:
+                    self.say("  %d / %d" % (n, len(tiles)))
+        if missing:
+            raise self.stop("%s of the topo map wouldn't come, and the shore can't be read without them. Run the "
+                            "same command again: it only asks for what's missing." % sea_plural(len(missing), "tile"))
+        if seen:
+            top = np.array(seen.most_common(1)[0][0], dtype=np.int16)
+            if np.abs(top - np.array(self.sea_rgb, dtype=np.int16)).max() <= 40:
+                self.sea_rgb = tuple(int(v) for v in top)
+        want = np.array(self.sea_rgb, dtype=np.int16)
+
+        def row(j):
+            """(what isn't sea, what isn't sea nor the map grid) in a row of tiles; once more, from the PC now"""
+            land = np.zeros((256, nx * 256), dtype=bool)
+            busy = np.zeros((256, nx * 256), dtype=bool)
+            for i in range(nx if 0 <= j < ny else 0):
+                a = tile((tx0 + i, ty0 + j))
+                if a is None:
+                    continue
+                m = (np.abs(a[..., :3].astype(np.int16) - want).max(axis=2) > sea.SEA_TOL) & (a[..., 3] >= 128)
+                land[:, i * 256:i * 256 + 256] = m
+                if m.any() and not m.all():
+                    m = m & (np.minimum(*self.grid(z, tx0 + i, ty0 + j)) > 2.0)
+                busy[:, i * 256:i * 256 + 256] = m
+            return land, busy
+        past = np.ones((1, nx * 256), dtype=bool)  # (off the edge of it all nothing is known: that isn't sea)
+        above, (here, busy) = past, row(0)
+        for j in range(ny):
+            below = row(j + 1)
+            # names and symbols printed on the sea are a pixel or two wide: land is at least three
+            sea_ = ~np.concatenate([above[-1:], here, below[0][:1] if j + 1 < ny else past])
+            sea_ = sea_[:-2] | sea_[1:-1] | sea_[2:]
+            wide = sea_.copy()
+            wide[:, 1:] |= sea_[:, :-1]
+            wide[:, :-1] |= sea_[:, 1:]
+            yield j, here & ~wide, busy
+            above, (here, busy) = here, below
 
     def limits(self):
-        """Work out where the map goes: the land the areas pick out, and everything within SHORE_M of it"""
+        """Work out where the map goes: the land the areas pick out, and everything within SHORE_M of it; what is sea, and how
+        far from it each place on the mainland is"""
         if self.inside is not None:
             return
         z = self.MASK_Z
         lon0, lat0, lon1, lat1 = self.bounds()
         ax, ay = sea.lonlat_to_px(lon0, lat1, z)
         bx, by = sea.lonlat_to_px(lon1, lat0, z)
-        tx0, ty0 = (int(ax) // 256) & ~3, (int(ay) // 256) & ~3  # a corner the coarser zoom shares
-        tx1, ty1 = (int(bx) // 256) | 3, (int(by) // 256) | 3
+        out = (1 << (z - self.LIMIT_Z)) - 1
+        tx0, ty0 = (int(ax) // 256) & ~out, (int(ay) // 256) & ~out  # whole tiles of the coarsest zoom
+        tx1, ty1 = (int(bx) // 256) | out, (int(by) // 256) | out
         nx, ny = tx1 - tx0 + 1, ty1 - ty0 + 1
+        self.origin = (tx0 >> (z - self.SHORE_Z), ty0 >> (z - self.SHORE_Z))
         self.say("Reading the shore from the topo map (%s at zoom %d)" % (sea_plural(nx * ny, "tile"), z))
-        land = np.zeros((ny * 256, nx * 256), dtype=bool)
-        seen = collections.Counter()
-        missing = 0
-
-        def tile(tx, ty):
-            try:
-                img = self.topo(z, tx, ty)
-            except Exception as e:
-                if type(e).__name__ != "Failed":  # the builder's "this tile wouldn't come"
-                    raise
-                return False
-            if img is None:
-                return None
-            rgba = img.convert("RGBA")
-            return np.asarray(rgba.resize((256, 256)) if rgba.size != (256, 256) else rgba)
-        # once through for the sea's colour as the topo map really has it, once more (from the PC now) for the land
-        for ty in range(ty0, ty1 + 1):
-            for tx in range(tx0, tx1 + 1):
-                a = tile(tx, ty)
-                if a is False:
-                    missing += 1
-                if a is None or a is False:
-                    continue
-                blue = a[::4, ::4]
-                blue = blue[(blue[..., 3] > 127) & (blue[..., 2].astype(np.int16) >= blue[..., 0].astype(np.int16) + 10)]
-                seen.update(map(tuple, (blue[:, :3] >> 1 << 1).tolist()))
-        if missing:
-            raise self.stop("%s of the topo map wouldn't come, and the shore can't be read without them. Run the "
-                            "same command again: it only asks for what's missing." % sea_plural(missing, "tile"))
-        if seen:
-            top = np.array(seen.most_common(1)[0][0], dtype=np.int16)
-            if np.abs(top - np.array(self.sea_rgb, dtype=np.int16)).max() <= 40:
-                self.sea_rgb = tuple(int(v) for v in top)
-        want = np.array(self.sea_rgb, dtype=np.int16)
-        for ty in range(ty0, ty1 + 1):
-            for tx in range(tx0, tx1 + 1):
-                a = tile(tx, ty)
-                if a is None or a is False:
-                    continue
-                wet = (np.abs(a[..., :3].astype(np.int16) - want).max(axis=2) <= sea.SEA_TOL) | (a[..., 3] < 128)
-                land[(ty - ty0) * 256:(ty - ty0 + 1) * 256, (tx - tx0) * 256:(tx - tx0 + 1) * 256] = ~wet
-        # names and symbols printed on the sea are a pixel or two wide: land is at least three
-        solid = ~grow(~land, 1)
-        pick = Image.new("1", (nx * 256, ny * 256), 0)
-        draw = ImageDraw.Draw(pick)
-
-        def px(poly):
-            out = []
-            for lon, lat in poly:
-                x, y = sea.lonlat_to_px(lon, lat, z)
-                out.append((x - tx0 * 256, y - ty0 * 256))
-            return out
-        for _, poly in self.areas:
-            draw.polygon(px(poly), fill=1)
-        coast = solid & np.asarray(pick, dtype=bool)
-        k = z - self.SHORE_Z
-        f = 1 << k
-        small = coast.reshape(ny * 256 // f, f, nx * 256 // f, f).any(axis=(1, 3))
+        half = np.zeros((ny * 128, nx * 128), dtype=bool)  # land at WATER_Z
+        some = np.zeros((ny * 32, nx * 32), dtype=bool)  # any land at all in a cell of LIMIT_Z's
+        self.busy = np.zeros((ny * 4, nx * 4), dtype=bool)  # zoom 15's tiles with anything but sea on the topo map
+        for j, solid, busy in self._shore(z, tx0, ty0, nx, ny):
+            # (a cell with any sea in it is sea: a channel a pixel wide still leads to the harbour behind it)
+            half[j * 128:j * 128 + 128] = solid.reshape(128, 2, nx * 128, 2).all(axis=(1, 3))
+            some[j * 32:j * 32 + 32] = solid.reshape(32, 8, nx * 32, 8).any(axis=(1, 3))
+            self.busy[j * 4:j * 4 + 4] = busy.reshape(4, 64, nx * 4, 64).any(axis=(1, 3))
         mid_lat = (lat0 + lat1) / 2
-        metres = 156543.03392 / (1 << self.SHORE_Z) * math.cos(math.radians(mid_lat))
-        inside = spread(small, sea.SHORE_M / metres)
-        if self.west:
-            east = Image.new("1", (small.shape[1], small.shape[0]), 0)
-            line = [(x / f, y / f) for x, y in px(self.west)]
-            ImageDraw.Draw(east).polygon(line + [(small.shape[1] + 9, line[-1][1]), (small.shape[1] + 9, line[0][1])],
-                                         fill=1)
-            inside &= np.asarray(east, dtype=bool)
-        self.inside = inside
-        self.land = solid.reshape(ny * 256 // f, f, nx * 256 // f, f).mean(axis=(1, 3)) > 0.5
-        self.origin = (tx0 >> k, ty0 >> k)
-        if not small.any():
+
+        def metres(zoom):
+            return 156543.03392 / (1 << zoom) * math.cos(math.radians(mid_lat))
+
+        def drawn(polys):
+            """Outlines filled in, at LIMIT_Z"""
+            img = Image.new("1", (some.shape[1], some.shape[0]), 0)
+            for poly in polys:
+                x0, y0 = tx0 * 256 >> (z - self.LIMIT_Z), ty0 * 256 >> (z - self.LIMIT_Z)
+                ImageDraw.Draw(img).polygon([(x - x0, y - y0) for x, y in (
+                    sea.lonlat_to_px(lon, lat, self.LIMIT_Z) for lon, lat in poly)], fill=1)
+            return np.asarray(img, dtype=bool)
+        coast = some & np.logical_or.reduce([drawn([poly]) for _, poly in self.areas])
+        if not coast.any():
             raise self.stop("The topo map shows no land in the map's area, so there is no shore to work from. Is "
                             "the topo map's sea a new colour? Say what it printed when you ask about this.")
+        inside = spread(coast, sea.SHORE_M / metres(self.LIMIT_Z))
+        if self.west:
+            inside &= drawn([list(self.west) + [(179.9, self.west[-1][1]), (179.9, self.west[0][1])]])
+        # the sea is the water that hangs together, a lake or a river being its own; the mainland, all the rest of the biggest
+        # piece of what isn't sea, its lakes and rivers too
+        water = biggest(~half)
+        main = biggest(~water)
+        broad = grow(~grow(~water, 2), 2) & water  # not a river: water at least 150 m across
+        h, w = half.shape
+        # (and the map's own: the shore of the sea on the far side of the land, which isn't on it, is cut like the rest)
+        broad &= np.repeat(np.repeat(inside, 4, axis=0), 4, axis=1)
+        cell = metres(self.SHORE_Z)
+        far = how_far(broad.reshape(h // 2, 2, w // 2, 2).any(axis=(1, 3)), int(self.LOOK_IN / cell)) * cell
+        self.inland = np.where(main.reshape(h // 2, 2, w // 2, 2).sum(axis=(1, 3)) > 1, far, 0.0).astype(np.float32)
+        self.land = half.reshape(h // 2, 2, w // 2, 2).sum(axis=(1, 3)) > 2
+        self.water_at = grow(water, 1)  # and its shore
+        self.inside = sea_join.box(inside.astype(np.float32), 1).astype(np.float32)
+        self.water_tiles = water.reshape(h // 16, 16, w // 16, 16).any(axis=(1, 3))
+        k = 1 << (self.TILE_Z - self.LIMIT_Z)
+        self.inside_tiles = (self.inside > 0.4).reshape(h // 4 // (256 // k), 256 // k, w // 4 // (256 // k), 256 // k).any(axis=(1, 3))
 
-    def within(self, lon, lat, land=False):
-        """Are these places within the map's limits? (arrays) With land: (within, on the topo map's land)"""
+    def _cells(self, lon, lat, z):
+        """Places as cells of what is kept at a zoom (floats; a cell's middle is at .5)"""
+        n = 256.0 * (1 << z)
+        x = (lon + 180.0) / 360.0 * n - (self.origin[0] * 256 << z >> self.SHORE_Z)
+        y = (1.0 - np.arcsinh(np.tan(np.radians(lat))) / math.pi) / 2.0 * n - (self.origin[1] * 256 << z >> self.SHORE_Z)
+        return x, y
+
+    def within(self, lon, lat, land=False, soft=False):
+        """Are these places within the map's limits, on the sea or its shore? (arrays) With land: (within, on the topo map's
+        land). soft: how much (more than a half: they are)"""
         self.limits()
-        n = 256.0 * (1 << self.SHORE_Z)
-        x = ((lon + 180.0) / 360.0 * n).astype(np.int64) - self.origin[0] * 256
-        la = np.radians(lat)
-        y = ((1.0 - np.arcsinh(np.tan(la)) / math.pi) / 2.0 * n).astype(np.int64) - self.origin[1] * 256
-        h, w = self.inside.shape
-        ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
-        x, y = np.clip(x, 0, w - 1), np.clip(y, 0, h - 1)
+        x, y = self._cells(lon, lat, self.LIMIT_Z)
+        ins = np.nan_to_num(bilinear(self.inside, x - 0.5, y - 0.5), nan=0.0)
+        x, y = self._cells(lon, lat, self.WATER_Z)
+        h, w = self.water_at.shape
+        i, j = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+        ok = (i >= 0) & (i < w) & (j >= 0) & (j < h)
+        i, j = np.clip(i, 0, w - 1), np.clip(j, 0, h - 1)
+        ins = np.where(ok & self.water_at[j, i], ins, 0.0)
+        if soft:
+            return ins
         if land:
-            return ok & self.inside[y, x], ok & self.land[y, x]
-        return ok & self.inside[y, x]
+            return ins > 0.5, ok & self.land[j >> 1, i >> 1]
+        return ins > 0.5
 
     def area_of(self, lon, lat):
-        """Which area a place belongs to: the nearest (of two as near, an island before the mainland). Its name."""
-        best = None
-        for name, poly in reversed(self.areas):
-            lons, lats = [p[0] for p in poly], [p[1] for p in poly]
-            dx = max(min(lons) - lon, 0.0, lon - max(lons)) * math.cos(math.radians(lat))
-            dy = max(min(lats) - lat, 0.0, lat - max(lats))
-            if best is None or math.hypot(dx, dy) < best[0]:
-                best = (math.hypot(dx, dy), name)
-        return best[1]
+        """Which area a place belongs to: the nearest (of two as near, an island before the mainland). Its number; of arrays
+        too"""
+        best, which = None, None
+        for k in range(len(self.areas) - 1, -1, -1):
+            lons, lats = [p[0] for p in self.areas[k][1]], [p[1] for p in self.areas[k][1]]
+            dx = np.maximum(np.maximum(min(lons) - lon, lon - max(lons)), 0.0) * np.cos(np.radians(lat))
+            dy = np.maximum(np.maximum(min(lats) - lat, lat - max(lats)), 0.0)
+            d = np.hypot(dx, dy)
+            if best is None:
+                best, which = d, np.full(np.shape(d), k, dtype=np.int16)
+            else:
+                which = np.where(d < best, k, which)
+                best = np.minimum(d, best)
+        return which
+
+    def _tiles(self, mask, z):
+        """The tiles at a zoom with any of a mask of zoom TILE_Z's in them"""
+        k = self.TILE_Z - z
+        if k > 0:
+            h, w = mask.shape
+            mask = mask.reshape(h >> k, 1 << k, w >> k, 1 << k).any(axis=(1, 3))
+        elif k < 0:
+            mask = np.repeat(np.repeat(mask, 1 << -k, axis=0), 1 << -k, axis=1)
+        x0, y0 = self.origin[0] << z >> self.SHORE_Z, self.origin[1] << z >> self.SHORE_Z
+        return {(x0 + int(i), y0 + int(j)) for j, i in zip(*np.nonzero(mask))}
 
     def tiles(self, z):
-        """The tiles at zoom z that the limits touch; the LiDAR for them is fetched now, several tiles at once"""
+        """The tiles at zoom z with any of the map's sea in them"""
         self.limits()
-        k = z - self.SHORE_Z
-        if k < 0 or k > 8:
-            raise ValueError("the sea floor's closest zoom is from %d to %d" % (self.SHORE_Z, self.SHORE_Z + 8))
-        side = 256 >> k
-        h, w = self.inside.shape
-        any_in = self.inside.reshape(h // side, side, w // side, side).any(axis=(1, 3))
-        out = [((self.origin[0] << k) + int(i), (self.origin[1] << k) + int(j)) for j, i in zip(*np.nonzero(any_in))]
+        if not self.LIMIT_Z <= z <= 19:
+            raise ValueError("the sea floor's zooms are from %d to 19" % self.LIMIT_Z)
+        return self._tiles(self.water_tiles & self.inside_tiles, z)
+
+    def plan(self, z, tiles):
+        """Before the first depth is asked for: the LiDAR for the map's tiles is fetched now, several tiles at once"""
         boxes = []
         n = float(1 << z)
-        for x, y in out:
+        for x, y in sorted(tiles):
             lat1 = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
             lat0 = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 1) / n))))
             boxes.append((x / n * 360.0 - 180.0, lat0, (x + 1) / n * 360.0 - 180.0, lat1))
         for s in self.sources:
             if hasattr(s, "plan"):
                 s.plan(boxes)
-        return out
+
+    # -- the land
+    def _inland(self, z, x, y):
+        """How far inland the pixels of a tile are (metres), or None when none of it is far enough to go"""
+        self.limits()
+        s = 256.0 * 2.0 ** (self.SHORE_Z - z)  # cells to a tile
+        x0, y0 = (x - (self.origin[0] << z >> self.SHORE_Z)) * s, (y - (self.origin[1] << z >> self.SHORE_Z)) * s
+        i0, i1, j0, j1 = int(x0) - 1, int(x0 + s) + 2, int(y0) - 1, int(y0 + s) + 2
+        part = self.inland[max(0, j0):max(0, j1), max(0, i0):max(0, i1)]
+        if not part.size or part.max() <= sea.INLAND_M:
+            return None
+        n = 65
+        at = np.arange(n) * 4.0 / 256.0 * s - 0.5
+        nodes = bilinear(self.inland, *np.meshgrid(x0 + at, y0 + at))
+        i = (np.arange(256) + 0.5) / 4.0
+        a = np.zeros((256, n), dtype=np.float32)
+        k = i.astype(np.int64)
+        a[np.arange(256), k], a[np.arange(256), k + 1] = 1.0 - (i - k), i - k
+        return a @ np.nan_to_num(nodes, nan=0.0) @ a.T
+
+    def cut(self, z, x, y):
+        """Which of a tile's pixels are mainland further in than INLAND_M; None for none"""
+        far = self._inland(z, x, y)
+        if far is None or far.max() <= sea.INLAND_M:
+            return None
+        return far > sea.INLAND_M
+
+    def cover(self, z):
+        """The tiles with land in them, as far as the map's sea goes to every side: (those with some of it kept: the islands,
+        and the mainland's shore; those that are mainland and further in, all of them)"""
+        self.limits()
+        ins = np.nonzero(self.inside_tiles)
+        box = (slice(ins[0].min(), ins[0].max() + 1), slice(ins[1].min(), ins[1].max() + 1))
+        h, w = self.inland.shape
+        k = h // self.inside_tiles.shape[0]
+        far = self.inland.copy()  # the least of each cell and those round it
+        for a in ((slice(1, None), slice(None)), (slice(None, -1), slice(None)), (slice(None), slice(1, None)),
+                  (slice(None), slice(None, -1))):
+            b = tuple(slice(None, -1) if v == slice(1, None) else slice(1, None) if v == slice(None, -1) else v for v in a)
+            np.minimum(far[a], self.inland[b], out=far[a])
+        gone = far.reshape(h // k, k, w // k, k).min(axis=(1, 3)) > sea.INLAND_M + 90.0
+        land = self.land.reshape(h // k, k, w // k, k).any(axis=(1, 3))
+        inside = np.zeros(gone.shape, dtype=bool)
+        inside[box] = True
+        # an island off the far side of the land isn't the map's; the mainland's far shore is, as far as the land goes
+        ours = self.inside_tiles | (self.inland > 0).reshape(h // k, k, w // k, k).any(axis=(1, 3))
+        kept = self._tiles(inside & ours & (land & ~gone), z)
+        # a tile further out goes only if all of it does
+        whole = self._tiles(inside & gone, z) - self._tiles(~gone, z)
+        return kept - whole, whole
+
+    def nothing(self, s, x, y):
+        """Is one of a series' own tiles nothing but sea and the map grid's lines? Then it isn't asked for"""
+        if s.em > 60 or s.own < 13 or self.inside is None:
+            return False
+        k = 15 - s.own
+        x0, y0 = self.origin[0] << s.own >> self.SHORE_Z, self.origin[1] << s.own >> self.SHORE_Z
+        i, j = x - x0, y - y0
+        if k >= 0:
+            part = self.busy[max(0, j << k):max(0, (j + 1) << k), max(0, i << k):max(0, (i + 1) << k)]
+        else:
+            part = self.busy[max(0, j >> -k):max(0, (j >> -k) + 1), max(0, i >> -k):max(0, (i >> -k) + 1)]
+        return bool(part.size) and not part.any()
+
+    def gone(self, s, x, y):
+        """Is all of one of a series' own tiles mainland that isn't kept?"""
+        if self.inside is None:
+            return False
+        c = 256.0 * 2.0 ** (self.SHORE_Z - s.own)
+        i, j = (x - (self.origin[0] << s.own >> self.SHORE_Z)) * c, (y - (self.origin[1] << s.own >> self.SHORE_Z)) * c
+        part = self.inland[max(0, int(j) - 1):max(0, int(j + c) + 2), max(0, int(i) - 1):max(0, int(i + c) + 2)]
+        return bool(part.size) and float(part.min()) > sea.INLAND_M + 90.0
+
+    def grid(self, z, x, y):
+        """How far each pixel of a tile is from the topo map's grid lines, a kilometre apart (ten at the 1:250,000 map's
+        zooms): from the upright ones and from the level ones, in pixels"""
+        key = (z, x, y)
+        if key in self.grids:
+            return self.grids[key]
+        every = 1000.0 if z >= 13 else 10000.0
+        n = 256.0 * (1 << z)
+        i = np.arange(17) * 16.0
+        lon = (x * 256 + i) / n * 360.0 - 180.0
+        lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (y * 256 + i) / n))))
+        e, nn = tm_forward(*np.meshgrid(lon, lat), *NZTM)
+        at = (np.arange(256) + 0.5) / 16.0
+        k = at.astype(np.int64)
+        a = np.zeros((256, 17))
+        a[np.arange(256), k], a[np.arange(256), k + 1] = 1.0 - (at - k), at - k
+        px = every / (156543.03392 / (1 << z) * math.cos(math.radians(float(lat[8]))))
+        out = []
+        for v in (e, nn):
+            v = a @ (v / every) @ a.T
+            out.append((np.abs(v - np.rint(v)) * px).astype(np.float32))
+        if len(self.grids) > 64:
+            self.grids.clear()
+        self.grids[key] = tuple(out)
+        return self.grids[key]
 
     # -- the depths
-    def sample(self, lon, lat):
-        """(depths in metres below chart datum, how good, within the limits) at a tile's places"""
-        inside, land = self.within(lon, lat, land=True)
+    def _ready(self):
+        """Once every source is there: how they are joined, and what stands up out of them"""
+        if self.joins is not None:
+            return
+        self.limits()
+        self.surveys = [(k, s) for k, s in enumerate(self.sources) if s.quality >= sea.Q_SURVEY]
+        self.grounds = [(k, s) for k, s in enumerate(self.sources) if s.quality < sea.Q_SURVEY]
+        self.joins = sea_join.Joins(self.sources, Query, 156543.03392 / (1 << sea_join.Joins.Z) * math.cos(math.radians(
+            (self.bounds()[1] + self.bounds()[3]) / 2)), keep=100)
+        self.joins.tell = self._tally
+        if self.hazards is not None:
+            soundings, rocks = self.hazards()
+            points = np.array(list(soundings) + [r for r in rocks if r[2] is not None], dtype=np.float64).reshape(-1, 3)
+            points = points[self.within(points[:, 0], points[:, 1])]
+            self.rocks = [r for r in rocks if self.on_map(r[0], r[1])]
+            self.shoals = Shoals(points, self.ground)
+            self.say("Off LINZ's charts: %s and wrecks marked; %s that a grid ran over put back in it" % (
+                sea_plural(len(self.rocks), "rock"), sea_plural(self.shoals.count, "shoal")))
+
+    def _tally(self, cx, cy, owner, have):
+        """Count what the depths of a piece of the map come from, once (every fourth cell of it)"""
+        if (cx, cy) in self.counted:
+            return
+        self.counted.add((cx, cy))
+        side = sea_join.Joins.SIDE
+        n = 256.0 * (1 << sea_join.Joins.Z)
+        i = np.arange(2, side, 4)
+        lon = (cx * side + i + 0.5) / n * 360.0 - 180.0
+        lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (cy * side + i + 0.5) / n))))
+        lon, lat = np.meshgrid(lon, lat)
+        ins, land = self.within(lon, lat, land=True)
+        wet = ins & ~land
+        if not wet.any():
+            return
+        area = self.area_of(lon, lat)[wet]
+        for k, v in zip(*np.unique(area, return_counts=True)):
+            self.water[int(k)] += int(v)
+        if owner is None:
+            return
+        known = have[2::4, 2::4][wet] >= 0.5
+        own = owner[2::4, 2::4][wet]
+        for k in np.unique(own[known]):
+            s = self.sources[int(k)]
+            self.filled[s.name] += int((known & (own == k)).sum())
+            for a, v in zip(*np.unique(area[known & (own == k)], return_counts=True)):
+                self.good[(int(a), s.quality)] += int(v)
+
+    def surveyed(self, z, x, y):
+        """Has a tile a survey in it, or so close that it would show in what is drawn of it?"""
+        self._ready()
+        lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 0.5) / (1 << z)))))
+        q = Query.round(z, x, y, (sea.PAD + 24) * 156543.03392 / (1 << z) * math.cos(math.radians(lat)))
+        return any(s.near(q) for _, s in self.surveys)
+
+    def ground(self, lon, lat):
+        """(depths in metres below chart datum, how good) at some places, from everything that isn't a survey"""
+        self._ready()
         dep = np.full(lon.shape, np.nan, dtype=np.float32)
         qual = np.zeros(lon.shape, dtype=np.uint8)
-        if not inside.any():
-            return dep, qual, inside
-        area = self.area_of(float(lon.mean()), float(lat.mean()))
         q = Query(lon, lat)
-        for s in self.sources:
-            need = inside & ~np.isfinite(dep)
+        add = self.joins.at(lon, lat)
+        for k, s in self.grounds:
+            need = ~np.isfinite(dep)
             if not need.any():
                 break
             v = s.sample(q)
             if v is None:
                 continue
+            if k in add:
+                v = v + add[k]
             take = need & np.isfinite(v)
-            if take.any():
-                dep[take] = v[take]
-                qual[take] = s.quality
-                self.filled[s.name] += int((take & (v <= sea.MAX_DEPTH) & (v > -sea.DRIES)).sum())
-        water = inside & ~land
-        self.water[area] += int(water.sum())
-        self.known[area] += int((water & np.isfinite(dep)).sum())
-        self.surveyed[area] += int((water & (qual >= sea.Q_SURVEY)).sum())
-        with np.errstate(invalid="ignore"):
-            self.deep[area] += int((water & (dep > sea.MAX_DEPTH)).sum())
+            dep[take] = v[take]
+            qual[take] = s.quality
+        if self.shoals is not None:
+            self.shoals.lift(lon, lat, dep, qual)
+        return dep, qual
+
+    EDGE = 10  # pixels: how far from a survey's edge what is beside it is brought to it, to the pixel
+
+    def with_surveys(self, lon, lat, dep, qual):
+        """The same, with the surveys: each over what it is less good than, which is brought to it round its edges. Every
+        depth a survey has is used. Where it has them close together they are the map as they are; a few on their own (a
+        LiDAR's last ones, where the water gets too deep for it) pull what is under them to themselves, and that stays what
+        it was called"""
+        q = Query(lon, lat)
+        add = None
+        for k, s in reversed(self.surveys):
+            v = s.sample(q)
+            if v is None:
+                continue
+            known = np.isfinite(v)
+            if not known.any():
+                continue
+            if add is None:
+                add = self.joins.at(lon, lat)
+            if k in add:
+                v = v + add[k]
+            if known.all():
+                dep, qual = v.astype(np.float32), np.full(dep.shape, s.quality, dtype=np.uint8)
+                continue
+            share = sea_join.tent(known.astype(np.float32), 3)
+            under = np.isfinite(dep)
+            with np.errstate(invalid="ignore"):  # (the sea floor of both: what they say of the land moves nothing)
+                both = known & under & (v > -sea_join.ABOVE) & (dep > -sea_join.ABOVE)
+            beside = dep
+            if both.any():
+                beside = dep + sea_join.spread(np.where(both, np.nan_to_num(v) - np.nan_to_num(dep), 0.0),
+                                               both.astype(np.float32), self.EDGE, self.EDGE, 1e9)
+            close = known & ((share >= 0.3) | ~under)
+            dep = np.where(close, v, beside).astype(np.float32)
+            qual = np.where(np.isfinite(dep) & (close | (share >= 0.5)), s.quality, qual).astype(np.uint8)
+        return dep, qual
+
+    def sample(self, lon, lat):
+        """(depths in metres below chart datum, how good, within the limits) at a tile's places"""
+        inside = self.within(lon, lat)
+        if not inside.any():
+            return np.full(lon.shape, np.nan, dtype=np.float32), np.zeros(lon.shape, dtype=np.uint8), inside
+        dep, qual = self.with_surveys(lon, lat, *self.ground(lon, lat))
         return dep, qual, inside
 
     # -- the names
@@ -1839,8 +2861,24 @@ class Coast(sea_print.Printed):
         (ax, ay), (bx, by) = (sea.lonlat_to_px(float(lo), float(la), 15) for lo, la in zip(lons, lats))
         return math.degrees(math.atan2(ay - by, bx - ax))
 
+    def how_far_in(self, lon, lat):
+        """How far inland a place on the mainland is (metres; 0: it's on an island, or at sea)"""
+        self.limits()
+        x, y = self._cells(np.array([lon]), np.array([lat]), self.SHORE_Z)
+        i, j = int(math.floor(x[0])), int(math.floor(y[0]))
+        h, w = self.inland.shape
+        return float(self.inland[j, i]) if 0 <= i < w and 0 <= j < h else 0.0
+
     def on_map(self, lon, lat):
-        return bool(self.within(np.array([lon]), np.array([lat]))[0])
+        """Is a place within the sea floor's limits, and not on land that isn't kept?"""
+        self.limits()
+        x, y = self._cells(np.array([lon]), np.array([lat]), self.LIMIT_Z)
+        return float(np.nan_to_num(bilinear(self.inside, x - 0.5, y - 0.5))[0]) > 0.5 and \
+            self.how_far_in(lon, lat) <= sea.INLAND_M
+
+    def kept(self, lon, lat, reach):
+        """Is a place on land that is kept, or no further than reach (metres) from it?"""
+        return self.how_far_in(lon, lat) <= sea.INLAND_M + min(reach, self.LOOK_IN - sea.INLAND_M - 100.0)
 
     def name_points(self):
         if self.names is None:
@@ -1853,9 +2891,13 @@ class Coast(sea_print.Printed):
         for p in points:
             if self.on_map(p[0], p[1]):
                 keep.append(p)
+        n = len(keep)
         for c in self.closed:
             keep.append(((c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2, short_name(c.name), "x", 0))
-        self.say("Names: %d on the map%s" % (len(keep) - len(self.closed), "" if not unplaced else (
+        for name, lon, lat in self.signs:
+            if self.on_map(lon, lat):
+                keep.append((lon, lat, name, "x", 0))
+        self.say("Names: %d on the map%s" % (n, "" if not unplaced else (
             "; %d local ones have no place yet (sea_names.csv): %s" % (len(unplaced), ", ".join(unplaced[:60])))))
         return keep
 
@@ -1871,23 +2913,32 @@ class Coast(sea_print.Printed):
         for s in self.sources:
             n = self.filled.get(s.name, 0)
             if n:
-                self.say("  %4.1f%%  %s%s" % (100.0 * n / total, s.name,
-                                             "" if s.quality >= sea.Q_SURVEY else "  (coarse: broken contours)"))
+                self.say("  %4.1f%%  %s%s" % (100.0 * n / total, s.name, {
+                    sea.Q_BEST: "  (a line every half metre)", sea.Q_SURVEY: "  (a line every metre)",
+                    sea.Q_GRID: "  (a line every 2 m)"}.get(s.quality, "  (coarse: broken lines)")))
         self.say("How much of each area's water, out to %g km, has depths:" % (sea.SHORE_M / 1000))
         thin = []
-        for name, _ in self.areas:
-            w = self.water.get(name, 0)
+        for k, (name, _) in enumerate(self.areas):
+            w = self.water.get(k, 0)
             if not w:
                 continue
-            known, good = 100.0 * self.known.get(name, 0) / w, 100.0 * self.surveyed.get(name, 0) / w
-            self.say("  %3.0f%%  %s (%.0f%% surveyed; %.0f%% is deeper than %g m and left off)"
-                     % (known, name, good, 100.0 * self.deep.get(name, 0) / w, sea.MAX_DEPTH))
-            if known < 60.0:
+            good = {q: 100.0 * self.good.get((k, q), 0) / w for q in (sea.Q_ROUGH, sea.Q_ESTIMATE, sea.Q_GRID, sea.Q_SURVEY)}
+            good[sea.Q_SURVEY] += 100.0 * self.good.get((k, sea.Q_BEST), 0) / w
+            self.say("  %3.0f%%  %s (surveys %.0f%%, NIWA's grids and others as fine %.0f%%, charts and the ocean grid %.0f%%)" % (
+                sum(good.values()), name, good[sea.Q_SURVEY], good[sea.Q_GRID], good[sea.Q_ESTIMATE] + good[sea.Q_ROUGH]))
+            if sum(good.values()) < 60.0:
                 thin.append(name)
+        steps = [(k, v) for k, v in sorted(self.joins.steps.items()) if v[0] >= 200] if self.joins else []
+        if steps:
+            self.say("How far apart two of them were where they met (the second was brought to the first there):")
+            for (a, b), (n, t, t2) in steps:
+                self.say("  %s / %s: %+.1f m, give or take %.1f" % (a, b, t / n, math.sqrt(max(0.0, t2 / n - (t / n) ** 2))))
         if thin:
             self.say("Little or nothing covers %s. docs/maps.md (Build the sea floor) lists the free depth files to "
                      "put in the --sea-data folder." % " or ".join(thin))
-        self.say("--shore-km and --max-depth change how far out and how deep it goes.")
+        if math.isfinite(sea.MAX_DEPTH):
+            self.say("Deeper than %g m is left off the map (--max-depth)." % sea.MAX_DEPTH)
+        self.say("--shore-km changes how far out it goes, and --max-depth stops it at a depth.")
 
 
 def real(a, bm, net):
@@ -1949,6 +3000,7 @@ def real(a, bm, net):
 
     sources = []
     heights = None
+    hauraki = None  # NIWA's Hauraki Gulf grid, where a copy of it is
     if a.sea_data:
         if not os.path.isdir(a.sea_data):
             raise bm.Halt("--sea-data %s isn't a folder" % a.sea_data)
@@ -1956,9 +3008,9 @@ def real(a, bm, net):
         rasters = local_rasters(a.sea_data, os.path.join(a.cache, "sea", "unzipped"), say)
         if not rasters:
             say("  no depth models that can be used (GeoTIFFs, or zips of them)")
-        files = Files(rasters, say)
         for r in rasters:
-            sources.append(_FileSource(files, r))
+            if "hauraki" in r.name.lower() and r.quality < sea.Q_SURVEY:
+                hauraki = r
         logs = read_logs(a.sea_data, say)
         if logs:
             good, rough = reduce_logs(logs, tides, a.sounder_offset)
@@ -1966,6 +3018,8 @@ def real(a, bm, net):
                 len(good), "" if not len(rough) else "; for %d the tide isn't known (no time, or no table for that "
                 "year), so they count as an estimate" % len(rough)))
             sources += [Sounder(p, exact) for p, exact in ((good, True), (rough, False)) if len(p)]
+    else:
+        rasters = []
     if bmk:
         net2 = bm.Net(a.rate or 12.0)  # Basemaps allows 1,000 tiles a minute
         net2.stop = net.stop  # one Ctrl+C stops both,
@@ -2026,37 +3080,111 @@ def real(a, bm, net):
         return None
     sources.append(NiwaGrid(get, os.path.join(a.cache, "sea", "niwa-bop25"), say, NIWA_BOP_BOX, NIWA_BOP))
 
-    def chart():
-        """The chart's depths, kept on the PC once they've come"""
-        box = coast.bounds()
-        path = os.path.join(a.cache, "sea", "chart-%s.npz" % "_".join("%.3f" % v for v in box))
+    def hauraki_file():
+        """NIWA's Hauraki Gulf grid, fetched once and kept: a Raster"""
+        path = os.path.join(a.cache, "sea", HAURAKI_FILE)
+        if not os.path.exists(path):
+            say("NIWA's Hauraki Gulf grid, which has the Coromandel's north and Cuvier Island: %.0f MB to get, once"
+                % (HAURAKI_SIZE / 1e6))
+            fetch_big(src.requests, HAURAKI, path, HAURAKI_SIZE, HAURAKI_MD5, say, net.nap, "tropo-deck-mappack/" + bm.VERSION)
+        return Raster(path)
+    if hauraki is None and not a.check:
         try:
-            with np.load(path) as f:
-                return f["points"]
-        except Exception:
-            pass
+            hauraki = hauraki_file()
+            hauraki.name = "NIWA Hauraki Gulf grid, 20 m (2025)"
+            rasters.append(hauraki)
+        except NotUsable as e:
+            say("  It didn't come (%s): Cuvier Island and the north are drawn from the charts this time, more roughly. Run it "
+                "again later; or get %s from %s yourself, and put it in the --sea-data folder." % (e, HAURAKI_FILE, HAURAKI_PAGE))
+
+    def ocean(box):
+        """The ocean grid for the map's box, fetched once and kept: a Raster, or None"""
+        path = os.path.join(a.cache, "sea", "gmrt-%s.tif" % "_".join("%.2f" % v for v in box))
+        try:
+            if not os.path.exists(path):
+                say("Asking GMRT for its grid of the open sea")
+                fetch_big(src.requests, GMRT % (box[3], box[0], box[2], box[1]), path, 0, None, say, net.nap,
+                          "tropo-deck-mappack/" + bm.VERSION)
+            r = Raster(path)
+            r.quality, r.sign = sea.Q_ROUGH, None
+            r.load()
+            return r
+        except NotUsable as e:
+            say("  It didn't come (%s): beyond the grids there is only what lies between the charts' soundings this time. Run "
+                "it again later." % e)
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            return None
+
+    def features(layers, box, what):
+        """Some of the charts' layers: (layer -> its features, the last reason one didn't come)"""
         wfs = Wfs(src.ask, lds, net.nap)
-        say("Asking LINZ for the charts' soundings and depth contours")
         got, why = {}, None
-        for layer in (LAYER_SOUNDINGS, LAYER_CONTOURS):
+        for layer in layers:
             try:
                 got[layer] = wfs.features(layer, box)
+            except Nothing:
+                got[layer] = []
             except NotUsable as e:
                 why = e
-        if not got:
-            raise why
-        pts = chart_points(got.get(LAYER_SOUNDINGS, ()), got.get(LAYER_CONTOURS, ()))
-        if why is None and len(pts):
+        return got, why
+
+    kept = {}
+
+    def charts():
+        """What the charts have, kept on the PC once it has all come: (the close charts' soundings and contours, as
+        chart_points() has them; those of the smaller ones, further out; the rocks)"""
+        if kept:
+            return kept["close"], kept["far"], kept["rocks"]
+        box = coast.bounds()
+        path = os.path.join(a.cache, "sea", "charts-%s.npz" % "_".join("%.3f" % v for v in box))
+        try:
+            with np.load(path) as f:
+                kept.update((k, f[k]) for k in ("close", "far", "rocks"))
+            return kept["close"], kept["far"], kept["rocks"]
+        except Exception:
+            kept.clear()
+        say("Asking LINZ for the charts' soundings, depth contours and rocks")
+        got, why = features((LAYER_SOUNDINGS, LAYER_CONTOURS, LAYER_FAR_SOUNDINGS, LAYER_FAR_CONTOURS) + LAYERS_ROCKS, box,
+                            "charts")
+        if why is not None:
+            say("  not all of it came (%s): the next run asks again" % why)
+        rocks = [r[:2] + (float("nan") if r[2] is None else r[2],) for layer in LAYERS_ROCKS
+                 for r in rock_points(got.get(layer, ()))]
+        kept["close"] = chart_points(got.get(LAYER_SOUNDINGS, ()), got.get(LAYER_CONTOURS, ()))
+        kept["far"] = chart_points(got.get(LAYER_FAR_SOUNDINGS, ()), got.get(LAYER_FAR_CONTOURS, ()), 0.001)
+        kept["rocks"] = np.array(apart(rocks, 40.0), dtype=np.float64).reshape(-1, 3)  # (a rock is on each chart of it)
+        if why is None and len(kept["close"]):
             with open(path + ".tmp", "wb") as f:
-                np.savez_compressed(f, points=pts)
+                np.savez_compressed(f, **kept)
             os.replace(path + ".tmp", path)
-        return pts
+        kept["why"] = why
+        return kept["close"], kept["far"], kept["rocks"]
+
+    def chart():
+        close_, _, _ = charts()
+        if not len(close_):
+            raise kept.get("why") or NotUsable("nothing in the area")
+        return close_
+
+    def all_charts():
+        close_, far_, _ = charts()
+        return np.concatenate([close_, far_])
+
+    def hazards():
+        """The soundings, and the rocks, for Coast"""
+        close_, far_, rocks = charts()
+        sure = np.concatenate([close_[close_[:, 3] > 0], far_[far_[:, 3] > 0]])[:, :3]
+        return [tuple(p) for p in sure.tolist()], [(x, y, None if d != d else d) for x, y, d in rocks.tolist()]
 
     coast = Coast(topo, sources, None, areas=AREAS, west=WEST, sea_rgb=bm.SEA, say=say, stop=bm.Halt,
-                  credit="Depths: LINZ (CC BY 4.0) and NIWA (Lamarche et al. 2018). Names: NZ Gazetteer (LINZ) "
-                         "and local knowledge.",
+                  credit="Depths: LINZ (CC BY 4.0); NIWA (Lamarche et al. 2018; Mackay 2025, CC BY 4.0); GMRT (Ryan et al. "
+                         "2009, CC BY 4.0). Names: NZ Gazetteer (LINZ) and local knowledge.",
                   series=[s for s in (far, close) if s.zooms])
     coast.workers = a.workers
+    coast.sources += [_FileSource(r, say) for r in rasters]
 
     def names():
         rows = read_names(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sea_names.csv"))
@@ -2099,10 +3227,24 @@ def real(a, bm, net):
                 "them." % e)
         return choose_names(rows, official, printed)
     coast.names = names
-    coast.sources.append(Chart(chart, coast.bounds(), lambda lon, lat: coast.within(lon, lat, land=True)[1], say))
+
+    def on_land(lon, lat):
+        return coast.within(lon, lat, land=True)[1]
+    # The charts are only wanted where no grid goes: north of the Bay of Plenty one and east of the Hauraki one, and a little
+    # over the edges of both; all over, when the Hauraki one didn't come
+    lon0, lat0, lon1, lat1 = coast.bounds()
+    chart_box = (max(lon0, HAURAKI_BOX[2] - 0.04) if hauraki is not None else lon0, max(lat0, NIWA_BOP_BOX[3] - 0.04), lon1, lat1)
+    if chart_box[0] >= lon1 or chart_box[1] >= lat1 or lat1 < NIWA_BOP_BOX[1] or lon1 < NIWA_BOP_BOX[0]:
+        chart_box = (lon0, lat0, lon1, lat1)  # another coast: the charts are all it has
+    coast.sources.append(Chart(chart, chart_box, on_land, say))
+    if not a.check:
+        coast.sources.append(Offshore(ocean(coast.bounds()), all_charts, coast.bounds(), on_land, say))
+        coast.hazards = hazards
     coast.sources.sort(key=lambda s: s.rank)
     coast.closed, coast.closed_note = get_closed(src.ask, net.nap, coast.bounds(), a.sea_data,
                                                  os.path.join(a.cache, "sea", "closed.json"), say)
+    add_closed(coast.closed, [sea.Closed(name, [ring]) for name, ring in CLOSED_MORE], coast.bounds())
+    coast.signs = CLOSED_SIGNS
 
     def check():
         """--check: one small thing from each server. Says what works, and what the map would be without the rest."""
@@ -2152,12 +3294,32 @@ def real(a, bm, net):
                     len(f), ", ".join(sorted(f[0].get("properties") or {})), (f[0].get("geometry") or {}).get("type")))
             return "%d round Cuvier, %.1f to %.1f m" % (len(f), p[:, 2].min(), p[:, 2].max())
 
+        def chart_rocks():
+            f = [r for layer in LAYERS_ROCKS[1:3] for r in rock_points(wfs.features(layer, coast.bounds()))]
+            return "%d on this coast, %d with a depth" % (len(f), sum(r[2] is not None for r in f))
+
         def niwa():
             v = NiwaGrid(get, os.path.join(a.cache, "sea", "niwa-bop25"), lambda s: None, NIWA_BOP_BOX,
                          NIWA_BOP).sample(Query(*np.meshgrid(np.linspace(176.02, 176.14, 40), np.linspace(-37.0, -36.9, 40))))
             if v is None or not np.isfinite(v).any():
                 raise NotUsable("no depths came")
             return "depths round the Aldermen, to %.0f m" % np.nanmax(v)
+
+        def small(url, least):
+            """The first of a big file, from a server that isn't LINZ's"""
+            with src.requests.get(url, headers={"User-Agent": "tropo-deck-mappack/" + bm.VERSION, "Range": "bytes=0-1023"},
+                                  stream=True, timeout=(15, 90)) as r:
+                if r.status_code not in (200, 206):
+                    raise NotUsable("HTTP %d" % r.status_code)
+                got = next(r.iter_content(1024), b"")
+            if got[:2] not in (b"II", b"MM"):
+                raise NotUsable("what came wasn't a TIFF picture")
+            return "it's there"
+
+        def hauraki_there():
+            if hauraki is not None or os.path.exists(os.path.join(a.cache, "sea", HAURAKI_FILE)):
+                return "on this computer already"
+            return small(HAURAKI, 1024) + ", %.0f MB to get" % (HAURAKI_SIZE / 1e6)
 
         def closed():
             if coast.closed_note.startswith("WARNING"):
@@ -2178,7 +3340,10 @@ def real(a, bm, net):
                  lambda: tile(lambda z, x, y: heights.tile(bm.AERIAL, z, x, y)[0], Lidar.LOOK, hx, hy))
         test("LINZ chart soundings", "little or nothing round Cuvier", lambda: depths(LAYER_SOUNDINGS, True))
         test("LINZ chart contours", "a rougher Cuvier", lambda: depths(LAYER_CONTOURS, False))
-        test("NIWA's grid", "gaps round the Aldermen and Mayor Island", niwa)
+        test("LINZ chart rocks", "no crosses on the charts' rocks", chart_rocks)
+        test("NIWA's Bay of Plenty grid", "gaps round the Aldermen and Mayor Island", niwa)
+        test("NIWA's Hauraki Gulf grid", "a much rougher Cuvier", hauraki_there)
+        test("The ocean grid (GMRT)", "gaps in the open sea", lambda: small(GMRT % (-36.4, 176.0, 176.1, -36.5), 1024))
         test("NZ Gazetteer names", "it asks LINZ's other server", gazetteer)
         soft = "its names stay as LINZ printed them, soft or too small to read"
         test("Topo map's own names", soft, lambda: topo_names(LAYER_TOPO50_NAMES, FEW_NAMES))
@@ -2193,17 +3358,3 @@ def real(a, bm, net):
         return 0 if not bad else 3
     coast.check = check
     return coast
-
-
-class _FileSource:
-    """One of the user's depth files, as a source"""
-
-    def __init__(self, files, raster):
-        self.files = files
-        self.raster = raster
-        self.name = "%s (%.4g m)" % (raster.name, raster.cell)
-        self.rank = raster.rank - 0.5 if raster.cell <= 1.5 else raster.rank
-        self.quality = raster.quality
-
-    def sample(self, q):
-        return self.files.sample(self.raster, q)

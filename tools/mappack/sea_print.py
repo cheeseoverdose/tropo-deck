@@ -23,6 +23,8 @@ except ImportError:  # said in plain words by build_mappack.py
     np = None
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+import sea_join
+
 # LINZ prints most of its names in Helvetica, upright or slanted, some of them a fifth narrower. Arial's letters are as
 # wide, and near enough in shape; the others here were made to be as wide as either. The first a computer has is used.
 FONTS = {
@@ -661,6 +663,14 @@ class Sheet:
             lined[a[0].start:max(a[0].start, a[0].stop - e), a[1].start + e:max(a[1].start + e, a[1].stop - e)] = True
         sea = np.abs(rgb.astype(np.int16) - np.array(self.sea, dtype=np.int16)).max(axis=2) <= 14
         near = grown(letters, 6) & ~grown(letters, 3)
+        # Which of it is over the sea: where what is round the letters is water. Not every pixel of the sea's colour is: the
+        # soft edge of a blue letter on white paper passes through that very colour, and with those counted a bay's name
+        # printed on the land left a band of water there when it was taken off. So a thin line of it is no sea (solid), and
+        # a part of the name is over the sea where a good share of what is round its letters, half an em each way, is
+        solid = sea & ~grown(~sea, 2)
+        r = max(6, int(0.5 * f.em))
+        ring = sea_join.box(near.astype(np.float32), r)
+        over = (sea_join.box((solid & near).astype(np.float32), r) > 0.25 * ring) & (ring > 0)
         brown = rgb[..., 0].astype(np.int16) - rgb[..., 2] > 60  # the land's contours
         plain = (black < 0.1) & (blue < 0.15) & ~brown
         round_it = max(1.0, float(near.sum()))
@@ -670,10 +680,10 @@ class Sheet:
         wide = grown(letters, 2)
         hole = grown(wide & (ink > 0.1), 2) & grown(letters, 3)
         wet = np.zeros_like(hole)
-        if f.over_sea > 0.1:
+        if over.any():
             # Over the sea there is nothing to lose: all round the letters goes, and any white they were given to stand out
             # by, and any part of one that is off its place. (Land is what is plain, and no sea, clear of the letters)
-            wet = grown(sea, 6) & ~(grown(plain & ~sea & ~grown(letters, 5), 8) & ~sea)
+            wet = grown(sea, 6) & over & ~(grown(plain & ~sea & ~grown(letters, 5), 8) & ~sea)
             hole |= grown(letters, 4) & wet
             if f.colour == "black":
                 hole |= grown(lined & (ink > 0.06), 2) & wet
@@ -683,10 +693,8 @@ class Sheet:
         usual = float(np.median(black[near])) if near.any() else 0.0  # (a steep, dark hillside is no ink)
         rgb[hole & wet] = self.sea
         out, left = fill(rgb, hole & ~wet, (black > usual + 0.12) | lines)
-        if f.over_sea > 0.1:
-            out[left] = self.sea
-        else:
-            hole &= ~left
+        out[left & over] = self.sea
+        hole &= ~(left & ~over)
         flat = hole & (np.abs(out.astype(np.int16) - np.array(self.sea, dtype=np.int16)).max(axis=2) <= 12)
         out[flat] = self.sea
         f.patch = (x0, y0, hole, out)
@@ -761,6 +769,18 @@ class Printed:
         self.tiles_kept = collections.OrderedDict()
         self.bases = collections.OrderedDict()
 
+    def nothing(self, s, x, y):
+        """Is it known, without asking for it, that one of a series' own tiles has nothing on it but sea?"""
+        return False
+
+    def gone(self, s, x, y):
+        """And that nothing of it will be shown?"""
+        return False
+
+    def kept(self, lon, lat, reach):
+        """Is a place on land that is shown, or no further than reach (metres) from it?"""
+        return True
+
     def of(self, z):
         """The series that is the map at a zoom, or None"""
         return next((s for s in self.series if z in s.zooms), None)
@@ -771,7 +791,7 @@ class Printed:
         if key in self.tiles_kept:
             self.tiles_kept.move_to_end(key)
             return self.tiles_kept[key]
-        got = flat(s.get(s.own, x, y), sea_rgb)
+        got = None if self.nothing(s, x, y) else flat(s.get(s.own, x, y), sea_rgb)
         self.tiles_kept[key] = got
         if len(self.tiles_kept) > 500:
             self.tiles_kept.popitem(last=False)
@@ -789,6 +809,8 @@ class Printed:
         k = s.own - z
 
         def own(X, Y):
+            if self.gone(s, X, Y):
+                return None
             t = self.raw(s, X, Y, sea_rgb)
             return t if t is None or not off else s.sheet.clean(X, Y, off)
         if k <= 0:
@@ -815,6 +837,7 @@ class Printed:
         """Find the names printed on the maps under the sea floor's tiles (zoom -> (x, y)) and take them off. Returns the
         tiles the sea floor needs besides, zoom -> (x, y): where a name goes on past its edge, half of it would be left"""
         more = {}
+        self.lettered = {}  # zoom -> every tile that a name taken off at that zoom was on
         lettering = Lettering(self.faces)
         for s in self.series:
             s.off, s.left = {}, []
@@ -824,7 +847,8 @@ class Printed:
                 s.own = max(zooms)
             if not zooms or s.names is None:
                 continue
-            near = [n for n in s.names if n.code not in RUNS and self._near(s, n, zooms[0], tiles[zooms[0]])]
+            near = [n for n in s.names if n.code not in RUNS and self._near(s, n, zooms[0], tiles[zooms[0]])
+                    and self.kept(n.lon, n.lat, 6.0 * n.size * s.em)]
             if not near or not lettering:
                 s.left = near
                 continue
@@ -843,6 +867,7 @@ class Printed:
                     if f in before and share >= 0.5:
                         off.add(f)
                         more.setdefault(z, set()).update(under - tiles[z])
+                        self.lettered.setdefault(z, set()).update(under)
                 s.off[z] = before = off
             here = s.off[zooms[0]]
             got = {id(f.name) for f in here}
@@ -901,6 +926,10 @@ class Printed:
             return
         from concurrent.futures import ThreadPoolExecutor
 
+        tiles = [t for t in tiles if not self.nothing(s, *t)]
+        if not tiles:
+            return
+
         def one(t):
             try:
                 s.get(s.own, *t)
@@ -932,7 +961,7 @@ class Printed:
                         want.add((x >> -k, y >> -k))
                     else:
                         want.update(((x << k) + i, (y << k) + j) for i in range(1 << k) for j in range(1 << k))
-            out.append((s, want))
+            out.append((s, {t for t in want if not self.gone(s, *t)}))
         return out
 
     @staticmethod
@@ -975,7 +1004,7 @@ class Printed:
                 near = min((math.hypot(x - a, y - b) for a, b in same), default=1e9)
                 while first <= last and near * 2.0 ** (first - s.own) < AGAIN:
                     first += 1
-                if first > last:
+                if first > last or not self.kept(f.name.lon, f.name.lat, 0.0):
                     continue
                 same.append((x, y))
                 out.append((order(f.name.size, f.over_sea), f.name.lon, f.name.lat, "w" if f.colour == "blue" else "a",
