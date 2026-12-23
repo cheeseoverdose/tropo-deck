@@ -622,7 +622,7 @@ def run(work):
     check(ss.Sounder(good, True).sample(ss.Query(lon2 + 1.0, lat2)) is None, "nothing for a tile with no soundings")
 
     # ---- the limits: 5 km from the chosen coast ---------------------------------------------------------------
-    check(sea.SHORE_M == 10000.0 and sea.MAX_DEPTH == 40.0, "the map goes to 10 km or 40 m unless it's told otherwise")
+    check(sea.SHORE_M == 10000.0 and sea.MAX_DEPTH == 45.0, "the map goes to 10 km or 45 m unless it's told otherwise")
     sea.SHORE_M = 5000.0
     coast = ss.Coast(topo, [], None, areas=AREAS, west=None, sea_rgb=bm.SEA, say=say)
     coast.limits()
@@ -662,7 +662,7 @@ def run(work):
     except bm.Halt as e:
         check("no land" in str(e), "a topo map with no land stops the run, in words")
 
-    # ---- the whole map, from all of it (2 km out, to keep this short: 40 m of water is nearer than that) ------
+    # ---- the whole map, from all of it (2 km out, to keep this short: 45 m of water is nearer than that) ------
     sea.SHORE_M = 2000.0
     heights = Heights()
     lidar = ss.Lidar(heights, say, workers=4)
@@ -723,7 +723,7 @@ def run(work):
     del said[:]
     coast.report()
     text = "\n".join(said)
-    m = re.search(r"(\d+)%  the made-up coast \((\d+)% surveyed; (\d+)% is deeper than 40 m and left off\)", text)
+    m = re.search(r"(\d+)%  the made-up coast \((\d+)% surveyed; (\d+)% is deeper than 45 m and left off\)", text)
     check(m and int(m.group(1)) >= 95 and 5 < int(m.group(2)) < 80 and 5 < int(m.group(3)) < 60,
           "how much of the area's water has depths, and how much is surveyed, is said (%s)" % (m.group(0) if m else text))
     check("Little or nothing" not in text, "and nothing is called thin that isn't")
@@ -754,7 +754,7 @@ def run(work):
     img = packed_at(100.0, 700.0, 16)
     check(img is not None and near(img, sea.CLOSED, 24) == 0, "and nothing outside it is")
     img = packed_at(-200.0, 3000.0, 16)
-    check(img is None, "past 40 m there is no tile: the T-Deck shows the topo map")
+    check(img is None, "past 45 m there is no tile: the T-Deck shows the topo map")
     img = packed_at(700.0, 500.0, 13)
     check(img is not None and near(img, (236, 238, 220)) > 20, "the land is the topo map's own, untouched")
     with_names = sum(named(out, t, u) for _, t, u in M.names)
@@ -992,10 +992,10 @@ def online(work):
             return c is None or max(abs(p - q) for p, q in zip(c, bm.SEA)) <= 8
         us = np.arange(300.0, 1950.0, 10.0)
         d = np.array([float(truth(*M.lonlat(2600.0, float(u)))) for u in us])
-        at25, at45 = float(us[np.argmin(np.abs(d - 25.0))]), float(us[np.argmin(np.abs(d - 46.0))])
+        at25, at43, at50 = (float(us[np.argmin(np.abs(d - v))]) for v in (25.0, 43.0, 50.0))
         code = bm.main(small)
-        check(code == 0 and not bare(2600.0, at25) and bare(2600.0, at45),
-              "to 40 m: 25 m of water is drawn, %.0f m isn't" % truth(*M.lonlat(2600.0, at45)))
+        check(code == 0 and not bare(2600.0, at25) and not bare(2600.0, at43) and bare(2600.0, at50),
+              "to 45 m: %.0f m of water is drawn, %.0f m isn't" % tuple(truth(*M.lonlat(2600.0, v)) for v in (at43, at50)))
         stale, theirs = os.path.join(pack, "13", "9999_9999.tdp"), os.path.join(pack, "13", "notes.txt")
         for name in (stale, theirs):
             with open(name, "w") as f:
@@ -1011,8 +1011,8 @@ def online(work):
         check(not os.path.exists(stale) and os.path.exists(theirs), "a wider run's leftover file goes, nobody else's does")
         sea.SHORE_M = 2000.0
         code = bm.main(small + ["--max-depth", "80"])
-        check(code == 0 and not bare(2600.0, at45), "with --max-depth 80 the deeper water is drawn too")
-        sea.MAX_DEPTH = 40.0
+        check(code == 0 and not bare(2600.0, at50), "with --max-depth 80 the deeper water is drawn too")
+        sea.MAX_DEPTH = 45.0
         code = bm.main(small + ["--shore-km", "50"])
         check(code == 1 and any("from 1 to 20" in s for s in said), "a limit that makes no sense is refused in words")
 
@@ -1070,7 +1070,7 @@ def online(work):
         ss.DOC_LAYER, ss.DOC_ITEM, ss.DOC_GPX, ss.CLOSED_HERE = keep_doc
         os.environ.clear()
         os.environ.update(env)
-        sea.SHORE_M, sea.MAX_DEPTH = 10000.0, 40.0
+        sea.SHORE_M, sea.MAX_DEPTH = 10000.0, 45.0
         server.shutdown()
 
 

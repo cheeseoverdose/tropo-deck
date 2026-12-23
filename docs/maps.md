@@ -94,7 +94,7 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
 The topo map with its sea filled in: depth tints, a contour for every metre where the survey is good enough for
 one, spot depths, and the names of reefs, rocks, pinnacles and bays. It covers the east Coromandel coast from just
 north of Kennedy Bay round to Whiritoa, the Mercury Islands, Cuvier Island, the Aldermen and Mayor Island (Tuhua),
-out to 10 km from the shore or 40 m of water, whichever comes first. Depths are metres below chart datum (about the
+out to 10 km from the shore or 45 m of water, whichever comes first. Depths are metres below chart datum (about the
 lowest tide), as on a chart. **It is not a chart and it is not for navigation**: it is put together from open
 survey data of very different ages and quality, and nothing corrects it the way a chart is corrected.
 
@@ -109,7 +109,7 @@ LiDAR out). The pack goes in `maps/sea/`, zoom 10 to 16. Keep the topo pack on t
 only where there are depths, and the T-Deck shows the topo map everywhere else.
 
 **How far and how deep.** `--shore-km 5` or `--max-depth 80` on the end of the command change the two limits (1 to
-20 km, 5 to 200 m). On the open coast the sea floor here falls away steadily, so 40 m of water usually comes before
+20 km, 5 to 200 m). On the open coast the sea floor here falls away steadily, so 45 m of water usually comes before
 10 km does, and round Cuvier, the Aldermen and Mayor Island long before: the end of the run says how much of each
 area's water was too deep and left off. Further out the depths are mostly from the coarse grids and the charts, so
 mostly broken contours. A run with narrower limits takes the wider one's files off the card.
