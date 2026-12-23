@@ -289,20 +289,23 @@ int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
 		bool put = false;
 		// in its letters, then in the smaller ones; an area closed to fishing after that over the crosses, if it has to
 		for (int t = 0; !put; t++) {
+			int k = t % SPOTS, x, y, last = whose[i]->spot[p->by];
 			if (t == (p->n->kind == 'x' ? 3 : 2) * SPOTS) {
-				if (p->by)
+				// Where the topo map had it is what was there first (a button, the scale): the other side of its
+				// place. It isn't sent there by other names, for in a crowd it would be too far off
+				spot(v, p, 0, &x, &y);
+				if (p->by || room(&(nbox_t){ x - 2, y, x + p->w + 2, y + p->h }, used, given, NULL))
 					break;
-				p->small = false;	// no room where the topo map had it: the other side of its place
+				p->small = false;
 				p->w = v->size(p->n, false, &p->h);
 				if (!held(v, 1, p))
 					break;
 				t = 0;
-			}
-			if (t == SPOTS) {
+				last = whose[i]->spot[1];
+			} else if (t == SPOTS) {
 				p->small = true;
 				p->w = v->size(p->n, true, &p->h);
 			}
-			int k = t % SPOTS, x, y, last = whose[i]->spot[p->by];
 			k = k == 0 ? last : k <= last ? k - 1 : k;	// the last one first, then the others in their order
 			p->side = spot(v, p, k, &x, &y);
 			nbox_t b = { x - 2, y, x + p->w + 2, y + p->h };
