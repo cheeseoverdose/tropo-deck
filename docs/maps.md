@@ -190,8 +190,8 @@ place round about, until it fits (`tools/mappack/sea_print.py`). That takes a fe
 found. A name it isn't sure of stays as LINZ printed it, and so do the heights, and what is printed along a stream or a
 range; where those are too small to read (zoom 10, 11 and 13) the names of the sea, the shore and the towns among them are
 written over the top. It needs Arial, which every Windows PC has (or Liberation Sans, on Linux). The topo map under each
-zoom is made from the map at its own size as well, zoom 13 for the 1:250,000 one and 15 for the 1:50,000, and is smoother
-than LINZ's own smaller tiles; what of that isn't on the PC yet is fetched.
+zoom is made from the map at its own size as well, zoom 13 for the 1:250,000 one (or 12, if LINZ's tiles of it stop there)
+and 15 for the 1:50,000, and is smoother than LINZ's own smaller tiles; what of that isn't on the PC yet is fetched.
 
 **Update the T-Deck's firmware before you put this pack on its card**: one from before 24 December 2026 doesn't know of
 `names.txt` and shows none of these names (the depths, and the red round the closed areas, are there all the same). A pack
