@@ -79,16 +79,21 @@ static bool read_line(char *line, name_t *n)
 		if (p)
 			*p++ = 0;
 	}
+	if (k != 7)
+		return false;
 	double lat, lon, rank, z0, z1;
-	if (k != 7 || strlen(at[2]) != 1 || !strchr("pwaxPWA", at[2][0]) || !number(at[0], -85, 85, &lat) ||
-	    !number(at[1], -180, 180, &lon) || !number(at[3], 0, 9, &rank) || !number(at[4], 0, 30, &z0) ||
-	    !number(at[5], 0, 30, &z1))
+	const char *kind = at[2];	// a letter, and after a w or an a the side of its place that the name goes on
+	if (!kind[0] || !strchr("pwaxPWA", kind[0]) ||
+	    (kind[1] && (!strchr("waWA", kind[0]) || !strchr("<>^v", kind[1]) || kind[2])))
+		return false;
+	if (!number(at[0], -85, 85, &lat) || !number(at[1], -180, 180, &lon) || !number(at[3], 0, 9, &rank) ||
+	    !number(at[4], 0, 30, &z0) || !number(at[5], 0, 30, &z1))
 		return false;
 	at[6][strcspn(at[6], "\r")] = 0;
 	letters(at[6]);
-	bool printed = at[2][0] < 'a';
+	bool printed = kind[0] < 'a';
 	*n = (name_t){ .lat = (int32_t)lround(lat * 1e7), .lon = (int32_t)lround(lon * 1e7), .text = at[6],
-		       .kind = (char)(at[2][0] | 0x20), .printed = printed, .rank = (uint8_t)rank, .zmin = (uint8_t)z0,
+		       .kind = (char)(kind[0] | 0x20), .side = kind[1], .printed = printed, .rank = (uint8_t)rank, .zmin = (uint8_t)z0,
 		       .zmax = (uint8_t)z1 };
 	return at[6][0] != 0;
 }
@@ -140,28 +145,46 @@ static bool meets(const nbox_t *a, const nbox_t *b)
 }
 
 // The spots a name may go to, the best first. Beside a rock: right, left, above, below and the four corners. A place's:
-// over its middle, or some way up, down, right or left of that, and in from the edge of the map
+// over its middle, or on the side of it that it is given, or some way off that, and in from the edge of the map
 #define SPOTS 8
 static int8_t spot(const nview_t *v, const nput_t *p, int k, int *x, int *y)
 {
 	static const int8_t rock[SPOTS][2] = {	// which side of it
 		{ 1, 0 }, { -1, 0 }, { 0, -1 }, { 0, 1 }, { 1, -1 }, { 1, 1 }, { -1, -1 }, { -1, 1 } };
 	static const int8_t area[SPOTS][2] = {	// how far off, in quarters of the name's width and height
-		{ 0, 0 }, { 0, -3 }, { 0, 3 }, { 0, -6 }, { 0, 6 }, { 2, 0 }, { -2, 0 }, { 2, -3 } };
-	int w = p->w, h = p->h, g = v->gap;
+		{ 0, 0 }, { 0, -3 }, { 0, 3 }, { 0, -6 }, { 0, 6 }, { 2, 0 }, { -3, 0 }, { -3, -3 } };
+	static const int8_t beside[SPOTS][2] = {	// the same for one with a side: further from its place, and up or down
+		{ 0, 0 }, { 0, -3 }, { 0, 3 }, { 2, 0 }, { 0, -5 }, { 0, 5 }, { 2, -3 }, { 2, 3 } };
+	static const int8_t along[SPOTS][2] = {	// and over or under it: to the side, and further from it
+		{ 0, 0 }, { -2, 0 }, { 2, 0 }, { 0, 3 }, { -2, 3 }, { 2, 3 }, { -3, 0 }, { 3, 0 } };
+	int w = p->w, h = p->h, g = v->gap, side = 0;
 	if (p->n->kind == 'p') {
 		int dx = rock[k][0], dy = rock[k][1], near = dx && dy ? g / 2 : g;
 		*x = dx > 0 ? p->x + near : dx < 0 ? p->x - near - w : p->x - w / 2;
 		*y = dy > 0 ? p->y + near : dy < 0 ? p->y - near - h : p->y - h / 2;
 		return (int8_t)-dx;
 	}
-	*x = p->x - w / 2 + area[k][0] * w / 4;
-	*y = p->y - h / 2 + area[k][1] * h / 4;
+	switch (p->n->side) {
+	case '<':
+	case '>':
+		side = p->n->side == '<' ? 1 : -1;
+		*x = p->x - (side > 0 ? w : 0) - side * beside[k][0] * w / 4;
+		*y = p->y - h / 2 + beside[k][1] * h / 4;
+		break;
+	case '^':
+	case 'v':
+		*x = p->x - w / 2 + along[k][0] * w / 4;
+		*y = p->n->side == 'v' ? p->y + along[k][1] * h / 4 : p->y - h - along[k][1] * h / 4;
+		break;
+	default:
+		*x = p->x - w / 2 + area[k][0] * w / 4;
+		*y = p->y - h / 2 + area[k][1] * h / 4;
+	}
 	*x = *x > v->view.x1 - w - 2 ? v->view.x1 - w - 2 : *x;
 	*x = *x < v->view.x0 + 2 ? v->view.x0 + 2 : *x;
 	*y = *y > v->view.y1 - h - 1 ? v->view.y1 - h - 1 : *y;
 	*y = *y < v->view.y0 + 1 ? v->view.y0 + 1 : *y;
-	return 0;
+	return (int8_t)side;
 }
 
 #define ALL_ROCKS 13		// from this zoom in every rock's cross is on the map, whatever is named round it
@@ -195,9 +218,12 @@ int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
 		nput_t p = { .n = a };
 		p.w = v->size(a, false, &p.h);
 		v->at(a->lat, a->lon, &p.x, &p.y);
-		// a rock has to be on the map itself; the middle of a bay may be a little off it
+		// a rock has to be on the map itself; the middle of a bay's name may be a little off it
 		int off = a->kind == 'p' ? 0 : p.w / 3, up = a->kind == 'p' ? 0 : p.h / 2;
-		if (p.x < v->view.x0 - off || p.x >= v->view.x1 + off || p.y < v->view.y0 - up || p.y >= v->view.y1 + up)
+		int mx = p.x + (a->side == '>' ? p.w / 2 : a->side == '<' ? -p.w / 2 : 0);
+		int my = p.y + (a->side == 'v' ? p.h / 2 : a->side == '^' ? -p.h / 2 : 0);
+		if ((p.x < v->view.x0 || p.x >= v->view.x1 || p.y < v->view.y0 || p.y >= v->view.y1) &&
+		    (mx < v->view.x0 - off || mx >= v->view.x1 + off || my < v->view.y0 - up || my >= v->view.y1 + up))
 			continue;
 		p.cross = a->kind == 'p';
 		if (p.cross && all)

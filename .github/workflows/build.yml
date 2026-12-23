@@ -62,6 +62,8 @@ jobs:
         run: python tools/mappack/test_build_mappack.py
       - name: The sea-floor map against a made-up coast (no real request is made)
         run: python tools/mappack/test_sea.py
+      - name: The names printed on a topo map, found and taken off it
+        run: python tools/mappack/test_sea_print.py
 
   firmware:
     name: Firmware (${{ matrix.name }})

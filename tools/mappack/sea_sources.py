@@ -45,6 +45,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import sea
+import sea_print
 
 # ---- What the map covers ---------------------------------------------------------------------------------------
 # The land inside each outline (lon, lat) is "the coast": the map goes SHORE_M out to sea from it
@@ -74,8 +75,10 @@ GAZETTEER_ARC = ("https://services.arcgis.com/xdsHIIxuCWByZiCB/ArcGIS/rest/servi
 LAYER_SOUNDINGS = 50866  # Sounding points (Hydro, 1:22k - 1:90k): the 1:45,000 electronic charts, Cuvier's among them
 LAYER_CONTOURS = 50554  # Depth contour polyline (Hydro, 1:22k - 1:90k)
 LAYER_SEA_NAMES = 50604  # Sea area/named water area points (Hydro, 1:22k - 1:90k): the names printed on the chart
-LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo map prints
-IN_METRES = (LAYER_TOPO50_NAMES,)  # layers LINZ keeps in NZTM (the topo map's); its charts and Gazetteer are in degrees
+LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo map prints,
+LAYER_TOPO250_NAMES = 50164  # and the 1:250,000 one, the map when it's zoomed well out
+# the layers LINZ keeps in NZTM (the topo maps'); its charts and Gazetteer are in degrees
+IN_METRES = (LAYER_TOPO50_NAMES, LAYER_TOPO250_NAMES)
 # The Department of Conservation's marine reserves and high protection areas: its map server, the open-data items
 # that say where its other layers are, and the one GPX file it gives boaties for the whole Hauraki Gulf
 DOC_LAYER = "https://services1.arcgis.com/3JjYDyG3oajxU6HO/arcgis/rest/services/DOC_Marine_Reserves/FeatureServer/0"
@@ -1153,7 +1156,6 @@ NAME_AREAS = {
 SAME = 0.03  # degrees: two places of one name further apart than this (about 3 km) are two places
 WIDE = 0.12  # but where only one place has the name, its lettering on the topo map may be this far off (a big bay's)
 FEW_NAMES = 20  # fewer than this from the topo map's own list, and the list isn't believed
-FAR = 40  # how many of the topo map's own names are written over it when it's zoomed right out
 
 # NZ Gazetteer feature types that are worth a name on a sea-floor map: (letters in the type, a point, water or
 # another area as in sea.write_names(), rank)
@@ -1164,7 +1166,7 @@ KINDS = (("reef", "p", 1), ("pinnacle", "p", 1), ("shoal", "p", 1), ("bank", "p"
          ("point", "a", 2), ("cape", "a", 2), ("head", "a", 2), ("cave", "p", 2), ("arch", "p", 2),
          ("island", "a", 2))
 SEA_ONLY = ("reef", "pinnacle", "shoal", "bank", "ledge", "seamount", "knoll", "passage", "channel")
-TOWNS = ("town", "city", "suburb", "village", "locality")  # named on the topo map, too small to read from far out
+TOWNS = ("town", "city", "suburb", "village", "locality")  # the topo map's to name
 
 
 def read_names(path):
@@ -1268,26 +1270,20 @@ def new_names(names, have):
     return [n for n in names if not is_there(places, plain(n[0]), n[2], n[3], WIDE if n[1] in water else SAME)]
 
 
-def far_names(on_map, features):
-    """The topo map's own names that are written over it as well, at the zooms where its print is too small to read:
-    (lon, lat, text, kind, rank, zoom), the biggest in print first, and the first third of them of a higher rank. Zoom
-    10 is its 1:250,000 maps at a sixth of their size: only the FAR biggest have room there, and no rocks. Zoom 13 is
-    its 1:50,000 ones at a quarter. on_map: from choose_names(); features: the topo map's names as LINZ lists them,
-    with the size each is printed in"""
-    sizes = {}
+def map_names(features):
+    """A topo map's own list of names as sea_print wants it: each with the place it belongs to, the size it is printed in
+    and LINZ's letters for what it is"""
+    out = []
     for f in features:
-        p = f.get("properties") or {}
+        p, xy = f.get("properties") or {}, feature_point(f)
         try:
             size = float(p.get("size") or 0)
         except (TypeError, ValueError):
             size = 0.0
-        for k in forms(str(p.get("name") or "")):
-            sizes[k] = max(size, sizes.get(k, 0.0))
-    order = ("town", "city", "island", "harbour", "bay")  # where the sizes don't say
-    rows = sorted(set(on_map), key=lambda r: (-max(sizes.get(k, 0.0) for k in forms(r[2])),
-                                              order.index(r[4]) if r[4] in order else len(order), r[2]))
-    return [r[:4] + (1 if i < len(some) / 3 else 2, z)
-            for z, some in ((10, [r for r in rows if r[3] != "p"][:FAR]), (13, rows)) for i, r in enumerate(some)]
+        name = " ".join(str(p.get("name") or "").split())
+        if name and xy and size > 0:
+            out.append(sea_print.Name(name, size, str(p.get("desc_code") or "").strip().upper(), *xy))
+    return out
 
 
 def is_there(places, key, lon, lat, far=SAME):
@@ -1295,11 +1291,10 @@ def is_there(places, key, lon, lat, far=SAME):
     return any(abs(x - lon) < far and abs(y - lat) < far for x, y in places.get(key, ()))
 
 
-def choose_names(rows, official, printed, on_map=None):
+def choose_names(rows, official, printed):
     """What the map names, as (lon, lat, text, kind, rank), and the local names with no place yet.
     rows: sea_names.csv; official: the Gazetteer's and the charts' (None: they couldn't be asked); printed: the
-    names the topo map already prints, as by_place() makes them (None: not known). on_map: a list that gets the names
-    left to the topo map, of the sea, the shore and the towns: (lon, lat, text, kind, what sort of place)."""
+    names the topo map already prints, as by_place() makes them (None: not known)."""
     where = by_place((name, lon, lat) for name, kind, lon, lat in official or ())
     points, unplaced, shown = [], [], {}
 
@@ -1325,7 +1320,6 @@ def choose_names(rows, official, printed, on_map=None):
                 continue
         points.append((lon, lat, name, kind, rank))
         shown.setdefault(plain(name), []).append((lon, lat))
-    local = by_place((p[2], p[0], p[1]) for p in points)
     every = {}
     for name, ftype, lon, lat in official or ():
         for k in forms(name):
@@ -1336,8 +1330,6 @@ def choose_names(rows, official, printed, on_map=None):
         on_topo = printed is not None and any(
             is_there(printed, k, lon, lat, WIDE if all(is_there({k: [(lon, lat)]}, k, *p) for p in every[k]) else SAME)
             for k in forms(name))
-        if on_topo and on_map is not None and kind and not any(is_there(local, k, lon, lat) for k in forms(name)):
-            on_map.append((lon, lat, name, kind[1], kind[0]))
         if on_topo or any(is_there(shown, k, lon, lat) for k in forms(name)):
             continue
         if kind is None or kind[0] in TOWNS or (printed is None and kind[0] not in SEA_ONLY):
@@ -1633,9 +1625,10 @@ def sea_plural(n, one):
     return "%d %s%s" % (n, one, "" if n == 1 else "s")
 
 
-class Coast:
+class Coast(sea_print.Printed):
     """The sea floor of a coast. topo(z, x, y) gives a topo tile's picture (RGBA) or None where the topo map has
-    none; sources are tried finest first; names() gives (points, unplaced)."""
+    none; sources are tried finest first; names() gives (points, unplaced). series: the topo maps that go under it
+    (sea_print.Series, the one furthest out first); without them topo's own tile goes under at every zoom."""
     every = False
     MASK_Z = 13  # the zoom the topo map is read at to tell land from sea (15 m a pixel)
     SHORE_Z = 11  # and the zoom the map's limits are kept at (49 m a pixel)
@@ -1644,13 +1637,12 @@ class Coast:
     closed_note = ""  # what info.txt says of them
 
     def __init__(self, topo, sources, names=None, areas=AREAS, west=WEST, sea_rgb=(206, 228, 242), say=print,
-                 title="Coromandel", credit="", stop=RuntimeError):
+                 title="Coromandel", credit="", stop=RuntimeError, series=None):
         self.stop = stop  # what to raise to end the run with a sentence for the user (the builder's Halt)
         self.topo = topo
         self.sources = sorted(sources, key=lambda s: s.rank)
         self.names = names
         self.named = None  # name_points(), once they've been asked for
-        self.on_topo = []  # printed_points(), before those outside the map's limits are left off
         self.areas = areas
         self.west = west
         self.sea_rgb = sea_rgb
@@ -1665,7 +1657,8 @@ class Coast:
         self.known = collections.Counter()  # how much of that has a depth,
         self.surveyed = collections.Counter()  # how much a surveyed one,
         self.deep = collections.Counter()  # and how much is deeper than the map goes
-        self.bases = collections.OrderedDict()
+        self.series = tuple(series or (sea_print.Series(topo, z, (z,), sea_print.EM, ()) for z in range(5, 20)))
+        self._start()
 
     # -- the limits
     def bounds(self):
@@ -1838,29 +1831,16 @@ class Coast:
             self.deep[area] += int((water & (dep > sea.MAX_DEPTH)).sum())
         return dep, qual, inside
 
-    # -- the topo map underneath
-    def base(self, z, x, y, sea_rgb):
-        key = (z, x, y)
-        if key in self.bases:  # a tile is wanted again by each of the four tiles drawn over it a zoom closer
-            self.bases.move_to_end(key)
-            return self.bases[key]
-        img = self.topo(z, x, y)
-        got = None
-        if img is not None:
-            rgba = img.convert("RGBA")
-            if rgba.size != (256, 256):
-                rgba = rgba.resize((256, 256))
-            bg = Image.new("RGBA", rgba.size, tuple(sea_rgb) + (255,))
-            got = np.asarray(Image.alpha_composite(bg, rgba).convert("RGB")).copy()
-        self.bases[key] = got
-        if len(self.bases) > 48:
-            self.bases.popitem(last=False)
-        return got
-
     # -- the names
-    def printed_points(self):
-        """The topo map's own names to write over it as well, where its print is too small (after name_points())"""
-        return [p for p in self.on_topo if bool(self.within(np.array([p[0]]), np.array([p[1]]))[0])]
+    def tilt(self, lon, lat):
+        """How far the topo maps' lettering, which runs along their grid, is turned from a tile's rows here"""
+        e, n = tm_forward(np.array([lon]), np.array([lat]), *NZTM)
+        lons, lats = tm_inverse(np.array([e[0] - 500.0, e[0] + 500.0]), np.array([n[0], n[0]]), *NZTM)
+        (ax, ay), (bx, by) = (sea.lonlat_to_px(float(lo), float(la), 15) for lo, la in zip(lons, lats))
+        return math.degrees(math.atan2(ay - by, bx - ax))
+
+    def on_map(self, lon, lat):
+        return bool(self.within(np.array([lon]), np.array([lat]))[0])
 
     def name_points(self):
         if self.names is None:
@@ -1871,7 +1851,7 @@ class Coast:
         self.limits()
         keep = self.named = []
         for p in points:
-            if bool(self.within(np.array([p[0]]), np.array([p[1]]))[0]):
+            if self.on_map(p[0], p[1]):
                 keep.append(p)
         for c in self.closed:
             keep.append(((c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2, short_name(c.name), "x", 0))
@@ -1932,6 +1912,13 @@ def real(a, bm, net):
     def topo(z, x, y):
         layer = bm.LAYER_TOPO50 if z >= a.topo50_from else bm.LAYER_TOPO250
         return src.tile(layer, z, x, y)[0]
+
+    # The two topo maps, each at the zoom nearest its own size: 13 for the 1:250,000 one, 15 for the 1:50,000
+    zooms = range(a.min_zoom, a.max_zoom + 1)
+    far = sea_print.Series(lambda z, x, y: src.tile(bm.LAYER_TOPO250, z, x, y)[0], 13,
+                           tuple(z for z in zooms if z < a.topo50_from), 5 * sea_print.EM, (10, 11))
+    close = sea_print.Series(lambda z, x, y: src.tile(bm.LAYER_TOPO50, z, x, y)[0], min(15, a.topo_top),
+                             tuple(z for z in zooms if z >= a.topo50_from), sea_print.EM, (13,))
 
     def tides(year):
         """LINZ's tide table for Whitianga: one saved in the --sea-data folder, one kept from before, or LINZ's"""
@@ -2067,7 +2054,9 @@ def real(a, bm, net):
 
     coast = Coast(topo, sources, None, areas=AREAS, west=WEST, sea_rgb=bm.SEA, say=say, stop=bm.Halt,
                   credit="Depths: LINZ (CC BY 4.0) and NIWA (Lamarche et al. 2018). Names: NZ Gazetteer (LINZ) "
-                         "and local knowledge.")
+                         "and local knowledge.",
+                  series=[s for s in (far, close) if s.zooms])
+    coast.workers = a.workers
 
     def names():
         rows = read_names(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sea_names.csv"))
@@ -2089,6 +2078,7 @@ def real(a, bm, net):
             try:
                 feats = wfs.features(LAYER_TOPO50_NAMES, box)
                 printed = printed_names(feats) if len(feats) >= FEW_NAMES else None
+                close.names = map_names(feats) if printed is not None else None
             except NotUsable:
                 printed = None
             if printed is None:
@@ -2102,10 +2092,12 @@ def real(a, bm, net):
             official = (official or []) + new_names(extra, official or [])
         except NotUsable:
             pass  # the Gazetteer has nearly all of them
-        on_map = []
-        got = choose_names(rows, official, printed, on_map)
-        coast.on_topo = far_names(on_map, feats) if printed is not None else []
-        return got
+        try:
+            far.names = map_names(wfs.features(LAYER_TOPO250_NAMES, box))
+        except NotUsable as e:
+            say("The 1:250,000 map's own list of names didn't come (%s): zoomed well out, its names stay as LINZ printed "
+                "them." % e)
+        return choose_names(rows, official, printed)
     coast.names = names
     coast.sources.append(Chart(chart, coast.bounds(), lambda lon, lat: coast.within(lon, lat, land=True)[1], say))
     coast.sources.sort(key=lambda s: s.rank)
@@ -2139,11 +2131,11 @@ def real(a, bm, net):
         def gazetteer():
             return "%d on this coast" % len(official_names(wfs.features(LAYER_GAZETTEER, coast.bounds())))
 
-        def topo_names():
-            n = len(wfs.features(LAYER_TOPO50_NAMES, coast.bounds()))
-            if n < FEW_NAMES:
-                raise NotUsable("only %d came" % n)
-            return "%d on this coast" % n
+        def topo_names(layer, few):
+            f = wfs.features(layer, coast.bounds())
+            if len(f) < few or not map_names(f):
+                raise NotUsable("only %d came%s" % (len(f), "" if map_names(f) else ", without the size each is printed in"))
+            return "%d on this coast" % len(f)
 
         def sea_names():
             try:
@@ -2188,7 +2180,9 @@ def real(a, bm, net):
         test("LINZ chart contours", "a rougher Cuvier", lambda: depths(LAYER_CONTOURS, False))
         test("NIWA's grid", "gaps round the Aldermen and Mayor Island", niwa)
         test("NZ Gazetteer names", "it asks LINZ's other server", gazetteer)
-        test("Topo map's own names", "rocks, bays and points left to the topo map", topo_names)
+        soft = "its names stay as LINZ printed them, soft or too small to read"
+        test("Topo map's own names", soft, lambda: topo_names(LAYER_TOPO50_NAMES, FEW_NAMES))
+        test("Names on the 1:250,000 map", soft, lambda: topo_names(LAYER_TOPO250_NAMES, 1))
         test("Chart names", "a few names fewer", sea_names)
         test("Closed areas (DOC)", "a map that looks open where it isn't", closed)
         test("Tide tables", "sounder logs count as estimates", tide)

@@ -95,8 +95,8 @@ bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong 
 GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, twice,
 and the T-Beam's screens, then both boards' firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
 and its parts with their SHA-256 sums. It also runs the map builder's own tests
-(`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ; `tools/mappack/test_sea.py`: the sea-floor
-map against a made-up coast) on Windows and Linux.
+(`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ; `test_sea.py` and `test_sea_print.py`: the
+sea-floor map against a made-up coast, and the names printed on a made-up map) on Windows and Linux.
 
 | Folder | |
 |---|---|
