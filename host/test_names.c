@@ -103,14 +103,19 @@ int main(void)
 	CHECK(!strcmp(names_at(3)->text, "CRLF") && !names_at(4) && !names_at(-1));
 
 	CHECK(list("# names 1\n"
-		   "-36.64\t175.87\ta<\t2\t13\t22\tShoe Island|(Motuhoa)\n"
-		   "-36.64\t175.87\tw^\t2\t13\t22\tA Bay\n"
-		   "-36.64\t175.87\tW\t2\t13\t13\tNo Side\n"
-		   "-36.64\t175.87\tp<\t2\t13\t22\ta rock has none\n"
-		   "-36.64\t175.87\ta=\t2\t13\t22\tno such side\n"
-		   "-36.64\t175.87\ta<<\t2\t13\t22\ttwo\n", 0) == 3);
-	CHECK(names_at(0)->side == '<' && names_at(0)->kind == 'a' && names_at(1)->side == '^' && !names_at(2)->side &&
-	      names_at(2)->printed);						// which side of its place a name goes on
+		   "-36.64\t175.87\ta<-36.641500,175.868000\t2\t13\t22\tShoe Island|(Motuhoa)\n"
+		   "-36.64\t175.87\two-36.65,175.88\t2\t13\t22\tA Bay\n"
+		   "-36.64\t175.87\tW\t2\t13\t13\tNowhere Else\n"
+		   "-36.64\t175.87\tp<-36.64,175.87\t2\t13\t22\ta rock has none\n"
+		   "-36.64\t175.87\ta=-36.64,175.87\t2\t13\t22\tno such side\n"
+		   "-36.64\t175.87\ta<\t2\t13\t22\tnot where\n"
+		   "-36.64\t175.87\ta<-36.64\t2\t13\t22\thalf of where\n"
+		   "-36.64\t175.87\ta<,175.87\t2\t13\t22\tthe other half\n"
+		   "-36.64\t175.87\ta<-36.64,175.87,1\t2\t13\t22\ttoo much\n"
+		   "-36.64\t175.87\ta<-96.64,175.87\t2\t13\t22\toff the world\n", 0) == 3);
+	CHECK(names_at(0)->side == '<' && names_at(0)->kind == 'a' && names_at(0)->hlat == -366415000 &&
+	      names_at(0)->hlon == 1758680000 && names_at(0)->lat == -366400000);	// where the topo map had it
+	CHECK(names_at(1)->side == 'o' && names_at(1)->kind == 'w' && !names_at(2)->side && names_at(2)->printed);
 
 	// ---- wrong ones: each bad line is left out, and the good ones round it stay
 	CHECK(list("# names 1\n"
@@ -172,25 +177,54 @@ int main(void)
 	view.zoom = 11;
 	CHECK(names_place(&view, put) == 0);
 
-	// a name on a side of its place: it ends there, starts there, stands on it or hangs from it, near the edge too
+	// a name where the topo map had it: it ends there, starts there, stands on it, hangs from it or is round it
 	view.zoom = 15;
 	CHECK(list("# names 1\n"
-		   "-36.6350\t175.8700\ta<\t1\t12\t22\tEnds Here|Or So\n"
-		   "-36.6350\t175.8710\ta>\t1\t12\t22\tFrom Here\n"
-		   "-36.6400\t175.8700\ta^\t1\t12\t22\tOn It\n"
-		   "-36.6400\t175.8700\tav\t1\t12\t22\tUnder\n", 0) == 4);
+		   "-36.6350\t175.8720\ta<-36.6350,175.8700\t1\t12\t22\tEnds Here|Or So\n"
+		   "-36.6320\t175.8690\ta>-36.6320,175.8710\t1\t12\t22\tFrom Here\n"
+		   "-36.6410\t175.8700\ta^-36.6400,175.8700\t1\t12\t22\tOn It\n"
+		   "-36.6470\t175.8690\tav-36.6480,175.8690\t1\t12\t22\tUnder\n"
+		   "-36.6440\t175.8720\two-36.6440,175.8730\t1\t12\t22\tRound\n", 0) == 5);
 	n = names_place(&view, put);
-	CHECK(n == 4 && find(n, "Ends Here\nOr So")->tx == 150 - 72 && find(n, "Ends Here\nOr So")->ty == 50 - 16 &&
-	      find(n, "Ends Here\nOr So")->side > 0);
-	CHECK(find(n, "From Here")->tx == 160 && find(n, "From Here")->ty == 50 - 8 && find(n, "From Here")->side < 0);
-	CHECK(find(n, "On It")->tx == 150 - 20 && find(n, "On It")->ty == 100 - 16 && find(n, "Under")->ty == 100 && wrongs(n) == 0);
-	mid_lon -= 143000;		// its place on the map's right edge: the name is moved in; past the edge it's gone
+	const nput_t *ends = find(n, "Ends Here\nOr So"), *from = find(n, "From Here"), *on = find(n, "On It"),
+		     *under = find(n, "Under"), *round = find(n, "Round");
+	CHECK(n == 5 && ends && from && on && under && round && wrongs(n) == 0);
+	CHECK(ends->tx == 150 - 72 && ends->ty == 50 - 16 && ends->side > 0);
+	CHECK(from->tx == 160 && from->ty == 20 - 8 && from->side < 0);
+	CHECK(on->tx == 150 - 20 && on->ty == 100 - 16 && under->tx == 140 - 20 && under->ty == 180);
+	CHECK(round->tx == 180 - 20 && round->ty == 140 - 8);
+	mid_lon -= 137000;		// near the right edge a name is moved in, over where it starts
 	n = names_place(&view, put);
-	CHECK(find(n, "From Here") == NULL && find(n, "On It")->tx == 300 - 40 - 2 && wrongs(n) == 0);
-	mid_lon += 143000 + 149000 + 40000;	// off the left edge: one that ends there has gone, one that starts there hasn't
+	CHECK((from = find(n, "From Here")) && from->from == '>' && from->x == 297 && from->tx == 300 - 72 - 2);
+	mid_lon -= 6000;		// past the edge it goes to the other side of its place, as far off
 	n = names_place(&view, put);
-	CHECK(find(n, "Ends Here\nOr So") == NULL && find(n, "From Here") && find(n, "From Here")->tx == 2);
-	mid_lon -= 149000 + 40000;
+	CHECK((from = find(n, "From Here")) && from->from == '<' && from->x == 263 && from->tx == 263 - 72 && from->side > 0);
+	CHECK((ends = find(n, "Ends Here\nOr So")) && ends->from == '<' && ends->x == 293 && wrongs(n) == 0);
+	mid_lon += 143000 + 155000;	// at the left edge it's the other way round: that one's place is on the map, its spot isn't
+	n = names_place(&view, put);
+	CHECK((ends = find(n, "Ends Here\nOr So")) && ends->from == '>' && ends->x == 35 && ends->tx == 35 && ends->side < 0);
+	CHECK((from = find(n, "From Here")) && from->from == '>' && from->x == 5 && from->tx == 5 && wrongs(n) == 0);
+	mid_lon += 17000;		// a little way off the edge it is moved in; further, and it has gone, its place too
+	CHECK((from = find(names_place(&view, put), "From Here")) && from->x == -12 && from->tx == 2);
+	mid_lon += 5000;
+	CHECK(!find(names_place(&view, put), "From Here"));
+	mid_lon -= 177000;
+	mid_lat += 95000;		// off the bottom: what hangs there goes over its place, what stands there under it
+	n = names_place(&view, put);
+	CHECK((round = find(n, "Round")) == NULL && !find(n, "Under"));
+	CHECK((on = find(n, "On It")) && on->from == '^' && on->y == 195);
+	mid_lat += 4000;
+	n = names_place(&view, put);
+	CHECK((on = find(n, "On It")) && on->from == '^' && on->y == 199 && on->ty == 200 - 16 - 1);
+	mid_lat -= 99000;
+
+	// an island bigger than the map, its name printed off it: over the island itself
+	CHECK(list("# names 1\n-36.6400\t175.8700\ta<-36.6400,175.8300\t1\t12\t22\tBig Island\n", 0) == 1);
+	n = names_place(&view, put);
+	CHECK(n == 1 && !put[0].from && put[0].x == 150 && put[0].tx == 110 && put[0].ty == 92 && !put[0].side);
+	mid_lon += 151000;		// and its place off the map: nothing
+	CHECK(names_place(&view, put) == 0);
+	mid_lon -= 151000;
 
 	// a name too wide for the map is in the small letters, and one too wide in those isn't there
 	view.zoom = 15;
@@ -233,9 +267,12 @@ int main(void)
 			for (int j = 0; j < l; j++)
 				t[j] = j && j < l - 1 && rand() % 9 == 0 ? '|' : (char)('a' + rand() % 26);
 			t[l] = 0;
-			const char *kind[] = { "p", "w", "a", "x", "P", "W", "A", "a<", "a>", "a^", "av", "w<", "w>", "w^", "wv" };
-			o += sprintf(big + o, "%.6f\t%.6f\t%s\t%d\t%d\t%d\t%s\n", -36.64 + (rand() % 600 - 300) * 5e-5,
-				     175.87 + (rand() % 600 - 300) * 8e-5, kind[rand() % 15], rand() % 3, 10 + rand() % 4,
+			double la = -36.64 + (rand() % 600 - 300) * 5e-5, lo = 175.87 + (rand() % 600 - 300) * 8e-5;
+			char kind[40] = { "pwaxPWA"[rand() % 7] };
+			if (strchr("waWA", kind[0]) && rand() % 2)
+				sprintf(kind + 1, "%c%.6f,%.6f", "<>^vo"[rand() % 5], la + (rand() % 100 - 50) * 1e-4,
+					lo + (rand() % 100 - 50) * 1e-4);
+			o += sprintf(big + o, "%.6f\t%.6f\t%s\t%d\t%d\t%d\t%s\n", la, lo, kind, rand() % 3, 10 + rand() % 4,
 				     13 + rand() % 9, t);
 		}
 		if (list(big, 0) != many)

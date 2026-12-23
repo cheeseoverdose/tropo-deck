@@ -601,8 +601,9 @@ int main(int argc, char **argv)
 			"-36.6400\t175.8700\tx\t0\t11\t22\tTe Whanganui-o-Hei /|Cathedral Cove Marine|Reserve: no fishing\n"
 			"-36.6420\t175.8710\tp\t0\t12\t22\tNever Fail Rock\n"
 			"-36.6440\t175.8650\tW\t1\t13\t13\tT\xC5\xAB" "hua Bay\n"
-			"-36.6380\t175.8750\ta\t2\t14\t22\tRed Head\n";
-		static const char telling[] = "\t\n|-.019pwax";	// what means something in it
+			"-36.6380\t175.8750\ta\t2\t14\t22\tRed Head\n"
+			"-36.6410\t175.8720\ta<-36.6412,175.8690\t2\t10\t22\tShoe Island|(Motuhoa)\n";
+		static const char telling[] = "\t\n|-.,019pwax<>^vo";	// what means something in it
 		static uint8_t text[sizeof(real_names) + 400];
 		char path[300];
 		static nput_t put[NAMES_SHOWN];
@@ -639,7 +640,7 @@ int main(int argc, char **argv)
 		}
 		snprintf(what, sizeof(what), "the sea floor's names: %d damaged lists (%d names kept, %d put on a map, %d off its "
 			 "edge), and then the real one reads", rounds, kept, placed, off);
-		check(names_n() == 4 && strcmp(names_at(2)->text, "T\x84hua Bay") == 0 && off == 0 && placed > 0, what);
+		check(names_n() == 5 && strcmp(names_at(2)->text, "T\x84hua Bay") == 0 && off == 0 && placed > 0, what);
 	}
 
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", top);

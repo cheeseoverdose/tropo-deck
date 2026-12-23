@@ -205,7 +205,8 @@ level 1.14 m above chart datum and 0.12 m under NZVD2016), so the LiDAR's depths
 two. The area is set at the top of `tools/mappack/sea_sources.py` (`AREAS`).
 
 `python3 tools/mappack/test_sea.py` builds a made-up coast from pretend copies of every source and checks the
-map against it (no real request is made); `test_sea_print.py` finds names on a made-up map and takes them off. `--synthetic --sea` makes that coast's pack for the simulator.
+map against it (no real request is made); `test_sea_print.py` finds names on a made-up map and takes them off.
+`--synthetic --sea` makes that coast's pack for the simulator.
 
 ## How it is stored
 
@@ -217,17 +218,19 @@ header at 24 and the number of tiles at 28. The mark is a hash of what the block
 packed and every tile looked at for it; all zeros means a tile wouldn't come and the block isn't finished. Then
 4096 entries (offset, length; length 0 for sea), then the tiles, in the entries' order. A topo tile (format 0) is
 up to 64 colours (RGB565) and zlib-packed palette indices, which keeps the lines and lettering of a topo map
-sharp (a sea-floor tile is the same, with up to 128: the topo tile with its sea drawn on); a photo tile (format 1) is a baseline JPEG,
-which the T-Deck decodes with ChaN's TJpgDec (`components/tjpgd`). `info.txt` in each pack says what it holds and when
-it was built (its first line is the Settings row) and carries LINZ's attribution.
+sharp (a sea-floor tile is the same, with up to 128: the topo tile with its sea drawn on); a photo tile (format 1)
+is a baseline JPEG, which the T-Deck decodes with ChaN's TJpgDec (`components/tjpgd`). `info.txt` in each pack says
+what it holds and when it was built (its first line is the Settings row) and carries LINZ's attribution.
 
 `maps/sea/names.txt` is the sea floor's names (`main/names.c` reads it): UTF-8, `# names 1` on its first line, then a
 line for each, the most important first, with tabs between: latitude, longitude, kind, rank (0 to 2), the first and the
 last zoom it is shown at, the name (`|` where a long one goes on in a new line). Kinds: `p` a rock, reef or pinnacle,
-`w` water, `a` an island, point, beach or town, `x` an area closed to fishing. After `w` or `a` may come where the name
-goes from there: `<` it ends there, `>` it starts there, `^` it stands on it, `v` it hangs from it; without one its middle
-is there. `W` and `A` are names the topo map has in its picture too, at the zooms where they're too small to read there (a
-screen with very small pixels, like the T-Display P4's, shows them a zoom further in as well).
+`w` water, `a` an island, point, beach or town, `x` an area closed to fishing. `W` and `A` are names the topo map has in
+its picture too, at the zooms where they're too small to read there (a screen with very small pixels, like the T-Display
+P4's, shows them a zoom further in as well). After `w` or `a` may come where the topo map had the name, a side and a
+latitude and longitude, as in `a<-36.993500,175.901000`: `<` it ends there, `>` it starts there, `^` it stands on it, `v`
+it hangs from it, `o` its middle is there. It is written there while that is on the screen, else as far off on the other
+side of its place, or, a big island's, over it.
 
 ## Licence
 

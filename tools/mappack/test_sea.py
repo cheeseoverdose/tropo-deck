@@ -865,17 +865,17 @@ def run(work):
     n_ = sea.write_names(os.path.join(listed, "names.txt"), [
         (175.8, -36.6, "Third Rock", "p", 2), (175.8, -36.61, "T\u016bhua Reef", "p", 0), (175.81, -36.6, "Second Bay", "w", 1),
         (175.82, -36.6, "The Reserve", "x", 0)],
-        [(sp.order(6.8, 1.0), 175.7, -36.7, "W", 1, 10, 10, "Big Bay"),
-         (sp.order(4.1, 1.0), 175.7, -36.71, "a<", 2, 13, 22, "Great Island|(Its Other Name)"),
-         (sp.order(4.1, 0.0), 175.7, -36.72, "av", 2, 13, 22, "A Small Town Of Many Letters")])
+        [(sp.order(6.8, 1.0), 175.7, -36.7, "W", None, 1, 10, 10, "Big Bay"),
+         (sp.order(4.1, 1.0), 175.7, -36.71, "a", ("<", 175.69, -36.711234), 2, 13, 22, "Great Island|(Its Other Name)"),
+         (sp.order(4.1, 0.0), 175.7, -36.72, "a", ("v", 175.7, -36.73), 2, 13, 22, "A Small Town Of Many Letters")])
     got_, order = names_in(listed)
     check(n_ == 7 and order == ["The Reserve:|no fishing", "T\u016bhua Reef", "Big Bay", "Second Bay",
                                 "Great Island|(Its Other Name)", "A Small Town|Of Many Letters", "Third Rock"],
           "the most important are first (%s)" % order)
     check(got_["T\u016bhua Reef"] == [(175.8, -36.61, "p", 0, 12, 22)] and got_["Third Rock"][0][2:] == ("p", 2, 14, 22)
           and got_["Second Bay"][0][2:] == ("w", 1, 13, 22), "each from its own zoom on in")
-    check(got_["Big Bay"] == [(175.7, -36.7, "W", 1, 10, 10)] and got_["Great Island|(Its Other Name)"][0][2:] == (
-        "a<", 2, 13, 22), "and the topo map's own, with the side each is on and in its own lines")
+    check(got_["Big Bay"] == [(175.7, -36.7, "W", 1, 10, 10)] and got_["Great Island|(Its Other Name)"] == [
+        (175.7, -36.71, "a<-36.711234,175.690000", 2, 13, 22)], "and the topo map's own, with where it had each, in its lines")
     check(got_[order[0]][0][2:] == ("x", 0, 11, 22) and not os.path.exists(os.path.join(listed, "names.txt.part")),
           "a closed area says there's no fishing")
     feats = [
@@ -1179,7 +1179,8 @@ def online(work):
         check(len(reef) == 6 and abs(reef[0] - lo_) < 1e-5 and abs(reef[1] - la_) < 1e-5 and reef[2:] == ("p", 1, 13, 22),
               "Lee Reef is in its names, at its place (%s)" % (reef,))
         check(got_.get("Inner Passage", [("",) * 6])[0][2] == "w" and "Restricted Area" not in got_, "a passage as water")
-        check(sorted(v[2:] for v in got_.get("Sample Bay", [])) == [("w", 2, 10, 12), ("w", 2, 13, 22)] and "Hill 3" not in got_,
+        check(sorted((v[2][:2],) + v[3:] for v in got_.get("Sample Bay", [])) == [("wo", 2, 10, 12), ("wo", 2, 13, 22)]
+              and "Hill 3" not in got_,
               "the topo map's bay is off its tiles, and there at every zoom (%s)" % got_.get("Sample Bay"))
         check([v[2:] for v in got_.get("Unprinted Cove", [])] == [("W", 2, 10, 10), ("W", 2, 11, 11), ("W", 2, 13, 13)],
               "one that isn't found on it is there where print is too small to read (%s)" % got_.get("Unprinted Cove"))

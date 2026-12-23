@@ -82,10 +82,18 @@ static bool read_line(char *line, name_t *n)
 	if (k != 7)
 		return false;
 	double lat, lon, rank, z0, z1;
-	const char *kind = at[2];	// a letter, and after a w or an a the side of its place that the name goes on
-	if (!kind[0] || !strchr("pwaxPWA", kind[0]) ||
-	    (kind[1] && (!strchr("waWA", kind[0]) || !strchr("<>^v", kind[1]) || kind[2])))
+	double hlat = 0, hlon = 0;
+	char *kind = at[2];	// a letter; and after a w or an a may come where the topo map had it: a side, latitude,longitude
+	if (!kind[0] || !strchr("pwaxPWA", kind[0]))
 		return false;
+	if (kind[1]) {
+		char *comma = strchr(kind, ',');
+		if (!comma || !strchr("waWA", kind[0]) || !strchr("<>^vo", kind[1]))
+			return false;
+		*comma = 0;
+		if (!number(kind + 2, -85, 85, &hlat) || !number(comma + 1, -180, 180, &hlon))
+			return false;
+	}
 	if (!number(at[0], -85, 85, &lat) || !number(at[1], -180, 180, &lon) || !number(at[3], 0, 9, &rank) ||
 	    !number(at[4], 0, 30, &z0) || !number(at[5], 0, 30, &z1))
 		return false;
@@ -93,7 +101,8 @@ static bool read_line(char *line, name_t *n)
 	letters(at[6]);
 	bool printed = kind[0] < 'a';
 	*n = (name_t){ .lat = (int32_t)lround(lat * 1e7), .lon = (int32_t)lround(lon * 1e7), .text = at[6],
-		       .kind = (char)(kind[0] | 0x20), .side = kind[1], .printed = printed, .rank = (uint8_t)rank, .zmin = (uint8_t)z0,
+		       .kind = (char)(kind[0] | 0x20), .side = kind[1], .hlat = (int32_t)lround(hlat * 1e7),
+		       .hlon = (int32_t)lround(hlon * 1e7), .printed = printed, .rank = (uint8_t)rank, .zmin = (uint8_t)z0,
 		       .zmax = (uint8_t)z1 };
 	return at[6][0] != 0;
 }
@@ -145,7 +154,7 @@ static bool meets(const nbox_t *a, const nbox_t *b)
 }
 
 // The spots a name may go to, the best first. Beside a rock: right, left, above, below and the four corners. A place's:
-// over its middle, or on the side of it that it is given, or some way off that, and in from the edge of the map
+// where the topo map had it, or over its middle, or some way off that, and in from the edge of the map
 #define SPOTS 8
 static int8_t spot(const nview_t *v, const nput_t *p, int k, int *x, int *y)
 {
@@ -164,17 +173,17 @@ static int8_t spot(const nview_t *v, const nput_t *p, int k, int *x, int *y)
 		*y = dy > 0 ? p->y + near : dy < 0 ? p->y - near - h : p->y - h / 2;
 		return (int8_t)-dx;
 	}
-	switch (p->n->side) {
+	switch (p->from) {
 	case '<':
 	case '>':
-		side = p->n->side == '<' ? 1 : -1;
+		side = p->from == '<' ? 1 : -1;
 		*x = p->x - (side > 0 ? w : 0) - side * beside[k][0] * w / 4;
 		*y = p->y - h / 2 + beside[k][1] * h / 4;
 		break;
 	case '^':
 	case 'v':
 		*x = p->x - w / 2 + along[k][0] * w / 4;
-		*y = p->n->side == 'v' ? p->y + along[k][1] * h / 4 : p->y - h - along[k][1] * h / 4;
+		*y = p->from == 'v' ? p->y + along[k][1] * h / 4 : p->y - h - along[k][1] * h / 4;
 		break;
 	default:
 		*x = p->x - w / 2 + area[k][0] * w / 4;
@@ -197,6 +206,47 @@ static bool room(const nbox_t *b, const nbox_t *used, int n, const nbox_t *own)
 	return true;
 }
 
+// Where on the screen a name is held, and how. Where the topo map had it, while that is on the map, or as good as, with
+// most of the name; else as far off on the other side of its own place; else, a big island's, over that. false: none of
+// them is on the map
+static bool held(const nview_t *v, name_t *a, nput_t *p)
+{
+	int x, y, w = p->w, h = p->h;
+	v->at(a->lat, a->lon, &x, &y);
+	for (int by = a->side ? 0 : 2; by < 3; by++) {
+		p->x = x;
+		p->y = y;
+		p->from = by < 2 ? a->side : 0;
+		if (by < 2)
+			v->at(a->hlat, a->hlon, &p->x, &p->y);
+		if (by == 1) {
+			const char *to = strchr("<><^v^", a->side);
+			if (!to)
+				continue;	// it had it over its place
+			p->from = to[1];
+			if (a->side == '<' || a->side == '>')
+				p->x = 2 * x - p->x;
+			else
+				p->y = 2 * y - p->y;
+		}
+		int l = w / 3, r = l, up = h / 2, down = up;	// how far off the map that may be, each way
+		if (a->kind == 'p' || (by == 2 && a->side))
+			l = r = up = down = 0;
+		else if (p->from == '<' || p->from == '>')
+			l = p->from == '>' ? w / 5 : 0, r = p->from == '<' ? w / 5 : 0;
+		else if (p->from == '^' || p->from == 'v')
+			up = p->from == 'v' ? h / 3 : 0, down = p->from == '^' ? h / 3 : 0;
+		if (p->x < v->view.x0 - l || p->x >= v->view.x1 + r || p->y < v->view.y0 - up || p->y >= v->view.y1 + down)
+			continue;
+		if (a->by != by) {
+			a->by = (uint8_t)by;
+			a->spot = 0;
+		}
+		return true;
+	}
+	return false;
+}
+
 int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
 {
 	static EXT_BSS nbox_t used[2 * NAMES_SHOWN + 16];	// what is taken: the places given, then crosses and names
@@ -217,13 +267,7 @@ int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
 			continue;
 		nput_t p = { .n = a };
 		p.w = v->size(a, false, &p.h);
-		v->at(a->lat, a->lon, &p.x, &p.y);
-		// a rock has to be on the map itself; the middle of a bay's name may be a little off it
-		int off = a->kind == 'p' ? 0 : p.w / 3, up = a->kind == 'p' ? 0 : p.h / 2;
-		int mx = p.x + (a->side == '>' ? p.w / 2 : a->side == '<' ? -p.w / 2 : 0);
-		int my = p.y + (a->side == 'v' ? p.h / 2 : a->side == '^' ? -p.h / 2 : 0);
-		if ((p.x < v->view.x0 || p.x >= v->view.x1 || p.y < v->view.y0 || p.y >= v->view.y1) &&
-		    (mx < v->view.x0 - off || mx >= v->view.x1 + off || my < v->view.y0 - up || my >= v->view.y1 + up))
+		if (!held(v, a, &p))
 			continue;
 		p.cross = a->kind == 'p';
 		if (p.cross && all)
