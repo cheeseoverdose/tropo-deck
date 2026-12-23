@@ -625,7 +625,7 @@ class Source:
     def download(self, layer, z, x, y):
         """Ask LINZ for a tile: its picture, or None where LINZ has nothing. Raises Failed when it won't come."""
         net = self.net
-        self.ready(layer, z)
+        self.ready(layer, min(z, 12) if layer == LAYER_TOPO250 else z)  # its tiles may well stop there
         first = (x + y) % len(HOSTS)
         n = bad = 0
         nothing = False

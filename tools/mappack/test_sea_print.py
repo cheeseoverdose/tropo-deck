@@ -280,6 +280,39 @@ def main():
     except Failed:
         check(True, "and what would be made from it isn't")
 
+    # ---- LINZ's tiles of a map stop a zoom short of its own size: the closest zoom it is shown at is used for it
+    class Short(Map):
+        def __init__(self, how):
+            super().__init__()
+            self.how, self.first = how, set()
+            self.name("Shoe Island", "ISLD", (930, 665), [("Shoe Island", 740, 640)], size=9.0)
+
+        def tile(self, z, x, y):
+            if z == Z and self.how != "there":
+                self.first.add((x, y))
+                if self.how == "refused":
+                    raise Failed("HTTP 400")
+                return None if self.how == "nothing" else Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+            k = 1 << (Z - z)
+            big = Image.new("RGB", (256 * k, 256 * k), SEA)
+            big.paste(self.img, (X0 - x * 256 * k, Y0 - y * 256 * k))
+            return big.reduce(k).convert("RGBA")
+    for how in ("there", "nothing", "blank", "refused"):
+        m = Short(how)
+        coast = Coast(m, (13, 14))
+        del said[:]
+        coast.names_off({z: tiles(z) for z in (13, 14)}, SEA, said.append)
+        s = coast.series[0]
+        told = any("LINZ doesn't have its 1:50,000 map at zoom 15: zoom 14's is used" in t for t in said)
+        check((s.own, told) == ((15, False) if how == "there" else (14, True)) and len(m.first) <= 4,
+              "a map's own size is asked for before it's counted on (%s: zoom %d, %d asked)" % (how, s.own, len(m.first)))
+        check([f.name.text for f in s.sheet.found] == ["Shoe Island"], "its names are found on what there is (%s)" % how)
+        a, b = whole(coast, 14), whole(coast, 13)
+        want = np.asarray(Image.fromarray(m.bare).reduce(2)).astype(int)
+        check(np.abs(a.astype(int) - want)[:, 200:].max() <= 12 and np.abs(a.astype(int) - want)[:, :180].max() <= 2,
+              "all of it is there, the land too, without the name (%s)" % how)
+        check(np.abs(b.astype(int) - a.reshape(H // 4, 2, W // 4, 2, 3).mean(axis=(1, 3))).max() <= 2, "and so at the zoom before it")
+
     # ---- a longer name has the print a shorter one would fit; and of two alike each has its own
     m = Map()
     m.name("Tairua Harbour", "ISLD", (700, 300), [("Tairua Harbour", 800, 300)])

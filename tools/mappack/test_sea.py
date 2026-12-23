@@ -229,6 +229,7 @@ class Pretend(http.server.BaseHTTPRequestHandler):
     counts = {}
     lock = threading.Lock()
     names_down = False
+    far_top = 13  # the closest zoom it has its 1:250,000 map at
 
     def log_message(self, *args):
         pass
@@ -250,6 +251,8 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                 if p[2] != KEY:
                     return self.reply(403)
                 own = 15 if int(p[3]) == bm.LAYER_TOPO50 else 13
+                if own == 13 and int(p[4]) > self.far_top:
+                    return self.reply(404)
                 return self.reply(200, png(topo(int(p[4]), int(p[5]), int(p[6].split(".")[0]), own)))
             if p[0] == "elev":  # /elev/<z>/<x>/<y>.png?api=<key>&pipeline=terrain-rgb
                 if "api=%s" % BMKEY not in query:
@@ -1199,6 +1202,22 @@ def online(work):
 
         check("60 soundings brought to chart datum with Whitianga's tides" in text and "%  your own sounder logs" in text,
               "a sounder log in the folder is brought to chart datum and used")
+
+        # LINZ's 1:250,000 tiles stopping at zoom 12: the map is made from those, its land and all
+        at12 = [int(v) // 256 for v in sea.lonlat_to_px(*M.lonlat(1500.0, -600.0), 12)]
+        was = tile_in(pack, 12, *at12)
+        shutil.rmtree(os.path.join(cache, str(bm.LAYER_TOPO250), "13"))
+        Pretend.far_top = 12
+        del said[:]
+        code = bm.main(small)
+        now = tile_in(pack, 12, *at12)
+        check(code == 0 and any("LINZ doesn't have its 1:250,000 map at zoom 13: zoom 12's is used" in s for s in said),
+              "a LINZ without its 1:250,000 map at zoom 13 is noticed (%s)" % [s for s in said if "1:250,000" in s])
+        check(was is not None and now is not None and near(was, bm.SEA, 14) < 40000 and abs(near(was, bm.SEA, 14) - near(
+            now, bm.SEA, 14)) < 4000, "and the land is on zoom 12 as before (%s)" % (
+                None if now is None else (near(was, bm.SEA, 14), near(now, bm.SEA, 14)),))
+        Pretend.far_top = 13
+        shutil.rmtree(os.path.join(cache, str(bm.LAYER_TOPO250), "13"))
 
         # --check: every server tried, nothing drawn
         shutil.rmtree(os.path.join(sd, "maps", "sea"))

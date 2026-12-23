@@ -739,6 +739,15 @@ class Series:
         self.off = {}  # zoom -> the names that are off its tiles
         self.left = []  # names that were looked for and not found: still in the picture
 
+    def scale(self):
+        return "50,000" if self.em < 60 else "250,000"
+
+
+def _part(a, at, n):
+    """One of the n x n parts of a tile: at is its (row, column)"""
+    k = a.shape[0] // n
+    return a[at[0] * k:(at[0] + 1) * k, at[1] * k:(at[1] + 1) * k]
+
 
 class Printed:
     """What a coast's topo map is (sea_sources.Coast, and the made-up one in sea.py): the tiles that go under the sea
@@ -810,6 +819,9 @@ class Printed:
         for s in self.series:
             s.off, s.left = {}, []
             zooms = [z for z in s.zooms if tiles.get(z)]
+            if zooms and s.own > max(zooms) and not self._there(s, tiles[max(zooms)], max(zooms), sea_rgb):
+                say("LINZ doesn't have its 1:%s map at zoom %d: zoom %d's is used" % (s.scale(), s.own, max(zooms)))
+                s.own = max(zooms)
             if not zooms or s.names is None:
                 continue
             near = [n for n in s.names if n.code not in RUNS and self._near(s, n, zooms[0], tiles[zooms[0]])]
@@ -817,8 +829,7 @@ class Printed:
                 s.left = near
                 continue
             s.sheet = Sheet(self._seen(s, sea_rgb), s.own, s.em, sea_rgb, self.tilt, lettering)
-            say("Looking for the %d names printed on the 1:%s map here, to write them again sharp" % (
-                len(near), "50,000" if s.em < 60 else "250,000"))
+            say("Looking for the %d names printed on the 1:%s map here, to write them again sharp" % (len(near), s.scale()))
             windows = [s.sheet.window(n) for n in near]
             self.fetch(s, {(x, y) for a, b, w, h in windows for y in range(b >> 8, ((b + h - 1) >> 8) + 1)
                            for x in range(a >> 8, ((a + w - 1) >> 8) + 1)}, say)
@@ -841,6 +852,31 @@ class Printed:
         if any(s.names is not None for s in self.series) and not lettering:
             say("This computer has no Arial, so the topo map's own names are left as LINZ printed them.")
         return {z: t for z, t in more.items() if t}
+
+    def _there(self, s, tiles, z, sea_rgb):
+        """Does LINZ have a map at its own size, where that is closer in than any zoom it is shown at? A map's tiles stop at
+        about that, and if they stop one short, all of it would be blank. Four places are asked for where the closest
+        zoom it is shown at (z) has land"""
+        def land(t):
+            return np.zeros((256, 256), bool) if t is None else \
+                np.abs(t.astype(np.int16) - np.array(sea_rgb, dtype=np.int16)).max(axis=2) > 12
+        asked = 0
+        k = 1 << (s.own - z)
+        for x, y in sorted(tiles):
+            try:
+                t = land(flat(s.get(z, x, y), sea_rgb))
+                share, j, i = max((_part(t, (j, i), k).mean(), j, i) for j in range(k) for i in range(k))
+                if share < 0.3:
+                    continue
+                asked += 1
+                if land(self.raw(s, x * k + i, y * k + j, sea_rgb)).mean() > 0.1:
+                    return True
+            except Exception as e:
+                if type(e).__name__ != "Failed":  # the builder's "this tile wouldn't come"
+                    raise
+            if asked == 4:
+                break
+        return not asked
 
     def _seen(self, s, sea_rgb):
         """A series' tiles to look for names on. One that won't come is taken for sea, and not asked for again: a name on
