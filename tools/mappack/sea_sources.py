@@ -75,6 +75,7 @@ LAYER_SOUNDINGS = 50866  # Sounding points (Hydro, 1:22k - 1:90k): the 1:45,000 
 LAYER_CONTOURS = 50554  # Depth contour polyline (Hydro, 1:22k - 1:90k)
 LAYER_SEA_NAMES = 50604  # Sea area/named water area points (Hydro, 1:22k - 1:90k): the names printed on the chart
 LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo map prints
+IN_METRES = (LAYER_TOPO50_NAMES,)  # layers LINZ keeps in NZTM (the topo map's); its charts and Gazetteer are in degrees
 # The Department of Conservation's marine reserves and high protection areas: its map server, the open-data items
 # that say where its other layers are, and the one GPX file it gives boaties for the whole Hauraki Gulf
 DOC_LAYER = "https://services1.arcgis.com/3JjYDyG3oajxU6HO/arcgis/rest/services/DOC_Marine_Reserves/FeatureServer/0"
@@ -157,9 +158,10 @@ def mercator_forward(lon, lat, lat_ts, lon0, ell=WGS84):
             a * k0 * (np.arctanh(s) - e * np.arctanh(e * s)))
 
 
+NZTM = (173.0, 0.9996, 1600000.0, 10000000.0)  # NZTM2000's middle meridian, scale, false easting and northing
 # EPSG code -> how to get its coordinates from longitude and latitude. NZGD2000 and WGS84 are the same here.
 CRS = {
-    2193: ("NZTM2000", lambda lon, lat: tm_forward(lon, lat, 173.0, 0.9996, 1600000.0, 10000000.0)),
+    2193: ("NZTM2000", lambda lon, lat: tm_forward(lon, lat, *NZTM)),
     32760: ("UTM zone 60S", lambda lon, lat: tm_forward(lon, lat, 177.0, 0.9996, 500000.0, 10000000.0, WGS84)),
     32759: ("UTM zone 59S", lambda lon, lat: tm_forward(lon, lat, 171.0, 0.9996, 500000.0, 10000000.0, WGS84)),
     3994: ("Mercator 41", lambda lon, lat: mercator_forward(lon, lat, -41.0, 100.0)),
@@ -270,6 +272,10 @@ class Query:
 # ---- Depth files of the user's own: GeoTIFFs -----------------------------------------------------------------------
 class NotUsable(Exception):
     """A file that can't be used, and why (said to the user; the run carries on without it)"""
+
+
+class Nothing(NotUsable):
+    """A server that answered, and has nothing there"""
 
 
 class Raster:
@@ -970,6 +976,14 @@ class Sounder:
 
 
 # ---- LINZ's chart soundings and contours, and the depths between them ---------------------------------------------
+def lonlat(a, b):
+    """(longitude, latitude) of a pair of coordinates, whichever of the two comes first; from NZTM metres too"""
+    if abs(a) > 1000.0 and abs(b) > 1000.0:
+        lon, lat = tm_inverse(min(a, b), max(a, b), *NZTM)  # all over New Zealand the northing is the bigger
+        return float(lon), float(lat)
+    return (a, b) if abs(a) > 90.0 else (b, a)  # here the longitude is the one past 90
+
+
 def vertices(f):
     """Every (longitude, latitude, height or None) of a GeoJSON feature, whatever its shape"""
     out = []
@@ -985,7 +999,7 @@ def vertices(f):
                     z = float(c[2]) if len(c) > 2 and c[2] is not None else None
                 except (TypeError, ValueError):
                     return
-                out.append((a, b, z) if abs(a) > 90.0 else (b, a, z))
+                out.append(lonlat(a, b) + (z,))
     walk((f.get("geometry") or {}).get("coordinates"))
     return out
 
@@ -1137,6 +1151,8 @@ NAME_AREAS = {
     "mayor": (176.17, -37.36, 176.34, -37.21),
 }
 SAME = 0.03  # degrees: two places of one name further apart than this (about 3 km) are two places
+WIDE = 0.12  # but where only one place has the name, its lettering on the topo map may be this far off (a big bay's)
+FEW_NAMES = 20  # fewer than this from the topo map's own list, and the list isn't believed
 
 # NZ Gazetteer feature types that are worth a name on a sea-floor map: (letters in the type, point or area, rank)
 KINDS = (("reef", "p", 1), ("pinnacle", "p", 1), ("shoal", "p", 1), ("bank", "p", 1), ("rock", "p", 1),
@@ -1194,10 +1210,9 @@ def feature_point(f):
     if not isinstance(c, (list, tuple)) or len(c) < 2:
         return None
     try:
-        a, b = float(c[0]), float(c[1])
+        return lonlat(float(c[0]), float(c[1]))
     except (TypeError, ValueError):
         return None
-    return (a, b) if abs(a) > 90.0 else (b, a)  # here the longitude is the one past 90
 
 
 def chart_names(features):
@@ -1223,9 +1238,26 @@ def by_place(names):
     return out
 
 
-def is_there(places, key, lon, lat):
+def forms(name):
+    """The ways a place's name may be written: all of it, and each half of a double name, which one list has as
+    "Repanga Island (Cuvier Island)" and another the other way round"""
+    return {plain(p) for p in [name] + re.split(r"[/()\[\]]", name)} - {""}
+
+
+def printed_names(features):
+    """The topo map's own list as by_place() makes it, under every form of each name"""
+    out = {}
+    for f in features:
+        xy = feature_point(f)
+        if xy:
+            for key in forms(str((f.get("properties") or {}).get("name") or "")):
+                out.setdefault(key, []).append(xy)
+    return out
+
+
+def is_there(places, key, lon, lat, far=SAME):
     """Is there a place of this name about here?"""
-    return any(abs(x - lon) < SAME and abs(y - lat) < SAME for x, y in places.get(key, ()))
+    return any(abs(x - lon) < far and abs(y - lat) < far for x, y in places.get(key, ()))
 
 
 def choose_names(rows, official, printed):
@@ -1252,9 +1284,17 @@ def choose_names(rows, official, printed):
                 continue
         points.append((lon, lat, name, kind, rank))
         shown.setdefault(plain(name), []).append((lon, lat))
+    every = {}
+    for name, ftype, lon, lat in official or ():
+        for k in forms(name):
+            every.setdefault(k, []).append((lon, lat))
     for name, ftype, lon, lat in official or ():
         key = plain(name)
-        if is_there(shown, key, lon, lat) or (printed is not None and is_there(printed, key, lon, lat)):
+        if any(is_there(shown, k, lon, lat) for k in forms(name)):
+            continue
+        if printed is not None and any(
+                is_there(printed, k, lon, lat, WIDE if all(is_there({k: [(lon, lat)]}, k, *p) for p in every[k]) else SAME)
+                for k in forms(name)):
             continue
         low = ftype.lower()
         kind = next((k for k in KINDS if k[0] in low), None)
@@ -1274,24 +1314,42 @@ class Wfs:
         self.nap = nap
 
     def features(self, layer, box):
-        """Every feature of a layer in (lon0, lat0, lon1, lat1). Raises NotUsable with the reason."""
+        """Every feature of a layer in (lon0, lat0, lon1, lat1). Raises NotUsable with the reason (Nothing: LINZ
+        answered, and has nothing there)."""
+        nothing, why = False, None
+        for wheres in self._wheres(layer, box):
+            for where in wheres:
+                try:
+                    got = self._pages(layer, where)
+                except NotUsable as e:
+                    if why in (None, "HTTP 400"):  # which is only what a way of asking it doesn't know gets
+                        why = str(e)
+                    continue
+                inside = [f for f in got if self._in(f, box)]
+                if inside:
+                    return inside
+                nothing = True
+            if not nothing:
+                break  # it isn't the box's units that it minds
+        raise Nothing("nothing in the area came") if nothing else NotUsable(why)
+
+    @staticmethod
+    def _wheres(layer, box):
+        """The ways of asking for a box. LINZ wants it in the units the layer is kept in, latitude or northing first,
+        and answers a box in the other units with an empty list. So those go first, and then the others."""
         lon0, lat0, lon1, lat1 = box
-        wheres = ("&bbox=%.5f,%.5f,%.5f,%.5f" % (lat0, lon0, lat1, lon1),
-                  "&cql_filter=" + quote("bbox(shape,%.5f,%.5f,%.5f,%.5f)" % (lat0, lon0, lat1, lon1)),
-                  "&bbox=%.5f,%.5f,%.5f,%.5f" % (lon0, lat0, lon1, lat1),
-                  "&cql_filter=" + quote("bbox(GEOMETRY,%.5f,%.5f,%.5f,%.5f)" % (lat0, lon0, lat1, lon1)))
-        why = "no answer"
-        for where in wheres:
-            try:
-                got = self._pages(layer, where)
-            except NotUsable as e:
-                why = str(e)
-                continue
-            inside = [f for f in got if self._in(f, box)]
-            if inside:
-                return inside
-            why = "nothing in the area came"
-        raise NotUsable(why)
+        e, n = CRS[2193][1](np.array([lon0, lon1, lon0, lon1]), np.array([lat0, lat0, lat1, lat1]))
+        e0, n0, e1, n1 = (int(v) for v in (e.min() - 1, n.min() - 1, e.max() + 1, n.max() + 1))
+
+        def cql(column, *corners):
+            return "&cql_filter=" + quote("bbox(%s,%s)" % (column, ",".join(corners)))
+        d = ["%.5f" % v for v in (lat0, lon0, lat1, lon1)]
+        m = ["%d" % v for v in (n0, e0, n1, e1)]
+        turned = (1, 0, 3, 2)
+        degrees = ("&bbox=" + ",".join(d), cql("shape", *d), "&bbox=" + ",".join(d[k] for k in turned), cql("GEOMETRY", *d))
+        metres = ("&bbox=" + ",".join(m), cql("GEOMETRY", *m), "&bbox=" + ",".join(m[k] for k in turned),
+                  cql("GEOMETRY", *(m[k] for k in turned)))
+        return (metres, degrees) if layer in IN_METRES else (degrees, metres)
 
     @staticmethod
     def _in(f, box):
@@ -1980,16 +2038,14 @@ def real(a, bm, net):
             say("The NZ Gazetteer has %d names in the area, %d of them of the sea and shore." % (len(official), typed))
             try:
                 feats = wfs.features(LAYER_TOPO50_NAMES, box)
-                printed = by_place(((f.get("properties") or {}).get("name") or "",) + feature_point(f)[:2]
-                                   for f in feats if feature_point(f))
-                printed.pop("", None)
-                if len(printed) < 20:
-                    printed = None
+                printed = printed_names(feats) if len(feats) >= FEW_NAMES else None
             except NotUsable:
                 printed = None
             if printed is None:
-                say("The topo map's own list of names didn't come: bays and points are left to the topo map, "
+                say("The topo map's own list of names didn't come: rocks, bays and points are left to the topo map, "
                     "reefs and banks are named.")
+            else:
+                say("The topo map prints %d names here: the sea floor adds the ones it doesn't." % len(feats))
         try:  # and the names on the charts, which have some the Gazetteer hasn't
             extra = chart_names(wfs.features(LAYER_SEA_NAMES, box))
             say("LINZ's charts have %d names of sea places in the area." % len(extra))
@@ -2027,10 +2083,21 @@ def real(a, bm, net):
                 raise NotUsable("an empty tile")
             return "a tile came"
 
-        def feats(layer, fields=False):
-            f = wfs.features(layer, box)
-            return "%d round Cuvier%s" % (len(f), " (its fields: %s)" % ", ".join(sorted(f[0].get("properties") or {}))
-                                          if fields else "")
+        def gazetteer():
+            return "%d on this coast" % len(official_names(wfs.features(LAYER_GAZETTEER, coast.bounds())))
+
+        def topo_names():
+            n = len(wfs.features(LAYER_TOPO50_NAMES, coast.bounds()))
+            if n < FEW_NAMES:
+                raise NotUsable("only %d came" % n)
+            return "%d on this coast" % n
+
+        def sea_names():
+            try:
+                n = len(chart_names(wfs.features(LAYER_SEA_NAMES, coast.bounds())))
+            except Nothing:
+                n = 0  # it has a few hundred for the whole country
+            return "%s on this coast" % (n or "none")
 
         def depths(layer, sounding):
             f = wfs.features(layer, box)
@@ -2067,14 +2134,15 @@ def real(a, bm, net):
         test("LINZ chart soundings", "little or nothing round Cuvier", lambda: depths(LAYER_SOUNDINGS, True))
         test("LINZ chart contours", "a rougher Cuvier", lambda: depths(LAYER_CONTOURS, False))
         test("NIWA's grid", "gaps round the Aldermen and Mayor Island", niwa)
-        test("NZ Gazetteer names", "it asks LINZ's other server", lambda: feats(LAYER_GAZETTEER))
-        test("Topo map's own names", "bays and points left to the topo map", lambda: feats(LAYER_TOPO50_NAMES))
-        test("Chart names", "a few names fewer", lambda: feats(LAYER_SEA_NAMES, True))
+        test("NZ Gazetteer names", "it asks LINZ's other server", gazetteer)
+        test("Topo map's own names", "rocks, bays and points left to the topo map", topo_names)
+        test("Chart names", "a few names fewer", sea_names)
         test("Closed areas (DOC)", "a map that looks open where it isn't", closed)
         test("Tide tables", "sounder logs count as estimates", tide)
-        say("Everything answered: run it again without --check." if not bad else
-            "%d of these didn't answer: %s. Nothing was drawn. The map can be made without them, as said beside each."
-            % (len(bad), ", ".join(bad)))
+        say("Everything answered. To make the map, run it again without --check." if not bad else
+            "%d of these didn't answer: %s. Nothing was drawn. %s" % (
+                len(bad), ", ".join(bad), "The map can't be made until the topo maps come." if "LINZ topo maps" in bad else
+                "The map can be made without them, as said beside each: run it again without --check."))
         return 0 if not bad else 3
     coast.check = check
     return coast

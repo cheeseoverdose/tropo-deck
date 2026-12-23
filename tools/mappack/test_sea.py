@@ -205,6 +205,23 @@ def png(img):
     return out.getvalue()
 
 
+def linz_box(layer, query):
+    """The box in a request, as LINZ's own server takes it: in the units the layer is kept in, latitude or northing
+    first. A box in the others isn't refused, there's just nothing in it. A test of (lon, lat), or None where it names
+    a column the layer hasn't got (which is refused)."""
+    metres = layer == ss.LAYER_TOPO50_NAMES
+    query = unquote(query)
+    m = re.search(r"cql_filter=bbox\((\w+),([-\d.,]+)\)", query)
+    if m and m.group(1) != ("GEOMETRY" if metres else "shape"):
+        return None
+    a0, b0, a1, b1 = (float(v) for v in (m.group(2) if m else re.search(r"&bbox=([-\d.,]+)", query).group(1)).split(","))
+
+    def inside(lon, lat):
+        b, a = ss.CRS[2193][1](lon, lat) if metres else (lon, lat)
+        return bool(a0 <= a <= a1 and b0 <= b <= b1)
+    return inside
+
+
 class Pretend(http.server.BaseHTTPRequestHandler):
     """LINZ's topo tiles, LINZ Basemaps' coastal heights, the LINZ Data Service's names and NIWA's image server,
     all of the made-up coast"""
@@ -243,6 +260,9 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                     return self.reply(403)
                 start = int(re.search(r"startIndex=(\d+)", query).group(1))
                 layer = int(re.search(r"layer-(\d+)", query).group(1))
+                inside = linz_box(layer, query)
+                if inside is None:
+                    return self.reply(400)
                 feats = []
                 if start == 0 and layer == ss.LAYER_GAZETTEER:
                     for name, kind, t, u in (("Lee Reef", "Reef", 905, 770), ("Sample Bay", "Bay", 1500, 330),
@@ -265,6 +285,7 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                         lo_, la_ = M.lonlat(float(t), float(u))
                         feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lo_, la_]},
                                       "properties": {"name": name}})
+                feats = [f for f in feats if any(inside(*v[:2]) for v in ss.vertices(f))]
                 return self.reply(200, json.dumps({"type": "FeatureCollection", "features": feats}).encode(),
                                   "application/json")
             if p[0] == "niwa":
@@ -806,6 +827,24 @@ def run(work):
     pts, unplaced = ss.choose_names(want[:1], bays[:2], ss.by_place([("Rocky Bay", 175.65, -36.80)]))
     check([(p[0], p[1]) for p in pts if p[2] == "Rocky Bay"] == [(175.81, -36.58)],
           "the topo map printing one Rocky Bay doesn't keep the other off the map (%s)" % pts)
+    def topo_names(*rows):
+        return ss.printed_names([{"properties": {"name": n}, "geometry": {"type": "Point", "coordinates": [x, y]}}
+                                 for n, x, y in rows])
+
+    def drawn(official, printed):
+        return sorted(p[2] for p in ss.choose_names([], official, printed)[0])
+    printed = topo_names(("Cuvier Island (Repanga Island)", 175.772, -36.436), ("Mercury Bay", 175.76, -36.80),
+                         ("Mayor Island (T\u016bhua)", 176.25, -37.29))
+    check(drawn([("Repanga Island (Cuvier Island)", "Island", 175.77, -36.43), ("Tuhua / Mayor Island", "Island", 176.26, -37.29),
+                 ("Fairchild Reef", "Reef", 175.79, -36.42)], printed) == ["Fairchild Reef"],
+          "a double name the topo map prints the other way round isn't put on again")
+    check(drawn([("Mercury Bay", "Bay", 175.83, -36.76)], printed) == [],
+          "nor a big bay whose lettering is some way from its middle")
+    check(drawn([("Mercury Bay", "Bay", 175.83, -36.76), ("Mercury Bay", "Bay", 175.95, -36.60)], printed)
+          == ["Mercury Bay", "Mercury Bay"], "but where two places have a name, one is only left off where it's printed")
+    check(drawn([("Rocky Bay (Sandy Bay)", "Bay", 175.70, -36.60), ("Sandy Bay", "Bay", 175.70, -36.68)],
+                topo_names(("Sandy Bay", 175.70, -36.68))) == ["Rocky Bay (Sandy Bay)"],
+          "and half a double name printed at another place doesn't count")
     got = ss.chart_names([{"properties": {"objnam": n}, "geometry": {"type": "Point", "coordinates": [175.8, -36.6]}}
                           for n in ("Rocky Bay", "Danger Rocks", "Anchoring Area", "Whitehead")])
     check([g[:2] for g in got] == [("Rocky Bay", "bay"), ("Danger Rocks", "rock")],
@@ -824,6 +863,54 @@ def run(work):
     wfs = ss.Wfs(ask, KEY, lambda s: None)
     got = wfs.features(ss.LAYER_GAZETTEER, (175.5, -37.0, 176.0, -36.5))
     check(len(got) == 6 and len(asked) == 2, "the names come by the second way of asking when the first is refused")
+
+    # a layer LINZ keeps in NZTM metres, as the topo map's names are: a box in degrees gets an empty list, not an error
+    cuvier = {"type": "Feature", "geometry": {"type": "Point", "coordinates": [175.77, -36.434]},
+              "properties": {"name": "Cuvier Island (Repanga Island)"}}
+    box, turned, down = (175.72, -36.47, 175.82, -36.40), [False], [False]
+
+    def strict(url):
+        asked.append(url)
+        if down[0]:
+            return 503, b"", None
+        layer = int(re.search(r"layer-(\d+)", url).group(1))
+        inside = linz_box(layer, url)
+        if inside is None:
+            return 400, b"<error/>", None
+        f = json.loads(json.dumps(cuvier))
+        if turned[0]:  # and if it gives its own metres back, whatever it was asked for
+            e, n = ss.CRS[2193][1](*f["geometry"]["coordinates"])
+            f["geometry"]["coordinates"] = [float(e), float(n)]
+        return 200, json.dumps({"features": [f] if layer != ss.LAYER_SEA_NAMES and inside(175.77, -36.434) else []}
+                               ).encode(), None
+    wfs = ss.Wfs(strict, KEY, lambda s: None)
+    del asked[:]
+    got = wfs.features(ss.LAYER_TOPO50_NAMES, box)
+    n0, e0, n1, e1 = (float(v) for v in re.search(r"&bbox=([-\d.,]+)", asked[0]).group(1).split(","))
+    check(len(got) == 1 and len(asked) == 1 and 5.9e6 < n0 < n1 < 6.0e6 and 1.84e6 < e0 < e1 < 1.86e6,
+          "the topo map's names are asked for in metres, northing first, and come the first time (%d asked)" % len(asked))
+    turned[0] = True
+    lo_, la_ = ss.feature_point(wfs.features(ss.LAYER_TOPO50_NAMES, box)[0])
+    check(abs(lo_ - 175.77) < 1e-6 and abs(la_ + 36.434) < 1e-6, "and are put in the right place if metres come back")
+    turned[0] = False
+    was, ss.IN_METRES = ss.IN_METRES, ()
+    check(len(wfs.features(ss.LAYER_TOPO50_NAMES, box)) == 1, "a layer kept in other units than it was is still found")
+    ss.IN_METRES = was
+    del asked[:]
+    try:
+        wfs.features(ss.LAYER_SEA_NAMES, box)
+        check(False, "a layer with nothing there says so")
+    except ss.NotUsable as e:
+        check(isinstance(e, ss.Nothing) and "nothing in the area" in str(e),
+              "a layer with nothing there says so, not the number of the last way of asking (%s)" % e)
+    down[0] = True
+    del asked[:]
+    try:
+        wfs.features(ss.LAYER_SEA_NAMES, box)
+        check(False, "a server that's down isn't taken for one with nothing there")
+    except ss.NotUsable as e:
+        check(not isinstance(e, ss.Nothing) and "503" in str(e) and len(asked) == 12,
+              "a server that's down isn't taken for one with nothing there (%s, %d asked)" % (e, len(asked)))
 
     # LINZ's other copy of the names (its ArcGIS server): its own shape, its own field names, more than one page
     pages = []
@@ -978,6 +1065,8 @@ def online(work):
               and "OK    Tide tables" in text, "--check says what works (%s)" % text)
         check(code == 3 and "NO    LINZ chart soundings" in text and "little or nothing round Cuvier" in text,
               "and what doesn't, and what that costs (the pretend LINZ has nothing at Cuvier)")
+        check("OK    NZ Gazetteer names: 6 on" in text and "OK    Topo map's own names: 33 on" in text
+              and "OK    Chart names: 2 on" in text, "the names are counted for the whole coast, not only round Cuvier")
         check(not os.listdir(os.path.join(sd, "maps", "sea")) and KEY not in text and BMKEY not in text,
               "and draws nothing, and shows no key")
 
