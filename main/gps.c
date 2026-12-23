@@ -94,4 +94,13 @@ void gps_poll(void)
 	}
 	if (G.fix && hw_ms() - G.last_ms > 5000)
 		G.fix = false;
+	// Without one the navigation has to be told so: the last position counts for five seconds more, and isn't sent or
+	// marked as where this is after that
+	static uint32_t told;
+	if (!G.fix && hw_ms() - told >= 1000u) {
+		told = hw_ms();
+		app_lock();
+		navigate_fix(NULL, told);
+		app_unlock();
+	}
 }
