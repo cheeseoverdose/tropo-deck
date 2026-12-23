@@ -17,6 +17,8 @@ typedef struct {
 				// A long one goes on in a new line after a \n
 	char kind;		// 'p' a rock, a reef or a pinnacle; 'w' water; 'a' an island, a point, a beach, a town;
 				// 'x' an area closed to fishing
+	char side;		// where a 'w' or an 'a' goes from its place: '<' it ends there, '>' it starts there, '^' it
+				// stands on it, 'v' it hangs from it; 0: its middle is there
 	bool printed;		// the topo map has it too, too small to read at these zooms
 	uint8_t rank;		// 0 the best known
 	uint8_t zmin, zmax;	// the zooms it is shown at

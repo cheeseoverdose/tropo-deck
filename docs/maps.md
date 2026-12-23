@@ -181,11 +181,22 @@ run and left off the map rather than guessed at.
 They aren't in the tiles but beside them, in `names.txt`, and whatever shows the map writes them over it in its own
 letters: the same size and as sharp at every zoom, black with white round them (water in blue, an area closed to
 fishing in red), the most important first where there isn't room for all. Rocks, reefs and pinnacles have a cross. The
-best known show from zoom 12, the rest from 13 and 14. What the topo map prints itself is only a smudge at zoom 10 and
-13 (its 1:250,000 and 1:50,000 maps at their smallest), so there the larger of those names, the towns too, are written
-over it. **Update the T-Deck's firmware before you put this pack on its card**: one from before 24 December 2026 doesn't
-know of `names.txt` and shows none of these names (the depths, and the red round the closed areas, are there all the
-same). A pack from before then has its names in its tiles, a bit ragged, and still shows as it did.
+best known show from zoom 12, the rest from 13 and 14.
+
+**The topo map's own names** are part of LINZ's picture: soft when it is magnified, broken up when it is made smaller. So
+they are taken off it and put in `names.txt` with the rest, each to be written where LINZ has it, beside its island or
+over its bay. LINZ lists what its maps print, with the place and the size of each, but not where on the paper the
+printing is. The script finds that by its shape: the name in Arial, whose letters are as wide as LINZ's, laid over every
+place round about, until it fits (`tools/mappack/sea_print.py`). That takes a few minutes, and the run says how many it
+found. A name it isn't sure of stays as LINZ printed it, and so do the heights, and what is printed along a stream or a
+range; where those are too small to read (zoom 10, 11 and 13) the names of the sea, the shore and the towns among them are
+written over the top. It needs Arial, which every Windows PC has (or Liberation Sans, on Linux). The topo map under each
+zoom is made from the map at its own size as well, zoom 13 for the 1:250,000 one and 15 for the 1:50,000, and is smoother
+than LINZ's own smaller tiles; what of that isn't on the PC yet is fetched.
+
+**Update the T-Deck's firmware before you put this pack on its card**: one from before 24 December 2026 doesn't know of
+`names.txt` and shows none of these names (the depths, and the red round the closed areas, are there all the same). A pack
+from before then has its names in its tiles, a bit ragged, and still shows as it did.
 
 The last lines say where the depths came from, source by source, and the whole map is also saved as one picture
 to look over on the PC (`~/.tdeck-tiles/sea/overview.png`). Running it again asks for nothing it already has.
@@ -194,7 +205,7 @@ level 1.14 m above chart datum and 0.12 m under NZVD2016), so the LiDAR's depths
 two. The area is set at the top of `tools/mappack/sea_sources.py` (`AREAS`).
 
 `python3 tools/mappack/test_sea.py` builds a made-up coast from pretend copies of every source and checks the
-map against it (no real request is made). `--synthetic --sea` makes that coast's pack for the simulator.
+map against it (no real request is made); `test_sea_print.py` finds names on a made-up map and takes them off. `--synthetic --sea` makes that coast's pack for the simulator.
 
 ## How it is stored
 
@@ -206,16 +217,17 @@ header at 24 and the number of tiles at 28. The mark is a hash of what the block
 packed and every tile looked at for it; all zeros means a tile wouldn't come and the block isn't finished. Then
 4096 entries (offset, length; length 0 for sea), then the tiles, in the entries' order. A topo tile (format 0) is
 up to 64 colours (RGB565) and zlib-packed palette indices, which keeps the lines and lettering of a topo map
-sharp (a sea-floor tile is the same: the topo tile with its sea drawn on); a photo tile (format 1) is a baseline JPEG,
+sharp (a sea-floor tile is the same, with up to 128: the topo tile with its sea drawn on); a photo tile (format 1) is a baseline JPEG,
 which the T-Deck decodes with ChaN's TJpgDec (`components/tjpgd`). `info.txt` in each pack says what it holds and when
 it was built (its first line is the Settings row) and carries LINZ's attribution.
 
 `maps/sea/names.txt` is the sea floor's names (`main/names.c` reads it): UTF-8, `# names 1` on its first line, then a
 line for each, the most important first, with tabs between: latitude, longitude, kind, rank (0 to 2), the first and the
 last zoom it is shown at, the name (`|` where a long one goes on in a new line). Kinds: `p` a rock, reef or pinnacle,
-`w` water, `a` an island, point, beach or town, `x` an area closed to fishing; `P`, `W` and `A` are names the topo map
-prints too, at the zooms where they're too small to read there (a screen with very small pixels, like the T-Display
-P4's, shows them a zoom further in as well).
+`w` water, `a` an island, point, beach or town, `x` an area closed to fishing. After `w` or `a` may come where the name
+goes from there: `<` it ends there, `>` it starts there, `^` it stands on it, `v` it hangs from it; without one its middle
+is there. `W` and `A` are names the topo map has in its picture too, at the zooms where they're too small to read there (a
+screen with very small pixels, like the T-Display P4's, shows them a zoom further in as well).
 
 ## Licence
 
