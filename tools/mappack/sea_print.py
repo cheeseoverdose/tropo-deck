@@ -329,7 +329,7 @@ class Found:
     def hold(self, x, y):
         """Where to write the name so it is where LINZ has it, whatever its size: (x, y, side). At the end of it that is
         nearest its place (x, y), which side says: "<" it ends there, ">" it starts there, "^" it stands on it, "v" it
-        hangs from it, "" it is round it, the place being under the name itself."""
+        hangs from it, "o" it is round it, the place being under the name itself."""
         l, t, r, b = self.box()
         u, v = self.frame(x, y)
         m = 0.35 * self.em
@@ -341,7 +341,7 @@ class Found:
             return self.unframe(u, b) + ("^",)
         if v < t:
             return self.unframe(u, t) + ("v",)
-        return self.unframe((l + r) / 2, (t + b) / 2) + ("",)
+        return self.unframe((l + r) / 2, (t + b) / 2) + ("o",)
 
 
 # ---- One of LINZ's map series --------------------------------------------------------------------------------------
@@ -922,9 +922,9 @@ class Printed:
         return under, share / max(1e-6, (r - l) * (b - t))
 
     def written(self):
-        """The topo map's own names that the screens write: those taken off it, at every zoom they are off, each where
+        """The topo map's own names that the screens write: those taken off it, at every zoom they are off, each with where
         LINZ had it; and those that couldn't be, over the top at the zooms where the print is too small to read.
-        [(order, lon, lat, kind, rank, first zoom, last zoom, name)], as sea.write_names() has them"""
+        [(order, lon, lat, kind, (side, lon, lat) or None, rank, first zoom, last zoom, name)], for sea.write_names()"""
         out = []
         for s in self.series:
             zooms = [z for z in s.zooms if z in s.off] or list(s.zooms)
@@ -942,8 +942,8 @@ class Printed:
                 if first > last:
                     continue
                 same.append((x, y))
-                kind = ("w" if f.colour == "blue" else "a") + side
-                out.append((order(f.name.size, f.over_sea), lon, lat, kind, 1 if f.name.size >= 5.0 else 2, first,
+                out.append((order(f.name.size, f.over_sea), f.name.lon, f.name.lat, "w" if f.colour == "blue" else "a",
+                            (side, lon, lat), 1 if f.name.size >= 5.0 else 2, first,
                             22 if last == max(self.series[-1].zooms) else last, "|".join(f.rows)))
                 done.setdefault(f.name.text, []).append((f.name.lon, f.name.lat))
             many = 0
@@ -955,7 +955,7 @@ class Printed:
                 done.setdefault(n.text, []).append((n.lon, n.lat))
                 for z in s.rough:
                     if z in s.zooms and (z > 10 or len(here) + many <= FAR):
-                        out.append((order(n.size, 1.0), n.lon, n.lat, "W" if n.code in WATER else "A",
+                        out.append((order(n.size, 1.0), n.lon, n.lat, "W" if n.code in WATER else "A", None,
                                     1 if n.size >= 5.0 else 2, z, z, n.text))
         return out
 

@@ -224,23 +224,26 @@ def main():
             check(np.abs(a - mean).max() <= 2.0, "zoom %d is zoom 15 made smaller" % z)
 
         # ---- what the screens are given to write
-        rows = {}
-        for o, lon, lat, kind, rank, z0, z1, text in coast.written():
-            x, y = sp.lonlat_to_px(lon, lat, Z)
-            rows.setdefault(text, []).append((x - X0, y - Y0, kind, rank, z0, z1))
+        rows, own = {}, {}
+        for o, lon, lat, kind, at, rank, z0, z1, text in coast.written():
+            own[text] = [round(v - v0) for v, v0 in zip(sp.lonlat_to_px(lon, lat, Z), (X0, Y0))]
+            x, y = sp.lonlat_to_px(*(at[1:] if at else (lon, lat)), Z)
+            rows.setdefault(text, []).append((x - X0, y - Y0, kind + (at[0] if at else ""), rank, z0, z1))
         check(set(rows) == {"Shoe Island|(Motuhoa)", "Middle Island", "Riddle Island", "Mercury Bay", "Shore Bay", "Port Town",
                             "Inland", "Mercury", "Wide Reach", "Never There", "T\u016bhua Reef", "Kuaotunu"}, "every name is there to write, "
               "long vowels and all (%s)" % sorted(rows))
         x, y, kind, rank, z0, z1 = rows["Shoe Island|(Motuhoa)"][0]
         check(kind == "a<" and rank == 1 and (z0, z1) == (13, 22) and abs(x - 822) < 14 and abs(y - 640) < 14,
               "one printed to the left of its place ends where it did (%s)" % (rows["Shoe Island|(Motuhoa)"],))
+        check(own["Shoe Island|(Motuhoa)"] == [930, 665] and own["Never There"] == [800, 500],
+              "and its own place is said as well (%s)" % own)
         x, y, kind = rows["Riddle Island"][0][:3]
         check(kind == "a>" and abs(x - 1135) < 14 and abs(y - 440) < 14, "one to the right starts where it did (%s)" % rows["Riddle Island"])
         check(rows["Inland"][0][2] == "av" and abs(rows["Inland"][0][1] - 1025) < 12, "one under it hangs from there (%s)" % rows["Inland"])
         check(rows["Mercury Bay"][0][2][0] == "w" and rows["Port Town"][0][2][0] == "a", "what is in blue is water")
         check(rows["Never There"] == [rows["Never There"][0][:2] + ("A", 1, 13, 13)], "one still in the picture is written over it "
               "where it's too small to read (%s)" % rows["Never There"])
-        orders = {t: o for o, _, _, _, _, _, _, t in coast.written()}
+        orders = {r[-1]: r[0] for r in coast.written()}
         check(orders["Mercury Bay"] < orders["Middle Island"] < orders["Inland"], "the biggest first, and the sea before the land")
     check(any("11 found and taken off; 1 weren't" in t for t in said), "what was found is said (%s)" % said)
 
@@ -259,7 +262,7 @@ def main():
     a = np.asarray(coast.base(15, (X0 >> 8) + 3, (Y0 >> 8) + 1, SEA))
     b = np.asarray(coast.base(15, (X0 >> 8) + 4, (Y0 >> 8) + 1, SEA))
     check(not dark(a).any() and dark(b).any(), "that one is clean, and the other name's tile isn't")
-    ends = {t: z1 for _, _, _, _, _, _, z1, t in coast.written()}
+    ends = {r[-1]: r[-2] for r in coast.written()}
     check(ends == {"Edge Island": 22, "Mid Island": 14, "Far Island": 13}, "it is written as far in as it is off (%s)" % ends)
 
     # ---- a tile that won't come: the names on it stay, the rest come off, and it is asked for once while they're looked for
@@ -315,7 +318,7 @@ def main():
     m.name("Long Island", "BAY", (1200, 560), [("Long Island", 1300, 560)], BLUE)  # another sort of place
     coast = Coast(m)
     coast.names_off({z: tiles(z) for z in (13, 14, 15, 16)}, SEA, said.append)
-    got = sorted((r[3][0], r[5], r[6]) for r in coast.written())
+    got = sorted((r[3], r[6], r[7]) for r in coast.written())
     check(len(coast.series[0].sheet.found) == 3 and got == [("a", 13, 22), ("a", 15, 22), ("w", 13, 22)], "one printed twice is "
           "there once until they are well apart (%s)" % got)
 
@@ -329,7 +332,7 @@ def main():
     check(coast.names_off({z: tiles(z) for z in (13, 14, 15, 16)}, SEA, said.append) == {} and any("no Arial" in t for t in said),
           "with no lettering to look for them with, that's said (%s)" % said)
     check((whole(coast, 15) == np.asarray(m.img)).all(), "and the map is LINZ's own")
-    check([(r[7], r[3], r[5], r[6]) for r in coast.written()] == [("Shoe Island", "A", 13, 13)], "with the names of the sea and shore "
+    check([(r[8],) + r[3:5] + r[6:8] for r in coast.written()] == [("Shoe Island", "A", None, 13, 13)], "with the names of the sea and shore "
           "over it where its print is too small (%s)" % coast.written())
     coast = Coast(m)
     coast.series[0].names = None

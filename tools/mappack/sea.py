@@ -725,9 +725,10 @@ def write_names(path, points, printed=()):
     A line each, between tabs, the most important first: latitude, longitude, kind, rank (0 the best known), the first
     and the last zoom it is shown at, and the name (UTF-8), with a | where a long one goes on in a new line. The kinds:
     p a rock, a reef or a pinnacle, which gets a cross; w water, a bay or a passage; a an island, a point, a beach or a
-    town; x an area closed to fishing. A second letter after w or a says where the name goes from there: < it ends there,
-    > it starts there, ^ it stands on it, v it hangs from it; without one its middle is there. In capitals, W A: the topo
-    map has the name in it too, and at these zooms it is too small to read there.
+    town; x an area closed to fishing. After w or a may come where the topo map had the name, a side and a latitude and
+    longitude, as in a<-36.993500,175.901000: < it ends there, > it starts there, ^ it stands on it, v it hangs from it,
+    o its middle is there. That's where it is written while that is on the screen; else on the other side of its place, or
+    over it. In capitals, W A: the topo map has the name in it too, and at these zooms it is too small to read there.
     points: (lon, lat, text, kind, rank); printed: the topo map's own, as sea_print.Printed.written() gives them. Returns
     how many there are"""
     rows = []
@@ -736,7 +737,8 @@ def write_names(path, points, printed=()):
             rows.append(((-1, text), lat, lon, kind, rank, CLOSED_ZOOM, 22, text + ": no fishing"))
         else:
             rows.append(((rank, text), lat, lon, kind, rank, NAME_ZOOM.get(rank, 14), 22, text))
-    rows += [((o, text), lat, lon, kind, rank, z0, z1, text) for o, lon, lat, kind, rank, z0, z1, text in printed]
+    for o, lon, lat, kind, at, rank, z0, z1, text in printed:
+        rows.append(((o, text), lat, lon, kind + ("%s%.6f,%.6f" % (at[0], at[2], at[1]) if at else ""), rank, z0, z1, text))
     with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
         f.write("# names 1\n")
         for _, lat, lon, kind, rank, z0, z1, text in sorted(rows):

@@ -17,12 +17,15 @@ typedef struct {
 				// A long one goes on in a new line after a \n
 	char kind;		// 'p' a rock, a reef or a pinnacle; 'w' water; 'a' an island, a point, a beach, a town;
 				// 'x' an area closed to fishing
-	char side;		// where a 'w' or an 'a' goes from its place: '<' it ends there, '>' it starts there, '^' it
-				// stands on it, 'v' it hangs from it; 0: its middle is there
+	char side;		// how it is held where the topo map had it (hlat, hlon): '<' it ends there, '>' it starts
+				// there, '^' it stands on it, 'v' it hangs from it, 'o' its middle is there; 0: the topo
+				// map hadn't it, and it goes over its own place (or a rock's beside it)
+	int32_t hlat, hlon;
 	bool printed;		// the topo map has it too, too small to read at these zooms
 	uint8_t rank;		// 0 the best known
 	uint8_t zmin, zmax;	// the zooms it is shown at
 	uint8_t spot;		// where it went last: tried first, so it stays on its side while the map moves
+	uint8_t by;		// and which place that was by: the topo map's, the other side of its own, or its own
 } name_t;
 
 int names_open(const char *sd_root);	// reads the card's: how many there are
@@ -43,7 +46,8 @@ typedef struct {
 } nview_t;
 typedef struct {
 	const name_t *n;
-	int x, y;		// where it is
+	int x, y;		// where it is held
+	char from;		// and how (as name_t's side; 0: over it, or a rock's beside it)
 	bool cross;		// a rock's cross goes there
 	int tx, ty, w, h;	// its lettering, from the top left. w 0: there was no room for it
 	int8_t side;		// its lines go from the left (-1), or the right (1), or are in the middle
