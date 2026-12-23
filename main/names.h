@@ -24,8 +24,8 @@ typedef struct {
 	bool printed;		// the topo map has it too, too small to read at these zooms
 	uint8_t rank;		// 0 the best known
 	uint8_t zmin, zmax;	// the zooms it is shown at
-	uint8_t spot;		// where it went last: tried first, so it stays on its side while the map moves
-	uint8_t by;		// and which place that was by: the topo map's, the other side of its own, or its own
+	uint8_t spot[3];	// where it went last, by each place it is held by (nput_t's by): tried first, so it stays
+				// on its side while the map moves
 } name_t;
 
 int names_open(const char *sd_root);	// reads the card's: how many there are
@@ -48,6 +48,7 @@ typedef struct {
 	const name_t *n;
 	int x, y;		// where it is held
 	char from;		// and how (as name_t's side; 0: over it, or a rock's beside it)
+	uint8_t by;		// 0: where the topo map had it; 1: the other side of its own place; 2: that place
 	bool cross;		// a rock's cross goes there
 	int tx, ty, w, h;	// its lettering, from the top left. w 0: there was no room for it
 	int8_t side;		// its lines go from the left (-1), or the right (1), or are in the middle
