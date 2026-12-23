@@ -50,38 +50,50 @@ void msg_mark_read(const char *peer)
 	app_unlock();
 }
 
-static void store_path(char *p, size_t n)
-{
-	const char *root = hw_sd_ok() ? hw_sd_root() : hw_flash_root();
-	snprintf(p, n, "%s/tdeck_msgs.bin", root ? root : ".");
-}
+// On the card, or in the radio's own flash without one: settled at the start. A card put in later (the T-Display P4
+// can look for one again) may have messages of its own on it, and they aren't written over
+static char msgs_path[64];
 
 static void msgs_save(void)
 {
-	char p[64];
-	store_path(p, sizeof(p));
-	FILE *f = fopen(p, "wb");
-	if (!f)
-		return;
-	fwrite(&msgno_next, sizeof(msgno_next), 1, f);
-	fwrite(&nmsg, sizeof(nmsg), 1, f);
-	fwrite(msgs, sizeof(msg_t), (size_t)nmsg, f);
-	fclose(f);
+	// what is written is a copy: writing takes a while, and one that comes meanwhile moves the whole list
+	app_lock();
+	int n = nmsg;
+	uint16_t next = msgno_next;
+	msg_t *m = malloc(sizeof(msg_t) * (size_t)(n ? n : 1));
+	if (m)
+		memcpy(m, msgs, sizeof(msg_t) * (size_t)n);
+	else
+		dirty_msgs = true;	// no memory for it now: the next time round
+	app_unlock();
+	FILE *f = m ? fopen(msgs_path, "wb") : NULL;
+	if (f) {
+		fwrite(&next, sizeof(next), 1, f);
+		fwrite(&n, sizeof(n), 1, f);
+		fwrite(m, sizeof(msg_t), (size_t)n, f);
+		fclose(f);
+	}
+	free(m);
 }
 
 static void msgs_load(void)
 {
-	char p[64];
-	store_path(p, sizeof(p));
-	FILE *f = fopen(p, "rb");
+	const char *root = hw_sd_ok() ? hw_sd_root() : hw_flash_root();
+	snprintf(msgs_path, sizeof(msgs_path), "%s/tdeck_msgs.bin", root ? root : ".");
+	FILE *f = fopen(msgs_path, "rb");
 	if (!f)
 		return;
 	int n = 0;
 	if (fread(&msgno_next, sizeof(msgno_next), 1, f) == 1 && fread(&n, sizeof(n), 1, f) == 1 && n >= 0 && n <= MSG_MAX)
 		nmsg = (int)fread(msgs, sizeof(msg_t), (size_t)n, f);
 	fclose(f);
-	for (int i = 0; i < nmsg; i++)
+	for (int i = 0; i < nmsg; i++) {
 		msgs[i].ms = 0;
+#if KD_TDP4
+		if (msg_job(&msgs[i]))		// it was still going when the radio was turned off
+			msgs[i].flags |= MSG_FAILED;
+#endif
+	}
 }
 
 void msg_delete_all(void)
@@ -153,6 +165,39 @@ bool msg_send(const char *to, const char *text)
 	app_unlock();
 	return true;
 }
+
+#if KD_TDP4
+// Its number is kept where a message's own would be, after a # so that no station's answer can be taken for one to it
+void msg_note_out(const char *to, const char *line, int job)
+{
+	app_lock();
+	msg_t *m = msg_new();
+	snprintf(m->peer, sizeof(m->peer), "%s", to);
+	snprintf(m->text, sizeof(m->text), "%s", line);
+	snprintf(m->msgno, sizeof(m->msgno), "#%d", job % 10000);
+	m->flags = MSG_READ;
+	app_unlock();
+}
+
+int msg_job(const msg_t *m) { return m->msgno[0] == '#' && !(m->flags & (MSG_IN | MSG_ACKED | MSG_FAILED)) ? atoi(m->msgno + 1) : 0; }
+
+static void jobs_poll(void)		// (locked)
+{
+	for (int i = 0; i < nmsg && i < 40; i++) {
+		uint8_t st;
+		uint32_t done, total;
+		bool stopped;
+		int job = msg_job(&msgs[i]);
+		if (!job)
+			continue;
+		bool there = companion_progress(job, &st, &done, &total, &stopped);
+		if (there && (st == TL_ST_QUEUED || st == TL_ST_SENDING))
+			continue;
+		msgs[i].flags |= there && st == TL_ST_DELIVERED ? MSG_ACKED : MSG_FAILED;
+		dirty_msgs = true;
+	}
+}
+#endif
 
 static void send_ack(const char *to, const char *msgno)
 {
@@ -399,6 +444,9 @@ void aprs_poll(void)
 			tx_message(m);
 		}
 	}
+#if KD_TDP4
+	jobs_poll();
+#endif
 	bool save = dirty_msgs;
 	dirty_msgs = false;
 	app_unlock();

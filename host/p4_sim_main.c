@@ -1,0 +1,1719 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// The T-Display P4's screens on a computer, worked with a finger: taps, holds, drags and pinches go in where a finger
+// would put them, and what comes out is checked. With a folder's name it also keeps a picture of each screen there
+// (make -C host p4-shots)
+#include "p4/p4app.h"
+#include "p4/jpgenc.h"
+#include "p4/sstv.h"
+#include "p4/tcache.h"
+#include "p4_pack.h"
+#include "tiles.h"
+#include "companion.h"
+#include "cw.h"
+#include "inbox.h"
+#include "kestrel.h"
+#include "voice.h"
+#include "wspr_svc.h"
+#include "aprs/ax25.h"
+#include <math.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+
+extern uint32_t sim_ms, sim_clock, sim_ms_step;
+extern int sim_web_clients, sim_buzzes, sim_button, sim_frames, sim_tone, sim_ma, sim_locked;
+extern uint16_t sim_stripes;
+extern int sim_bt_starts, sim_bt_stops, sim_cam_starts, sim_pct, sim_tv_jobs, sim_motion_how;
+extern bool sim_cam_there, sim_cam_room, sim_save_bad[SAVE_N], sim_slow, sim_gps_rests, sim_c6_up, sim_sd_in;
+extern uint8_t sim_light;
+extern sstv_job_t sim_tv_job;
+bool sim_cam_on(void);
+bool sim_cam_held(void);
+void sim_scene(int x, int y, uint8_t c[3]);
+extern bool sim_screen_on, sim_ext_antenna, sim_c6, sim_dot, sim_dash;
+extern float sim_heading, sim_pitch, sim_roll;
+extern const int16_t *sim_mic;
+extern const char *sim_sd;
+extern int sim_mic_pairs;
+void sim_touch(const hw_touch_t *t);
+bool sim_touch_left(void);
+const uint16_t *sim_glass(void);
+void sim_gps(const char *line);
+bool tnb_glue_init(void);
+
+static const char *dir;
+static int bad, checks;
+#define CHECK(c) do { checks++; if (!(c)) { bad++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+// ---- Time and fingers ---------------------------------------------------------------------------------------------
+static double slowest;			// the longest any turn of the loop took here, and on what screen
+static char slow_on[40];
+static void air(void)			// the radio's own task: what is waiting goes out, and nobody answers
+{
+	static uint32_t sent_ms;	// one is being sent until then
+	tl_tx_t *tx = NULL;
+	if (sent_ms) {
+		if ((int32_t)(sim_ms - sent_ms) < 0)
+			return;
+		sent_ms = 0;
+		tl_link_tx_done(&LINK, sim_ms);
+	}
+	if (S.radio_on && tl_link_poll(&LINK, sim_ms, &tx) && tx)
+		sent_ms = (sim_ms + LINK.tx_air_ms) | 1u;
+}
+
+static void gps_second(void);
+static void run(int ms)			// the radio's loop, for that long
+{
+	for (uint32_t end = sim_ms + (uint32_t)ms; (int32_t)(end - sim_ms) > 0;) {
+		sim_ms += 12;
+		air();
+		struct timespec t0, t1;
+		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t0);
+		ui_loop();
+		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t1);
+		double took = (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6;
+		if (took > slowest) {
+			slowest = took;
+			snprintf(slow_on, sizeof(slow_on), "%s", ui_top()->title ? ui_top()->title : "?");
+		}
+		p4_poll();
+		gps_second();
+		static uint32_t half;
+		if (sim_ms - half > 500u) {
+			half = sim_ms;
+			aprs_poll();
+		}
+		while (tc_work())
+			;
+		while (photo_work())
+			;
+		if (sim_locked) {	// on the radio nothing else would run from here on
+			bad++;
+			printf("FAILED: the lock is held after %s\n", ui_top()->title ? ui_top()->title : "?");
+			sim_locked = 0;
+		}
+	}
+}
+
+// The picture is the same whatever was in the frame before it was drawn
+static void whole(void)
+{
+	static uint16_t first[LCD_W * LCD_H];
+	uint32_t step = sim_ms_step;
+	sim_ms_step = 0;
+	for (int i = 0; i < 3; i++) {	// (the first of them settles how far down it is)
+		sim_stripes = (uint16_t)(sim_stripes * 5u + 0x1234u);
+		ui_redraw();
+		if (i == 1)
+			memcpy(first, sim_glass(), sizeof(first));
+	}
+	sim_ms_step = step;
+	if (memcmp(first, sim_glass(), sizeof(first))) {
+		int at = 0;
+		while (first[at] == sim_glass()[at])
+			at++;
+		bad++;
+		printf("FAILED: %s leaves what was there at %d, %d%s\n", ui_top()->title ? ui_top()->title : "?", at % LCD_W,
+		       at / LCD_W, ui_sheet_up() ? " (a sheet is up)" : "");
+	}
+}
+
+static hw_touch_t now_;
+static void finger(int f, bool on, float x, float y, int in_ms)
+{
+	now_.ms = sim_ms + (uint32_t)in_ms;
+	now_.on[f] = on;
+	now_.x[f] = (int16_t)x;
+	now_.y[f] = (int16_t)y;
+	sim_touch(&now_);
+}
+
+static void tap(int x, int y)
+{
+	finger(0, true, (float)x, (float)y, 0);
+	finger(0, false, (float)x, (float)y, 60);
+	run(110);
+}
+
+static void hold(int x, int y, int ms)
+{
+	finger(0, true, (float)x, (float)y, 0);
+	run(ms);
+	finger(0, false, (float)x, (float)y, 0);
+	run(40);
+}
+
+static void drag(int x0, int y0, int x1, int y1, int ms)
+{
+	int n = ms / 12;
+	finger(0, true, (float)x0, (float)y0, 0);
+	for (int i = 1; i <= n; i++)
+		finger(0, true, (float)x0 + (float)(x1 - x0) * (float)i / (float)n, (float)y0 + (float)(y1 - y0) * (float)i /
+		       (float)n, i * 12);
+	finger(0, false, (float)x1, (float)y1, ms + 8);
+	run(ms + 30);
+}
+
+static void pinch(int cx, int cy, float d0, float d1, int ms)
+{
+	int n = ms / 12;
+	for (int i = 0; i <= n; i++) {
+		float d = (d0 + (d1 - d0) * (float)i / (float)n) / 2;
+		finger(0, true, (float)cx - d, (float)cy, i * 12);
+		finger(1, true, (float)cx + d, (float)cy, i * 12);
+	}
+	finger(0, false, (float)cx - d1 / 2, (float)cy, ms + 10);
+	finger(1, false, (float)cx + d1 / 2, (float)cy, ms + 20);
+	run(ms + 60);
+}
+
+static bool press(int id, int arg)	// the thing with this number, wherever it is on the screen
+{
+	int x, y;
+	if (!ui_find(id, arg, &x, &y)) {
+		printf("nothing on the screen is %d, %d\n", id, arg);
+		bad++;
+		return false;
+	}
+	tap(x, y);
+	return true;
+}
+
+// Tapped after scrolling down to it
+static bool reach(int id, int arg)
+{
+	int x, y;
+	for (int i = 0; i < 12 && (!ui_find(id, arg, &x, &y) || y > LCD_H - UI_TABS - 30); i++)
+		drag(270, 900, 270, 560, 260);
+	run(1300);			// it has come to rest: a finger on a list that is going only stops it
+	return press(id, arg);
+}
+
+// The keyboard: each character's key, found by where keys.c puts it
+static void type(const char *s)
+{
+	static const char *const rows[4] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" };
+	int u = (LCD_W - 6) / 10, y0 = LCD_H - (5 * 88 + 20) + 8;
+	for (; *s; s++) {
+		char c = (char)(*s >= 'A' && *s <= 'Z' ? *s + 32 : *s);
+		bool done = false;
+		for (int r = 0; r < 4 && !done; r++) {
+			const char *p = strchr(rows[r], c);
+			int n = (int)strlen(rows[r]);
+			if (p) {
+				tap((LCD_W - n * u) / 2 + (int)(p - rows[r]) * u + u / 2, y0 + r * 88 + 44);
+				done = true;
+			}
+		}
+		if (done)
+			continue;
+		if (c == ' ')
+			tap(280, y0 + 4 * 88 + 44);
+		else if (c == '-')
+			tap(30, y0 + 3 * 88 + 44);
+		else if (c == '\n')
+			tap(LCD_W - 60, y0 + 4 * 88 + 44);
+	}
+}
+
+// ---- What the radio hears and where it is -------------------------------------------------------------------------
+static void nmea(const char *body)
+{
+	unsigned cs = 0;
+	for (const char *p = body; *p; p++)
+		cs ^= (unsigned char)*p;
+	char line[128];
+	snprintf(line, sizeof(line), "$%s*%02X\r\n", body, cs);
+	sim_gps(line);
+}
+
+// The GPS: a fix a second where it was put last (sky), or none
+static void gps_says(bool there, double lat, double lon, int t, double alt, double knots)
+{
+	char b[120], la[16], lo[16];
+	double alat = lat < 0 ? -lat : lat;
+	snprintf(la, sizeof(la), "%02d%07.4f", (int)alat, (alat - (int)alat) * 60);
+	snprintf(lo, sizeof(lo), "%03d%07.4f", (int)lon, (lon - (int)lon) * 60);
+	int at = 21 * 3600 + 1800 + t, hh = at / 3600 % 24, mm = at / 60 % 60, ss = at % 60;	// t: from 21:30 UTC on the 20th
+	if (there)
+		snprintf(b, sizeof(b), "GNGGA,%02d%02d%02d.00,%s,S,%s,E,1,09,0.9,%.1f,M,0.0,M,,", hh, mm, ss, la, lo, alt);
+	else
+		snprintf(b, sizeof(b), "GNGGA,%02d%02d%02d.00,,,,,0,00,99.9,,,,,,", hh, mm, ss);
+	nmea(b);
+	if (there)
+		snprintf(b, sizeof(b), "GNRMC,%02d%02d%02d.00,A,%s,S,%s,E,%.1f,62.0,%02d1226,,,A", hh, mm, ss, la, lo, knots,
+			 20 + at / 86400);
+	else
+		snprintf(b, sizeof(b), "GNRMC,%02d%02d%02d.00,V,,,,,,,%02d1226,,,N", hh, mm, ss, 20 + at / 86400);
+	nmea(b);
+}
+static int t_now(void) { return (int)(app_time() - (9850u * 86400u + 21u * 3600u + 1800u)); }
+
+static struct { bool there; double lat, lon, alt, knots; } sky;
+static void gps_second(void)		// on the radio the GPS's own task does this
+{
+	static uint32_t t;
+	if (sim_ms - t < 1000u)
+		return;
+	t = sim_ms;
+	if (!sim_gps_rests && app_time())
+		gps_says(sky.there, sky.lat, sky.lon, t_now(), sky.alt, sky.knots);
+	gps_poll();
+	navigate_poll(hw_ms());
+}
+
+static void fix(double lat, double lon, int t, double alt, double knots)
+{
+	sky.there = true;
+	sky.lat = lat;
+	sky.lon = lon;
+	sky.alt = alt;
+	sky.knots = knots;
+	gps_says(true, lat, lon, t, alt, knots);
+	gps_poll();
+	navigate_poll(hw_ms());
+}
+
+static void heard(const char *from, const char *info, int rssi, uint8_t top)
+{
+	tl_hdr_t h = { .kind = TL_K_UI, .level = TL_L_SHARED, .top = top, .nblk = 1, .blen = 100, .burst = 3 };
+	snprintf(h.src, sizeof(h.src), "%s", from);
+	snprintf(h.dst, sizeof(h.dst), "%s", TL_CALL_ALL);
+	uint8_t hb[TL_HDR_LEN];
+	tl_hdr_encode(&h, hb);
+	tl_rxplan_t plan;
+	tl_link_rx_header(&LINK, hb, NULL, rssi, hw_ms(), &plan);
+	ax25_frame_t f;
+	memset(&f, 0, sizeof(f));
+	ax25_addr_parse("APZTDK", 6, &f.dst);
+	ax25_addr_parse(from, strlen(from), &f.src);
+	f.control = 3;
+	f.pid = 0xF0;
+	f.info = (const uint8_t *)info;
+	f.info_len = (uint16_t)strlen(info);
+	uint8_t buf[300];
+	size_t n = ax25_encode(&f, buf, sizeof(buf));
+	aprs_on_deliver(from, TL_CALL_ALL, TL_PT_AX25, buf, (uint32_t)n, TL_L_SHARED, rssi);
+	tl_link_rx_end(&LINK, hw_ms());
+}
+
+static void shot(const char *name)
+{
+	ui_dirty();
+	run(24);
+	if (!ui_asleep())
+		whole();
+	if (!dir)
+		return;
+	char p[200];
+	snprintf(p, sizeof(p), "%s/%s.ppm", dir, name);
+	FILE *f = fopen(p, "wb");
+	if (!f)
+		return;
+	fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
+	const uint16_t *fb = sim_glass();
+	static uint8_t row[LCD_W * 3];
+	for (int y = 0; y < LCD_H; y++) {
+		for (int x = 0; x < LCD_W; x++) {
+			uint16_t c = fb[y * LCD_W + x];
+			if ((x - 270) * (x - 270) + (y - 44) * (y - 44) < 20 * 20)	// the camera's hole in the glass
+				c = 0;
+			row[3 * x] = (uint8_t)((c >> 11) * 255 / 31);
+			row[3 * x + 1] = (uint8_t)((c >> 5 & 63) * 255 / 63);
+			row[3 * x + 2] = (uint8_t)((c & 31) * 255 / 31);
+		}
+		fwrite(row, 1, sizeof(row), f);
+	}
+	fclose(f);
+}
+
+static void home(void)
+{
+	if (ui_sheet_up())
+		ui_sheet_close();
+	ui_tab(TAB_HOME);
+	run(2700);			// any toast gone
+}
+
+// Something like talking: a buzz that comes and goes four times a second
+static void babble(int16_t *out, int n, int rate, int step)
+{
+	for (int i = 0; i < n; i++) {
+		float t = (float)i / (float)rate, env = sinf(3.14159f * 4.0f * t), v = 0;
+		for (int h = 1; h < 12; h++)
+			v += sinf(6.28318f * 130.0f * (float)h * t + (float)h) / (float)h;
+		out[i * step] = (int16_t)(4000.0f * v * env * env);
+	}
+}
+
+// ---- The walk -----------------------------------------------------------------------------------------------------
+// Home's tiles: press(7, one of these)
+enum { T_VOICE, T_CAM, T_PHOTOS, T_CW, T_WSPR, T_WX, T_KES, T_PHONE, T_RADIO, T_BAT, T_SET, T_ABOUT };
+static bool count_wpt(const nav_wpt_t *w, void *c) { (void)w; ++*(int *)c; return true; }
+static int wpt_n(void)
+{
+	int n = 0;
+	run(60);
+	navigate_poll(hw_ms());
+	navigate_wpt_each(count_wpt, &n);
+	return n;
+}
+
+static void test_home(void)
+{
+	shot("01_home_first");
+	CHECK(ui_find(4, -1, &(int){ 0 }, &(int){ 0 }));	// asks for the callsign
+	press(4, -1);
+	shot("02_radio_first");
+	press(2, -1);			// the callsign
+	shot("03_callsign_empty");
+	type("ZL0TST");
+	shot("04_callsign_typed");
+	type("\n");
+	CHECK(strcmp(S.call, "ZL0TST") == 0);
+	press(3, -1);			// the SSID
+	press(1, 7);			// 7 on the pad
+	shot("05_ssid");
+	press(7, -1);
+	CHECK(S.ssid == 7);
+	press(3, -1);			// nought is a number too, and 07 is 7
+	press(1, 0);
+	press(7, -1);
+	CHECK(S.ssid == 0);
+	press(3, -1);
+	press(1, 0);
+	press(1, 7);
+	press(7, -1);
+	CHECK(S.ssid == 7);
+	home();
+	shot("06_home_no_fix");
+}
+
+static void walk_there(void)
+{
+	for (int i = 0; i < 90; i++) {
+		sim_ms += 1000;
+		double k = i / 90.0;
+		fix(-39.2130 + 0.014 * k + 0.0012 * sin(k * 9), 175.5480 + 0.021 * k + 0.0009 * cos(k * 13), i, 1120 + 260 * k, 2.1);
+	}
+	navigate_mark_at(-392010000, 1755600000, "HUT");
+	navigate_poll(hw_ms());
+	navigate_mark_at(-391960000, 1755730000, "SADDLE");
+	navigate_poll(hw_ms());
+	navigate_mark_at(-392090000, 1755560000, "CAR");
+	navigate_poll(hw_ms());
+	heard("ZL2TDK-7", "!3911.70S/17534.50E[Up on the ridge, all OK", -96, TL_L_FSK38K);
+	sim_ms += 40000;
+	heard("ZL1DMR-7", "!3912.20S/17533.10E-Base camp", -88, TL_L_SHARED);
+	sim_ms += 20000;
+	heard("ZL2WX-13", "!3911.10S/17533.60E_225/012g020t054r000p000P000h78b10132Hut roof", -103, TL_L_SHARED);
+	sim_ms += 30000;
+	heard("ZL1DMR-7", ":ZL0TST-7 :Kettle's on. How far off are you?{12", -88, TL_L_SHARED);
+	fix(-39.1990, 175.5690, 91, 1385, 2.4);
+	run(200);
+}
+
+static void test_map(void)
+{
+	press(10001, TAB_MAP);
+	CHECK(ui_tab_now() == TAB_MAP);
+	run(400);
+	shot("10_map");
+	drag(270, 700, 180, 480, 240);
+	shot("11_map_moved");
+	run(1500);
+	shot("12_map_at_rest");
+	press(4, -1);			// back to here
+	run(300);
+	pinch(270, 560, 160, 330, 300);
+	run(500);
+	shot("13_map_zoomed");
+	tap(300, 500);			// twice: in
+	tap(300, 500);
+	run(700);
+	pinch(270, 560, 420, 90, 300);
+	pinch(270, 560, 420, 160, 300);
+	run(900);
+	shot("14_map_out");
+	int before = wpt_n();
+	hold(330, 420, 600);		// that spot
+	shot("15_map_spot");
+	press(10, -1);			// marked
+	CHECK(wpt_n() == before + 1);
+	run(3000);
+	press(1, -1);
+	shot("16_map_layers");
+	press(10002, 1);		// the aerial photos
+	run(400);
+	shot("17_map_aerial");
+	press(1, -1);
+	press(10002, 2);
+	run(400);
+	shot("18_map_sea");
+	press(1, -1);
+	press(10002, 0);
+	run(400);
+	scr_map_station("ZL1DMR-7");
+	run(400);
+	shot("19_map_station");
+	press(8, -1);			// go to them
+	run(400);
+	shot("20_map_going");
+	press(5, -1);
+	shot("21_pointer");
+	nav_view_t v;
+	navigate_poll(hw_ms());
+	navigate_view(&v);
+	CHECK(v.target.kind == NAV_TARGET_POINT);
+}
+
+static void test_nav(void)
+{
+	press(10001, TAB_NAV);
+	shot("22_navigate");
+	press(3, -1);
+	shot("23_waypoints");
+	press(1, 1);
+	shot("24_waypoint");
+	press(3, -1);			// renamed
+	for (int i = 0; i < 10; i++)
+		tap(500, LCD_H - (5 * 88 + 20) + 8 + 3 * 88 + 44);
+	type("BIVVY 2");
+	shot("25_rename");
+	type("\n");
+	navigate_poll(hw_ms());
+	ui_pop();
+	run(100);
+	shot("26_waypoints_after");
+	ui_tab(TAB_NAV);
+	run(60);
+	press(4, -1);			// courses
+	press(1, -1);
+	type("LOOP");
+	type("\n");
+	shot("27_course_new");
+	press(1, 0);
+	press(1, 2);
+	press(1, 1);
+	shot("28_course_points");
+	press(UI_ACT1, -1);
+	navigate_poll(hw_ms());
+	run(2800);
+	shot("29_courses");
+	press(2, 0);
+	shot("30_course_menu");
+	press(10002, 0);		// follow it
+	navigate_poll(hw_ms());
+	run(200);
+	nav_view_t v;
+	navigate_view(&v);
+	CHECK(v.target.kind == NAV_TARGET_COURSE && v.target.legs == 3);
+	shot("31_pointer_course");
+	ui_tab(TAB_NAV);
+	run(60);
+	reach(9, -1);
+	shot("32_trip");
+	drag(270, 900, 270, 300, 200);
+	run(900);
+	shot("33_trip_more");
+}
+
+static void test_compass(void)
+{
+	scr_compass_open();
+	run(200);
+	shot("34_compass_new");
+	press(1, -1);
+	for (int i = 0; i < 400; i++) {	// turned every way
+		sim_heading = (float)(i * 7 % 360);
+		sim_pitch = 80.0f * sinf((float)i * 0.09f);
+		sim_roll = (float)(i * 11 % 360);
+		run(24);
+		if (i == 30)
+			shot("35_compass_turning");
+		if (P4.calibrated)
+			break;
+	}
+	CHECK(P4.calibrated == 1);
+	CHECK(abs(P4.off[0] - 120) < 8 && abs(P4.off[1] + 310) < 8 && abs(P4.off[2] - 80) < 8);
+	sim_pitch = 40;
+	sim_roll = 0;
+	sim_heading = 100;
+	run(2500);
+	float h;
+	CHECK(p4_heading(&h) && fabsf(h - 121.6f) < 2.5f);	// and the variation there is 21.6 degrees east
+	shot("36_compass");
+	ui_pop();
+	run(100);
+	for (int i = 0; i < 8; i++) {	// standing still, the pointer goes by the compass
+		sim_ms += 1000;
+		fix(-39.1990, 175.5690, 120 + i, 1385, 0);
+	}
+	scr_pointer_open();
+	run(2000);
+	shot("37_pointer_compass");
+	navigate_stop();
+	navigate_poll(hw_ms());
+	run(100);
+	shot("38_pointer_none");
+}
+
+static void test_messages(void)
+{
+	home();
+	CHECK(msg_unread() == 1);
+	press(10001, TAB_MSG);
+	shot("40_messages");
+	press(1, 0);
+	CHECK(msg_unread() == 0);
+	shot("41_thread");
+	press(1, -1);
+	type("On the ridge, half an hour");
+	shot("42_typing");
+	int n = msg_count();
+	type("\n");
+	CHECK(msg_count() == n + 1);
+	CHECK(strcmp(msg_at(0)->text, "On the ridge half an hour") == 0);	// (there is no comma key in this test's fingers)
+	shot("43_thread_sent");
+	press(3, -1);
+	shot("44_quick");
+	press(10002, 0);
+	CHECK(strncmp(msg_at(0)->text, "I'm at NZTM ", 12) == 0);
+	run(3000);
+	home();
+	int buzzed = sim_buzzes;
+	heard("ZL2TDK-7", ":ZL0TST-7 :Made it to the saddle, view's great{31", -94, TL_L_FSK38K);
+	run(100);
+	CHECK(sim_buzzes == buzzed + 1);
+	shot("45_banner");
+	press(10006, -1);
+	run(100);
+	shot("46_thread_banner");
+	// one nobody answers can be sent again from where it is, whatever comes in meanwhile
+	msg_send("ZL1DMR-7", "Anybody there");
+	for (int i = 0; i < 6; i++) {
+		sim_ms += 250000;
+		aprs_poll();
+	}
+	CHECK(msg_at(0)->flags & MSG_FAILED);
+	scr_thread_open("ZL1DMR-7");
+	run(60);
+	int last = 0, bx, by;
+	while (ui_find(4, last + 1, &bx, &by))
+		last++;
+	CHECK(ui_find(4, last, &bx, &by));
+	heard("ZL1DMR-7", ":ZL0TST-7 :Back at the hut{40", -90, TL_L_SHARED);
+	finger(0, true, (float)bx, (float)by, 0);
+	finger(0, false, (float)bx, (float)by, 2);
+	run(24);
+	CHECK(ui_sheet_up());
+	shot("46_send_again");
+	press(10004, -1);
+	CHECK(strcmp(msg_at(0)->text, "Anybody there") == 0 && !(msg_at(0)->flags & MSG_IN));
+	run(3000);
+	press(10001, TAB_STA);
+	shot("47_stations");
+	press(1, 0);
+	shot("48_station");
+	drag(270, 900, 270, 400, 200);
+	run(900);
+	shot("49_station_more");
+}
+
+static void test_radio(void)
+{
+	home();
+	press(7, T_RADIO);
+	shot("50_radio");
+	drag(270, 900, 270, 300, 200);
+	run(900);
+	shot("51_radio_more");
+	scr_radio_open();
+	drag(270, 300, 270, 1000, 200);
+	run(900);
+	press(4, -1);
+	shot("52_frequency");
+	press(10002, FREQ_SPOTS);
+	shot("53_frequency_typed");
+	const int k[] = { 4, 3, 3 };
+	for (int i = 0; i < 3; i++)
+		press(1, k[i]);
+	press(2, -1);
+	press(1, 1);
+	press(1, 0);
+	press(1, 0);
+	shot("54_frequency_433");
+	press(7, -1);
+	CHECK(S.freq_hz == 433100000u);
+	press(4, -1);
+	press(10002, 0);
+	CHECK(S.freq_hz == FREQ_DEFAULT_HZ);
+	reach(6, -1);			// the antenna: only after a yes
+	shot("55_antenna");
+	CHECK(!sim_ext_antenna);
+	press(10005, -1);
+	CHECK(!sim_ext_antenna);
+	reach(6, -1);
+	press(10004, -1);
+	CHECK(sim_ext_antenna && P4.ext_antenna);
+	reach(6, -1);
+	CHECK(!sim_ext_antenna);
+	run(2800);
+	reach(12, -1);			// the trim, with a sign and a point
+	press(1, 1);
+	press(2, -1);
+	press(1, 5);
+	press(3, -1);
+	shot("56_trim");
+	press(7, -1);
+	CHECK(S.trim_cppm == -150);
+	S.trim_cppm = 0;
+}
+
+static void test_settings(void)
+{
+	home();
+	press(7, T_SET);
+	shot("57_settings");
+	int x, y;
+	CHECK(ui_find(1, -1, &x, &y));
+	drag(60, y, 500, y, 200);
+	CHECK(S.brightness == 16);
+	drag(500, y, 285, y, 200);
+	CHECK(S.brightness >= 8 && S.brightness <= 10);
+	drag(270, 900, 270, 300, 200);
+	run(900);
+	shot("58_settings_more");
+	drag(270, 900, 270, 300, 200);
+	drag(270, 900, 270, 300, 200);
+	run(900);
+	shot("59_settings_end");
+	reach(9, -1);
+	shot("60_hardware");
+	home();
+	press(7, T_SET);
+	reach(7, -1);			// what the map shows: those on the card, and the one that is picked
+	shot("60_settings_map");
+	press(10002, 2);
+	CHECK(!strcmp(map_layer_name(), "Sea floor"));
+	reach(7, -1);
+	press(10002, 0);
+	CHECK(!strcmp(map_layer_name(), "Topo map"));
+	tc_open("/nowhere");
+	reach(7, -1);
+	CHECK(ui_sheet_up() && !ui_find(10002, 0, &x, &y) && !ui_find(10002, 1, &x, &y) && ui_find(10002, 3, &x, &y));
+	tc_open(hw_sd_root());
+	drag(4, 300, 300, 310, 160);	// a sheet goes by the same swipe a screen does
+	CHECK(!ui_sheet_up() && ui_top() != &scr_home);
+	drag(270, 500, 270, 900, 60);	// while the list is still going, the tabs work
+	press(10001, TAB_NAV);
+	CHECK(ui_tab_now() == TAB_NAV);
+	home();
+	press(7, T_ABOUT);
+	shot("61_about");
+	S.night = true;
+	d_theme(true);
+	home();
+	shot("62_home_night");
+	ui_tab(TAB_MAP);
+	run(400);
+	shot("63_map_night");
+	S.night = false;
+	d_theme(false);
+}
+
+static void test_cw(void)
+{
+	home();
+	press(7, T_CW);
+	run(300);
+	CHECK(cw_on());
+	shot("70_cw");
+	int x, y;
+	CHECK(ui_find(7, 0, &x, &y));
+	finger(0, true, (float)x, (float)y, 0);
+	run(60);
+	CHECK(hw_cw_key());
+	shot("71_cw_down");
+	finger(0, false, (float)x, (float)y, 0);
+	run(60);
+	CHECK(!hw_cw_key());
+	press(3, -1);
+	shot("72_cw_key");
+	press(10002, 2);		// iambic B
+	run(100);
+	shot("73_cw_paddles");
+	// both paddles at once, two fingers: dots and dashes in turn
+	int x2, y2;
+	CHECK(ui_find(7, 0, &x, &y) && ui_find(7, 1, &x2, &y2));
+	finger(0, true, (float)x, (float)y, 0);
+	finger(1, true, (float)x2, (float)y2, 4);
+	run(24);
+	int marks = 0;
+	bool was = false;
+	for (int i = 0; i < 300; i++) {
+		sim_ms += 4;
+		bool k = hw_cw_key();
+		marks += k && !was;
+		was = k;
+	}
+	unsigned unit = 1200u / CW.wpm;	// a dot and a dash and their gaps are 6 units
+	CHECK(marks >= (int)(1200u / (3u * unit)) - 1 && marks <= (int)(1200u / (3u * unit)) + 2);
+	finger(0, false, (float)x, (float)y, 0);
+	finger(1, false, (float)x2, (float)y2, 4);
+	run(24);
+	for (int i = 0; i < 200; i++) {	// what a squeeze leaves goes out, and then nothing
+		sim_ms += 4;
+		was = hw_cw_key();
+	}
+	CHECK(!was);
+	press(5, -1);
+	type("CQ");
+	type("\n");
+	CHECK(cw_sending());
+	run(100);
+	shot("74_cw_sending");
+	press(6, -1);
+	CHECK(!cw_sending());
+	press(1, -1);			// the editor is over it: still on
+	CHECK(cw_on());
+	shot("75_cw_speed");
+	press(7, -1);
+	CHECK(cw_on());
+	press(10000, -1);
+	run(60);
+	CHECK(!cw_on());
+	P4.keyer = KEYER_STRAIGHT;
+}
+
+static void test_voice(void)
+{
+	static int16_t pcm[8000 * 8], mic[2 * 16000 * 8];
+	static uint8_t file[VOICE_FILE_MAX], msg[VOICE_FILE_MAX + 100];
+	home();
+	voice_start();
+	(void)voice_delete_all();
+	VOICE.autoplay = false;
+	VOICE.to[0] = 0;
+	babble(pcm, 8000 * 8, 8000, 1);
+	static const struct { const char *from; int s, mode; } came[2] = { { "ZL2TDK-7", 6, VOICE_M_3200 },
+		{ "ZL1DMR-7", 4, VOICE_M_1300 } };
+	for (int i = 0; i < 2; i++) {
+		uint32_t len = voice_encode(came[i].mode, pcm, 8000u * (uint32_t)came[i].s, file, sizeof(file));
+		uint32_t h = inbox_file_begin("voice-00003.c2", msg);
+		memcpy(msg + h, file, len);
+		inbox_file_end(msg, len);
+		aprs_on_deliver(came[i].from, "ZL0TST-7", TL_PT_FILE, msg, h + len, TL_L_SHARED, -90);
+	}
+	run(100);
+	shot("80_home_memo");
+	run(7000);
+	press(7, T_VOICE);
+	shot("81_voice_to");
+	press(1, -1);
+	shot("82_voice_choose");
+	press(10002, 1);
+	babble(mic, 16000 * 8, 16000, 2);
+	sim_mic = mic;
+	sim_mic_pairs = 16000 * 8;
+	int x, y;
+	CHECK(ui_find(2, -1, &x, &y));
+	finger(0, true, (float)x, (float)y, 0);
+	run(30);
+	voice_status_t st;
+	for (int i = 0; i < 400; i++) {
+		voice_step();
+		voice_status(&st);
+		if (st.rec_ms >= 3300)
+			break;
+	}
+	run(120);
+	voice_status(&st);
+	CHECK(st.state == VS_REC);
+	shot("83_voice_talking");
+	finger(0, false, (float)x, (float)y, 0);
+	run(30);
+	voice_step();
+	voice_step();
+	shot("84_voice_packing");
+	while (voice_step())
+		;
+	run(100);
+	voice_status(&st);
+	CHECK(st.have_last && st.send_id);
+	shot("85_voice_sent");
+	press(3, -1);
+	shot("86_memos");
+	press(1, 0);
+	for (int i = 0; i < 60; i++)
+		voice_step();
+	voice_status(&st);
+	CHECK(st.state == VS_PLAY);
+	CHECK(ui_find(1, 1, &x, &y));
+	hold(x, y, 650);
+	shot("87_memo_menu");
+	ui_sheet_close();
+	ui_pop();
+	run(60);
+	shot("88_voice_playing");
+	while (voice_step())
+		;
+	press(5, -1);
+	shot("89_voice_settings");
+	reach(6, -1);
+	for (int i = 0; i < 40; i++) {
+		voice_step();
+		run(12);
+	}
+	shot("90_mic_test");
+	home();
+	voice_status(&st);
+	for (int i = 0; i < 10; i++)
+		voice_step();
+	voice_status(&st);
+	CHECK(st.state == VS_IDLE);
+}
+
+static void test_more(void)
+{
+	home();
+	press(7, T_WSPR);
+	shot("91_wspr");
+	press(1, -1);
+	shot("92_wspr_every");
+	ui_sheet_close();
+	home();
+	press(7, T_WX);
+	shot("93_weather");
+	press(1, -1);
+	shot("94_kestrel");
+	kestrel_set_on(true);
+	bl_kestrel_t k = { 0 };
+	k.have[KD_TEMP] = k.have[KD_RH] = k.have[KD_PRESS] = k.have[KD_DA] = true;
+	k.v[KD_TEMP] = 1184;
+	k.v[KD_RH] = 7710;
+	k.v[KD_PRESS] = 8561;
+	k.v[KD_DA] = 14240;
+	kesc_state(KS_READY, "Connected");
+	kesc_reading(&k);
+	run(300);
+	shot("95_kestrel_on");
+	kestrel_set_on(false);
+	// the chip its Bluetooth is in doesn't answer: that is said, and it is tried again when it is wanted again
+	int starts = sim_bt_starts;
+	kes_status_t ks;
+	kestrel_set_on(true);
+	kesc_failed("The Wi-Fi and Bluetooth chip doesn't answer");
+	kestrel_status(&ks);
+	CHECK(ks.failed && ks.text[0] == 'T' && kestrel_available());
+	run(300);
+	shot("95_kestrel_failed");
+	kestrel_set_on(false);
+	kestrel_set_on(true);
+	kestrel_status(&ks);
+	CHECK(!ks.failed && sim_bt_starts == starts + 1);
+	kestrel_set_on(false);
+	home();
+	press(7, T_PHONE);
+	run(100);
+	shot("96_phone");
+	sim_web_clients = 1;
+	drag(270, 900, 270, 300, 200);
+	run(900);
+	shot("97_phone_more");
+	// everything the bar at the top can hold: it stays clear of the camera's hole
+	sim_ma = 400;
+	P4.ext_antenna = true;
+	R.state = RADIO_RX;
+	run(300);
+	const uint16_t *fb = sim_glass();
+	bool clear = true;
+	for (int y = 0; y < UI_STATUS; y++)
+		for (int x = UI_HOLE_X0; x < UI_HOLE_X1; x++)
+			clear &= fb[y * LCD_W + x] == fb[0];
+	CHECK(clear);
+	shot("97_phone_bar");
+	sim_ma = -180;
+	P4.ext_antenna = false;
+	R.state = RADIO_IDLE;
+	reach(2, -1);
+	run(100);
+	shot("98_phone_off");
+	home();
+	sim_c6 = false;
+	press(7, T_PHONE);
+	run(100);
+	shot("99_phone_failed");
+	sim_c6 = true;
+	home();
+}
+
+static void test_sleep(void)
+{
+	home();
+	ui_sleep_after(30);
+	tap(270, 100);
+	run(25500);
+	CHECK(!ui_asleep());
+	run(5000);
+	CHECK(ui_asleep() && !sim_screen_on);
+	int f = sim_frames;
+	tap(270, 600);			// a pocket: nothing happens
+	CHECK(ui_asleep() && sim_frames == f && ui_top() == &scr_home);
+	sim_button = HW_BTN_PRESS;
+	run(40);
+	CHECK(!ui_asleep() && sim_screen_on);
+	run(25000);			// the light has gone down: this touch only brings it back
+	tap(80, 1000);
+	CHECK(ui_top() == &scr_home && !ui_asleep());
+	run(29000);
+	CHECK(!ui_asleep());
+	sim_button = HW_BTN_PRESS;
+	run(40);
+	CHECK(ui_asleep());
+	sim_button = HW_BTN_PRESS;
+	run(40);
+	ui_sleep_after(0);
+	drag(4, 600, 300, 610, 160);	// from the edge: back. There is nowhere further back than Home
+	CHECK(ui_top() == &scr_home);
+	press(7, T_ABOUT);
+	CHECK(ui_top() != &scr_home);
+	drag(4, 600, 300, 610, 160);
+	CHECK(ui_top() == &scr_home);
+}
+
+// ---- The camera ---------------------------------------------------------------------------------------------------
+static void scene_rows(void *ctx, int y, int n, uint8_t *rgb)	// the camera's scene, at another size
+{
+	const jpg_enc_t *e = ctx;
+	for (int j = 0; j < n; j++)
+		for (int x = 0; x < e->w; x++)
+			sim_scene(x * CAM_W / e->w, (y + j) * CAM_H / e->h, rgb + (size_t)(j * e->w + x) * 3);
+}
+
+// A photo comes from another station: taken there, by them. bytes: only so many of it are a photo
+static void photo_from(const char *from, const char *name, double lat, double lon, int hour, uint32_t bytes)
+{
+	static uint8_t msg[COMP_FILE_MAX + 100];
+	uint8_t mark[PIC_MARK_MAX], *jpg = NULL, *src;
+	char me[TL_CALL_LEN];
+	size_t n = 0;
+	pic_info_t i = { .year = 2026, .mon = 12, .day = 20, .hour = (uint8_t)hour, .min = 12, .ahead = 780, .pos = true,
+			 .lat = (int32_t)(lat * 1e7), .lon = (int32_t)(lon * 1e7), .alt = 1200 };
+	snprintf(i.who, sizeof(i.who), "%s", from);
+	jpg_enc_t e = { .w = 512, .h = 288, .quality = 56, .tight = true, .app1 = mark, .rows = scene_rows };
+	e.app1_n = pic_mark(&i, true, NULL, 0, mark, sizeof(mark));
+	e.ctx = &e;
+	jpg_enc_t *self = &e;
+	CHECK(jpg_encode_mem(*self, COMP_FILE_MAX, &jpg, &n));
+	src = jpg;
+	if (bytes && bytes < n)
+		memset(src + bytes, 0x55, n - bytes);
+	app_mycall(me);
+	uint32_t h = inbox_file_begin(name, msg);
+	memcpy(msg + h, src, n);
+	inbox_file_end(msg, (uint32_t)n);
+	aprs_on_deliver(from, me, TL_PT_FILE, msg, h + (uint32_t)n, TL_L_FSK38K, -90);
+	free(jpg);
+}
+
+static void test_camera(void)
+{
+	photo_t p;
+	home();
+	CHECK(!sim_cam_on() && photo_count() == 0);
+	press(7, T_PHOTOS);
+	run(100);
+	shot("c01_photos_none");
+	press(2, -1);			// Take one
+	run(100);
+	CHECK(sim_cam_on() && sim_cam_starts == 1);
+	shot("c02_camera_starting");
+	press(1, -1);			// too soon: it says so
+	CHECK(photo_taken(NULL, NULL, 0) == SHOT_NONE);
+	run(3200);
+	shot("c03_camera");
+	press(1, -1);
+	run(1500);
+	CHECK(photo_taken(NULL, NULL, 0) == SHOT_SAVED && photo_count() == 1 && !sim_cam_held());
+	CHECK(photo_get(0, &p) && p.ok && !p.id.came && p.i.pos && labs((long)(p.i.lat + 391990000)) < 2000 && p.i.turn == 0 &&
+	      !strcmp(p.i.who, "ZL0TST-7") && p.i.year == 2026 && p.size > 20000);
+	shot("c04_camera_taken");
+	sim_button = HW_BTN_PRESS;	// the side button is the shutter here
+	run(1500);
+	CHECK(photo_count() == 2 && !ui_asleep());
+	press(2, -1);			// the timer: 3 seconds
+	press(1, -1);
+	run(900);
+	shot("c05_camera_timer");
+	CHECK(photo_count() == 2);
+	run(3500);
+	CHECK(photo_count() == 3);
+	press(1, -1);			// pressed again while it counts: never mind
+	run(500);
+	press(1, -1);
+	run(4000);
+	CHECK(photo_count() == 3);
+	press(2, -1);
+	press(2, -1);			// 10, and off
+	// held on its side, the photo is still upright; without a fix it doesn't say where
+	sim_roll = 0;
+	sim_pitch = 0;
+	sky.there = false;
+	run(8000);
+	sim_roll = 90;
+	run(400);
+	press(1, -1);
+	run(1500);
+	CHECK(photo_count() == 4 && photo_get(0, &p) && !p.i.pos && (p.i.turn == 1 || p.i.turn == 3));
+	shot("c06_camera_no_fix");
+	sim_roll = 0;
+	fix(-39.1990, 175.5690, t_now(), 1385, 0);
+	// it is on for this page only, while the screen is, and not for ever
+	sim_button = HW_BTN_LONG;
+	run(40);
+	ui_sleep_after(30);
+	run(31000);
+	CHECK(ui_asleep() && !sim_cam_on());
+	sim_button = HW_BTN_PRESS;
+	run(600);
+	CHECK(!ui_asleep() && sim_cam_on());
+	ui_sleep_after(0);
+	run(181000);
+	CHECK(!sim_cam_on());
+	run(200);
+	shot("c07_camera_resting");
+	press(6, -1);
+	run(800);
+	CHECK(sim_cam_on());
+	home();
+	CHECK(!sim_cam_on());
+	// one that isn't there
+	sim_cam_there = false;
+	press(7, T_CAM);
+	run(1000);
+	shot("c08_camera_failed");
+	sim_button = HW_BTN_PRESS;
+	run(100);
+	CHECK(photo_count() == 4);
+	sim_cam_there = true;
+	press(6, -1);
+	run(1200);
+	CHECK(hw_cam_state(NULL, 0) == CAM_RUNNING);
+	S.night = true;
+	d_theme(true);
+	run(3000);
+	shot("c09_camera_night");
+	S.night = false;
+	d_theme(false);
+	home();
+}
+
+static void test_photos(void)
+{
+	photo_t p;
+	photo_id_t id;
+	int x, y;
+	photo_from("ZL2TDK-7", "ZL2TDK_20261220-091200.jpg", -39.1950, 175.5750, 9, 0);
+	photo_from("ZL1DMR-7", "hut.jpg", -39.2030, 175.5520, 17, 0);
+	photo_from("ZL2TDK-7", "broken.jpg", -39.2, 175.57, 18, 3000);
+	run(100);
+	home();
+	shot("c10_banner_photo");
+	photo_look();
+	run(7000);			// (the banner over the bar's buttons goes)
+	CHECK(photo_count() == 7);
+	press(7, T_PHOTOS);
+	run(300);
+	shot("c11_photos");
+	press(1, 0);
+	run(300);
+	shot("c12_photo");
+	uint8_t was = photo_get(0, &p) ? p.i.turn : 9;
+	press(UI_ACT0, -1);		// turned
+	run(300);
+	CHECK(photo_get(0, &p) && p.i.turn == ((was + 1) & 3));
+	press(UI_ACT0, -1);
+	run(100);
+	press(UI_ACT0, -1);
+	run(100);
+	press(UI_ACT0, -1);
+	run(300);
+	CHECK(photo_get(0, &p) && p.i.turn == was);
+	drag(400, 400, 120, 410, 160);	// the next one
+	run(300);
+	shot("c13_photo_next");
+	tap(270, 400);			// big
+	run(300);
+	shot("c14_photo_wide");
+	CHECK(ui_top()->flags & SCR_FULL);
+	drag(270, 800, 275, 400, 160);
+	run(300);
+	tap(270, 400);
+	CHECK(!(ui_top()->flags & SCR_FULL));
+	home();
+	press(7, T_PHOTOS);
+	run(200);
+	press(1, 6);			// the hut, from ZL1DMR-7, or the other one
+	run(300);
+	shot("c15_photo_came");
+	press(3, -1);			// where it was taken
+	run(500);
+	shot("c16_map_photo");
+	CHECK(ui_tab_now() == TAB_MAP && ui_find(12, -1, &x, &y));
+	press(12, -1);			// open it from there
+	run(200);
+	press(4, -1);			// and go there
+	navigate_poll(hw_ms());
+	nav_view_t v;
+	navigate_view(&v);
+	CHECK(v.target.kind == NAV_TARGET_POINT);
+	navigate_stop();
+	navigate_poll(hw_ms());
+	// deleted
+	home();
+	press(7, T_PHOTOS);
+	run(200);
+	press(1, 0);
+	run(100);
+	int n = photo_count();
+	press(UI_ACT1, -1);
+	shot("c17_photo_delete");
+	press(10004, -1);
+	run(200);
+	CHECK(photo_count() == n - 1);
+	home();
+	// in the messages it is the photo itself
+	scr_thread_open("ZL2TDK-7");
+	run(400);
+	shot("c18_thread_photo");
+	CHECK(ui_find(6, 0, &x, &y));
+	press(6, 0);
+	run(200);
+	CHECK(ui_top() != &scr_home && ui_find(1, -1, &x, &y));
+	home();
+	(void)id;
+}
+
+static void test_send_photo(void)
+{
+	int x, y;
+	home();
+	S.radio_on = true;
+	press(7, T_PHOTOS);
+	run(200);
+	press(1, 0);
+	run(200);
+	press(1, -1);			// Send
+	run(600);
+	shot("c20_send_who");
+	press(4, -1);			// Choose who it is for
+	shot("c21_send_choose");
+	for (int i = 0; i < 12; i++)
+		if (ui_find(10002, i, &x, &y))
+			break;
+	press(10002, 0);
+	run(300);
+	shot("c22_send");
+	int before = msg_count();
+	press(2, 2);			// Medium
+	press(4, -1);
+	run(400);
+	shot("c23_sending");
+	CHECK(msg_count() == before + 1 && companion_going());
+	photo_id_t id;
+	CHECK(photo_of_line(msg_at(0)->text, &id) && !(msg_at(0)->flags & MSG_IN) && msg_job(msg_at(0)));
+	char to[TL_CALL_LEN];
+	snprintf(to, sizeof(to), "%s", msg_at(0)->peer);
+	int job = msg_job(msg_at(0));
+	scr_thread_open(to);
+	run(400);
+	shot("c24_thread_sending");
+	for (int h = 1; h < 1000 && companion_going(); h++)	// (which of the link's sends it is, only companion.c knows)
+		aprs_on_status(h, TL_ST_DELIVERED, 100, 100, TL_L_FSK38K);
+	run(700);
+	CHECK(msg_at(0)->flags & MSG_ACKED && !msg_job(msg_at(0)) && job);
+	shot("c25_thread_sent");
+	// from a station's page: a photo taken for them goes to the Send page by itself
+	home();
+	scr_station_open(to);
+	run(100);
+	press(3, -1);
+	shot("c26_photo_for");
+	press(10002, 0);
+	run(900);
+	int had = photo_count();
+	press(1, -1);
+	run(1800);
+	CHECK(photo_count() == had + 1);
+	CHECK(ui_find(4, -1, &x, &y) && ui_find(2, 0, &x, &y));	// (the Send page)
+	shot("c27_send_new");
+	press(3, -1);			// without saying where
+	run(500);
+	press(3, -1);
+	home();
+	CHECK(!sim_cam_on());
+}
+
+static void test_sstv(void)
+{
+	home();
+	companion_cancel(companion_going() ? msg_job(msg_at(0)) : 0);
+	LINK.tx_what = TL_TX_NONE;
+	for (int i = 0; i < 60 && companion_going(); i++) {
+		sim_ms += 5000;
+		aprs_poll();
+		run(50);
+	}
+	press(7, T_PHOTOS);
+	run(200);
+	press(1, 1);
+	run(200);
+	press(2, -1);
+	run(600);
+	shot("c30_sstv");
+	press(1, -1);
+	shot("c31_sstv_modes");
+	press(10002, 1);		// Scottie 1
+	run(500);
+	press(4, -1);
+	run(200);
+	CHECK(sim_tv_jobs == 1 && sim_tv_job.mode == SSTV_S1 && !strcmp(sim_tv_job.call, "ZL0TST-7") &&
+	      sim_tv_job.dial_hz == 432220000u);
+	shot("c32_sstv_waiting");
+	R.tv = TV_SENDING;
+	R.tv_line = 140;
+	run(500);
+	shot("c33_sstv_sending");
+	press(5, -1);
+	run(200);
+	CHECK(R.tv == TV_STOPPED);
+	R.tv = TV_SENT;
+	run(2100);
+	shot("c34_sstv_sent");
+	R.tv = TV_NONE;
+	home();
+}
+
+static void test_battery(void)
+{
+	home();
+	run(60000);
+	reach(7, T_BAT);
+	run(60000);
+	shot("d01_battery");
+	drag(270, 900, 270, 300, 200);
+	run(900);
+	shot("d02_battery_more");
+	// low: the saver
+	uint8_t bright = S.brightness;
+	S.brightness = 12;
+	hw_backlight(p4_backlight_level());
+	CHECK(!saver_on() && sim_light == 12);
+	sim_pct = 20;
+	run(100);
+	CHECK(saver_on() && sim_light == 8);
+	shot("d03_battery_low");
+	home();
+	P4.sleep_s = 0;
+	tap(270, 100);
+	run(31000);
+	CHECK(ui_asleep());		// even when it never sleeps else
+	sim_pct = 23;
+	run(100);
+	CHECK(saver_on());
+	sim_ma = 400;			// on the charger
+	run(100);
+	CHECK(!saver_on());
+	sim_ma = -180;
+	sim_pct = 67;
+	sim_button = HW_BTN_PRESS;
+	run(100);
+	CHECK(!ui_asleep() && sim_light == 12);
+	P4.saver = SAVER_ALWAYS;
+	run(100);
+	CHECK(saver_on());
+	P4.saver = SAVER_LOW;
+	run(100);
+	CHECK(!saver_on());
+	// with the screen off the processor waits slowly, and the GPS rests, unless something needs it
+	S.beacon_min = 0;
+	W.every_min = 0;
+	navigate_set_log(false);
+	navigate_stop();
+	navigate_poll(hw_ms());
+	sim_button = HW_BTN_PRESS;
+	run(5000);
+	CHECK(ui_asleep() && sim_slow && !sim_gps_rests);
+	run(8000);
+	CHECK(sim_gps_rests && sim_motion_how == MOTION_OFF);
+	S.beacon_min = 10;
+	run(1500);
+	CHECK(!sim_gps_rests);
+	S.beacon_min = 0;
+	run(1500);
+	CHECK(sim_gps_rests);
+	sim_button = HW_BTN_PRESS;
+	run(100);
+	CHECK(!sim_gps_rests && !sim_slow);
+	// a track is being recorded: only while the radio lies still, until it is moved, with a look now and then
+	navigate_set_log(true);
+	fix(-39.1990, 175.5690, t_now(), 1385, 0);
+	sim_button = HW_BTN_PRESS;
+	run(60000);
+	CHECK(ui_asleep() && !sim_gps_rests && sim_motion_how == MOTION_FEEL);
+	run(260000);
+	CHECK(sim_gps_rests);
+	sim_pitch += 9;			// picked up
+	run(1500);
+	CHECK(!sim_gps_rests);
+	run(290000);
+	CHECK(!sim_gps_rests);
+	run(20000);
+	CHECK(sim_gps_rests && !G.fix);
+	nav_view_t v;
+	CHECK(!here(&v));		// where it was then isn't where it is
+	sky.there = false;
+	run(602000);			// a look: the sky isn't seen, so a minute and a half
+	CHECK(!sim_gps_rests);
+	run(60000);
+	CHECK(!sim_gps_rests);
+	run(40000);
+	CHECK(sim_gps_rests);
+	run(602000);
+	CHECK(!sim_gps_rests);
+	sky.there = true;		// it is where it was
+	run(4000);
+	CHECK(sim_gps_rests);
+	run(590000);
+	CHECK(sim_gps_rests);
+	sky.lat = -39.1980;		// it isn't: on a boat
+	run(20000);
+	CHECK(!sim_gps_rests);
+	run(60000);
+	CHECK(!sim_gps_rests);
+	P4.gps_stays = 1;
+	run(400000);
+	CHECK(!sim_gps_rests && sim_motion_how == MOTION_OFF);
+	P4.gps_stays = 0;
+	sim_button = HW_BTN_PRESS;
+	run(100);
+	CHECK(!ui_asleep());
+	// Bluetooth is let go of a minute after the Kestrel was turned off, and started again when it is wanted
+	int stops = sim_bt_stops, starts;
+	kestrel_set_on(true);
+	run(70000);
+	CHECK(sim_bt_stops == stops);
+	kestrel_set_on(false);
+	run(50000);
+	CHECK(sim_bt_stops == stops);
+	run(15000);
+	CHECK(sim_bt_stops == stops + 1);
+	run(70000);
+	CHECK(sim_bt_stops == stops + 1);
+	starts = sim_bt_starts;
+	kestrel_set_on(true);
+	CHECK(sim_bt_starts == starts + 1);
+	kestrel_set_on(false);
+	// one of the ways to save has failed
+	home();
+	sim_save_bad[SAVE_SCREEN] = true;
+	reach(7, T_BAT);
+	run(200);
+	shot("d04_battery_failed");
+	reach(5, SAVE_SCREEN);
+	shot("d05_battery_again");
+	press(10004, -1);
+	CHECK(!sim_save_bad[SAVE_SCREEN]);
+	// what the settings were before there were these is kept
+	p4_cfg_t keep = P4, old = P4;
+	old.version = 1;
+	old.sleep_s = 300;
+	old.tone_hz = 777;
+	hw_kv_set("p4", &old, offsetof(p4_cfg_t, saver));
+	p4_load();
+	CHECK(P4.sleep_s == 300 && P4.tone_hz == 777 && P4.saver == SAVER_LOW && P4.bat_mah == 0 && P4.version == 2);
+	P4 = keep;
+	p4_save();
+	S.brightness = bright;
+	home();
+}
+
+// ---- Shaken -------------------------------------------------------------------------------------------------------
+// Fingers anywhere doing anything, for as long as asked, while messages, positions, weather, memos, the GPS and the
+// Kestrel come and go and the clock jumps. Nothing is looked for but a crash, a hang, a mistake with memory (make san)
+// or more screens over each other than there are
+static unsigned rnd(unsigned n) { return n ? (unsigned)rand() % n : 0; }
+static int shaken;
+static bool say;
+static void stuck(int sig)
+{
+	(void)sig;
+	printf("FAILED: stuck at step %d\n", shaken);
+	fflush(stdout);
+	abort();
+}
+
+static void any_finger(void)
+{
+	int x = (int)rnd(LCD_W), y = (int)rnd(LCD_H);
+	switch (rnd(14)) {
+	default: tap(x, y); break;
+	case 6: hold(x, y, 300 + (int)rnd(1500)); break;
+	case 7: tap(x, y); tap(x, y); break;
+	case 8: case 9: drag(x, y, (int)rnd(LCD_W), (int)rnd(LCD_H), 24 + (int)rnd(500)); break;
+	case 10: drag((int)rnd(12), y, (int)rnd(LCD_W), y, 60 + (int)rnd(200)); break;
+	case 11: pinch(x, y, (float)rnd(500), (float)rnd(500), 24 + (int)rnd(400)); break;
+	case 12:			// fingers that come and go in any order
+		for (int i = 0, n = (int)rnd(12); i < n; i++) {
+			finger((int)rnd(HW_FINGERS), rnd(2), (float)rnd(LCD_W), (float)rnd(LCD_H), (int)rnd(40));
+			run((int)rnd(120));
+		}
+		for (int f = 0; f < HW_FINGERS; f++)
+			finger(f, false, 0, 0, 0);
+		run(20);
+		break;
+	case 13:			// two at once, and a third thing on the way
+		finger(0, true, (float)x, (float)y, 0);
+		finger(1, true, (float)rnd(LCD_W), (float)rnd(LCD_H), (int)rnd(30));
+		run((int)rnd(700));
+		sim_button = (int)rnd(3);
+		run((int)rnd(100));
+		finger((int)rnd(2), false, (float)x, (float)y, 0);
+		run((int)rnd(100));
+		finger(0, false, (float)x, (float)y, 0);
+		finger(1, false, (float)x, (float)y, 0);
+		run(20);
+		break;
+	}
+}
+
+static void any_text(char *b, int max)
+{
+	int n = (int)rnd((unsigned)max);
+	for (int i = 0; i < n; i++)
+		b[i] = (char)(rnd(9) ? 32 + rnd(95) : rnd(256));
+	b[n] = 0;
+}
+
+static void any_news(void)
+{
+	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9", "ZL8WWW-7", "ZL9XYZ-3" };
+	const char *from = who[rnd(6)];
+	char t[160], b[200], me[TL_CALL_LEN];
+	app_mycall(me);
+	switch (rnd(16)) {
+	case 0: case 1:
+		any_text(t, 68);
+		snprintf(b, sizeof(b), ":%-9s:%s{%u", me, t, rnd(1000));
+		heard(from, b, -(int)rnd(140), (uint8_t)rnd(TL_L_COUNT));
+		break;
+	case 2: {
+		any_text(t, 40);
+		snprintf(b, sizeof(b), "!%02u%02u.%02uS/1%02u%02u.%02uE>%s", 34 + rnd(13), rnd(60), rnd(100), 66 + rnd(14),
+			 rnd(60), rnd(100), t);
+		heard(from, b, -(int)rnd(140), (uint8_t)rnd(TL_L_COUNT));
+		break;
+	}
+	case 3:
+		snprintf(b, sizeof(b), "!3911.%02uS/17534.%02uE_%03u/%03ug%03ut%03uh%02ub%05u", rnd(100), rnd(100), rnd(361),
+			 rnd(200), rnd(200), rnd(999), rnd(100), rnd(99999));
+		heard(from, b, -(int)rnd(140), 0);
+		break;
+	case 4:
+		any_text(t, 150);
+		heard(from, t, 0, (uint8_t)rnd(256));
+		break;
+	case 5: aprs_on_status((int)rnd(40), (int)rnd(6), rnd(5000), rnd(5000), (uint8_t)rnd(TL_L_COUNT)); break;
+	case 6: {
+		static const double at[][2] = { { -39.2, 175.57 }, { -43.95, -176.55 }, { -47.29, 167.5 }, { -34.4, 172.7 },
+						{ 0, 0 }, { -79.9, 179.999 },
+						{ -39.2001, 175.5701 }, { -39.21, 175.56 } };
+		int k = (int)rnd(8);
+		if (at[k][1] >= 0)
+			fix(at[k][0], at[k][1], (int)rnd(7000), rnd(3000), rnd(60));
+		else
+			nmea("GNRMC,220000.00,A,4357.0000,S,17633.0000,W,3.0,62.0,201226,,,A"), gps_poll(), navigate_poll(hw_ms());
+		break;
+	}
+	case 7: nmea("GNRMC,220001.00,V,,,,,,,201226,,,N"); gps_poll(); navigate_poll(hw_ms()); break;
+	case 8: {
+		bl_kestrel_t k;
+		for (int i = 0; i < KD_N; i++) {
+			k.have[i] = rnd(4);
+			k.v[i] = (int32_t)rnd(20000) - 4000;
+		}
+		kesc_state((uint8_t)rnd(6), rnd(2) ? "" : "Something about it");
+		kesc_reading(&k);
+		bl_adv_t a = { 0 };
+		snprintf(a.name, sizeof(a.name), rnd(2) ? "D3 - 12345%u" : "", rnd(10));
+		uint8_t ad[6] = { (uint8_t)rnd(20), 1, 2, 3, 4, 5 };
+		kesc_heard(ad, 0, -(int8_t)rnd(100), &a);
+		break;
+	}
+	case 9:
+		sim_web_clients = (int)rnd(3);
+		sim_ma = (int)rnd(900) - 400;
+		sim_c6 = rnd(4);
+		sim_heading = (float)rnd(360);
+		sim_pitch = (float)rnd(180) - 90;
+		R.state = (int)rnd(4);
+		R.noise = (int16_t)-(int)rnd(130);
+		snprintf(R.err, sizeof(R.err), "%s", rnd(3) ? "" : "TX timeout");
+		break;
+	case 10: {
+		static uint8_t f[4000];
+		int m = rnd(2) ? 0 : 4, n = 7 + (int)rnd(3000);
+		uint8_t head[7] = { 0xC0, 0xDE, 0xC2, 1, 0, (uint8_t)m, 0 };
+		for (int i = 0; i < n; i++)
+			f[i] = i < 7 ? head[i] : (uint8_t)rnd(256);
+		aprs_on_deliver(from, me, TL_PT_FILE, f, (uint32_t)n, 5, -90);
+		break;
+	}
+	case 11:
+		run(rnd(5) ? (int)rnd(3000) : (int)rnd(200000));
+		break;
+	case 12: {			// a photo, whole or not, from somewhere; and files that only call themselves one
+		snprintf(b, sizeof(b), "%s%u.jpg", rnd(2) ? "20261224-1200" : "a", 10 + rnd(50));
+		photo_from(from, b, -39.2 + rnd(100) * 1e-4, 175.57 - rnd(100) * 1e-4, (int)rnd(24), rnd(3) ? 0 : 1 + rnd(4000));
+		break;
+	}
+	case 13:
+		sim_cam_there = rnd(5);
+		sim_cam_room = rnd(4);
+		sim_sd_in = rnd(6);
+		sim_roll = (float)rnd(360);
+		photo_look();
+		break;
+	case 14:
+		sim_pct = (int)rnd(103) - 1;
+		P4.saver = (uint8_t)rnd(SAVER_N);
+		P4.gps_stays = (uint8_t)rnd(2);
+		P4.sleep_s = (uint16_t)(rnd(3) * 30);
+		ui_sleep_after(p4_sleep_s());
+		sim_save_bad[rnd(SAVE_N)] = rnd(2);
+		sky.there = rnd(3);
+		break;
+	case 15:
+		if (R.tv == TV_WAITING || R.tv == TV_SENDING)
+			R.tv = (uint8_t)(rnd(3) ? TV_SENDING : rnd(2) ? TV_SENT : TV_TAKEN);
+		R.tv_line = (uint16_t)rnd(257);
+		sim_button = (int)rnd(3);
+		break;
+	}
+}
+
+static void shake(unsigned seed, int steps)
+{
+	srand(seed);
+	signal(SIGALRM, stuck);
+	static int16_t mic[16000 * 4];
+	babble(mic, 16000 * 2, 16000, 2);
+	ui_sleep_after((int)rnd(3) * 30);
+	for (shaken = 0; shaken < steps; shaken++) {
+		alarm(60);
+		unsigned was = (unsigned)rand();
+		if (say)
+			printf("step %d (%s)\n", shaken, ui_top()->title ? ui_top()->title : "?"), fflush(stdout);
+		srand(was);
+		if (rnd(5))
+			any_finger();
+		else
+			any_news();
+		sim_mic = mic;
+		sim_mic_pairs = 16000 * 2;
+		for (int i = (int)rnd(4); i > 0; i--)
+			voice_step();
+		if (cw_on()) {
+			sim_dot = rnd(3) == 0;
+			sim_dash = rnd(3) == 0;
+			for (int i = 0; i < 60; i++, sim_ms += 4) {
+				if (!cw_tx_key(hw_ms(), hw_cw_key()))
+					cw_rx_sample(hw_ms(), rnd(2) ? -120 : -70);
+			}
+		}
+		if (rnd(60) == 0)
+			home();
+		if (rnd(12) == 0 && !ui_asleep())
+			whole();
+		aprs_poll();
+	}
+	alarm(0);
+	home();
+	CHECK(ui_top() == &scr_home);
+	printf("T-Display P4 shaken: %d steps from %u, %d failed; the slowest turn %.0f ms, on %s\n", steps, seed, bad,
+	       slowest, slow_on);
+}
+
+int main(int argc, char **argv)
+{
+	sim_ms_step = 1;		// time goes on while the code runs, as it does on the radio: a clock read twice isn't the same
+	bool wild = argc > 3 && !strcmp(argv[1], "--shake");
+	say = argc > 4;
+	dir = argc > 1 && !wild ? argv[1] : NULL;
+	if (!dir) {			// (the pictures are taken with the bigger map of tools/mappack in /tmp/sdtest)
+		sim_sd = "/tmp/p4-sdtest";
+		pack_make(sim_sd, -39.2, 175.57);
+	}
+	char old[120];			// what an earlier run left: messages, memos, files
+	remove("/tmp/tdeck_msgs.bin");
+	snprintf(old, sizeof(old), "rm -rf %s/tdeck_msgs.bin %s/voice %s/inbox %s/photos", sim_sd, sim_sd, sim_sd, sim_sd);
+	if (system(old))
+		printf("couldn't clear %s\n", sim_sd);
+	settings_load();
+	p4_load();
+	d_theme(false);
+	tnb_glue_init();
+	navigate_init(hw_ms());
+	weather_init();
+	app_wx_sources();
+	tc_open(hw_sd_root());
+	photo_start(NULL);
+	gps_start();
+	aprs_start();
+	radio_start();
+	wspr_start();
+	cw_start();
+	kestrel_init();
+	voice_start();
+	scr_t *const tabs[TAB_N] = { &scr_home, &scr_map, &scr_nav, &scr_msgs, &scr_stas };
+	ui_start(tabs);
+	run(100);
+	// p4-sim --shake <where the chances start> <how many steps> [v: say each]. From an odd number a new radio is shaken,
+	// from an even one a radio with all of the below behind it: a callsign, waypoints, courses, a compass
+	unsigned seed = wild ? (unsigned)strtoul(argv[2], NULL, 0) : 0;
+	if (wild && seed % 2) {
+		shake(seed, atoi(argv[3]));
+		return bad != 0;
+	}
+	test_home();
+	walk_there();
+	shot("07_home");
+	run(100);
+	test_map();
+	test_nav();
+	test_compass();
+	test_messages();
+	test_radio();
+	test_settings();
+	test_cw();
+	test_voice();
+	test_more();
+	test_sleep();
+	test_camera();
+	test_photos();
+	test_send_photo();
+	test_sstv();
+	test_battery();
+	printf("T-Display P4 screens: %d checks, %d failed\n", checks, bad);
+	if (wild)
+		shake(seed, atoi(argv[3]));
+	return bad != 0;
+}

@@ -1,7 +1,7 @@
 # Voice memos
 
-Hold the T-Deck's trackball down, talk, let go: what you said goes to a station over the link and plays out of
-the T-Deck that gets it. Up to 30 seconds at a time.
+Hold the T-Deck's trackball down, or the button on the T-Display P4's Voice screen, talk, let go: what you said goes
+to a station over the link and plays out of the radio that gets it. Up to 30 seconds at a time.
 
 **Not yet run on a radio.** The parts that don't need the hardware pass their tests on a computer
 (`make -C host test`): the filters, the level setting, the files, the choice of quality, recording and playing
@@ -20,8 +20,10 @@ out.
   file at whatever speed the two radios have, and played when all of it has arrived. Expect a few seconds to
   about a minute between letting go and the other radio speaking, depending on the link. Nobody can break in
   while you talk, and two memos can cross.
-- **For T-Decks.** The T-Deck has the microphone and the speaker. A T-Beam, or a DM-32UV with its Tropo Pi, gets
-  a memo as a file (below) and can't record one.
+- **For T-Decks and T-Display P4s**, which have the microphone and the speaker. A T-Beam, or a DM-32UV with its Tropo
+  Pi, gets a memo as a file (below) and can't record one.
+- What is below is written about the T-Deck. The T-Display P4 has all of it on touch screens of its own; its microphone
+  and speaker are on another chip (an ES8311), just as untried, and the same microphone test is there.
 - **Not something another radio hears as voice.** It is not FM and not DMR, D-STAR or C4FM: an IC-9700 on the
   channel hears the link's data. The radio chip can't send or receive FM audio.
 - **Inside the 2 min 30 s rule**, like every file: a memo that wouldn't fit in that much time on the air to the

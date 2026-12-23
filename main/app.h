@@ -15,6 +15,8 @@
 
 #if KD_TBEAM1W
 #define APP_NAME "Tropo Beam"	// the T-Beam 1W's build
+#elif KD_TDP4
+#define APP_NAME "Tropo P4"	// the T-Display P4's
 #else
 #define APP_NAME "Tropo Deck"
 #endif
@@ -82,6 +84,9 @@ const char *top_note(uint8_t level);		// a reminder for a wide level chosen as t
 uint32_t app_time(void);		// seconds since 2000-01-01 UTC, 0 until the GPS has given it
 void app_set_time(uint32_t t);
 bool app_time_ms(uint32_t *t, uint32_t *ms);	// ... and the milliseconds into that second; false until it is known
+// The time from a clock that may be some seconds out (the T-Display P4's clock chip): good enough to show and to stamp
+// messages with, but app_time_ms still says no until the GPS or a phone has set it, so WSPR waits for them
+void app_set_time_rough(uint32_t t);
 // The time from a phone's clock (milliseconds of Unix time), for a radio whose GPS has no fix. True: taken
 bool app_time_from_phone(uint64_t unix_ms);
 void app_local(uint32_t t, int *h, int *m);	// New Zealand time (summer time by itself)
@@ -114,6 +119,10 @@ typedef struct {
 	uint8_t wspr_sym;		// a WSPR transmission going: the symbol being sent, 1..162 (0: none)
 	uint32_t wspr_count;		// WSPR transmissions sent whole since start-up
 	char err[32];
+#if KD_TDP4
+	uint8_t tv;			// TV_*: how a picture going out as SSTV stands, or how the last one ended
+	uint16_t tv_line;		// ... the line it is at
+#endif
 } radio_state_t;
 extern radio_state_t R;
 extern tl_link_t LINK;			// lock before use
@@ -132,6 +141,20 @@ typedef struct {
 } wspr_job_t;
 bool radio_wspr(const wspr_job_t *job);	// false: one is waiting or going
 void radio_wspr_cancel(void);		// the one waiting isn't sent; the one going stops at its next symbol
+#if KD_TDP4
+// A picture as slow scan TV for the radio task to send (p4/sstv.h): a bare carrier stepped through its tones, each where
+// it would be on upper sideband over the dial frequency. The link hears nothing while it goes
+typedef struct {
+	uint8_t mode;			// SSTV_*
+	const uint8_t *rgb;		// the mode's w x h, red, green and blue bytes: not to be touched until it is over
+	char call[TL_CALL_LEN];
+	uint32_t dial_hz;
+	int8_t power_dbm;		// output power
+} sstv_job_t;
+enum { TV_NONE, TV_WAITING, TV_SENDING, TV_SENT, TV_STOPPED, TV_TAKEN };	// TV_TAKEN: somebody was on the frequency
+bool radio_sstv(const sstv_job_t *job);	// false: one is waiting or going, or a WSPR transmission is
+void radio_sstv_cancel(void);
+#endif
 
 // ---- APRS over the link: messages, stations, positions, weather ------------------------------------------------
 #define MSG_TEXT 67
@@ -154,6 +177,12 @@ int msg_unread(void);
 void msg_mark_read(const char *peer);
 bool msg_send(const char *to, const char *text);
 void msg_delete_all(void);
+#if KD_TDP4
+// A line in the list about something of ours that goes to a station as a file (a photo): job is its number (companion.h),
+// and the line says what became of it as a message does. msg_job: that number while it is going, 0 for any other line
+void msg_note_out(const char *to, const char *line, int job);
+int msg_job(const msg_t *m);
+#endif
 
 #define STA_MAX 32
 typedef struct {
@@ -205,7 +234,7 @@ void scr_pointer_open(void);
 void scr_waypoints_open(void);
 void scr_weather_open(void);
 void scr_about_open(void);
-void scr_phone_open(void);		// the phone app: the radio's own Wi-Fi (the T-Deck; the T-Beam has its Wi-Fi screen)
+void scr_phone_open(void);		// the phone app: the radio's own Wi-Fi (the T-Beam has its Wi-Fi screen instead)
 void scr_wspr_open(void);		// the WSPR beacon
 void scr_cw_open(void);			// CW: on while its screen is open
 void scr_kestrel_open(void);		// the Kestrel DROP over Bluetooth (the T-Deck)

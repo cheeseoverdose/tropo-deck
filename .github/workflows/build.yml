@@ -3,13 +3,13 @@
 # Copyright (c) 2026 The Tropo Deck Authors
 #
 # Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox,
-# voice memos, and everything that takes bytes from outside given wrong ones by the thousand) and
-# the T-Beam's screens driven through on the computer, all of it a second time under the compiler's checks for
-# misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with no compiler
-# warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
-# (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
-# (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too, where
-# it's mostly run, and so is its sea-floor map, against a made-up coast
+# voice memos, everything that takes bytes from outside given wrong ones by the thousand, and the T-Display P4's
+# screens worked with a finger) and the T-Beam's screens driven through on the computer, all of it a second time under
+# the compiler's checks for misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with
+# no compiler warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts,
+# their offsets (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of
+# your own (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too,
+# where it's mostly run, and so is its sea-floor map, against a made-up coast
 name: Build firmware
 
 on:
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: The link, the soft modem, the map reader, the inbox, voice memos, wrong bytes from outside
+      - name: The link, the soft modem, the map reader, the inbox, voice memos, wrong bytes, the T-Display P4's screens
         run: make -C host -j"$(nproc)" test
       - name: The T-Beam's screens, every button press of host/tb_sim_main.c
         run: |
@@ -81,6 +81,10 @@ jobs:
             image: tropo-beam
             dir: build-tbeam1w
             args: -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w"
+          - name: T-Display P4
+            image: tropo-p4
+            dir: build-tdp4
+            args: -B build-tdp4 -D IDF_TARGET=esp32p4 -D SDKCONFIG=build-tdp4/sdkconfig -D SDKCONFIG_DEFAULTS=sdkconfig.defaults.tdp4
     env:
       # Nothing from the component registry: the project's components and ESP-IDF's own are all it uses
       IDF_COMPONENT_MANAGER: "0"

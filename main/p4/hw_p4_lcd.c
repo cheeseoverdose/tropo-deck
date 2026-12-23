@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// The T-Display P4's screen: a 540 x 1168 TFT (LilyGO's H0405S002T002-V0) on two MIPI DSI lanes, its controller a
+// Himax HI8561. The panel has no picture memory: the ESP32-P4 sends it the whole frame some 70 times a second out of
+// one of two frames in PSRAM, while the other is drawn (hw_frame, hw_flush). Pins, clocks and timings are the board's,
+// as LilyGO's own firmware has them; the start-up values are in hi8561_init.inc.
+#include "hw_p4_priv.h"
+#include "photo.h"
+#include "tcache.h"
+#include "driver/ledc.h"
+#include "esp_heap_caps.h"
+#include "esp_lcd_mipi_dsi.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_ldo_regulator.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include <string.h>
+
+static const char *TAG = "lcd";
+#define PIN_BACKLIGHT	51
+#define LANE_MBPS	1000
+#define PIXEL_MHZ	60
+
+static const uint8_t init_table[] = {
+#include "hi8561_init.inc"
+};
+
+static esp_lcd_dsi_bus_handle_t bus;
+static esp_lcd_panel_io_handle_t io;
+static esp_lcd_panel_handle_t panel;
+static uint16_t *fbs[2], *fallback;
+static int back;			// the frame that isn't on the glass
+static SemaphoreHandle_t frame_done;
+static bool waiting;			// the frame to draw in may still be being sent
+static bool on;
+
+static bool IRAM_ATTR done_cb(esp_lcd_panel_handle_t p, esp_lcd_dpi_panel_event_data_t *e, void *ctx)
+{
+	(void)p;
+	(void)e;
+	(void)ctx;
+	BaseType_t hp = pdFALSE;
+	xSemaphoreGiveFromISR(frame_done, &hp);
+	return hp == pdTRUE;
+}
+
+static void cmd(uint8_t c, const uint8_t *d, size_t n)
+{
+	esp_err_t e = esp_lcd_panel_io_tx_param(io, c, d, n);
+	if (e != ESP_OK)
+		ESP_LOGW(TAG, "command %02x: %s", c, esp_err_to_name(e));
+}
+
+static void backlight_init(void)
+{
+	// The light's driver dims by how long its enable pin is high, and wants that no faster than 1 kHz
+	ledc_timer_config_t t = { .speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT,
+				 .timer_num = LEDC_TIMER_0,
+				  .freq_hz = 1000, .clk_cfg = LEDC_AUTO_CLK };
+	ledc_channel_config_t c = { .gpio_num = PIN_BACKLIGHT, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_0,
+				    .timer_sel = LEDC_TIMER_0, .duty = 0, .hpoint = 0 };
+	ledc_timer_config(&t);
+	ledc_channel_config(&c);
+}
+
+static uint8_t level;
+static void light(uint8_t l)
+{
+	// 16 steps, the low ones closer together: an eye in the dark tells them apart
+	uint32_t duty = l ? (uint32_t)(l * l) * 1000u / 256u + 6u : 0;
+	ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty > 1023 ? 1023 : duty);
+	ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
+void hw_backlight(uint8_t l)
+{
+	level = l > 16 ? 16 : l;
+	if (on)
+		light(level);
+}
+
+// The controller out of its reset, the DSI, the start-up values, and the frames going out
+static bool start(void)
+{
+	xl_set(XL_LCD_RST_N, false);
+	vTaskDelay(pdMS_TO_TICKS(10));
+	xl_set(XL_LCD_RST_N, true);
+	vTaskDelay(pdMS_TO_TICKS(120));
+
+	esp_lcd_dsi_bus_config_t bc = { .bus_id = 0, .num_data_lanes = 2, .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+				       .lane_bit_rate_mbps = LANE_MBPS };
+	esp_err_t e = esp_lcd_new_dsi_bus(&bc, &bus);
+	esp_lcd_dbi_io_config_t ic = { .virtual_channel = 0, .lcd_cmd_bits = 8, .lcd_param_bits = 8 };
+	if (e == ESP_OK)
+		e = esp_lcd_new_panel_io_dbi(bus, &ic, &io);
+	esp_lcd_dpi_panel_config_t pc = {
+		.virtual_channel = 0,
+		.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
+		.dpi_clock_freq_mhz = PIXEL_MHZ,
+		.in_color_format = LCD_COLOR_FMT_RGB565,
+		.out_color_format = LCD_COLOR_FMT_RGB565,
+		.num_fbs = 2,
+		.video_timing = { .h_size = LCD_W, .v_size = LCD_H, .hsync_pulse_width = 28, .hsync_back_porch = 26,
+				 .hsync_front_porch = 20,
+				  .vsync_pulse_width = 2, .vsync_back_porch = 22, .vsync_front_porch = 200 },
+	};
+	if (e == ESP_OK)
+		e = esp_lcd_new_panel_dpi(bus, &pc, &panel);
+	if (e != ESP_OK) {
+		ESP_LOGE(TAG, "the DSI didn't start: %s", esp_err_to_name(e));
+		return false;
+	}
+	for (size_t i = 0; i + 1 < sizeof(init_table); i += 2u + init_table[i + 1])
+		cmd(init_table[i], init_table + i + 2, init_table[i + 1]);
+	static const uint8_t te[1] = { 0 };
+	cmd(0x35, te, 1);
+	vTaskDelay(pdMS_TO_TICKS(30));
+	cmd(0x11, NULL, 0);		// out of sleep
+	vTaskDelay(pdMS_TO_TICKS(120));
+	cmd(0x29, NULL, 0);		// display on
+	vTaskDelay(pdMS_TO_TICKS(20));
+	void *a = NULL, *b = NULL;
+	e = esp_lcd_dpi_panel_get_frame_buffer(panel, 2, &a, &b);
+	if (e == ESP_OK) {
+		esp_lcd_dpi_panel_event_callbacks_t cbs = { .on_frame_buf_complete = done_cb };
+		e = esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, NULL);
+	}
+	if (e == ESP_OK)
+		e = esp_lcd_panel_init(panel);	// the frames start to go out
+	if (e != ESP_OK) {
+		ESP_LOGE(TAG, "the panel didn't start: %s", esp_err_to_name(e));
+		return false;
+	}
+	fbs[0] = a;
+	fbs[1] = b;
+	back = 1;
+	waiting = false;
+	return true;
+}
+
+// All of it taken down again: the frames, the DSI, and the controller back into reset. What is drawn meanwhile goes into
+// the spare frame
+static void *kept[2];			// the frames' memory, so that nothing else has it when it is wanted again
+static void stop(void)
+{
+	fbs[0] = fbs[1] = fallback;
+	back = 0;
+	waiting = false;
+	if (panel)
+		esp_lcd_panel_del(panel);
+	if (io)
+		esp_lcd_panel_io_del(io);
+	if (bus)
+		esp_lcd_del_dsi_bus(bus);
+	panel = NULL;
+	io = NULL;
+	bus = NULL;
+	xl_set(XL_LCD_RST_N, false);
+	for (int i = 1; i >= 0; i--)
+		if (!kept[i])
+			kept[i] = heap_caps_aligned_alloc(128, LCD_W * LCD_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+	if (!kept[0])			// (all it says is that there is a screen to bring back)
+		kept[0] = heap_caps_malloc(16, MALLOC_CAP_8BIT);
+}
+
+static bool start_again(void)
+{
+	for (int i = 0; i < 2; i++) {
+		free(kept[i]);
+		kept[i] = NULL;
+	}
+	for (int i = 0; i < 3; i++) {
+		if (start())
+			return true;
+		stop();
+		if (i == 2)
+			break;		// (kept: tried again the next time the screen is wanted)
+		tc_trim();		// more room, if that was it
+		photo_trim();
+		for (int k = 0; k < 2; k++) {
+			free(kept[k]);
+			kept[k] = NULL;
+		}
+		vTaskDelay(pdMS_TO_TICKS(100));
+	}
+	return false;
+}
+
+bool p4_lcd_init(void)
+{
+	backlight_init();
+	// so that nothing draws into nothing
+	fallback = heap_caps_calloc(1, LCD_W * LCD_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+	fbs[0] = fbs[1] = fallback;
+	frame_done = xSemaphoreCreateBinary();
+	// the DSI's own 2.5 V supply comes from the chip's regulator 3
+	esp_ldo_channel_handle_t ldo;
+	esp_ldo_channel_config_t lc = { .chan_id = 3, .voltage_mv = 2500 };
+	if (esp_ldo_acquire_channel(&lc, &ldo) != ESP_OK) {
+		ESP_LOGE(TAG, "no supply for the DSI");
+		return false;
+	}
+	if (!start())
+		return false;
+	ESP_LOGI(TAG, "ready");
+	return true;
+}
+
+uint16_t *hw_fb(void) { return fbs[back]; }
+
+uint16_t *hw_frame(void)
+{
+	if (waiting && panel) {
+		// the one drawn last has gone out from its first line, so this one is no longer being read
+		xSemaphoreTake(frame_done, pdMS_TO_TICKS(60));
+		waiting = false;
+	}
+	return fbs[back];
+}
+
+void hw_flush(void)
+{
+	if (!panel || fbs[0] == fbs[1])
+		return;
+	esp_lcd_panel_draw_bitmap(panel, 0, 0, LCD_W, LCD_H, fbs[back]);	// written out of the cache, and next to be sent
+	xSemaphoreTake(frame_done, 0);	// a frame that ended before that doesn't count
+	waiting = true;
+	back = !back;
+}
+
+// Off, the panel sleeps and its light is out. Then, if that works here, all that feeds it goes off as well: it takes some
+// 90 MB a second out of the PSRAM, and keeps the processor at full speed, for a picture nobody sees. It takes a third of
+// a second to come back then, and half that without
+void hw_screen_on(bool want)
+{
+	static uint32_t slept_ms;	// 0: it hasn't been, since it was started
+	if (want == on || (!panel && !(want && kept[0]))) {	// (kept: it was taken down here. Else there never was one)
+		on = want;
+		return;
+	}
+	if (!want) {
+		on = false;
+		light(0);
+		cmd(0x28, NULL, 0);
+		vTaskDelay(pdMS_TO_TICKS(20));
+		cmd(0x10, NULL, 0);
+		slept_ms = ms_mark(hw_ms());
+		if (hw_save_ok(SAVE_SCREEN)) {
+			p4_try(SAVE_SCREEN, TRY_ON);
+			vTaskDelay(pdMS_TO_TICKS(20));
+			stop();
+			p4_touch_sleep(true);
+			p4_try(SAVE_SCREEN, TRY_OFF);
+		}
+		return;
+	}
+	if (!panel) {
+		p4_try(SAVE_SCREEN, TRY_ON);
+		if (!start_again()) {
+			ESP_LOGE(TAG, "the screen didn't come back");
+			return;		// the mark stays: after the next start it isn't done this way
+		}
+		memcpy(fbs[back], fallback, LCD_W * LCD_H * sizeof(uint16_t));	// the picture drawn while it was off
+		hw_flush();
+		hw_frame();
+		vTaskDelay(pdMS_TO_TICKS(20));
+		p4_touch_sleep(false);
+		on = true;
+		light(level);
+		p4_try(SAVE_SCREEN, TRY_OFF);
+		return;
+	}
+	on = true;
+	uint32_t gone = hw_ms() - slept_ms;
+	if (slept_ms && gone < 120u)	// its supplies take that long to run down
+		vTaskDelay(pdMS_TO_TICKS(120u - gone));
+	cmd(0x11, NULL, 0);
+	vTaskDelay(pdMS_TO_TICKS(120));
+	cmd(0x29, NULL, 0);
+	vTaskDelay(pdMS_TO_TICKS(20));
+	light(level);
+}

@@ -4,6 +4,9 @@
 // The companion app's side of the radio: see companion.h. No Wi-Fi and no HTTP here, so all of it runs in the host
 // tests (host/test_companion.c).
 #include "companion.h"
+#if KD_TDP4
+#include "p4/photo.h"
+#endif
 #include "app.h"
 #include "wspr_svc.h"
 #include "cw.h"
@@ -584,6 +587,9 @@ size_t companion_json(char *buf, size_t max)
 	jb_raw(&j, "]");
 	app_unlock();
 
+#if KD_TDP4
+	jb_fmt(&j, ",\"photos\":%d", photo_count());
+#endif
 	// the files that came: the card is read outside the lock
 	bool card = hw_sd_ok();
 	static inbox_ent_t ents[COMP_INBOX_MAX];
@@ -602,6 +608,38 @@ size_t companion_json(char *buf, size_t max)
 	}
 	return j.n;
 }
+
+#if KD_TDP4
+size_t companion_photos_json(char *buf, size_t max, int from)
+{
+	jb_t j = { buf, 0, max, false };
+	photo_t p;
+	if (max)
+		buf[0] = 0;
+	jb_fmt(&j, "{\"total\":%d,\"from\":%d,\"photos\":[", photo_count(), from);
+	for (int i = 0; i < COMP_PHOTOS && photo_get(from + i, &p); i++) {
+		jb_raw(&j, i ? ",{\"name\":" : "{\"name\":");
+		jb_str(&j, p.id.name);
+		// when: seconds since 2000 by the clock there. ok null: not looked into yet, so ask again. small: there is a
+		// small copy, which doesn't turn itself upright
+		jb_fmt(&j, ",\"in\":%s,\"when\":%lu,\"size\":%lu", p.id.came ? "true" : "false", (unsigned long)p.when,
+		       (unsigned long)p.size);
+		jb_fmt(&j, ",\"w\":%u,\"h\":%u,\"ok\":%s,\"small\":%s,\"turn\":%u,\"who\":", p.i.w, p.i.h,
+		       !p.known ? "null" : p.ok ? "true" : "false", p.i.thumb_n ? "true" : "false", p.i.turn);
+		jb_str(&j, p.i.who);
+		if (p.i.pos)
+			jb_fmt(&j, ",\"lat\":%.5f,\"lon\":%.5f", (double)p.i.lat / 1e7, (double)p.i.lon / 1e7);
+		jb_raw(&j, "}");
+	}
+	jb_raw(&j, "]}");
+	if (j.over) {
+		if (max)
+			buf[0] = 0;
+		return 0;
+	}
+	return j.n;
+}
+#endif
 
 // ---- A URL's query -------------------------------------------------------------------------------------------------
 static int hexv(char c)

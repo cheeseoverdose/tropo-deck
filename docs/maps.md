@@ -1,13 +1,14 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
-# Maps on the T-Deck: topo, aerial photos and the sea floor
+# Maps on the T-Deck and the T-Display P4: topo, aerial photos and the sea floor
 
 The map draws LINZ's Topo50 maps (zoom 13 to 15, about 3.8 m a pixel at the closest) and Topo250 (zoom 8 to 12) for the
 North and South Islands (Stewart Island included) from the microSD card. Zooming in past 15 magnifies the Topo50 tiles
 twice more. With the aerial pack on the card too, `a` on the map (or Settings > Map shows) switches between the topo
 map and LINZ's aerial photos; where a photo is missing the topo map shows instead. A third pack, the sea floor, puts
 depth contours, spot depths and names on the topo map's sea for one stretch of coast (below): `a` goes round the
-packs that are on the card, topo, aerial photos, sea floor. The T-Deck remembers which.
+packs that are on the card, topo, aerial photos, sea floor. The T-Deck remembers which. On the T-Display P4 the
+button with the layers on it, at the top right of the map, chooses.
 
 ## Build the map pack (once, and again when LINZ updates the maps)
 

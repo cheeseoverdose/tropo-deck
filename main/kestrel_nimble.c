@@ -2,13 +2,19 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The Bluetooth stack's side of the Kestrel on the T-Deck (kestrel.h): NimBLE as a central and observer. Everything
-// here runs on NimBLE's host task: its events, the GATT procedures' callbacks, and a tick every 100 ms that
-// compares what the user wants (kesc_wants) with what is connected, scans while something is to be found, and
-// connects. The Kestrel DROP is connected while it is on; its measurement characteristics are read every 15 s.
+// The Bluetooth stack's side of the Kestrel on the T-Deck and the T-Display P4 (kestrel.h): NimBLE as a central and
+// observer. Everything here runs on NimBLE's host task: its events, the GATT procedures' callbacks, and a tick every
+// 100 ms that compares what the user wants (kesc_wants) with what is connected, scans while something is to be found,
+// and connects. The Kestrel DROP is connected while it is on; its measurement characteristics are read every 15 s.
 // Nothing is ever written to it, and nothing is paired.
 #include "kestrel.h"
 #include "hw.h"
+#if KD_TDP4
+#include "p4/p4.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#endif
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -376,14 +382,20 @@ static void on_reset(int reason)
 	ESP_LOGW(TAG, "reset: %d", reason);
 }
 
+#if KD_TDP4
+static SemaphoreHandle_t host_over;	// its task has let go of everything
+#endif
 static void host_task(void *arg)
 {
 	(void)arg;
 	nimble_port_run();
+#if KD_TDP4
+	xSemaphoreGive(host_over);
+#endif
 	nimble_port_freertos_deinit();
 }
 
-bool kestrel_stack_start(void)
+static bool stack_start(void)
 {
 	bl_kestrel_uuid(-1, &u_kes_svc);
 	for (int f = 0; f < KD_N; f++)
@@ -401,3 +413,75 @@ bool kestrel_stack_start(void)
 	nimble_port_freertos_init(host_task);
 	return true;
 }
+
+#if KD_TDP4
+// On the T-Display P4 the controller is in the ESP32-C6 beside this chip, which takes a few seconds to start and may
+// not answer at all: a task of its own waits for it, and says how it went in the status. When Bluetooth isn't wanted
+// any more it takes it all down again, in the order LilyGO's firmware does: the host, the controller, the host's memory
+static volatile bool bt_want;
+static TaskHandle_t bt_h;
+
+static bool stack_stop(void)
+{
+	if (nimble_port_stop() != 0)
+		return false;
+	xSemaphoreTake(host_over, pdMS_TO_TICKS(2000));
+	ble_npl_callout_stop(&tick_co);
+	ble_npl_callout_deinit(&tick_co);
+	hw_c6_bt_off();
+	(void)nimble_port_deinit();
+	synced = connecting = false;
+	memset(&C, 0, sizeof(C));
+	return true;
+}
+
+static void bt_task(void *arg)
+{
+	(void)arg;
+	bool up = false;
+	for (;;) {
+		if (bt_want && !up) {
+			char why[56] = "";
+			up = hw_c6_bt(why, sizeof(why)) && stack_start();
+			if (!up) {
+				bt_want = false;
+				hw_c6_bt_off();
+				hw_c6_rest();
+				kesc_failed(why[0] ? why : "Bluetooth didn't start");
+			}
+		} else if (!bt_want && up) {
+			if (stack_stop()) {
+				up = false;
+				hw_c6_rest();
+			} else {
+				ESP_LOGW(TAG, "NimBLE didn't stop: it stays on");
+				bt_want = true;
+			}
+		}
+		if (bt_want == up)
+			ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+	}
+}
+
+bool kestrel_stack_start(void)
+{
+	if (!host_over)
+		host_over = xSemaphoreCreateBinary();
+	bt_want = true;
+	if (!bt_h && xTaskCreate(bt_task, "bt start", 6144, NULL, 4, &bt_h) != pdPASS) {
+		bt_h = NULL;
+		return false;
+	}
+	xTaskNotifyGive(bt_h);
+	return true;
+}
+
+void kestrel_stack_stop(void)
+{
+	bt_want = false;
+	if (bt_h)
+		xTaskNotifyGive(bt_h);
+}
+#else
+bool kestrel_stack_start(void) { return stack_start(); }
+#endif

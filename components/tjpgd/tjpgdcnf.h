@@ -6,12 +6,15 @@
 /*----------------------------------------------*/
 
 #define JD_SZBUF        512
-#define JD_FORMAT       1
 #define JD_USE_SCALE    0
 #define JD_TBLCLIP      1
 #define JD_FASTDECODE   2
 #define JD_DEFAULT_HUFFMAN 0
 
-/* The ESP32-S3's ROM holds an older TJpgDec under the same names: these are this copy's */
+/* The ESP32-S3's ROM holds an older TJpgDec under the same names: these are this copy's.
+   (The T-Display P4 has a second one for photos, with 24-bit color and its own names: main/p4/jpgdec.h) */
+#ifndef JD_FORMAT
+#define JD_FORMAT       1
 #define jd_prepare kd_jd_prepare
 #define jd_decomp  kd_jd_decomp
+#endif

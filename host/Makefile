@@ -9,7 +9,8 @@ TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion \
-	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random
+	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random \
+	$(BIN)/test_p4 $(BIN)/test_photo $(BIN)/p4-sim
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -36,7 +37,13 @@ test: all
 	$(BIN)/test_voice
 	$(BIN)/test_voice_ui
 	$(BIN)/test_random
-	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json; \
+	$(BIN)/test_p4
+	$(BIN)/test_photo $(BIN)/photo-state.json
+	$(BIN)/p4-sim
+	$(BIN)/p4-sim --shake 1 3000
+	$(BIN)/p4-sim --shake 2 3000
+	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json \
+	  $(BIN)/photo-state.json; \
 	else echo "page: not run (no node here)"; fi
 
 # Codec2 (../components/codec2), built once as the firmware builds it: the same sources and the same switches.
@@ -91,12 +98,15 @@ $(BIN)/test_cw: test_cw.c hw_host.c ../main/cw.c ../main/cw.h
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror test_cw.c hw_host.c ../main/cw.c -lm -o $@
 
-shots: $(BIN)/sim
+shots: $(BIN)/sim sdtest
+	cd $(BIN)/.. && ./build/sim
+	python3 ppm2png.py $(BIN)/shots
+
+# The test map the pictures are taken with
+sdtest:
 	python3 ../tools/mappack/build_mappack.py --synthetic --out /tmp/sdtest --min-zoom 9 --max-zoom 15 --bbox 175.50,-39.26,175.66,-39.14 > /dev/null
 	python3 ../tools/mappack/build_mappack.py --synthetic --aerial --out /tmp/sdtest --min-zoom 9 --max-zoom 15 --bbox 175.50,-39.26,175.66,-39.14 > /dev/null
 	python3 ../tools/mappack/build_mappack.py --synthetic --sea --out /tmp/sdtest > /dev/null
-	cd $(BIN)/.. && ./build/sim
-	python3 ppm2png.py $(BIN)/shots
 
 # The T-Beam 1W's screens, drawn on the computer by pressing its two buttons
 TBSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
@@ -112,6 +122,34 @@ tbeam-shots: $(BIN)/tbeam-sim
 	cd $(BIN)/.. && ./build/tbeam-sim
 	python3 ppm2png.py $(BIN)/tbeam-shots
 
+$(BIN)/test_p4: test_p4.c $(addprefix ../main/p4/, compass.c compass.h wmm2025.inc keyer.c keyer.h qr.c qr.h)
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -I../main test_p4.c ../main/p4/compass.c ../main/p4/keyer.c ../main/p4/qr.c -lm -o $@
+
+# Its photos: packing, unpacking, what a file says, SSTV, and the store with the real link under it
+PHOTOSRC = $(addprefix ../main/p4/, photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c draw.c)
+$(BIN)/test_photo: test_photo.c p4_host.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(wildcard ../main/p4/*.h)
+	@mkdir -p $(BIN)
+	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lm -o $@
+
+# The T-Display P4's screens, worked with a finger (p4_sim_main.c): the same run checks them and, for p4-shots, keeps
+# a picture of each. With --shake, where the chances start and how many steps, it is fingers anywhere doing anything
+# while messages, positions and the GPS come and go
+P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
+	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/tnb_glue.c \
+	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
+	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c) ../components/tjpgd/tjpgd.c
+P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1
+
+$(BIN)/p4-sim: p4_sim_main.c p4_host.c hw_host.c radio_host.c web_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h quad_jpeg.h $(wildcard ../main/p4/*.h ../main/p4/assets/*)
+	@mkdir -p $(BIN)
+	$(CC) $(P4FLAGS) -Werror $(filter-out %.h %.inc,$^) -lz -lm -o $@
+
+p4-shots: $(BIN)/p4-sim sdtest
+	mkdir -p $(BIN)/p4-shots
+	./$(BIN)/p4-sim $(BIN)/p4-shots
+	python3 ppm2png.py $(BIN)/p4-shots
+
 # Every test again, and the T-Beam's screens, under the compiler's checks for misused memory (overruns, use after
 # free, leaks) and undefined behavior, in a folder of its own. Anything they find stops the run
 san:
@@ -121,4 +159,4 @@ san:
 
 clean:
 	rm -rf $(BIN) build-san
-.PHONY: all test san clean shots tbeam-shots
+.PHONY: all test san clean shots tbeam-shots p4-shots sdtest

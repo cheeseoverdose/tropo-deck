@@ -6,7 +6,7 @@
 #if !KD_TBEAM1W
 #include "kestrel.h"
 #endif
-#if !KD_TBEAM1W
+#if !KD_TBEAM1W && !KD_TDP4
 #include "ui/gfx.h"
 #else
 #define DEG "\xB0"
@@ -36,6 +36,8 @@ static void settings_defaults(void)
 	S.beacon_min = 0;
 #if KD_TBEAM1W
 	snprintf(S.beacon_text, sizeof(S.beacon_text), "T-Beam");
+#elif KD_TDP4
+	snprintf(S.beacon_text, sizeof(S.beacon_text), "T-Display P4");
 #else
 	snprintf(S.beacon_text, sizeof(S.beacon_text), "T-Deck");
 #endif
@@ -173,18 +175,26 @@ bool app_send_wx(void)
 
 // ---- Time ---------------------------------------------------------------------------------------------------------
 static uint32_t t_base, ms_base;
+static bool t_rough;
 
 void app_set_time(uint32_t t)
 {
 	t_base = t;
 	ms_base = hw_ms();
+	t_rough = false;
+}
+
+void app_set_time_rough(uint32_t t)
+{
+	app_set_time(t);
+	t_rough = true;
 }
 
 uint32_t app_time(void) { return t_base ? t_base + (hw_ms() - ms_base) / 1000u : 0; }
 
 bool app_time_ms(uint32_t *t, uint32_t *ms)
 {
-	if (!t_base)
+	if (!t_base || t_rough)
 		return false;
 	uint32_t el = hw_ms() - ms_base;
 	*t = t_base + el / 1000u;
@@ -202,6 +212,7 @@ bool app_time_from_phone(uint64_t unix_ms)
 		return false;
 	t_base = (uint32_t)(unix_ms / 1000u - UNIX_2000);
 	ms_base = hw_ms() - (uint32_t)(unix_ms % 1000u);
+	t_rough = false;
 	return true;
 }
 

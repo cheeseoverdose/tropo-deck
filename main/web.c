@@ -25,6 +25,9 @@
 #include "web.h"
 #include "web_http.h"
 #include "companion.h"
+#if KD_TDP4
+#include "p4/photo.h"
+#endif
 #include "wspr_svc.h"
 #include "cw.h"
 #include "app.h"
@@ -333,6 +336,85 @@ static esp_err_t h_delete(httpd_req_t *r)
 	return web_send_json(r, "{\"ok\":true}");
 }
 
+#if KD_TDP4
+// ---- The photos on the radio (p4/photo.h) ---------------------------------------------------------------------------
+static bool photo_named(httpd_req_t *r, photo_id_t *id)
+{
+	char in[4] = "";
+	memset(id, 0, sizeof(*id));
+	(void)query(r, "in", in, sizeof(in));
+	id->came = in[0] == '1';
+	if (query(r, "name", id->name, sizeof(id->name)) && photo_find(id) >= 0)
+		return true;
+	web_refuse(r, "404 Not Found", "No such photo");
+	return false;
+}
+
+static esp_err_t h_photos(httpd_req_t *r)
+{
+	web_hit();
+	char from[8] = "0";
+	size_t max = 9000;
+	char *buf = malloc(max);
+	(void)query(r, "from", from, sizeof(from));
+	photo_look();			// (those that came since: they are in the next answer)
+	esp_err_t e = buf && companion_photos_json(buf, max, atoi(from)) ? web_send_json(r, buf) : httpd_resp_send_500(r);
+	free(buf);
+	return e;
+}
+
+static esp_err_t h_photo(httpd_req_t *r)
+{
+	web_hit();
+	photo_id_t id;
+	char small[4] = "", save[4] = "", cd[40 + sizeof(id.name)];
+	uint32_t left;
+	if (!photo_named(r, &id))
+		return ESP_OK;
+	(void)query(r, "small", small, sizeof(small));
+	(void)query(r, "save", save, sizeof(save));
+	FILE *f = photo_open(&id, small[0] == '1', &left);
+	char *buf = f ? malloc(4096) : NULL;
+	if (!buf) {
+		if (f)
+			fclose(f);
+		return web_refuse(r, "404 Not Found", "No such photo");
+	}
+	httpd_resp_set_type(r, "image/jpeg");
+	// The page's address for it changes when the file does (its v), so the phone needn't fetch it twice
+	httpd_resp_set_hdr(r, "Cache-Control", "private, max-age=604800");
+	if (save[0] == '1') {
+		snprintf(cd, sizeof(cd), "attachment; filename=\"%s\"", id.name);
+		for (char *c = cd + 22; *c; c++)	// a name on a card can be anything
+			if (*c < 0x20 || *c > 0x7E || (*c == '"' && c[1]))
+				*c = '_';
+		httpd_resp_set_hdr(r, "Content-Disposition", cd);
+	}
+	esp_err_t e = ESP_OK;
+	size_t n;
+	while (e == ESP_OK && left && (n = fread(buf, 1, left < 4096 ? left : 4096, f)) > 0) {
+		e = httpd_resp_send_chunk(r, buf, (ssize_t)n);
+		left -= (uint32_t)n;
+		web_hit();
+	}
+	fclose(f);
+	free(buf);
+	return e == ESP_OK ? httpd_resp_send_chunk(r, NULL, 0) : e;
+}
+
+static esp_err_t h_photo_delete(httpd_req_t *r)
+{
+	web_hit();
+	photo_id_t id;
+	if (!web_from_page(r) || !photo_named(r, &id))
+		return ESP_OK;
+	if (!photo_delete(&id))
+		return web_refuse(r, "404 Not Found", "It couldn't be deleted");
+	ui_dirty_from_task();
+	return web_send_json(r, "{\"ok\":true}");
+}
+#endif
+
 static esp_err_t h_time(httpd_req_t *r)
 {
 	web_hit();
@@ -501,7 +583,11 @@ bool web_start(const char *password)
 		snprintf(ssid, sizeof(ssid), "Tropo-%s", S.call);
 	} else {
 		uint8_t mac[6] = { 0 };
+#if KD_TDP4
+		esp_read_mac(mac, ESP_MAC_BASE);	// its Wi-Fi is another chip's: this one has no address for it
+#else
 		esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+#endif
 		snprintf(ssid, sizeof(ssid), "Tropo-%02X%02X", mac[4], mac[5]);
 	}
 	netif = esp_netif_create_default_wifi_ap();
@@ -560,6 +646,11 @@ bool web_start(const char *password)
 			{ .uri = "/api/wspr", .method = HTTP_POST, .handler = h_wspr },
 			{ .uri = "/api/wspr/once", .method = HTTP_POST, .handler = h_wspr_once },
 			{ .uri = "/api/wspr/stop", .method = HTTP_POST, .handler = h_wspr_stop },
+#if KD_TDP4
+			{ .uri = "/api/app/photos", .method = HTTP_GET, .handler = h_photos },
+			{ .uri = "/api/app/photo", .method = HTTP_GET, .handler = h_photo },
+			{ .uri = "/api/app/photo/delete", .method = HTTP_POST, .handler = h_photo_delete },
+#endif
 			{ .uri = "/*", .method = HTTP_GET, .handler = h_other },	// the last: whatever nothing above took
 		};
 		for (unsigned i = 0; i < sizeof(u) / sizeof(u[0]); i++)

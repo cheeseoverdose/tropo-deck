@@ -11,6 +11,7 @@
 #ifndef KESTREL_H
 #define KESTREL_H
 
+#include "hw.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -27,7 +28,8 @@ typedef struct {
 
 typedef struct {
 	uint8_t state;		// KS_*
-	char text[48];
+	bool failed;		// Bluetooth didn't start: text says why
+	char text[56];
 	int8_t rssi;
 	uint32_t ms;		// when it was last read (hw_ms), 0 never
 } kes_status_t;
@@ -69,5 +71,14 @@ void kesc_reading(const bl_kestrel_t *k);
 
 // The stack (kestrel_nimble.c on the T-Deck, a stand-in on the computer)
 bool kestrel_stack_start(void);
+// It didn't start after all: the T-Display P4's Bluetooth is in another chip, which is only known not to answer some
+// seconds after kestrel_stack_start has said yes. It is tried again the next time it is needed
+void kesc_failed(const char *why);
+#if KD_TDP4
+// Bluetooth off again a minute after the last thing that needed it: on the T-Display P4 it is a chip of its own that is
+// kept on for it. From the screens' loop
+void kestrel_rest(void);
+void kestrel_stack_stop(void);
+#endif
 
 #endif

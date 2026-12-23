@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
-// The radio's hardware on a computer (the T-Deck's, or the T-Beam's with KD_TBEAM1W=1): a frame in RAM, keys from a
-// script, a fake GPS, settings in RAM
+// The radio's hardware on a computer (the T-Deck's, the T-Beam's with KD_TBEAM1W=1, or the T-Display P4's with
+// KD_TDP4=1, the rest of which is in p4_host.c): a frame in RAM, keys from a script, a fake GPS, settings in RAM
 #include "hw.h"
 #include <stdio.h>
 #include <string.h>
@@ -28,18 +28,22 @@ bool hw_rf_tx_ok(void) { return sim_pa_c10 < 700; }
 int hw_battery_mv(void) { return 7820; }
 int hw_battery_pct(void) { return 67; }
 #else
+#if !KD_TDP4				// (its two frames are in p4_host.c)
 static uint16_t fb[LCD_W * LCD_H];
 uint16_t *hw_fb(void) { return fb; }
 void hw_flush(void) {}
-void hw_backlight(uint8_t l) { (void)l; }
+#endif
+uint8_t sim_light;
+void hw_backlight(uint8_t l) { sim_light = l; }
 void hw_kb_light(uint8_t l) { (void)l; }
 void hw_rf_mode(int mode) { (void)mode; }
 int8_t hw_rf_drive_dbm(int8_t out_dbm) { return out_dbm; }
 int8_t hw_rf_min_dbm(void) { return -9; }
 int8_t hw_rf_max_dbm(void) { return 22; }
 bool hw_rf_tx_ok(void) { return true; }
+int sim_pct = 67;
 int hw_battery_mv(void) { return 3910; }
-int hw_battery_pct(void) { return 67; }
+int hw_battery_pct(void) { return sim_pct; }
 #endif
 static int keys[256], kh, kt;
 uint32_t sim_ms = 1000;
@@ -55,7 +59,8 @@ void hw_delay_ms(uint32_t ms) { sim_ms += ms; }
 void sim_key(int k) { keys[kh++ & 255] = k; }
 int hw_key(void) { return kt == kh ? K_NONE : keys[kt++ & 255]; }
 void hw_power_off(void) {}
-bool hw_sd_ok(void) { return true; }
+bool sim_sd_in = true;
+bool hw_sd_ok(void) { return sim_sd_in; }
 const char *hw_sd_root(void) { return sim_sd; }
 const char *hw_flash_root(void) { return "/tmp"; }
 uint64_t hw_sd_free(void) { return 28000000000ull; }
@@ -78,10 +83,13 @@ int hw_gps_read(char *buf, int max)
 }
 void hw_gps_write(const char *s) { (void)s; }
 void hw_beep(int hz, int ms) { (void)hz; (void)ms; }
+#if !KD_TDP4
 bool sim_cw_key;
 bool hw_cw_key(void) { return sim_cw_key; }
-void app_lock(void) {}
-void app_unlock(void) {}
+#endif
+int sim_locked;				// how many times the lock is held: for a test to see that it is given back
+void app_lock(void) { sim_locked++; }
+void app_unlock(void) { sim_locked--; }
 
 #if !KD_TBEAM1W
 // The T-Deck's microphone and speaker. The microphone hears what a test gives it (pairs of samples at 16 kHz) and

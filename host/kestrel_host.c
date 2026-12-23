@@ -6,3 +6,7 @@
 bool sim_bt_ok = true;
 int sim_bt_starts;
 bool kestrel_stack_start(void) { sim_bt_starts++; return sim_bt_ok; }
+#if KD_TDP4
+int sim_bt_stops;
+void kestrel_stack_stop(void) { sim_bt_stops++; }
+#endif

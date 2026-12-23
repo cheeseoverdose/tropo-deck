@@ -1,0 +1,921 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// The camera and its photos on the T-Display P4: taking one, all of them, one of them, and sending it to a station
+#include "p4app.h"
+#include "tcache.h"
+#include "../companion.h"
+#include "../cw.h"
+#include "navigate/nav_geo.h"
+#include "navigate/nav_nz.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// ---- What these screens keep between times --------------------------------------------------------------------------
+static struct {
+	uint16_t version;
+	uint8_t timer;			// seconds from the shutter to the photo: 0, 3, 10
+	uint8_t no_place;		// photos go without saying when, where and by whom
+	char to[TL_CALL_LEN];		// whom the last one went to
+} pc;
+static bool pc_read;
+static void pc_load(void)
+{
+	if (!pc_read && !(hw_kv_get("photo", &pc, sizeof(pc)) && pc.version == 1)) {
+		memset(&pc, 0, sizeof(pc));
+		pc.version = 1;
+	}
+	pc_read = true;
+}
+static void pc_save(void) { hw_kv_set("photo", &pc, sizeof(pc)); }
+
+// ---- What they share -------------------------------------------------------------------------------------------------
+typedef struct { int x, y, w, h; } box_t;
+static void put(void *ctx, const uint16_t *px, int w, int h)	// in the middle of its box
+{
+	const box_t *b = ctx;
+	int x = b->x + (b->w - w) / 2, y = b->y + (b->h - h) / 2;
+	d_image(x, y, w, h, px, w);
+	if (th_night)
+		d_redden(x, y, w, h, false);
+}
+
+static void again_when_changed(void)	// a photo or a small copy of one has come: drawn again
+{
+	static uint32_t seen;
+	if (photo_serial() != seen) {
+		seen = photo_serial();
+		ui_dirty();
+	}
+}
+
+static void size_text(char *b, size_t n, uint32_t bytes)
+{
+	if (bytes < 1000)
+		snprintf(b, n, "%lu B", (unsigned long)bytes);
+	else if (bytes < 9950)
+		snprintf(b, n, "%lu.%lu KB", (unsigned long)((bytes + 50) / 1000u), (unsigned long)((bytes + 50) % 1000u / 100u));
+	else
+		snprintf(b, n, "%lu KB", (unsigned long)((bytes + 500) / 1000u));
+}
+
+// ---- The camera ------------------------------------------------------------------------------------------------------
+static scr_t cam, grid, one, wide, snd;
+static char cam_for[TL_CALL_LEN], cam_title[40];
+static uint32_t cam_seen, shot_ms, count_ms;	// shot_ms: when the last photo was taken; count_ms: when the timer's is
+static int shot_was;			// what photo_taken said last
+static photo_id_t last;
+static bool have_last;
+enum { C_SHOOT = 1, C_TIMER, C_LAST, C_SEND, C_ALL, C_AGAIN };
+#define CAM_Y UI_BODY_Y
+#define CAM_IDLE_MS 180000u		// nobody has touched it for so long: it goes off, whatever the screen's own time is
+
+static bool cam_rests(void) { return ui_idle_ms() > CAM_IDLE_MS; }
+
+// How the radio is held says which way up the photo is: gravity in the screen's own axes, its top and its left. What a
+// photo shows is as others see it, so what is up to the left of the screen is up to the right of the photo
+static uint8_t held(void)
+{
+	hw_motion_t m;
+	if (!hw_motion(&m))
+		return 0;
+	if (m.a[1] > 0.75f)
+		return 3;
+	if (m.a[1] < -0.75f)
+		return 1;
+	return m.a[0] < -0.75f ? 2 : 0;
+}
+
+static void shoot(void)
+{
+	nav_view_t v;
+	shot_t s = { .t = app_time(), .alt = PIC_ALT_NONE, .turn = held() };
+	char why[80];
+	if (here(&v)) {
+		s.pos = true;
+		s.lat = v.pos.lat;
+		s.lon = v.pos.lon;
+		if (v.pos.alt_m != NAV_ALT_NONE)
+			s.alt = v.pos.alt_m;
+	}
+	count_ms = 0;
+	int st = hw_cam_state(why, sizeof(why));
+	if (st != CAM_RUNNING) {
+		ui_toast("%s", st == CAM_FAILED ? why : "The camera is still starting");
+		return;
+	}
+	if (!photo_take(&s)) {
+		ui_toast("The last one is still being saved");
+		return;
+	}
+	shot_ms = ms_mark(hw_ms());
+	hw_buzz(30);
+	ui_dirty();
+}
+
+static void shutter(void)
+{
+	if (count_ms) {
+		count_ms = 0;		// pressed again while it counts: never mind
+		ui_dirty();
+	} else if (pc.timer) {
+		count_ms = ms_mark(hw_ms() + pc.timer * 1000u);
+		ui_dirty();
+	} else {
+		shoot();
+	}
+}
+
+static void cam_draw(scr_t *s)
+{
+	(void)s;
+	char b[96], why[80];
+	uint16_t back = th_night ? th.bg : RGB(14, 18, 20), ink = th_night ? th.fg : RGB(236, 240, 236);
+	uint16_t faint = th_night ? th.dim : RGB(156, 168, 162), plate = th_night ? th.card : RGB(38, 46, 48);
+	uint32_t now = hw_ms();
+	int y = CAM_Y, st = hw_cam_state(why, sizeof(why));
+	d_fill(0, y, LCD_W, LCD_H - y, back);
+	// what it sees, as a mirror does
+	if (shot_ms && now - shot_ms < 90u) {
+		d_fill(0, y, LCD_W, CAM_VIEW_H, th_night ? th.acc : RGB(255, 255, 255));
+	} else if (st == CAM_RUNNING && hw_cam_view(hw_fb() + y * LCD_W, LCD_W)) {
+		if (th_night)
+			d_redden(0, y, CAM_VIEW_W, CAM_VIEW_H, false);
+	} else {
+		d_fill(0, y, LCD_W, CAM_VIEW_H, plate);
+		d_icon(IC_CAMERA, 64, LCD_W / 2 - 32, y + 80, faint);
+		if (cam_rests()) {
+			d_text_c(&f28, LCD_W / 2, y + 156, "The camera is resting", ink);
+			ui_button(C_AGAIN, 0, LCD_W / 2 - 110, y + 208, 220, 76, IC_NONE, "Go on", B_MAIN, false);
+		} else if (st == CAM_FAILED) {
+			d_wrap(&f28, 30, y + 150, LCD_W - 60, why, ink, 2, true, true);
+			ui_button(C_AGAIN, 0, LCD_W / 2 - 110, y + 226, 220, 76, IC_NONE, "Try again", B_MAIN, false);
+		} else {
+			d_text_c(&f28, LCD_W / 2, y + 156, "Starting the camera", ink);
+		}
+	}
+	if (count_ms) {
+		int left = (int)((int32_t)(count_ms - now) + 999) / 1000;
+		snprintf(b, sizeof(b), "%d", left < 1 ? 1 : left);
+		d_disc(LCD_W / 2, (float)y + CAM_VIEW_H / 2, 100, d_mix(back, plate, 16));
+		d_text_c(&f128b, LCD_W / 2, y + CAM_VIEW_H / 2 - f128b.ascent + f128b.cap / 2, b, ink);
+	}
+	y += CAM_VIEW_H + 16;
+	// what goes in the photo
+	nav_view_t v;
+	bool fix = here(&v);
+	char g[48], t[24];
+	app_fmt_time(app_time(), t, sizeof(t));
+	d_icon(IC_LOCATE, 32, 26, y + 3, fix ? ink : faint);
+	if (fix) {
+		fmt_grid(g, sizeof(g), v.pos.lat, v.pos.lon);
+		snprintf(b, sizeof(b), "%s  " T_DOT "  %s", g, t);
+		d_text_fit(&f24, 68, y + 2, LCD_W - 92, b, ink);
+	} else {
+		d_text_fit(&f24, 68, y + 2, LCD_W - 92, G.present ? "No GPS fix: it won't say where it was taken" :
+			   "No GPS found: it won't say where it was taken", faint);
+	}
+	y += 52;
+	// the last one
+	int ch = 168, shot = photo_taken(NULL, why, sizeof(why));
+	if (shot == SHOT_SAVING || have_last || shot == SHOT_FAILED) {
+		d_round(UI_SIDE, y, UI_W, ch, 20, plate);
+		box_t bx = { UI_SIDE + 12, y + 12, 256, ch - 24 };
+		int tx = UI_SIDE + 12 + 256 + 18, tw = UI_W - (tx - UI_SIDE) - 14;
+		if (shot == SHOT_SAVING) {
+			d_round(bx.x, bx.y, bx.w, bx.h, 12, back);
+			d_text(&f28, tx, y + 24, "Saving it", ink);
+		} else if (shot == SHOT_FAILED) {
+			d_wrap(&f28, UI_SIDE + 22, y + 22, UI_W - 44, why, th_night ? th.warn : RGB(255, 150, 130), 3, false, true);
+		} else {
+			photo_t p;
+			int k = photo_find(&last);
+			if (photo_thumb(&last, bx.w, bx.h, true, put, &bx) != PIC_HERE)
+				d_round(bx.x, bx.y, bx.w, bx.h, 12, back);
+			ui_corners(bx.x, bx.y, bx.w, bx.h, 12, plate);
+			ui_zone(C_LAST, 0, UI_SIDE, y, tx - UI_SIDE, ch, 0);
+			if (k >= 0 && photo_get(k, &p)) {
+				fmt_when(b, sizeof(b), p.when);
+				d_text_fit(&f28, tx, y + 14, tw, p.when ? b : "No date", ink);
+				size_text(b, sizeof(b), p.size);
+				d_text_fit(&f24, tx, y + 48, tw, b, faint);
+			}
+			ui_button(C_SEND, 0, tx, y + ch - 12 - 72, tw, 72, IC_SEND, "Send", B_MAIN, false);
+		}
+	}
+	y += ch;
+	// the shutter, with the timer at its left and all the photos at its right
+	int cy = (y + LCD_H) / 2 + 4;
+	bool down = ui_down(C_SHOOT, 0), can = st == CAM_RUNNING && shot != SHOT_SAVING;
+	d_ring(LCD_W / 2, (float)cy, 96, 7, can ? ink : faint);
+	d_disc(LCD_W / 2, (float)cy, down ? 74 : 82, count_ms ? RGB(214, 60, 40) : can ? ink : plate);
+	if (count_ms)
+		d_round(LCD_W / 2 - 24, cy - 24, 48, 48, 8, RGB(255, 255, 255));
+	else
+		d_icon(IC_CAMERA, 64, LCD_W / 2 - 32, cy - 32, back);
+	ui_zone(C_SHOOT, 0, LCD_W / 2 - 100, cy - 100, 200, 200, 0);
+	int bx = 96;
+	d_disc((float)bx, (float)cy, 46, ui_down(C_TIMER, 0) ? th.press : plate);
+	d_icon(IC_CLOCK, 48, bx - 24, cy - 24, pc.timer ? (th_night ? th.fg : RGB(255, 206, 80)) : ink);
+	snprintf(b, sizeof(b), "%u s", pc.timer);
+	d_text_c(&f24, bx, cy + 54, pc.timer ? b : "Timer off", faint);
+	ui_zone(C_TIMER, 0, bx - 70, cy - 60, 140, 150, 0);
+	bx = LCD_W - 96;
+	d_disc((float)bx, (float)cy, 46, ui_down(C_ALL, 0) ? th.press : plate);
+	d_icon(IC_PHOTO, 48, bx - 24, cy - 24, ink);
+	d_text_c(&f24, bx, cy + 54, "Photos", faint);
+	ui_zone(C_ALL, 0, bx - 70, cy - 60, 140, 150, 0);
+}
+
+static void cam_tap(scr_t *s, int id, int arg)
+{
+	(void)s;
+	(void)arg;
+	switch (id) {
+	case C_SHOOT: shutter(); break;
+	case C_TIMER:
+		pc.timer = pc.timer == 0 ? 3 : pc.timer == 3 ? 10 : 0;
+		pc_save();
+		break;
+	case C_LAST: scr_photo_open(&last); break;
+	case C_SEND: scr_photo_send(&last, cam_for[0] ? cam_for : NULL); break;
+	case C_ALL: scr_photos_open(cam_for[0] ? cam_for : NULL); break;
+	case C_AGAIN: hw_cam(false); break;	// (photos_poll starts it again)
+	default: break;
+	}
+}
+
+static bool cam_button(scr_t *s)
+{
+	(void)s;
+	shutter();
+	return true;
+}
+
+static void cam_tick(scr_t *s)
+{
+	(void)s;
+	uint32_t now = hw_ms();
+	static int st_was = -1;
+	int st = hw_cam_state(NULL, 0);
+	if (st != st_was || hw_cam_serial() != cam_seen) {
+		st_was = st;
+		cam_seen = hw_cam_serial();
+		ui_dirty();
+	}
+	p4_heading_want();		// the motion sensor, for which way up it is held
+	if (count_ms) {
+		static int32_t beat;
+		int32_t left = (int32_t)(count_ms - now) / 1000;
+		if (left != beat) {
+			beat = left;
+			hw_buzz(15);
+			ui_dirty();
+		}
+		if ((int32_t)(now - count_ms) >= 0)
+			shoot();
+	}
+	if (shot_ms && now - shot_ms >= 90u && now - shot_ms < 200u)
+		ui_dirty();
+	photo_id_t id;
+	int shot = photo_taken(&id, NULL, 0);
+	if (shot != shot_was) {
+		bool mine = shot_was == SHOT_SAVING && shot == SHOT_SAVED;
+		shot_was = shot;
+		ui_dirty();
+		if (mine) {
+			last = id;
+			have_last = true;
+			if (cam_for[0]) {	// it was taken for somebody
+				char to[TL_CALL_LEN];
+				snprintf(to, sizeof(to), "%s", cam_for);
+				scr_photo_send(&last, to);
+				return;
+			}
+		}
+	}
+	if (have_last && photo_find(&last) < 0 && !photo_listing())	// deleted since
+		have_last = false;
+	again_when_changed();
+}
+
+static void cam_show(scr_t *s)
+{
+	(void)s;
+	photo_id_t id;
+	photo_look();
+	shot_was = photo_taken(&id, NULL, 0);
+	count_ms = 0;
+	if (shot_was == SHOT_SAVED) {	// the page was left while it was being saved
+		last = id;
+		have_last = true;
+	}
+}
+
+static void cam_close(scr_t *s)
+{
+	(void)s;
+	cam_for[0] = 0;
+	count_ms = 0;
+}
+
+void scr_camera_open(const char *to)
+{
+	pc_load();
+	snprintf(cam_for, sizeof(cam_for), "%s", to ? to : "");
+	if (to)
+		snprintf(cam_title, sizeof(cam_title), "Photo for %s", to);
+	cam = (scr_t){ .title = to ? cam_title : "Camera", .draw = cam_draw, .tap = cam_tap, .tick = cam_tick, .show = cam_show,
+		       .close = cam_close, .button = cam_button, .flags = SCR_PLAIN | SCR_NOTABS };
+	ui_push(&cam);
+}
+
+// ---- All of them -----------------------------------------------------------------------------------------------------
+enum { G_PHOTO = 1, G_TAKE };
+#define CELLS 60
+static photo_id_t cell[CELLS];		// those on the screen as they were drawn: the list moves when one comes
+static char grid_for[TL_CALL_LEN], grid_title[40];
+
+static void day_name(char *b, size_t n, uint32_t day, uint32_t today)
+{
+	static const char *const dow[7] = { "Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri" };	// 2000-01-01 was a Saturday
+	char d[24];
+	if (!day) {
+		snprintf(b, n, "No date");
+	} else if (today && day == today) {
+		snprintf(b, n, "Today");
+	} else if (today && day + 1 == today) {
+		snprintf(b, n, "Yesterday");
+	} else {
+		fmt_when(d, sizeof(d), day * 86400u);
+		d[strlen(d) > 6 ? strlen(d) - 6 : 0] = 0;	// (without the hour)
+		snprintf(b, n, "%s %s", dow[day % 7], d);
+	}
+}
+
+static void grid_draw(scr_t *s)
+{
+	(void)s;
+	int n = photo_count(), cw = 170, h = 128, gap = 6, x0 = (LCD_W - 3 * cw - 2 * gap) / 2, col = 0, ncell = 0;
+	uint32_t last_day = 0xFFFFFFFFu, today = 0;
+	if (local_now(&today))
+		today /= 86400u;
+	if (!n) {
+		ui_space(30);
+		ui_para(photo_listing() ? "Reading the card" : "No photos yet. Those you take are here, and those other stations send.");
+		if (!photo_listing()) {
+			static const char *const one_[1] = { "Take one" };
+			static const uint8_t ic[1] = { IC_CAMERA };
+			ui_buttons(G_TAKE, one_, ic, 1, 0);
+		}
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		photo_t p;
+		if (!photo_get(i, &p))
+			break;
+		uint32_t day = p.when / 86400u;
+		if (day != last_day) {
+			char b[40];
+			if (col)
+				ui_space(h + gap);
+			col = 0;
+			last_day = day;
+			day_name(b, sizeof(b), day, today);
+			ui_head(b);
+		}
+		int x = x0 + col * (cw + gap), y = ui_y();
+		if (ui_visible(y, h) && ncell < CELLS) {
+			box_t bx = { x, y, cw, h };
+			int st = photo_thumb(&p.id, cw, h, true, put, &bx);
+			if (st != PIC_HERE) {
+				d_fill(x, y, cw, h, th.card);
+				d_icon(st == PIC_NONE ? IC_WARN : IC_PHOTO, 48, x + (cw - 48) / 2, y + (h - 48) / 2, th.dim);
+			}
+			if (p.id.came) {	// whose: as its file says, or as the sender named it
+				char w[12];
+				snprintf(w, sizeof(w), "%s", p.i.who[0] ? p.i.who : "Received");
+				d_plate(&f24, x + 5, y + h - 20, w, RGB(20, 20, 20), RGB(255, 238, 206));
+			}
+			if (ui_down(G_PHOTO, ncell))
+				d_tint(x, y, cw, h, th.acc, 10);
+			cell[ncell] = p.id;
+			ui_zone(G_PHOTO, ncell++, x, y, cw, h, 0);
+		}
+		if (++col == 3) {
+			col = 0;
+			ui_space(h + gap);
+		}
+	}
+	if (col)
+		ui_space(h + gap);
+	if (n == PHOTOS_MAX)
+		ui_note("The newest 1000. Older ones are on the card, in photos/ and inbox/.");
+	else if (!hw_sd_ok())
+		ui_note("There is no microSD card: photos are kept in the radio itself, 30 at most.");
+}
+
+static void grid_tap(scr_t *s, int id, int arg)
+{
+	(void)s;
+	if (id == UI_ACT0 || id == G_TAKE) {
+		scr_camera_open(grid_for[0] ? grid_for : NULL);
+	} else if (id == G_PHOTO && arg < CELLS) {
+		if (grid_for[0])
+			scr_photo_send(&cell[arg], grid_for);
+		else
+			scr_photo_open(&cell[arg]);
+	}
+}
+
+static void grid_tick(scr_t *s)
+{
+	(void)s;
+	again_when_changed();
+}
+
+static void grid_show(scr_t *s) { (void)s; photo_look(); }
+
+void scr_photos_open(const char *to)
+{
+	snprintf(grid_for, sizeof(grid_for), "%s", to ? to : "");
+	if (to)
+		snprintf(grid_title, sizeof(grid_title), "Photo for %s", to);
+	grid = (scr_t){ .title = to ? grid_title : "Photos", .draw = grid_draw, .tap = grid_tap, .tick = grid_tick,
+			.show = grid_show, .act = { IC_CAMERA } };
+	ui_push(&grid);
+}
+
+// ---- One of them -----------------------------------------------------------------------------------------------------
+static photo_id_t pic;
+static char one_title[32];
+static int down_x, down_y;
+static bool held_down;
+enum { O_SEND = 1, O_TV, O_MAP, O_GO };
+#define PIC_H 540
+
+static void one_draw(scr_t *s)
+{
+	(void)s;
+	photo_t p;
+	nav_view_t v;
+	bool fix = here(&v), there = photo_get(photo_find(&pic), &p);
+	char b[96], c[64], d[32];
+	int y = UI_BODY_Y;
+	(void)fix;
+	d_fill(0, y, LCD_W, PIC_H, th_night ? th.bg : RGB(14, 18, 20));
+	box_t bx = { 0, y, LCD_W, PIC_H };
+	photo_view(&pic, LCD_W, PIC_H, 0);
+	int st = photo_view_draw(put, &bx);
+	if (st != PIC_HERE) {
+		d_icon(st == PIC_NONE ? IC_WARN : IC_PHOTO, 64, LCD_W / 2 - 32, y + PIC_H / 2 - 60, RGB(150, 160, 156));
+		if (st == PIC_NONE)
+			d_text_c(&f28, LCD_W / 2, y + PIC_H / 2 + 20, "This one can't be shown", RGB(210, 216, 212));
+	}
+	y += PIC_H + 14;
+	if (!there)
+		return;
+	// when and by whom, where, and how big
+	fmt_when(d, sizeof(d), p.when);
+	if (p.id.came)
+		snprintf(b, sizeof(b), "%s%s", p.i.who[0] ? "From " : "Received", p.i.who);
+	else
+		snprintf(b, sizeof(b), "Taken here");
+	d_text_fit(&f28, UI_SIDE, y, UI_W, p.when ? d : "No date", th.fg);
+	d_text_r(&f28, UI_SIDE + UI_W, y, b, th.dim);
+	y += f28.line + 4;
+	if (p.i.pos) {
+		fmt_grid(b, sizeof(b), p.i.lat, p.i.lon);
+		fmt_away(c, sizeof(c), &v, p.i.lat, p.i.lon);
+		d_text_fit(&f24, UI_SIDE, y, UI_W, b, th.fg);
+		d_text_r(&f24, UI_SIDE + UI_W, y, c, th.dim);
+	} else {
+		d_text_fit(&f24, UI_SIDE, y, UI_W, "It doesn't say where it was taken", th.dim);
+	}
+	y += f24.line + 4;
+	size_text(c, sizeof(c), p.size);
+	snprintf(b, sizeof(b), "%u x %u  " T_DOT "  %s  " T_DOT "  %s", p.i.w, p.i.h, c, p.id.name);
+	d_text_fit(&f24, UI_SIDE, y, UI_W, b, th.dim);
+	y += f24.line + 14;
+	int w = (UI_W - 12) / 2;
+	ui_button(O_SEND, 0, UI_SIDE, y, w, 84, IC_SEND, "Send", B_MAIN, !p.ok);
+	ui_button(O_TV, 0, UI_SIDE + w + 12, y, w, 84, IC_TV, "SSTV", B_PLAIN, !p.ok);
+	y += 84 + 12;
+	ui_button(O_MAP, 0, UI_SIDE, y, w, 84, IC_MAP, "On the map", B_PLAIN, !p.i.pos);
+	ui_button(O_GO, 0, UI_SIDE + w + 12, y, w, 84, IC_GOTO, "Go to", B_PLAIN, !p.i.pos);
+}
+
+static void one_named(void)
+{
+	photo_t p;
+	bool there = photo_get(photo_find(&pic), &p);
+	int i = photo_find(&pic);
+	if (there)
+		snprintf(one_title, sizeof(one_title), "Photo %d of %d", i + 1, photo_count());
+	else
+		snprintf(one_title, sizeof(one_title), "Photo");
+}
+
+static void step(int by)
+{
+	photo_t p;
+	int i = photo_find(&pic);
+	if (i >= 0 && photo_get(i + by, &p)) {
+		pic = p.id;
+		one_named();
+		ui_dirty();
+	}
+}
+
+static void one_delete(void *c)
+{
+	(void)c;
+	photo_t p;
+	int i = photo_find(&pic);
+	bool next = photo_get(i + 1, &p) || photo_get(i - 1, &p);
+	if (!photo_delete(&pic))
+		ui_toast("It couldn't be deleted");
+	else
+		ui_toast("Deleted");
+	if (next) {
+		pic = p.id;
+		one_named();
+	} else {
+		ui_pop();
+	}
+}
+
+static void one_tap(scr_t *s, int id, int arg)
+{
+	(void)s;
+	(void)arg;
+	photo_t p;
+	if (!photo_get(photo_find(&pic), &p))
+		return;
+	switch (id) {
+	case O_SEND: scr_photo_send(&pic, NULL); break;
+	case O_TV: scr_sstv_open(&pic); break;
+	case O_MAP: scr_map_photo(&pic); break;
+	case O_GO:
+		app_lock();
+		navigate_goto_point(p.i.lat, p.i.lon, "PHOTO");
+		app_unlock();
+		scr_pointer_open();
+		break;
+	case UI_ACT0: photo_turn(&pic); break;
+	case UI_ACT1:
+		ui_confirm(p.id.came ? "Delete this photo from the radio?" : "Delete this photo?", "Delete", true, one_delete, NULL);
+		break;
+	default: break;
+	}
+}
+
+// On the picture: a tap makes it as big as the screen, a swipe goes to the next one
+static bool one_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
+{
+	(void)ms;
+	int top = s == &wide ? UI_STATUS : UI_BODY_Y, h = s == &wide ? LCD_H - UI_STATUS : PIC_H;
+	if (ev == TOUCH_DOWN) {
+		if (f || x < 28 || y < top || y >= top + h)
+			return false;
+		down_x = x;
+		down_y = y;
+		held_down = true;
+		return true;
+	}
+	if (ev != TOUCH_UP || !held_down)
+		return true;
+	held_down = false;
+	int dx = x - down_x, dy = y - down_y, far = s == &wide && abs(dy) > abs(dx) ? dy : dx;
+	if (abs(far) > 70 && (s == &wide || abs(dx) > abs(dy))) {
+		step(far < 0 ? 1 : -1);
+	} else if (abs(dx) < 20 && abs(dy) < 20) {
+		if (s == &wide)
+			ui_pop();
+		else
+			ui_push(&wide);
+	}
+	return true;
+}
+
+static void one_tick(scr_t *s)
+{
+	(void)s;
+	again_when_changed();
+	static uint32_t t;
+	if (hw_ms() - t > 1000u) {	// how far away it was moves
+		t = hw_ms();
+		one_named();
+		ui_dirty();
+	}
+}
+
+static void one_close(scr_t *s)
+{
+	(void)s;
+	photo_view(NULL, 0, 0, 0);
+}
+
+static void wide_draw(scr_t *s)
+{
+	(void)s;
+	photo_t p;
+	bool lies = photo_get(photo_find(&pic), &p) && (p.i.turn & 1 ? p.i.h > p.i.w : p.i.w > p.i.h);
+	d_fill(0, UI_STATUS, LCD_W, LCD_H - UI_STATUS, 0);
+	box_t bx = { 0, UI_STATUS, LCD_W, LCD_H - UI_STATUS };
+	photo_view(&pic, bx.w, bx.h, lies ? 1 : 0);	// one that is wider than tall lies along the screen
+	if (photo_view_draw(put, &bx) == PIC_NONE)
+		d_icon(IC_WARN, 64, LCD_W / 2 - 32, LCD_H / 2 - 32, RGB(150, 160, 156));
+}
+
+void scr_photo_open(const photo_id_t *id)
+{
+	pic = *id;
+	one_named();
+	one = (scr_t){ .title = one_title, .draw = one_draw, .tap = one_tap, .touch = one_touch, .tick = one_tick,
+		       .close = one_close, .flags = SCR_PLAIN | SCR_NOTABS, .act = { IC_TURN, IC_TRASH } };
+	wide = (scr_t){ .title = "Photo", .draw = wide_draw, .touch = one_touch, .tick = one_tick,
+			.flags = SCR_PLAIN | SCR_FULL | SCR_NOTABS };
+	ui_push(&one);
+}
+
+// ---- Sending one -----------------------------------------------------------------------------------------------------
+static photo_id_t out;
+static char out_to[TL_CALL_LEN];
+static int out_k, out_job;		// which size; the send, once it goes
+static bool out_picked;			// ... the size, by hand
+enum { S_TO = 1, S_SIZE, S_PLACE, S_GO, S_STOP };
+#define SND_FOOT 112
+
+static uint32_t air_of(uint32_t bytes)	// milliseconds, at the best the link could do to that station
+{
+	app_lock();
+	uint32_t a = tl_link_least_air_ms(&LINK, out_to[0] ? out_to : "N0CALL", bytes + 6u + 28u);
+	app_unlock();
+	return a;
+}
+
+static void air_text(char *b, size_t n, uint32_t ms)
+{
+	unsigned s = (unsigned)((ms + 999u) / 1000u);
+	if (s < 60)
+		snprintf(b, n, "%u s", s);
+	else
+		snprintf(b, n, "%u min %u s", s / 60, s % 60);
+}
+
+// The biggest that goes in under a minute; failing that, the biggest that goes at all
+static int best(const photo_pack_t *p, int n, uint32_t fits)
+{
+	int any = -1;
+	for (int k = 0; k < n; k++) {
+		if (!p[k].bytes || p[k].bytes > fits)
+			continue;
+		if (any < 0)
+			any = k;
+		if (air_of(p[k].bytes) < 60000u)
+			return k;
+	}
+	return any < 0 ? n - 1 : any;
+}
+
+static bool heard_of(const char *call, bool *slow)
+{
+	bool ok = false;
+	*slow = false;
+	app_lock();
+	const tl_peer_t *p = tl_link_peer(&LINK, call);
+	if (p && p->heard_ms) {
+		ok = true;
+		*slow = p->top == TL_L_SHARED;
+	}
+	app_unlock();
+	return ok;
+}
+
+static void snd_draw(scr_t *s)
+{
+	(void)s;
+	static const char *const nm[PHOTO_PACKS] = { "Full", "Large", "Medium", "Small" };
+	static const uint16_t side[PHOTO_PACKS] = { 1280, 800, 512, 320 };
+	photo_pack_t p[PHOTO_PACKS];
+	int n = photo_packs(&out, !pc.no_place, p), y = ui_y();
+	uint32_t fits = out_to[0] ? companion_fits(out_to) : COMP_FILE_MAX;
+	char b[96], c[48], t[32];
+	photo_t ph;
+	// which one, and to whom
+	d_round(UI_SIDE, y, UI_W, 152, 20, th.card);
+	box_t bx = { UI_SIDE + 12, y + 12, 170, 128 };
+	if (photo_thumb(&out, bx.w, bx.h, true, put, &bx) != PIC_HERE)
+		d_fill(bx.x, bx.y, bx.w, bx.h, th.panel);
+	ui_corners(bx.x, bx.y, bx.w, bx.h, 12, th.card);
+	int tx = bx.x + bx.w + 18, tw = UI_SIDE + UI_W - 16 - tx;
+	bool down = ui_down(S_TO, 0);
+	d_text(&f24, tx, y + 14, "To", th.dim);
+	d_text_fit(&f34b, tx, y + 40, tw, out_to[0] ? out_to : "Choose", out_to[0] ? th.fg : th.warn);
+	d_text(&f28, tx, y + 96, "Change", down ? th.dim : th_night ? th.fg : th.acc);
+	ui_zone(S_TO, 0, tx - 10, y, UI_SIDE + UI_W - tx + 10, 152, 0);
+	ui_space(152);
+	bool slow, known = out_to[0] && heard_of(out_to, &slow);
+	if (!known)
+		slow = false;
+	ui_head("Size");
+	if (n < 0) {
+		ui_note("This photo can't be unpacked, so it can't be sent.");
+		return;
+	}
+	if (!out_picked && n > 0 && p[n - 1].bytes) {	// as each is packed
+		bool all = true;
+		for (int k = 0; k < n; k++)
+			all &= p[k].bytes != 0;
+		out_k = best(p, n, fits);
+		out_picked = all;
+	}
+	ui_card();
+	for (int k = 0; k < (n ? n : PHOTO_PACKS); k++) {
+		row_t r = { .icon = IC_PHOTO, .label = b, .sub = c };
+		if (!n) {
+			snprintf(b, sizeof(b), "%s", nm[k]);
+			snprintf(c, sizeof(c), "Packing it");
+			r.flags = R_OFF;
+		} else {
+			int long_ = p[k].w > p[k].h ? p[k].w : p[k].h, q = 0;
+			while (q < PHOTO_PACKS - 1 && long_ <= side[q + 1])
+				q++;
+			snprintf(b, sizeof(b), "%s: %u x %u", nm[q], p[k].w, p[k].h);
+			if (!p[k].bytes) {
+				snprintf(c, sizeof(c), "Packing it");
+				r.flags = R_OFF;
+			} else {
+				size_text(t, sizeof(t), p[k].bytes);
+				if (p[k].bytes > fits) {
+					snprintf(c, sizeof(c), "%s: too much for %s", t, out_to);
+					r.flags = R_OFF;
+				} else {
+					char a[24];
+					air_text(a, sizeof(a), air_of(p[k].bytes));
+					snprintf(c, sizeof(c), "%s, %s on the air", t, a);
+					r.flags = k == out_k ? R_CHECK : 0;
+				}
+			}
+		}
+		ui_row(S_SIZE, k, &r);
+	}
+	ui_card_end();
+	ui_space(10);
+	photo_get(photo_find(&out), &ph);
+	ui_row(S_PLACE, 0, &(row_t){ .icon = IC_LOCATE, .label = "Say when and where",
+				     .sub = "Time, place and callsign", .flags =
+				     (uint16_t)(R_SWITCH | (pc.no_place ? 0 : R_ON)) });
+	if (!known && out_to[0])
+		snprintf(b, sizeof(b), "%s hasn't been heard yet. The times are for a radio with the fast levels and a good signal.",
+			 out_to);
+	else if (slow)
+		snprintf(b, sizeof(b), "%s has the slow level only, as a DM-32UV does: 14 KB at the most.", out_to);
+	else
+		snprintf(b, sizeof(b), "The times are for a good signal. Nothing is on the air for longer than " APP_AIR_MAX_TEXT ".");
+	ui_note(b);
+}
+
+static void snd_foot(scr_t *s, int y)
+{
+	(void)s;
+	char b[64];
+	int pct = 0;
+	bool going = false, bad = false;
+	photo_pack_t p[PHOTO_PACKS];
+	int n = photo_packs(&out, !pc.no_place, p);
+	if (out_job && fmt_send(b, sizeof(b), out_job, out_to, &pct, &going, &bad)) {
+		int w = going ? UI_W - 170 : UI_W - 210;
+		d_text_fit(&f28, UI_SIDE, y + 16, w, b, bad ? th.warn : th.fg);
+		ui_bar(UI_SIDE, y + 68, w, 18, pct, bad ? th.warn : th.acc);
+		if (going)
+			ui_button(S_STOP, 0, UI_SIDE + UI_W - 150, y + 14, 150, 84, IC_NONE, "Stop", B_WARN, false);
+		else
+			ui_button(S_GO, 0, UI_SIDE + UI_W - 190, y + 14, 190, 84, IC_NONE, "Send again", B_PLAIN, false);
+		return;
+	}
+	bool ready = n > 0 && out_k < n && p[out_k].bytes && out_to[0] && p[out_k].bytes <= companion_fits(out_to);
+	snprintf(b, sizeof(b), "%s", !out_to[0] ? "Choose who it is for" : !ready && n >= 0 ? "Send" : "Send it");
+	ui_button(S_GO, 0, UI_SIDE, y + 14, UI_W, 84, IC_SEND, b, B_MAIN, !ready && out_to[0]);
+}
+
+static void out_chosen(const char *call)
+{
+	snprintf(out_to, sizeof(out_to), "%s", call);
+	snprintf(pc.to, sizeof(pc.to), "%s", call);
+	pc_save();
+	out_picked = false;
+	out_job = 0;
+}
+
+static void snd_tap(scr_t *s, int id, int arg)
+{
+	(void)s;
+	switch (id) {
+	case S_TO: scr_choose_station("Who is it for?", out_to, out_chosen); break;
+	case S_SIZE:
+		out_k = arg;
+		out_picked = true;
+		out_job = 0;
+		break;
+	case S_PLACE:
+		pc.no_place = !pc.no_place;
+		pc_save();
+		out_job = 0;
+		break;
+	case S_STOP: companion_cancel(out_job); break;
+	case S_GO: {
+		photo_pack_t p[PHOTO_PACKS];
+		int job = 0;
+		if (!out_to[0]) {
+			scr_choose_station("Who is it for?", NULL, out_chosen);
+			break;
+		}
+		int e = photo_send(out_k, out_to, &job);
+		if (e != COMP_OK) {
+			ui_toast("%s", companion_err(e));
+			break;
+		}
+		out_job = job;
+		char line[MSG_TEXT + 1], kb[16];
+		int n = photo_packs(&out, !pc.no_place, p);
+		size_text(kb, sizeof(kb), out_k < n ? p[out_k].bytes : 0);
+		photo_line(line, sizeof(line), &out, kb);
+		msg_note_out(out_to, line, job);
+		break;
+	}
+	default: break;
+	}
+}
+
+static void snd_tick(scr_t *s)
+{
+	(void)s;
+	again_when_changed();
+	static uint32_t t;
+	if (hw_ms() - t > (out_job ? 300u : 1500u)) {
+		t = hw_ms();
+		ui_dirty();
+	}
+}
+
+static void snd_close(scr_t *s)
+{
+	(void)s;
+	photo_packs_done();
+}
+
+void scr_photo_send(const photo_id_t *id, const char *to)
+{
+	pc_load();
+	out = *id;
+	if (to || !out_to[0])
+		snprintf(out_to, sizeof(out_to), "%s", to ? to : pc.to);
+	out_picked = false;
+	out_k = 0;
+	out_job = 0;
+	snd = (scr_t){ .title = "Send a photo", .draw = snd_draw, .tap = snd_tap, .tick = snd_tick, .close = snd_close,
+		       .foot_h = SND_FOOT, .foot = snd_foot };
+	ui_push(&snd);
+}
+
+static char for_call[TL_CALL_LEN];
+static void for_done(int i, void *c)
+{
+	(void)c;
+	if (i == 0)
+		scr_camera_open(for_call);
+	else
+		scr_photos_open(for_call);
+}
+void scr_photo_for(const char *to)
+{
+	char t[40];
+	static const mitem_t it[2] = { { IC_CAMERA, "Take one", NULL, 0 }, { IC_PHOTO, "Choose one", "Taken before, or received", 0 } };
+	snprintf(for_call, sizeof(for_call), "%s", to);
+	snprintf(t, sizeof(t), "A photo for %s", for_call);
+	ui_menu(t, NULL, it, 2, for_done, NULL);
+}
+
+// ---- Behind every screen ---------------------------------------------------------------------------------------------
+void photos_poll(void)
+{
+	static bool on;
+	static uint32_t off_ms;
+	bool want = ui_top() == &cam && !ui_asleep() && !cam_rests();
+	if (on && hw_cam_state(NULL, 0) == CAM_OFF) {	// turned off to be tried again: after a moment
+		on = false;
+		off_ms = hw_ms();
+	}
+	if (want != on && (!want || hw_ms() - off_ms > 300u)) {
+		on = want;
+		if (!want)
+			off_ms = hw_ms();
+		else if (!hw_cam_room())
+			tc_trim();	// the map's tiles make room: they are read again when it is looked at
+		hw_cam(want);
+	}
+}

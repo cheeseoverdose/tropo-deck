@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+// What the T-Display P4's screens share: its own settings, and the ways from one screen to another
+#ifndef P4APP_H
+#define P4APP_H
+
+#include "../app.h"
+#include "photo.h"
+#include "ui.h"
+
+// ---- This board's own settings (saved under their own key, apart from settings_t) ----------------------------------
+enum { KEYER_STRAIGHT, KEYER_IAMBIC_A, KEYER_IAMBIC_B, KEYER_N };
+enum { MAPS_STATIONS = 1, MAPS_WAYPOINTS = 2, MAPS_TRACK = 4, MAPS_NO_PHOTOS = 8 };	// what is drawn over the map
+enum { SAVER_LOW, SAVER_ALWAYS, SAVER_NEVER, SAVER_N };		// when the battery saver is at work: below 20%, ..
+typedef struct {
+	uint16_t version;
+	uint16_t sleep_s;		// the screen sleeps this long after the last touch; 0 never
+	uint8_t ext_antenna;		// the radio is on the MMCX1 socket, not the antenna inside
+	uint8_t buzz;			// the motor runs for a message
+	uint8_t keyer, swap;		// CW: KEYER_*, and dot and dash the other way round
+	uint8_t tone_vol;		// CW's tone in the speaker, 0 off .. 10
+	uint8_t map_show;		// MAPS_*
+	uint16_t tone_hz;
+	int16_t turn;			// the compass turned by this many degrees (0, 90, 180, 270)
+	int16_t off[3];			// what the board itself adds to the magnetic field, 0.1 microtesla
+	uint8_t calibrated;
+	int32_t lat, lon;		// where the map was last on you, for the next start
+	// ... and since version 2:
+	uint8_t saver;			// SAVER_*
+	uint8_t gps_stays;		// the GPS runs on when the screen goes off, whether anything needs it or not
+	uint16_t bat_mah;		// how much the battery holds; 0: what LilyGO's does
+} p4_cfg_t;
+extern p4_cfg_t P4;
+void p4_load(void);
+void p4_save(void);
+void p4_poll(void);			// from the main loop: what each screen that closed has to turn off, new messages, the clock
+
+// ---- Power (battery.c) --------------------------------------------------------------------------------------------
+void power_poll(void);			// what isn't wanted is turned off, and what is is turned on again
+bool power_feels(void);			// it has to be known whether the radio is moved (MOTION_FEEL)
+bool saver_on(void);			// the battery saver is at work: half the light, a screen that is off sooner
+int p4_sleep_s(void);			// how long the screen stays on as things are, seconds; 0 for ever
+uint8_t p4_backlight_level(void);	// how bright it is, likewise
+void p4_sleep_menu(void);		// a sheet to set it (settings.c)
+
+// The antenna switch as it is set now, and changing it: to the socket only after a yes, since sending into a socket
+// with nothing on it can kill the transmitter
+void p4_antenna(void);
+void p4_antenna_ask(void);
+
+// ---- The screens --------------------------------------------------------------------------------------------------
+extern scr_t scr_home, scr_map, scr_nav, scr_msgs, scr_stas;	// the tabs'
+void map_layers_menu(void);			// a sheet of the packs on the card, and of what is drawn over them
+void scr_map_station(const char *call);		// the map on a station heard, picked
+void scr_map_wpt(uint16_t number);		// ... on a waypoint
+void scr_wpt_open(uint16_t number);		// a waypoint's page
+void scr_thread_open(const char *peer);		// the messages with a station
+void scr_station_open(const char *call);	// a station's page
+void scr_trip_open(void);
+void scr_courses_open(void);
+void scr_compass_open(void);			// calibrating the compass
+void scr_hardware_open(void);
+void scr_battery_open(void);
+void scr_camera_open(const char *to);		// to: a station the photo is for, or NULL
+void scr_photos_open(const char *to);		// ... one of them is chosen for
+void scr_photo_open(const photo_id_t *id);	// one photo
+void scr_photo_for(const char *to);		// a sheet: take one, or choose one, for a station
+void scr_photo_send(const photo_id_t *id, const char *to);
+void scr_sstv_open(const photo_id_t *id);
+void scr_map_photo(const photo_id_t *id);	// the map where it was taken, picked
+// A sheet of the stations heard, and a callsign to type. now: the one it is now, or NULL. cb: the one chosen
+void scr_choose_station(const char *title, const char *now, void (*cb)(const char *call));
+void photos_poll(void);
+void msgs_poll(void);
+void voice_poll(void);
+void phone_poll(void);
+void cw_poll(void);
+void kestrel_poll(void);
+
+// The way the radio is held, from its compass: degrees from true north. False: no compass, or not calibrated yet
+bool p4_heading(float *deg);
+void p4_heading_want(void);			// a screen that shows it says so each time it is drawn
+
+// A few things several screens say the same way
+bool here(nav_view_t *v);			// a copy of the navigation's state; true: it has a fix
+void fmt_away(char *b, int n, const nav_view_t *v, int32_t lat, int32_t lon);	// "3.4 km 291°"; "" without a fix
+// "NZTM 1821845 5657832", or latitude and longitude outside its country. bare: the two numbers alone
+void fmt_grid(char *b, int n, int32_t lat, int32_t lon);
+void fmt_when(char *b, int n, uint32_t when);	// "Today 17:45", "23 Dec 17:45": seconds since 2000 by the clock there
+bool local_now(uint32_t *when);			// now, the same way. False: the time isn't known
+// How a send stands, in a line (companion_progress). False: nothing is known of that one
+bool fmt_send(char *b, size_t n, int job, const char *to, int *pct, bool *going, bool *bad);
+bool fmt_grid_bare(char *b, int n, int32_t lat, int32_t lon);	// false: not on the grid
+
+#endif

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
-# Tropo Deck and Tropo Beam
+# Tropo Deck, Tropo Beam and Tropo P4
 
 Ham radio and maps firmware for LilyGO's 70 cm radios, the third part of **Tropo**:
 
@@ -10,7 +10,8 @@ Ham radio and maps firmware for LilyGO's 70 cm radios, the third part of **Tropo
 | [Tropo](https://github.com/cheeseoverdose/tropo) | Firmware for the Baofeng DM-32UV |
 | [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi) | A Raspberry Pi beside the DM-32UV, run from a phone, an iPad or a computer |
 | **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands, LINZ's aerial photos and a sea-floor map of the east Coromandel, navigation, APRS messages, voice memos, stations and weather |
-| **Tropo Beam** (this, its other build) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`) |
+| **Tropo Beam** (this, another build) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`) |
+| **Tropo P4** (this, another build) | The LilyGO T-Display P4 (TFT screen, SX1262, 400-520 MHz): all of Tropo Deck on a 4-inch touch screen, with a camera whose photos go on the map and to other stations, a compass, a CW tone and an iambic keyer (`docs/t-display-p4.md`) |
 
 All of them share one 70 cm channel. A short **speed header** opens every transmission and says how fast the
 sender's radio can go, and the receiving radio picks the speed for the next one. So each pair runs as fast as both
@@ -21,10 +22,10 @@ flash without a card).
 
 It grew from Kerchunk Deck (github.com/cheeseoverdose/kerchunk-deck, MIT) and speaks the same air protocol.
 
-**Status: not yet run on a T-Deck or a T-Beam.** The radio link, the modem for the DM-32UV's level, the map reader
-and the handling of what comes over the link pass their tests on a computer, where both boards' programs also build
-and every screen has been drawn. Both boards' firmware builds for the ESP32-S3 with ESP-IDF v5.5.7 without a
-warning, which `.github/workflows/build.yml` checks on every push.
+**Status: not yet run on a T-Deck, a T-Beam or a T-Display P4.** The radio link, the modem for the DM-32UV's level,
+the map reader and the handling of what comes over the link pass their tests on a computer, where all three boards'
+programs also build and every screen has been drawn. Their firmware builds for the ESP32-S3 and the ESP32-P4 with
+ESP-IDF v5.5.7 without a warning, which `.github/workflows/build.yml` checks on every push.
 
 ## What it does
 
@@ -33,27 +34,31 @@ warning, which `.github/workflows/build.yml` checks on every push.
 | Maps | LINZ Topo50 and Topo250 for the North and South Islands (or one) from the microSD card (`docs/maps.md`), and LINZ's aerial photos to switch to; a sea-floor layer for the east Coromandel and its islands (depth contours, spot depths and names from open survey data; not for navigation); track, waypoints, the way to go, where you are, crosshair panning, scale bar |
 | Navigation | the DM-32UV's engine: Record tracks (on at every start, after a reliable lock), track spacing, waypoints (mark, mark at the crosshair, rename, delete, nearest first), courses (make, follow, reverse), Back to start, TracBack, pointer, trip computer with sunrise and sunset, true or magnetic north |
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
-| Voice memos (T-Deck) | hold the trackball down and talk: up to 30 s of speech goes to a station over the link as a small Codec2 file, and a T-Deck that gets one plays it (`docs/voice.md`). Store and forward, not a live channel; a T-Beam or a Tropo Pi keeps a memo as a file. The microphone and the speaker have not been tried on a real T-Deck yet |
+| Voice memos (T-Deck, T-Display P4) | hold the trackball down, or the button on the P4's screen, and talk: up to 30 s of speech goes to a station over the link as a small Codec2 file, and a radio with a speaker plays the one it gets (`docs/voice.md`). Store and forward, not a live channel; a T-Beam or a Tropo Pi keeps a memo as a file. The microphones and the speakers have not been tried on a real radio yet |
+| Photos (T-Display P4) | taken with the board's camera, with the time, the place and the callsign in the file; on the map, in the message threads, and sent to any station as an ordinary file, packed small enough for the link; other stations' JPEG files shown the same way (`docs/t-display-p4.md`). The camera hasn't been tried on a real board yet |
+| Slow scan TV (T-Display P4) | a photo sent as Martin 1, Scottie 1, PD 90 or Robot 36 for a receiver on upper sideband with an SSTV program; sending only. The tones pass their tests on a computer, not yet on a radio |
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it or send it a voice memo; DM-32UVs marked as shared-level only |
 | Weather | the APRS weather stations heard, the nearest within 30 km (a Tropo Pi's Kestrel among them), on Home and the Weather page |
-| Kestrel (T-Deck) | a Kestrel DROP read over Bluetooth every 15 s (`docs/bluetooth.md`) as the radio's own weather, and in its position beacon when you turn that on |
+| Kestrel (T-Deck, T-Display P4) | a Kestrel DROP read over Bluetooth every 15 s (`docs/bluetooth.md`) as the radio's own weather, and in its position beacon when you turn that on |
 | Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
-| CW | real Morse on 70 cm (`docs/cw.md`): the carrier keyed from a key on a pin, the keyboard or the phone page; a carrier heard by its strength, decoded to text and played as a tone by the phone page. No key jack on these boards: the key goes on IO17 (T-Beam) or across the trackball switch (T-Deck). Not yet on a radio |
+| CW | real Morse on 70 cm (`docs/cw.md`): the carrier keyed from a key on a pin, the keyboard or the phone page; a carrier heard by its strength, decoded to text and played as a tone by the phone page and the P4's own speaker. No key jack on these boards: the key goes on IO17 (T-Beam), across the trackball switch (T-Deck) or on the expansion header (P4, which has an iambic keyer for paddles). Not yet on a radio |
 | WSPR beacon | sends WSPR on 432.3015 MHz (`docs/wspr.md`): callsign, locator and power, on a schedule or one at a time, with a drift correction; sending only, a receiver with WSJT-X decodes it. Checked against the reference decoder on a computer, not yet on a radio |
 | From the link | a text from another station's computer in the Messages list; a file checked (CRC-32) and kept in `inbox/` on the card, or in the radio's flash without one |
 | Radio | the speed header and automatic levels from LoRa SF9 (0.3 kbit/s) to 15 kbit/s FSK; the shared 1 kbit/s level for DM-32UVs; listen before talk; nothing keyed over 2 min 30 s; frequency, power, calling level, fastest level, frequency trim, position beacons |
-| Other | night colours, keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus) |
+| Other | night colours, keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus); on the P4 a page that measures what the battery gives and how long it lasts, and everything nothing is using turned off |
 
-Not yet: picking a file to send on the radio's own screen (the phone app sends them), mail over the link, the
-elevation page, CW's tone from the T-Deck's own speaker, live voice, voice on the phone page (which is what would
-give the T-Beam voice). SSTV, DMR and FM voice can't be done: the radio chip doesn't do FM audio.
+Not yet: picking a file to send on the radio's own screen (the phone app sends them; the P4 has its photos there), mail
+over the link, the elevation page, CW's tone from the T-Deck's own speaker, live voice, voice on the phone page (which
+is what would give the T-Beam voice), SSTV from the T-Deck and the T-Beam. DMR and FM voice can't be done, nor can SSTV
+be received: the radio chip doesn't do FM audio, and gives no sound of what it hears.
 
 ## Flash it (Windows, Chrome or Edge)
 
 GitHub builds every push: the newest image is in the repository's **Actions** tab, **Build firmware**, the newest
 run, download **tropo-deck-firmware** (a zip, signed in to GitHub). `tropo-deck.bin` in it is the one to flash.
 For the T-Beam 1W it's **tropo-beam-firmware** and `tropo-beam.bin`, flashed the same way
-(`docs/tbeam-1w.md`).
+(`docs/tbeam-1w.md`). For the T-Display P4 it's **tropo-p4-firmware** and `tropo-p4.bin`: `docs/t-display-p4.md`
+says which socket and which buttons.
 
 1. Plug the T-Deck into the PC by USB-C.
 2. Open https://espressif.github.io/esptool-js/ and press **Connect**; pick the T-Deck's port (USB JTAG/serial
@@ -86,30 +91,42 @@ idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
        -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w" build merge-bin
 ```
 
+The T-Display P4 has another chip, so its build has its own defaults and nothing of the others':
+
+```
+idf.py -B build-tdp4 -D IDF_TARGET=esp32p4 -D SDKCONFIG=build-tdp4/sdkconfig \
+       -D SDKCONFIG_DEFAULTS=sdkconfig.defaults.tdp4 build merge-bin
+```
+
 The radio link's, the modem's, the map reader's, the inbox's and the voice memos' tests and the screen drawings run on a PC: `make -C host test`,
-`make -C host shots` (the T-Deck's; needs zlib and Pillow) and `make -C host tbeam-shots` (the T-Beam's, by pressing
-its buttons). With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
+`make -C host shots` (the T-Deck's; needs zlib and Pillow), `make -C host tbeam-shots` (the T-Beam's, by pressing
+its buttons) and `make -C host p4-shots` (the T-Display P4's, worked with a finger). With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
 also checks the voice memos' files against them. One of the tests (`host/test_random.c`) gives everything that takes
-bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong ones by the thousand, and
-`make -C host san` runs all of them again under the compiler's checks for misused memory and undefined behavior.
+bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong ones by the thousand, another puts
+fingers at random all over the T-Display P4's screens (`p4-sim --shake`), and `make -C host san` runs all of them again under the compiler's checks for misused memory and undefined behavior.
 GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, twice,
-and the T-Beam's screens, then both boards' firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
+and the T-Beam's screens, then each board's firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
 and its parts with their SHA-256 sums. It also runs the map builder's own tests
 (`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ; `tools/mappack/test_sea.py`: the sea-floor
 map against a made-up coast) on Windows and Linux.
 
 | Folder | |
 |---|---|
-| `main/` | the firmware: the T-Deck's hardware (`hw_tdeck.c`), SX1262 and the radio task for both boards (`radio.c`), what comes over the link (`aprs_svc.c`, `inbox.c`), services, screens |
+| `main/` | the firmware: the T-Deck's hardware (`hw_tdeck.c`), SX1262 and the radio task for every board (`radio.c`), what comes over the link (`aprs_svc.c`, `inbox.c`), services, screens |
 | `main/tbeam/` | the T-Beam 1W's hardware, OLED drawing, screens, settings and Wi-Fi page |
+| `main/p4/` | the T-Display P4's hardware, touch screens, map, camera and photos, slow scan TV, compass and keyer |
 | `components/tlink/` | the link: frames, speed header, Reed-Solomon, the state machine, the shared level's audio modem (for the DM-32UV too) |
 | `components/tnb/` | the DM-32UV firmware's navigation, APRS, NMEA and weather modules, unchanged (`NOTICE.md` says from where) |
 | `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles |
 | `components/codec2/` | David Rowe's Codec2, the speech codec of the voice memos, unchanged (its `README.md` says from where; LGPL 2.1) |
+| `components_p4/` | Espressif's ESP-Hosted, for the T-Display P4's Wi-Fi and Bluetooth chip (its `README.md` says from where; Apache-2.0) |
 | `tools/mappack/` | the map pack builder |
-| `docs/` | the air protocol, maps, the T-Beam 1W |
+| `tools/p4assets/` | makes the T-Display P4's letters and icons |
+| `docs/` | the air protocol, maps, the T-Beam 1W, the T-Display P4 |
 | `host/` | tests and the screen simulator |
 
 MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`). Codec2 in `components/codec2/` is under
-the LGPL 2.1 and its FFT under a BSD licence (`components/codec2/README.md`): a firmware image for the T-Deck
-contains it.
+the LGPL 2.1 and its FFT under a BSD licence (`components/codec2/README.md`): a firmware image for the T-Deck or the
+T-Display P4 contains it. The P4's has Espressif's ESP-Hosted (`components_p4/`), the start-up tables of the TFT and the
+camera (`main/p4/hi8561_init.inc`, `main/p4/ov2710_init.inc`) and the numbers for the camera's colors
+(`main/p4/camtune.c`) in it as well, all Apache-2.0.

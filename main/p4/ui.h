@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// The T-Display P4's touch screens: a stack of them over five tabs, rows and buttons a finger can hit, sheets that
+// come up from the bottom, and a keyboard (keys.c). A screen draws itself whole, top to bottom, each time something
+// on it changes; what it draws with the calls below also says where a finger does what (zones), so what is seen and
+// what is pressed can't come apart. Everything here runs on the screens' task.
+#ifndef P4_UI_H
+#define P4_UI_H
+
+#include "draw.h"
+#include "p4.h"
+
+#define UI_STATUS	56		// the bar at the very top: the time, the GPS, the radio, the battery
+#define UI_TITLE	84		// a screen's own bar under it
+#define UI_TABS		112		// the five tabs at the bottom
+#define UI_BODY_Y	(UI_STATUS + UI_TITLE)
+#define UI_BODY_H	(LCD_H - UI_BODY_Y - UI_TABS)
+#define UI_SIDE		20		// the edge kept clear at both sides
+#define UI_W		(LCD_W - 2 * UI_SIDE)
+// The TFT's glass has a hole for a camera at the top, in the middle: some 40 pixels across at about 270, 44. Nothing
+// that has to be read is drawn between these two in the bar at the very top
+#define UI_HOLE_X0	236
+#define UI_HOLE_X1	306
+
+enum { TAB_HOME, TAB_MAP, TAB_NAV, TAB_MSG, TAB_STA, TAB_N };
+
+// A finger on what no zone took (the map, the keyboard): what it did
+enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP };
+
+enum {
+	SCR_PLAIN = 1,			// it lays itself out: nothing scrolls
+	SCR_FULL = 2,			// no title bar: the body starts under the status bar
+	SCR_NOTABS = 4,			// no tabs under it
+	SCR_AWAKE = 8,			// the screen doesn't go to sleep while it is up
+};
+
+typedef struct scr scr_t;
+struct scr {
+	const char *title;
+	void (*draw)(scr_t *s);
+	void (*tap)(scr_t *s, int id, int arg);
+	void (*hold)(scr_t *s, int id, int arg);		// a Z_HOLD zone, held for half a second
+	void (*press)(scr_t *s, int id, int arg, bool down);	// a Z_RAW zone: the finger went down, or came up
+	void (*slide)(scr_t *s, int id, int v, bool done);	// a slider moved; done: let go
+	bool (*touch)(scr_t *s, int finger, int ev, int x, int y, uint32_t ms);	// on TOUCH_DOWN false: not wanted
+	void (*tick)(scr_t *s);					// every pass of the loop while it is on top
+	void (*show)(scr_t *s);					// it comes on top: opened, or come back to
+	void (*close)(scr_t *s);				// it is gone
+	bool (*back)(scr_t *s);					// true: dealt with, it stays
+	bool (*button)(scr_t *s);				// the side button. True: it had a use for it (else: sleep)
+	uint8_t act[2];			// icons at the right of its title (0: none), tapped as UI_ACT0 and UI_ACT1
+	uint8_t flags;			// SCR_*
+	int foot_h;			// a strip kept at the bottom, over the tabs, that doesn't scroll: this tall,
+	void (*foot)(scr_t *s, int y);	// ... drawn by this
+	float scroll;			// how far down its body is, pixels (past its end: to its end)
+	int content;			// ... of this much
+};
+enum { UI_ACT0 = 9000, UI_ACT1 = 9001 };
+
+void ui_start(scr_t *const roots[TAB_N]);
+bool ui_loop(void);			// one pass: fingers, ticks, a picture when one is due. True: something is moving
+void ui_tab(int tab);			// to a tab's own screen; everything over it closes
+int ui_tab_now(void);
+void ui_push(scr_t *s);
+void ui_pop(void);
+void ui_pop_to(scr_t *s);		// everything over s closes
+scr_t *ui_top(void);
+bool ui_shown(const scr_t *s);		// it is on top, with no sheet over it
+void ui_dirty(void);			// draw it again
+void ui_dirty_from_task(void);		// ... from any other task
+void ui_redraw(void);			// now
+void ui_wake(void);			// as a touch does: the screen comes on and stays on for its time
+bool ui_asleep(void);
+void ui_sleep_after(int seconds);	// 0: never
+uint32_t ui_idle_ms(void);		// since the last touch
+
+// ---- What a screen draws its body with ----------------------------------------------------------------------------
+// Each thing goes under the one before; the body scrolls when it is longer than the room for it
+int ui_y(void);				// where the next one goes
+void ui_space(int h);			// ... moved down
+bool ui_visible(int y, int h);		// any of it is on the screen: skip the work when not
+void ui_head(const char *s);		// a section's name
+void ui_note(const char *s);		// a paragraph of small print
+void ui_para(const char *s);		// ... of the usual size
+
+void ui_card(void);			// rows from here to ui_card_end are on one card
+void ui_card_end(void);
+enum {
+	R_NEXT = 1,			// it opens something: a chevron
+	R_SWITCH = 2, R_ON = 4,		// a switch, and whether it is on
+	R_OFF = 8,			// can't be chosen now
+	R_WARN = 16,			// in the warning color
+	R_HOLD = 32,			// holding it does something
+	R_STILL = 64,			// only says something: not pressed
+	R_CHECK = 128,			// a tick at its right
+	R_BADGE = 256,			// the value on a plate (3 new)
+	R_STRONG = 512,			// the label in bold
+};
+typedef struct {
+	uint8_t icon;			// 0 (the house) counts as none: IC_NONE needn't be said
+	const char *label, *sub, *value;
+	uint16_t flags;
+	uint16_t color;			// of its icon; 0: the usual
+} row_t;
+void ui_row(int id, int arg, const row_t *r);
+void ui_slider(int id, const char *label, const char *value, int v, int lo, int hi);
+enum { B_PLAIN, B_MAIN, B_WARN, B_BAR };
+void ui_button(int id, int arg, int x, int y, int w, int h, int icon, const char *label, int kind, bool off);
+// a line of them: id0, id0 + 1 ..
+void ui_buttons(int id0, const char *const *labels, const uint8_t *icons, int n, int main_one);
+// a name, and under it its value big
+void ui_fact(int x, int y, int w, const char *name, const char *value, uint16_t c);
+
+// A place a finger can press
+enum { Z_HOLD = 1, Z_RAW = 2, Z_SLIDE = 4, Z_REPEAT = 8 };
+void ui_zone(int id, int arg, int x, int y, int w, int h, int flags);
+bool ui_down(int id, int arg);		// a finger is on it now
+void ui_icon_button(int id, int x, int y, int size, int icon, bool lit);	// round, over the map
+void ui_corners(int x, int y, int w, int h, int r, uint16_t behind);	// cut off what is there, with the color behind it
+void ui_bar(int x, int y, int w, int h, int pct, uint16_t c);	// how far something has got
+
+// ---- Over everything ----------------------------------------------------------------------------------------------
+void ui_toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void ui_banner(int icon, const char *title, const char *text, void (*tapped)(void));
+typedef struct {
+	uint8_t icon;
+	const char *label, *sub;
+	uint8_t flags;			// MI_*
+} mitem_t;
+enum { MI_ON = 1, MI_WARN = 2, MI_OFF = 4 };
+#define MENU_MAX 24
+// A sheet of choices. cb gets the one chosen, after the sheet has gone; nothing when it is put away
+void ui_menu(const char *title, const char *note, const mitem_t *it, int n, void (*cb)(int sel, void *ctx), void *ctx);
+void ui_confirm(const char *text, const char *yes, bool warn, void (*cb)(void *ctx), void *ctx);
+void ui_tell(const char *title, const char *text);
+bool ui_sheet_up(void);
+void ui_sheet_close(void);
+
+// ---- The editors (keys.c) -----------------------------------------------------------------------------------------
+enum { ED_TEXT, ED_CALL, ED_NAME };	// any text; a callsign; a waypoint's name (capitals, figures, a few marks)
+void ui_edit_text(const char *title, const char *hint, const char *init, int max, int mode, const char *done,
+		  void (*cb)(const char *s, void *ctx), void *ctx);
+// A whole number of 1 / 10^decimals: 432650 with 3 decimals is 432.650
+void ui_edit_num(const char *title, int32_t v, int32_t lo, int32_t hi, int32_t step, int decimals, const char *unit,
+		 void (*cb)(int32_t v, void *ctx), void *ctx);
+
+#ifndef ESP_PLATFORM
+// For the tests: the middle of the zone on the screen now with this id (arg -1: any)
+bool ui_find(int id, int arg, int *x, int *y);
+#endif
+
+// What the bars show (home.c)
+void app_status_bar(void);
+void app_tab_badges(int n[TAB_N]);
+
+#endif

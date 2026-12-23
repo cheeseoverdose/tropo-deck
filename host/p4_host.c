@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+// The T-Display P4's own hardware on a computer (main/p4/p4.h): fingers from a script, a compass that points where a
+// test says, and nothing that buzzes. hw_host.c has the rest
+#include "p4/p4.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern uint32_t sim_ms;
+extern bool sim_sd_in;
+
+// ---- Fingers ------------------------------------------------------------------------------------------------------
+static hw_touch_t q[4096];
+static int qh, qt;
+void sim_touch(const hw_touch_t *t) { q[qh++ % 4096] = *t; }
+bool hw_touch_next(hw_touch_t *t)
+{
+	if (qt == qh || (int32_t)(q[qt % 4096].ms - sim_ms) > 0)
+		return false;
+	*t = q[qt++ % 4096];
+	return true;
+}
+bool sim_touch_left(void) { return qt != qh; }
+int sim_button;
+int hw_button(void)
+{
+	int b = sim_button;
+	sim_button = HW_BTN_NONE;
+	return b;
+}
+
+// ---- The screen ---------------------------------------------------------------------------------------------------
+// Two frames, one on the glass while the other is drawn, as on the radio. There the next one to be drawn has an older
+// picture in it; here it has stripes, so anything a screen forgets to draw shows
+static uint16_t frames[2][LCD_W * LCD_H];
+static int back;
+int sim_frames;
+uint16_t sim_stripes = 0xF81F;
+bool sim_screen_on = true;
+uint16_t *hw_fb(void) { return frames[back]; }
+uint16_t *hw_frame(void) { return hw_fb(); }
+const uint16_t *sim_glass(void) { return frames[!back]; }
+void hw_flush(void)
+{
+	sim_frames++;
+	back = !back;
+	for (int i = 0; i < LCD_W * LCD_H; i++)
+		frames[back][i] = (uint16_t)(sim_stripes + (i >> 3) * 0x0841);
+}
+void hw_screen_on(bool on) { sim_screen_on = on; }
+
+// ---- The rest -----------------------------------------------------------------------------------------------------
+bool sim_ext_antenna;
+int sim_buzzes, sim_ma = -180;
+uint32_t sim_clock;
+void hw_antenna(bool external) { sim_ext_antenna = external; }
+void hw_buzz(int ms) { (void)ms; sim_buzzes++; }
+int hw_battery_ma(void) { return sim_ma; }
+bool hw_clock_get(uint32_t *t) { *t = sim_clock; return sim_clock != 0; }
+void hw_clock_set(uint32_t t) { sim_clock = t; }
+bool hw_sd_retry(void) { sim_sd_in = true; return true; }
+void hw_radio_reset(bool released) { (void)released; }
+int sim_tone;
+void hw_cw_tone(int state) { sim_tone = state; }
+void hw_tone_set(int hz, int vol) { (void)hz; (void)vol; }
+bool sim_dot, sim_dash;
+void hw_paddles(bool *dot, bool *dash) { *dot = sim_dot; *dash = sim_dash; }
+
+// A compass on a radio that lies flat with its top sim_heading degrees from magnetic north. The board adds sim_off
+bool sim_motion = true;
+float sim_heading, sim_pitch, sim_roll, sim_off[3] = { 12, -31, 8 };
+int sim_motion_how;
+bool hw_motion_present(void) { return sim_motion; }
+void hw_motion_on(int how) { sim_motion_how = how; }
+bool hw_motion(hw_motion_t *m)
+{
+	if (!sim_motion || !sim_motion_how)
+		return false;
+	// the world: north, east, up. The field in New Zealand: 25 microtesla north, 49 up. The radio's axes in it: top
+	// (X), left (Y), out of the screen (Z), turned by the heading, then tipped up by the pitch, then rolled
+	float h = sim_heading * 0.0174533f, p = sim_pitch * 0.0174533f, r = sim_roll * 0.0174533f;
+	float ch = cosf(h), sh = sinf(h), cp = cosf(p), sp = sinf(p), cr = cosf(r), sr = sinf(r);
+	float x[3] = { ch * cp, sh * cp, sp }, y0[3] = { sh, -ch, 0 }, z0[3] = { -ch * sp, -sh * sp, cp }, y[3], z[3];
+	for (int i = 0; i < 3; i++) {
+		y[i] = y0[i] * cr + z0[i] * sr;
+		z[i] = z0[i] * cr - y0[i] * sr;
+	}
+	static const float field[3] = { 25, 0, 49 };
+	const float *ax[3] = { x, y, z };
+	for (int i = 0; i < 3; i++) {
+		m->a[i] = ax[i][2];
+		m->m[i] = ax[i][0] * field[0] + ax[i][1] * field[1] + ax[i][2] * field[2] + sim_off[i];
+	}
+	m->ms = sim_ms;
+	return true;
+}
+
+// ---- The camera ---------------------------------------------------------------------------------------------------
+// It looks at some hills with a hut in front of them, and a flag at the hut's right as others see it: so a test, and
+// whoever looks at a picture, can tell which way round it is. As on the radio the picture lies in memory upside down,
+// back to front, and blue first
+bool sim_cam_there = true;
+int sim_cam_starts;
+static bool cam_on, cam_held;
+static uint32_t cam_since;
+static uint8_t *cam_px;
+
+static void scene(int x, int y, uint8_t c[3])	// as others see it: red, green, blue
+{
+	float u = (float)x / CAM_W, v = (float)y / CAM_H;
+	float far = 0.42f + 0.10f * sinf(u * 7.1f + 1) + 0.05f * sinf(u * 17.3f) + 0.015f * sinf(u * 51.0f);
+	float near_ = 0.66f + 0.05f * sinf(u * 5.2f + 3.4f) + 0.012f * sinf(u * 37.0f);
+	float r = 96 + 90 * v, g = 150 + 70 * v, b = 226 + 14 * v;
+	float sx = u - 0.24f, sy = (v - 0.17f) * CAM_H / CAM_W;
+	if (sx * sx + sy * sy < 0.0016f)
+		r = 255, g = 244, b = 190;
+	if (v > far)
+		r = 92 - 60 * (v - far), g = 116 - 70 * (v - far), b = 128 - 60 * (v - far);
+	if (v > near_)
+		r = 58 + 60 * (v - near_), g = 104 + 30 * (v - near_), b = 48;
+	if (x > 560 && x < 720 && y > 440 && y < 540)
+		r = 170, g = 66, b = 44;			// the hut
+	if (y > 390 && y <= 440 && abs(x - 640) < (y - 390) * 2)
+		r = 84, g = 88, b = 96;				// its roof
+	if (x > 600 && x < 640 && y > 480 && y < 540)
+		r = 60, g = 40, b = 34;
+	if (x > 744 && x < 750 && y > 340 && y < 540)
+		r = g = b = 230;
+	if (x >= 750 && x < 830 && y > 344 && y < 392)
+		r = 220, g = 40, b = 40;			// the flag
+	c[0] = (uint8_t)r;
+	c[1] = (uint8_t)g;
+	c[2] = (uint8_t)b;
+}
+void sim_scene(int x, int y, uint8_t c[3]) { scene(x, y, c); }
+
+bool sim_cam_room = true;
+bool hw_cam_room(void) { return sim_cam_room; }
+void hw_cam(bool on)
+{
+	if (on && !cam_on) {
+		cam_since = sim_ms;
+		sim_cam_starts++;
+	}
+	cam_on = on;
+}
+bool sim_cam_on(void) { return cam_on; }
+
+int hw_cam_state(char *why, size_t n)
+{
+	if (why && n)
+		why[0] = 0;
+	if (!cam_on)
+		return CAM_OFF;
+	if (sim_ms - cam_since < 400u)
+		return CAM_STARTING;
+	if (!sim_cam_there) {
+		if (why)
+			snprintf(why, n, "The camera doesn't answer");
+		return CAM_FAILED;
+	}
+	return CAM_RUNNING;
+}
+
+static uint8_t *cam_picture(void)
+{
+	if (!cam_px) {
+		cam_px = malloc(CAM_W * CAM_H * 3);
+		for (int y = 0; y < CAM_H; y++)
+			for (int x = 0; x < CAM_W; x++) {
+				uint8_t c[3], *p = cam_px + ((CAM_H - 1 - y) * CAM_W + CAM_W - 1 - x) * 3;
+				scene(x, y, c);
+				p[0] = c[2];
+				p[1] = c[1];
+				p[2] = c[0];
+			}
+	}
+	return cam_px;
+}
+
+uint32_t hw_cam_serial(void)
+{
+	return hw_cam_state(NULL, 0) == CAM_RUNNING ? (sim_ms - cam_since) / 80u + 1u : 0;
+}
+
+bool hw_cam_view(uint16_t *dst, int stride)
+{
+	if (hw_cam_state(NULL, 0) != CAM_RUNNING)
+		return false;
+	const uint8_t *px = cam_picture();
+	for (int y = 0; y < CAM_VIEW_H; y++)
+		for (int x = 0; x < CAM_VIEW_W; x++) {
+			// a mirror's: its left is the photo's right. In memory that is from the left, from the bottom
+			const uint8_t *p = px + ((CAM_H - 1 - y * 16 / 7) * CAM_W + 24 + x * 16 / 7) * 3;
+			dst[y * stride + x] = (uint16_t)((p[2] & 0xF8) << 8 | (p[1] & 0xFC) << 3 | p[0] >> 3);
+		}
+	return true;
+}
+
+bool hw_cam_hold(cam_frame_t *f)
+{
+	if (cam_held || hw_cam_state(NULL, 0) != CAM_RUNNING)
+		return false;
+	*f = (cam_frame_t){ .px = cam_picture(), .blue_first = true, .flip_x = true, .flip_y = true };
+	cam_held = true;
+	return true;
+}
+void hw_cam_release(void) { cam_held = false; }
+bool sim_cam_held(void) { return cam_held; }
+
+// ---- The Wi-Fi and Bluetooth chip ---------------------------------------------------------------------------------
+bool sim_c6 = true, sim_c6_up;
+bool hw_c6_start(char *why, size_t n)
+{
+	if (!sim_c6)
+		snprintf(why, n, "The Wi-Fi chip doesn't answer");
+	sim_c6_up = sim_c6;
+	return sim_c6;
+}
+int hw_c6_state(void) { return sim_c6_up ? C6_ON : C6_OFF; }
+void hw_c6_stop(void) { sim_c6_up = false; }
+void hw_c6_bt_off(void) {}
+void hw_c6_rest(void) { sim_c6_up = false; }
+
+// ---- Saving power -------------------------------------------------------------------------------------------------
+bool sim_save_bad[SAVE_N], sim_slow, sim_gps_rests;
+bool hw_save_ok(int what) { return !sim_save_bad[what]; }
+void hw_save_again(int what) { sim_save_bad[what] = false; }
+void hw_slow(bool on) { sim_slow = on; }
+void hw_gps_rest(bool on) { sim_gps_rests = on; }
+bool hw_gps_resting(void) { return sim_gps_rests; }
+bool hw_sound_on(void) { return false; }
+void hw_sound_ready(void) {}
+bool hw_c6_bt(char *why, size_t n) { return hw_c6_start(why, n); }
+const char *hw_c6_version(void) { return sim_c6 ? "2.12.3" : ""; }
+
+bool hw_report(int i, const char **name, char *text, size_t n, bool *ok)
+{
+	static const struct { const char *name, *text; bool ok; } r[HW_REPORT_N] = {
+		{ "I/O expander", "XL9535", true }, { "Screen", "HI8561, 540 x 1168", true }, { "Touch", "HI8561", true },
+		{ "Radio", "SX1262", true }, { "GPS", "L76K, 9600 baud", true }, { "Compass", "ICM-20948", true },
+		{ "Battery gauge", "BQ27220: 3.91 V, 67%", true }, { "Clock", "PCF8563", true }, { "Sound", "ES8311", true },
+		{ "Vibration", "AW86224", true }, { "Camera", "OV2710, off", true }, { "microSD card", "29.7 GB at 40 MHz", true },
+		{ "Wi-Fi and Bluetooth", "ESP32-C6, not started yet", true },
+		{ "Chip and memory", "ESP32-P4 v1.3, 14 of 32 MB free", true } };
+	*name = r[i].name;
+	snprintf(text, n, "%s", r[i].text);
+	*ok = r[i].ok;
+	return true;
+}

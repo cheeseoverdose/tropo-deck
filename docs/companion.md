@@ -1,22 +1,24 @@
 # The companion app
 
-A T-Deck or a T-Beam has a page of its own for a phone, tablet or computer: send a file or a message to a station
-on the link, watch it go, and fetch the files other stations sent. Nothing is installed and nothing comes from the
-internet: the radio is a Wi-Fi access point and serves the page itself.
+A T-Deck, a T-Beam or a T-Display P4 has a page of its own for a phone, tablet or computer: send a file or a message
+to a station on the link, watch it go, and fetch the files other stations sent. Nothing is installed and nothing comes
+from the internet: the radio is a Wi-Fi access point and serves the page itself.
 
 **Not yet run on a radio.** The parts that decide what may be sent, the sending itself over the link, the state the
 page is given and the page's own script pass their tests on a computer (`make -C host test`). The Wi-Fi and the web
-server (`main/web.c`) build for the ESP32-S3 without a warning, and have not run.
+server (`main/web.c`) build for the ESP32-S3 and the ESP32-P4 without a warning, and have not run.
 
 ## Open it
 
-- **T-Deck:** Home > **Phone app**. **T-Beam:** Menu > **Wi-Fi: phone app**.
+- **T-Deck** and **T-Display P4:** Home > **Phone app**. **T-Beam:** Menu > **Wi-Fi: phone app**.
 - The screen shows the Wi-Fi's name (Tropo- and your callsign), its password (eight digits, made up the first time
   and kept) and the address.
-- Join that Wi-Fi from the phone. The page opens by itself; if it doesn't, go to http://192.168.4.1 (on the T-Beam
-  that is its settings page, with **Files and messages** at the top; the app itself is at http://192.168.4.1/app).
-- The Wi-Fi is on only while that screen is open. Leaving the screen turns it off, and it turns itself off 10
-  minutes after the page's last request. A file already handed to the radio keeps going either way.
+- Join that Wi-Fi from the phone: on the T-Display P4, point the phone's camera at the code on its screen. The page
+  opens by itself; if it doesn't, go to http://192.168.4.1 (on the T-Beam that is its settings page, with **Files and
+  messages** at the top; the app itself is at http://192.168.4.1/app).
+- The Wi-Fi is on only while that screen is open. Leaving the screen turns it off, and it turns itself off 10 minutes
+  after the page's last request. On the T-Display P4 it stays on when you leave the screen, for those 10 minutes (3 with
+  its battery saver on) or until you turn it off there. A file already handed to the radio keeps going either way.
 
 ## Send a file
 
@@ -59,6 +61,13 @@ one, **Delete** removes it from the radio.
 A voice memo from a T-Deck (`docs/voice.md`) is a file too, named like `voice-00012.c2`. A T-Beam keeps it here
 with the others; it is Codec2 speech, which Codec2's `c2dec` plays on a computer. A T-Deck plays its memos itself
 and keeps them apart in `voice/`, so they are not in this list. The page doesn't play or record voice yet.
+
+## Photos (T-Display P4)
+
+A radio with a camera has a **Photos on the radio** card: those it has taken and the JPEG files other stations sent,
+newest first, 24 at a time. Tap one to see it whole, with when and where it was taken; **Save to this device** keeps the
+file, place and all, on the phone, and **Delete** takes it off the radio. Taking photos and sending them to stations is
+done on the radio's own screen (`docs/t-display-p4.md`); one that is on the phone goes with **Send a file**.
 
 ## CW and WSPR
 

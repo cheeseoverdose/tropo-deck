@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// Saving power on the T-Display P4, as far as it goes into the chip (p4.h; what is saved when is in battery.c). Each way
+// has a net under it, since it can't be known beforehand that it works on every board: the first few times it is written
+// down in flash that it is being tried, and after that in a memory that a crash leaves alone. A radio that starts up and
+// finds that it stopped in the middle of one doesn't do that one again, until it is allowed to on the Battery page.
+#include "hw_p4_priv.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_pm.h"
+#include "esp_system.h"
+#include <string.h>
+
+static const char *TAG = "power";
+#define KEEP_MAGIC	0x54503453u
+#define SURE		4		// after so many times that went well it isn't written down any more
+#define CRASHES		2		// once can be anything else
+
+static RTC_NOINIT_ATTR struct { uint32_t magic, in; } keep;	// what was going on when it crashed
+static struct {
+	uint8_t good[SAVE_N], crashes[SAVE_N];
+	uint8_t going, bad;		// a bit for each
+} st;
+static bool ready;
+
+static void save(void) { hw_kv_set("save", &st, sizeof(st)); }
+
+void p4_power_init(void)
+{
+	if (!hw_kv_get("save", &st, sizeof(st)))
+		memset(&st, 0, sizeof(st));
+	esp_reset_reason_t r = esp_reset_reason();
+	bool crash = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT ||
+		r == ESP_RST_CPU_LOCKUP;
+	bool said = st.going != 0;
+	uint32_t in = crash && keep.magic == KEEP_MAGIC ? keep.in : 0;
+	st.bad |= st.going;			// one of its first times, and it never came back from it
+	st.going = 0;
+	for (int i = 0; i < SAVE_N; i++)
+		if (in >> i & 1) {
+			said = true;
+			if (++st.crashes[i] >= CRASHES)
+				st.bad |= (uint8_t)(1u << i);
+		}
+	if (said)
+		save();
+	if (crash || st.bad)
+		ESP_LOGW(TAG, "started by %d, in the middle of %lx; not used: %x", r, (unsigned long)in, st.bad);
+	keep.magic = KEEP_MAGIC;
+	keep.in = 0;
+	ready = true;
+}
+
+bool hw_save_ok(int what) { return ready && !(st.bad >> what & 1); }
+
+void hw_save_again(int what)
+{
+	st.bad &= (uint8_t)~(1u << what);
+	st.crashes[what] = 0;
+	st.good[what] = 0;
+	save();
+}
+
+void p4_try(int what, int how)
+{
+	uint8_t bit = (uint8_t)(1u << what);
+	if (how == TRY_ON) {
+		keep.in |= bit;
+		if (st.good[what] < SURE) {
+			st.going |= bit;
+			save();
+		}
+		return;
+	}
+	if (st.going & bit) {
+		st.going &= (uint8_t)~bit;
+		st.good[what]++;
+		save();
+	}
+	if (how == TRY_OFF)
+		keep.in &= ~(uint32_t)bit;
+}
+
+// ---- The processor's speed -----------------------------------------------------------------------------------------
+// With the screen on its electronics keep the processor at 360 MHz. With it off, ESP-IDF may let it fall to a quarter of
+// that whenever there is nothing to do: any task that runs has all of it again. Its other clocks stay as they are at 90
+// MHz, so the buses don't notice
+#define FULL_MHZ	CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ
+#define REST_MHZ	90
+static esp_pm_lock_handle_t burst;
+
+void hw_slow(bool on)
+{
+	static bool is, fine;
+	static uint32_t since;
+	if (on && is && !fine && hw_ms() - since > 5000u) {	// it has gone on like that for a while: it works
+		fine = true;
+		p4_try(SAVE_SLOW, TRY_FINE);
+	}
+	if (on == is || (on && !hw_save_ok(SAVE_SLOW)))
+		return;
+	if (on)
+		p4_try(SAVE_SLOW, TRY_ON);
+	const esp_pm_config_t c = { .max_freq_mhz = FULL_MHZ, .min_freq_mhz = on ? REST_MHZ : FULL_MHZ,
+				    .light_sleep_enable = false };
+	esp_err_t e = esp_pm_configure(&c);
+	if (e != ESP_OK)
+		ESP_LOGW(TAG, "%s: %s", on ? "slower" : "full speed", esp_err_to_name(e));
+	is = on;
+	fine = false;
+	since = hw_ms();
+	if (!on)
+		p4_try(SAVE_SLOW, TRY_OFF);
+}
+
+void hw_busy(bool on)
+{
+	static bool is;
+	if (!burst && esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "burst", &burst) != ESP_OK)
+		burst = NULL;
+	if (!burst || on == is)
+		return;
+	is = on;
+	if (on)
+		esp_pm_lock_acquire(burst);
+	else
+		esp_pm_lock_release(burst);
+}

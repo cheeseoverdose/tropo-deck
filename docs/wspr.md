@@ -1,7 +1,7 @@
 # WSPR beacon
 
-A T-Deck or a T-Beam can send WSPR: the two-minute beacon that WSJT-X receivers decode far below the noise. The
-message is the radio's callsign, the locator of where it is and its power.
+A T-Deck, a T-Beam or a T-Display P4 can send WSPR: the two-minute beacon that WSJT-X receivers decode far below the
+noise. The message is the radio's callsign, the locator of where it is and its power.
 
 **Sending only.** The radio chip (SX1262) gives the firmware decoded LoRa and FSK packets, never the raw signal a
 WSPR decoder needs, so these radios can't receive WSPR. A receiver with WSJT-X does: an IC-9700 on 432.300 MHz
@@ -30,8 +30,8 @@ moves in steps of 0.954 Hz, so the tones sit on steps 0, 2, 3 and 5: within 0.26
 - **Locator:** from the GPS, or one you set for when there is no fix.
 - **Callsign:** as WSPR carries it: one or two characters, a digit, up to three letters (ZL1ABC). The SSID is left
   off.
-- **Power:** its own setting, low unless you raise it: 10 dBm (10 mW) on a T-Deck, 20 dBm (100 mW) on a T-Beam 1W.
-  Less power means less heat in the oscillator, and WSPR needs very little.
+- **Power:** its own setting, low unless you raise it: 10 dBm (10 mW) on a T-Deck or a T-Display P4, 20 dBm (100 mW)
+  on a T-Beam 1W. Less power means less heat in the oscillator, and WSPR needs very little.
 
 ## Drift: the part to test on the bench
 
@@ -56,8 +56,8 @@ will change that.
 
 ## Using it
 
-- **T-Deck:** Home > **WSPR beacon**. **T-Beam:** Menu > **WSPR beacon**. The companion app has the same settings
-  under **WSPR beacon**.
+- **T-Deck:** Home > **WSPR beacon**. **T-Display P4:** Home > **WSPR**. **T-Beam:** Menu > **WSPR beacon**. The
+  companion app has the same settings under **WSPR beacon**.
 - **Beacon:** off, or every 4, 10, 20 or 60 minutes. Every 10 minutes is the usual manners (one slot in five);
   which slot is taken from the callsign, so two radios don't always land on each other.
 - **Send one:** one transmission at the next even minute, whether the beacon is on or not. While one is going the

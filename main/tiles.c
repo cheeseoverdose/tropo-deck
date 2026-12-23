@@ -30,7 +30,11 @@
 #define FASTALLOC(n) malloc(n)
 #endif
 
+#if KD_TDP4
+#define CACHE 1		// not used there: p4/tcache.c keeps the tiles, a lot more of them
+#else
 #define CACHE 24
+#endif
 #define FILES 4
 #define BLOCK 64
 #define JWORK (16 * 1024)	// TJpgDec's pool: its tables, the stream buffer and an MCU, with room to spare
@@ -142,7 +146,7 @@ bool tiles_open(const char *sd_root)
 		idx = malloc(256 * 1024);
 	if (!jwork)
 		jwork = FASTALLOC(JWORK);
-	for (int i = 0; i < CACHE; i++)
+	for (int i = 0; i < CACHE && !KD_TDP4; i++)
 		if (!cache[i].px)
 			cache[i].px = BIGALLOC(256 * 256 * 2);
 	tiles_flush();
@@ -282,6 +286,14 @@ static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *p
 	for (int i = 0; i < 256 * 256; i++)
 		px[i] = pal[zbuf[i] < ncol ? zbuf[i] : 0];
 	return true;
+}
+
+bool tiles_read(int layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty)
+{
+	*empty = false;
+	if (!tiles_has(layer) || z < L[layer].zmin || z > L[layer].zmax)
+		return false;
+	return decode((uint8_t)layer, z, x, y, px, empty);
 }
 
 const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty)

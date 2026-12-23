@@ -5,16 +5,24 @@ menu "Tropo Deck"
 
 choice KD_BOARD
 	prompt "Board"
+	default KD_BOARD_TDP4 if IDF_TARGET_ESP32P4
 	default KD_BOARD_TDECK
 	help
 		The radio this firmware is built for. The T-Deck build is the default (idf.py build); the T-Beam 1W build
-		takes sdkconfig.defaults.tbeam1w on top (README.md, Build it).
+		takes sdkconfig.defaults.tbeam1w on top, and the T-Display P4 build has sdkconfig.defaults.tdp4 to itself
+		(README.md, Build it).
 
 config KD_BOARD_TDECK
+	depends on IDF_TARGET_ESP32S3
 	bool "LilyGO T-Deck / T-Deck Plus (433 MHz)"
 
 config KD_BOARD_TBEAM1W
+	depends on IDF_TARGET_ESP32S3
 	bool "LilyGO T-Beam 1W (433 MHz)"
+
+config KD_BOARD_TDP4
+	depends on IDF_TARGET_ESP32P4
+	bool "LilyGO T-Display P4, TFT screen, SX1262 (400-520 MHz)"
 
 endchoice
 

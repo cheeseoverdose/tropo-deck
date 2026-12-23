@@ -2,13 +2,13 @@
 # Copyright (c) 2026 The Kerchunk Deck Authors
 # Copyright (c) 2026 The Tropo Deck Authors
 #
-# One firmware, two boards (main/Kconfig.projbuild): the services, the radio and the link are shared; each board has
-# its own hardware layer and screens. The requirements are the same for both, as ESP-IDF reads them before it reads
-# the board choice.
+# One firmware, three boards (main/Kconfig.projbuild): the services, the radio and the link are shared; each board has
+# its own hardware layer and screens. The requirements go by the chip, as ESP-IDF reads them before it reads the board
+# choice: the ESP32-S3 of the T-Deck and the T-Beam 1W, or the ESP32-P4 of the T-Display P4.
 # web.c and companion.c: the radio's own Wi-Fi and the companion app's page on it (docs/companion.md), on both
 # wspr.c and wspr_svc.c: the WSPR beacon (docs/wspr.md); cw.c: CW (docs/cw.md)
-# voice.c: voice memos (docs/voice.md) on the board with a microphone and a speaker, the T-Deck; components/codec2
-# is the speech codec they are packed with
+# voice.c: voice memos (docs/voice.md) on the boards with a microphone and a speaker, the T-Deck and the T-Display P4;
+# components/codec2 is the speech codec they are packed with
 set(shared radio.c tnb_glue.c app_common.c gps.c aprs_svc.c inbox.c companion.c web.c wspr.c wspr_svc.c cw.c)
 if(CONFIG_KD_BOARD_TBEAM1W)
     # The T-Beam 1W: the 128 x 64 OLED and two buttons, a breadcrumb map, settings on the buttons or over its own Wi-Fi
@@ -16,6 +16,17 @@ if(CONFIG_KD_BOARD_TBEAM1W)
               tbeam/tb_settings.c tbeam/tb_json.c tbeam/tb_web.c)
     set(embed tbeam/settings.html companion.html)
     set(board_def KD_TBEAM1W=1)
+elseif(CONFIG_KD_BOARD_TDP4)
+    # The T-Display P4: the 540 x 1168 touch screen (p4/), a map moved with a finger, a keyboard on the screen, and what
+    # the T-Deck has: voice memos, the Kestrel, the phone app. And its camera
+    set(board p4/p4_main.c p4/hw_p4.c p4/hw_p4_lcd.c p4/hw_p4_touch.c p4/hw_p4_audio.c p4/hw_p4_motion.c p4/hw_p4_c6.c
+              p4/hw_p4_cam.c p4/hw_p4_power.c
+              p4/draw.c p4/ui.c p4/keys.c p4/home.c p4/map.c p4/tcache.c p4/nav.c p4/compass.c p4/msgs.c p4/stations.c
+              p4/settings.c p4/cwscr.c p4/keyer.c p4/apps.c p4/phone.c p4/qr.c p4/battery.c
+              p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c
+              tiles.c kestrel.c kestrel_parse.c kestrel_nimble.c voice.c)
+    set(embed companion.html)
+    set(board_def KD_TBEAM1W=0 KD_TDP4=1)
 else()
     # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md), the T-Deck's only Bluetooth device
     set(board app_main.c hw_tdeck.c tiles.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
@@ -24,12 +35,20 @@ else()
     set(board_def KD_TBEAM1W=0)
 endif()
 
+idf_build_get_property(target IDF_TARGET)
+if(target STREQUAL "esp32p4")
+    set(chip_requires esp_driver_sdmmc esp_driver_ledc esp_lcd esp_psram esp_hosted
+                      esp_driver_cam esp_driver_isp esp_driver_ppa esp_pm esp_mm)
+else()
+    set(chip_requires esp_driver_sdspi)
+endif()
+
 idf_component_register(
     SRCS ${shared} ${board}
     INCLUDE_DIRS . ui tbeam
     EMBED_TXTFILES ${embed}
     REQUIRES tlink tnb esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_i2s
-             esp_driver_sdspi esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition esp_rom vfs log wear_levelling
+             ${chip_requires} esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition esp_rom vfs log wear_levelling
              bt esp_hw_support esp_wifi esp_netif esp_event esp_http_server lwip json tjpgd codec2)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${board_def})

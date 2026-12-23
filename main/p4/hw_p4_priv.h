@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+// What the T-Display P4's hardware files share among themselves
+#ifndef HW_P4_PRIV_H
+#define HW_P4_PRIV_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "driver/i2c_master.h"
+#include "p4.h"
+
+// The I/O expander's pins (an XL9535 at 0x20): 0 to 7, and 10 to 17 as LilyGO numbers its second port
+enum {
+	XL_POWER_N = 0,			// the peripherals' 3.3 V: low is on, and it stays on (see hw_init)
+	XL_ANTENNA = 1,			// the antenna switch: high the one inside, low the MMCX1 socket
+	XL_LCD_RST_N = 2,
+	XL_TOUCH_RST_N = 3,
+	XL_TOUCH_INT = 4,
+	XL_ETH_RST_N = 5,		// the Ethernet chip, held in reset: not used
+	XL_AUDIO = 6,			// the speaker's amplifier and the microphone's supply
+	XL_MOTION_INT = 7,
+	XL_USB_PHY = 10,
+	XL_GPS_WAKE = 11,		// high: the GPS runs
+	XL_CLOCK_INT = 12,
+	XL_C6_WAKE = 13,
+	XL_C6_EN = 14,
+	XL_SD_N = 15,			// the card's supply: low is on
+	XL_RADIO_RST_N = 16,
+	XL_RADIO_DIO1 = 17,
+};
+bool xl_set(int pin, bool high);
+
+extern i2c_master_bus_handle_t p4_i2c1, p4_i2c2;	// GPIO 7 and 8; GPIO 20 and 21
+i2c_master_dev_handle_t p4_i2c_add(i2c_master_bus_handle_t bus, uint8_t addr, uint32_t hz);	// NULL: it doesn't answer
+bool p4_reg_write(i2c_master_dev_handle_t d, uint8_t reg, uint8_t v);
+bool p4_reg_read(i2c_master_dev_handle_t d, uint8_t reg, uint8_t *out, size_t n);
+typedef struct { uint8_t reg, val; } p4_regval_t;
+bool p4_regs(i2c_master_dev_handle_t d, const p4_regval_t *t, int n);
+
+void p4_power_init(void);		// once the settings can be read
+// A way of saving that is being tried (p4.h, SAVE_*): it begins; what could go wrong with it hasn't; it is over, and well
+enum { TRY_ON, TRY_FINE, TRY_OFF };
+void p4_try(int what, int how);
+
+// Each says whether its part answered
+bool p4_lcd_init(void);
+bool p4_touch_init(void);
+bool p4_audio_init(void);
+bool p4_motion_init(void);
+void p4_touch_poll(void);		// from the input task
+void p4_touch_sleep(bool on);		// ... held in reset, or started again
+bool p4_touch_held(void);		// a finger was on the glass the last time
+bool p4_touch_asleep(void);
+bool p4_cam_init(void);			// finds the camera's supply, and turns it off
+void p4_cam_report(char *t, size_t n, bool *ok);
+const char *p4_motion_name(void);
+uint16_t p4_lcd_id(void);
+
+#endif

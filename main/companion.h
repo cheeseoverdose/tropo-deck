@@ -69,6 +69,11 @@ void companion_on_status(int handle, int state, uint32_t done, uint32_t total, u
 uint32_t companion_fits(const char *to);
 // The page's state as JSON, into buf (COMP_JSON_MAX is enough). Returns its length; 0: it didn't fit
 size_t companion_json(char *buf, size_t max);
+#if KD_TDP4
+// The photos on the radio, from the newest but `from`: COMP_PHOTOS of them at most
+#define COMP_PHOTOS 24
+size_t companion_photos_json(char *buf, size_t max, int from);
+#endif
 
 // %XX and + of a URL's query undone, in place; false: malformed
 bool companion_urldecode(char *s);

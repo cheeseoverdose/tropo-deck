@@ -19,6 +19,7 @@ typedef struct {
 static kes_store_t cfg;
 
 static bool stack_ok, stack_tried;
+static char stack_why[56];	// it didn't start, for this reason; "" when it did, or hasn't been tried
 static kes_status_t st;
 static kes_found_t found[KES_FOUND];
 static int nfound;
@@ -36,20 +37,41 @@ static void save(void)
 static void idle_text(void)
 {
 	st.state = !cfg.dev.on ? KS_OFF : cfg.dev.known ? KS_LOOKING : KS_NONE;
-	snprintf(st.text, sizeof(st.text), "%s", stack_tried && !stack_ok ? "Bluetooth didn't start" : !cfg.dev.on ? "Off" :
+	st.failed = stack_why[0] != 0;
+	snprintf(st.text, sizeof(st.text), "%s", st.failed ? stack_why : !cfg.dev.on ? "Off" :
 		 cfg.dev.known ? "Looking for it" : "Looking for a Kestrel DROP");
 }
 
 // Bluetooth is brought up the first time something needs it (the Kestrel turned on, or a search for one) and then
 // stays up, idle when there is nothing to do. A T-Deck that never uses a Kestrel never spends the memory or the
 // battery on it. Called from the screens' task only, and never with the lock held: the stack takes a moment to start
-static void need_stack(void)
+// True: it was tried just now
+static bool need_stack(void)
 {
 	if (stack_tried)
-		return;
+		return false;
 	stack_tried = true;
+	stack_why[0] = 0;
 	stack_ok = kestrel_stack_start();
+	if (!stack_ok)
+		snprintf(stack_why, sizeof(stack_why), "Bluetooth didn't start");
+	return true;
 }
+
+#if KD_TDP4
+void kestrel_rest(void)
+{
+	static uint32_t idle_ms;		// 0: something needs it
+	if (!stack_ok || cfg.dev.on || find_on) {
+		idle_ms = 0;
+	} else if (!idle_ms) {
+		idle_ms = hw_ms() ? hw_ms() : 1;
+	} else if (hw_ms() - idle_ms > 60000u) {
+		stack_tried = stack_ok = false;
+		kestrel_stack_stop();
+	}
+}
+#endif
 
 void kestrel_init(void)
 {
@@ -58,6 +80,7 @@ void kestrel_init(void)
 		memset(&cfg, 0, sizeof(cfg));
 	cfg.dev.name[sizeof(cfg.dev.name) - 1] = 0;
 	stack_tried = stack_ok = false;
+	stack_why[0] = 0;
 	if (cfg.dev.on)
 		need_stack();
 	idle_text();
@@ -107,10 +130,11 @@ void kestrel_forget(void)
 
 void kestrel_find(bool on)
 {
-	if (on)
-		need_stack();
+	bool tried = on && need_stack();
 	app_lock();
 	find_on = on;	// the list keeps what was heard: kestrel_found gives the last half minute's
+	if (tried)
+		idle_text();
 	app_unlock();
 }
 
@@ -195,6 +219,16 @@ void kesc_state(uint8_t state, const char *text)
 	app_lock();
 	st.state = state;
 	snprintf(st.text, sizeof(st.text), "%s", text);
+	app_unlock();
+	ui_dirty_from_task();
+}
+
+void kesc_failed(const char *why)
+{
+	app_lock();
+	snprintf(stack_why, sizeof(stack_why), "%s", why);
+	stack_tried = false;
+	idle_text();
 	app_unlock();
 	ui_dirty_from_task();
 }

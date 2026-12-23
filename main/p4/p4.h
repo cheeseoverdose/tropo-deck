@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// The LilyGO T-Display P4's own hardware, beyond what hw.h asks of every board: the touch panel, the side button, the
+// antenna switch, the vibration motor, the motion sensor, the clock chip and the Wi-Fi and Bluetooth chip.
+// hw_p4*.c have it for the board; host/p4_host.c stands in for it on a computer.
+#ifndef P4_H
+#define P4_H
+
+#include "hw.h"
+
+// A time to keep where 0 means there is none
+static inline uint32_t ms_mark(uint32_t ms) { return ms ? ms : 1u; }
+
+// ---- Touch --------------------------------------------------------------------------------------------------------
+#define HW_FINGERS 2
+typedef struct {
+	uint32_t ms;			// hw_ms() when it was read
+	bool on[HW_FINGERS];		// this finger is on the glass. A finger keeps its place in the array until it lifts
+	int16_t x[HW_FINGERS], y[HW_FINGERS];	// where it is, or was when it lifted: pixels
+} hw_touch_t;
+// The next reading in which something changed, in the order they came. False: none is waiting
+bool hw_touch_next(hw_touch_t *t);
+
+// ---- The side button (BOOT on the case) ---------------------------------------------------------------------------
+enum { HW_BTN_NONE, HW_BTN_PRESS, HW_BTN_LONG };
+int hw_button(void);			// what was pressed since the last call
+
+// ---- The screen ---------------------------------------------------------------------------------------------------
+uint16_t *hw_frame(void);		// before drawing a picture: waits until the next frame is off the glass (hw_fb is it)
+void hw_screen_on(bool on);		// off: the panel sleeps and its light is out. The rest of the radio goes on
+// p4_main.c's, called by hw_init as soon as there is a screen: a card that is slow to start, or the flash being laid
+// out the first time, isn't waited for in the dark
+void p4_first_light(void);
+
+// ---- The camera ---------------------------------------------------------------------------------------------------
+// On the TFT version it is behind the hole at the top of the glass and sees whoever holds the radio. It, and all that
+// goes with it, has no power until a screen wants it (hw_p4_cam.c)
+#define CAM_W 1280
+#define CAM_H 720
+#define CAM_VIEW_W 539			// the picture on the screen: it leaves out 24 of the photo's columns at each side
+#define CAM_VIEW_H 315
+enum { CAM_OFF, CAM_STARTING, CAM_RUNNING, CAM_FAILED };
+bool hw_cam_room(void);			// there is the memory for it
+void hw_cam(bool on);			// returns at once: a task of its own starts it and stops it
+int hw_cam_state(char *why, size_t n);	// CAM_*; why: what went wrong, in a line, once it has failed
+uint32_t hw_cam_serial(void);		// moves with each picture that comes, some twelve a second; 0: none yet
+bool hw_cam_view(uint16_t *dst, int stride);	// the newest into dst, stride pixels a row, as a mirror shows it. False: none
+// The newest picture whole. It stays as it is until hw_cam_release, and the ones on the screen go on meanwhile
+typedef struct {
+	const uint8_t *px;		// CAM_W x CAM_H, three bytes a pixel
+	bool blue_first;		// ... in the order blue, green, red
+	bool flip_x, flip_y;		// taken from the right, and from the bottom, it is as others see you
+} cam_frame_t;
+bool hw_cam_hold(cam_frame_t *f);
+void hw_cam_release(void);
+
+// ---- Saving power -------------------------------------------------------------------------------------------------
+// Some of the ways to save go deep into the chip, and may not work on every board. Each is tried with a net under it: if
+// the radio stops or starts afresh in the middle of one, that one isn't used again until it is allowed again
+enum { SAVE_SCREEN, SAVE_SLOW, SAVE_WIFI, SAVE_N };	// the screen's electronics off with its light; the processor slower
+							// while the screen is off; the Wi-Fi chip off when it isn't wanted
+bool hw_save_ok(int what);		// it hasn't failed here
+void hw_save_again(int what);		// it may be tried again
+void hw_slow(bool on);			// with the screen off: the processor waits at a quarter of its speed, and works at all of it
+void hw_gps_rest(bool on);		// the GPS sleeps. It keeps the time and the satellites, so it finds itself again in seconds
+bool hw_gps_resting(void);
+bool hw_sound_on(void);			// the speaker's amplifier and the sound chip have power now
+void hw_sound_ready(void);		// they will be wanted in a moment: on, so that the first word isn't cut
+enum { C6_OFF, C6_ON };
+int hw_c6_state(void);
+
+// ---- Morse --------------------------------------------------------------------------------------------------------
+// The contacts on the expansion header, closed to ground: dot (or a hand key) on IO25, dash on IO32. The key itself,
+// with the one on the screen and the keyer, is hw_cw_key (cwscr.c)
+void hw_paddles(bool *dot, bool *dash);
+void hw_tone_set(int hz, int vol);	// CW's tone in the speaker (hw_cw_tone): vol 0 off .. 10
+
+// ---- Bits and pieces ----------------------------------------------------------------------------------------------
+void hw_antenna(bool external);		// the SX1262 on the MMCX1 socket, or on the antenna inside the case
+void hw_buzz(int ms);			// the vibration motor
+int hw_battery_ma(void);		// into the battery (charging), or out of it (negative)
+bool hw_clock_get(uint32_t *t);		// the clock chip: seconds since 2000-01-01 UTC. False: it hasn't been set
+void hw_clock_set(uint32_t t);
+bool hw_sd_retry(void);			// a card put in after the start: looks for it again
+
+// ---- The motion sensor --------------------------------------------------------------------------------------------
+// In the sensor's own axes, X towards the top of the screen: gravity's reaction in g (up is where it points), and the
+// magnetic field in microtesla with nothing taken out of it (compass.h does that)
+typedef struct {
+	uint32_t ms;
+	float a[3], m[3];
+} hw_motion_t;
+bool hw_motion_present(void);
+// Asleep until something needs it. FEEL: gravity alone, twice a second, for a hundredth of what the GPS takes
+enum { MOTION_OFF, MOTION_FEEL, MOTION_ALL };
+void hw_motion_on(int how);
+bool hw_motion(hw_motion_t *m);		// the latest reading. False: none yet
+
+// ---- The Wi-Fi and Bluetooth chip (an ESP32-C6 running ESP-Hosted) ------------------------------------------------
+// For the Wi-Fi: starts it if it isn't running, which takes a second or two, or some twenty when it doesn't answer, so
+// none of these from the screens' task. False: it doesn't answer; why says so in a line
+bool hw_c6_start(char *why, size_t n);
+void hw_c6_stop(void);			// ... which has been stopped: back into reset, if the Bluetooth isn't on
+bool hw_c6_bt(char *why, size_t n);	// for its Bluetooth, before NimBLE starts
+void hw_c6_bt_off(void);		// ... once NimBLE's host has stopped
+void hw_c6_rest(void);			// ... and once all of NimBLE has: back into reset, if the Wi-Fi isn't on
+const char *hw_c6_version(void);	// its firmware's version, "" until it has answered
+
+// ---- What was found at start-up, for the Hardware page ------------------------------------------------------------
+#define HW_REPORT_N 14
+// Part i: its name, what is known of it, and whether it is all right. False: no such part
+bool hw_report(int i, const char **name, char *text, size_t n, bool *ok);
+
+#endif

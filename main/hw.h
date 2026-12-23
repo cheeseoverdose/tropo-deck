@@ -2,8 +2,9 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The hardware as the rest of the firmware sees it. hw_tdeck.c is the LilyGO T-Deck and T-Deck Plus,
-// tbeam/hw_tbeam1w.c the LilyGO T-Beam 1W (built with KD_TBEAM1W=1); host/hw_host.c stands in for either so the
-// screens can be drawn and tested on a computer.
+// tbeam/hw_tbeam1w.c the LilyGO T-Beam 1W (built with KD_TBEAM1W=1), p4/hw_p4*.c the LilyGO T-Display P4 (built with
+// KD_TDP4=1, and with more of its own in p4/p4.h); host/hw_host.c stands in for any of them so the screens can be
+// drawn and tested on a computer.
 #ifndef HW_H
 #define HW_H
 
@@ -20,10 +21,16 @@
 #ifndef KD_TBEAM1W
 #define KD_TBEAM1W 0			// the board: main/CMakeLists.txt sets it from main/Kconfig.projbuild
 #endif
+#ifndef KD_TDP4
+#define KD_TDP4 0			// ... the T-Display P4; with neither, the T-Deck
+#endif
 
 #if KD_TBEAM1W
 #define OLED_W 128
 #define OLED_H 64
+#elif KD_TDP4
+#define LCD_W 540
+#define LCD_H 1168
 #else
 #define LCD_W 320
 #define LCD_H 240
@@ -56,11 +63,14 @@ bool hw_oled_is_on(void);
 void hw_oled_contrast(uint8_t level);	// 0 .. 255
 void hw_oled_flip(bool flip);		// turned 180 degrees
 #else
-// Display: a 320 x 240 RGB565 frame (native byte order) pushed whole
+// Display: an LCD_W x LCD_H RGB565 frame (native byte order) pushed whole. On the T-Display P4 the frame after a flush
+// is another one, with an older picture in it: every picture is drawn whole
 uint16_t *hw_fb(void);
 void hw_flush(void);
 void hw_backlight(uint8_t level);	// 0 off .. 16 brightest
+#if !KD_TDP4
 void hw_kb_light(uint8_t level);	// keyboard backlight, 0 off .. 255
+#endif
 #endif
 
 // Input: the next key, or K_NONE
@@ -69,7 +79,9 @@ int hw_key(void);
 // Power
 int hw_battery_mv(void);
 int hw_battery_pct(void);		// -1 unknown
+#if !KD_TDP4				// (the T-Display P4 has a switch for its battery)
 void hw_power_off(void);
+#endif
 
 // Storage: the microSD card mounted at hw_sd_root(), and a FAT partition in flash at hw_flash_root()
 bool hw_sd_ok(void);
@@ -85,8 +97,9 @@ void hw_gps_write(const char *s);
 // Speaker (the T-Beam has none: its LED blinks instead)
 void hw_beep(int hz, int ms);
 // The Morse key's contact, closed: the T-Beam's IO17 button or the T-Deck's trackball press, and so a key wired
-// from that pin to ground (docs/cw.md). Read by the radio task every few milliseconds in CW mode, and by the
-// T-Deck's Voice screen, where it is the talk key
+// from that pin to ground (docs/cw.md); on the T-Display P4 the key on its expansion header or the one on its screen,
+// through the keyer when that is a paddle (p4/keyer.h). Read by the radio task every few milliseconds in CW mode, and
+// by the T-Deck's Voice screen, where it is the talk key
 bool hw_cw_key(void);
 
 #if !KD_TBEAM1W
@@ -118,6 +131,16 @@ int8_t hw_rf_min_dbm(void);
 int8_t hw_rf_max_dbm(void);
 // False while the transmitter is too hot to key (the T-Beam 1W's amplifier, by its temperature sensor)
 bool hw_rf_tx_ok(void);
+
+#if KD_TDP4
+// The radio chip's reset line, which is on the board's I/O expander (its DIO1 is too, so radio.c asks the chip itself)
+void hw_radio_reset(bool released);
+// In CW mode: the carrier is on, ours or one being heard, and the speaker sounds it. off: CW mode is over
+enum { HW_TONE_OFF, HW_TONE_UP, HW_TONE_DOWN };
+void hw_cw_tone(int state);
+// The radio is in the middle of a burst: the processor doesn't slow down meanwhile, however idle it is
+void hw_busy(bool on);
+#endif
 
 #if KD_TBEAM1W
 int hw_pa_temp_c10(void);		// the amplifier's temperature, 0.1 degree C; INT16_MIN unknown

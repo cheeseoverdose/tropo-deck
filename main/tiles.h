@@ -24,5 +24,8 @@ const char *tiles_info(void);
 // A 256 x 256 RGB565 tile, or NULL; *empty when the pack has nothing there (the sea, or off the map)
 const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty);
 const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, bool *empty);
+// The same read straight off the card into px (256 x 256), nothing kept: for the T-Display P4, whose map keeps its own
+// tiles and reads them in a task of their own (p4/tcache.c). One caller at a time, and never beside tiles_open
+bool tiles_read(int layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty);
 void tiles_flush(void);
 #endif

@@ -38,7 +38,7 @@ function node(tag) {
 }
 const els = {};
 for (const i of ids) els[i] = node("div");
-const sent = [], gets = [], sounds = [];
+const sent = [], gets = [], sounds = [], later = [];
 let cwAnswer = () => JSON.parse(JSON.stringify(cwState));
 // A sound clock that only notes what it is told to play
 class FakeAudio {
@@ -51,6 +51,8 @@ class FakeAudio {
   }
 }
 let answer = () => ({ ok: true });
+const photoState = process.argv[5] ? JSON.parse(fs.readFileSync(process.argv[5], "utf8")) : null;
+let photoAnswer = () => JSON.parse(JSON.stringify(photoState));
 const sandbox = {
   document: { getElementById: (i) => els[i], createElement: (t) => node(t), title: "" },
   location: { href: "" },
@@ -62,9 +64,10 @@ const sandbox = {
     }
     gets.push(path);
     if (path.startsWith("/api/cw")) return { ok: true, json: async () => cwAnswer(path) };
+    if (path.startsWith("/api/app/photos")) return { ok: true, json: async () => photoAnswer(path) };
     return { ok: true, json: async () => JSON.parse(JSON.stringify(state)) };
   },
-  setTimeout: () => 0, clearTimeout: () => {}, confirm: () => true, alert: () => {}, Date, Math, String, JSON, Error,
+  setTimeout: (f, ms) => { later.push({ f, ms }); return 0; }, clearTimeout: () => {}, confirm: () => true, alert: () => {}, Date, Math, String, JSON, Error,
   encodeURIComponent, console, AudioContext: FakeAudio,
 };
 const run = new Function(...Object.keys(sandbox), script + "\nreturn { refresh, draw, target, fits, getSt: () => st, cwPoll, getCw: () => cw, safeName };");
@@ -219,6 +222,66 @@ const tick = () => new Promise((r) => setImmediate(r));
   sent.length = 0;
   await els["cw-save"].click();
   check(sent.length === 1 && sent[0].path === "/api/cw/set?wpm=22&mhz=432.400&power=" + cwState.power + "&over=" + cwState.over, "Save sends CW's settings");
+
+  // ---- The photos, on a radio that has a camera ------------------------------------------------------------------
+  check(els.photocard.hidden && !gets.some((p) => p.includes("photo")), "a radio without a camera has no photos card, and isn't asked");
+  if (photoState) {
+    const nice = photoState.photos.find((p) => p.lat !== undefined && !p.in), came = photoState.photos.find((p) => p.in);
+    state.photos = photoState.total;
+    gets.length = 0;
+    await page.refresh();
+    await tick(); await tick(); await tick();
+    check(!els.photocard.hidden && gets.includes("/api/app/photos?from=0") && els.pics.children.length === photoState.photos.length,
+      "with one, every photo is there");
+    const at = (p) => els.pics.children[photoState.photos.indexOf(p)];
+    const url = (p) => "/api/app/photo?name=" + encodeURIComponent(p.name) + "&in=" + (p.in ? 1 : 0) + "&v=" + p.size + "." + p.turn;
+    check(at(nice).children[0].tag === "img" && at(nice).children[0].src === url(nice) + "&small=1",
+      "... as its small copy");
+    check(at(came).textContent.includes(came.who), "one that came says whose it is");
+    const broken = photoState.photos.find((p) => p.ok === false);
+    check(broken && at(broken).children.every((c) => c.tag !== "img") && at(broken).textContent.includes(broken.name),
+      "one that can't be shown is its name");
+    at(nice).click();
+    check(!els.photo.hidden && els.photo.children[0].src === url(nice) &&
+      els.photo.textContent.includes("-39.20100, 175.56000") && els.photo.textContent.includes("2026"), "tapped, it is big, with when and where");
+    const acts = els.photo.children.at(-1).children;
+    acts[0].click();
+    check(sandbox.location.href === url(nice) + "&save=1", "Save fetches the file");
+    sent.length = 0;
+    const left = Object.assign(JSON.parse(JSON.stringify(photoState)), { total: photoState.total - 1 });
+    left.photos = left.photos.filter((p) => p.name !== nice.name);
+    photoAnswer = () => left;
+    await acts[1].click();
+    await tick(); await tick(); await tick();
+    check(sent.length === 1 && sent[0].path === "/api/app/photo/delete?name=" + encodeURIComponent(nice.name) + "&in=0" &&
+      sent[0].headers["X-Tropo"] === "1" && els.photo.hidden && els.pics.children.length === left.photos.length, "Delete takes it off the radio and the page");
+    // one that came a moment ago, which the radio hasn't looked into yet
+    left.total++;
+    left.photos.unshift({ name: "new.jpg", in: true, when: 0, size: 0, w: 0, h: 0, ok: null, small: false, turn: 0, who: "" });
+    state.photos = left.total;
+    later.length = 0;
+    await page.refresh();
+    await tick(); await tick(); await tick();
+    const again = later.find((t) => t.ms === 1000);
+    check(els.pics.children.length === left.photos.length && els.pics.children[0].children.every((c) => c.tag !== "img") && again,
+      "one not looked into yet has no picture, and is asked for again");
+    Object.assign(left.photos[0], { ok: true, size: 900, w: 640, h: 480, who: "ZL2TDK-7" });
+    later.length = 0;
+    await again.f();
+    await tick(); await tick(); await tick();
+    check(els.pics.children[0].children[0].src === url(left.photos[0]) + "&small=1" && !later.some((t) => t.ms === 1000),
+      "... until it is there");
+    state.photos = 40;
+    photoAnswer = (path) => ({ total: 40, from: +path.split("=")[1], photos: Array.from({ length: Math.min(24, 40 - +path.split("=")[1]) },
+      (_, i) => ({ name: "<b>" + i, in: false, when: 0, size: 5, w: 1, h: 1, ok: true, small: true, turn: 1, who: "" })) });
+    await page.refresh();
+    await tick(); await tick(); await tick();
+    check(els.pics.children.length === 24 && !els.more.hidden && els.pics.children[0].children[0].style.transform.startsWith("rotate(90deg)"),
+      "24 at a time, each the right way up");
+    await els.more.click();
+    await tick(); await tick(); await tick();
+    check(els.pics.children.length === 40 && els.more.hidden, "and the rest when they are asked for");
+  }
 
   console.log("page: " + checks + " checks, " + fails + " failed");
   process.exit(fails ? 1 : 0);

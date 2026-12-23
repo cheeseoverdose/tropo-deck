@@ -56,3 +56,24 @@ bool radio_wspr(const wspr_job_t *job)
 	return true;
 }
 void radio_wspr_cancel(void) {}
+
+#if KD_TDP4
+// SSTV: the same
+sstv_job_t sim_tv_job;
+int sim_tv_jobs;
+bool radio_sstv(const sstv_job_t *job)
+{
+	if (R.tv == TV_WAITING || R.tv == TV_SENDING || R.wspr_sym || !R.present)
+		return false;
+	sim_tv_job = *job;
+	sim_tv_jobs++;
+	R.tv = TV_WAITING;
+	R.tv_line = 0;
+	return true;
+}
+void radio_sstv_cancel(void)
+{
+	if (R.tv == TV_WAITING || R.tv == TV_SENDING)
+		R.tv = TV_STOPPED;
+}
+#endif

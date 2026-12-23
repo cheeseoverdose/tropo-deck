@@ -7,3 +7,4 @@ managed_components/
 __pycache__/
 *.pyc
 build-tbeam1w/
+build-tdp4/
