@@ -1153,15 +1153,18 @@ NAME_AREAS = {
 SAME = 0.03  # degrees: two places of one name further apart than this (about 3 km) are two places
 WIDE = 0.12  # but where only one place has the name, its lettering on the topo map may be this far off (a big bay's)
 FEW_NAMES = 20  # fewer than this from the topo map's own list, and the list isn't believed
+FAR = 40  # how many of the topo map's own names are written over it when it's zoomed right out
 
-# NZ Gazetteer feature types that are worth a name on a sea-floor map: (letters in the type, point or area, rank)
+# NZ Gazetteer feature types that are worth a name on a sea-floor map: (letters in the type, a point, water or
+# another area as in sea.write_names(), rank)
 KINDS = (("reef", "p", 1), ("pinnacle", "p", 1), ("shoal", "p", 1), ("bank", "p", 1), ("rock", "p", 1),
          ("stack", "p", 2), ("ledge", "p", 1), ("seamount", "p", 1), ("knoll", "p", 1), ("islet", "p", 2),
-         ("passage", "a", 2), ("channel", "a", 2), ("strait", "a", 2), ("bay", "a", 2), ("bight", "a", 2),
-         ("cove", "a", 2), ("inlet", "a", 2), ("harbour", "a", 2), ("anchorage", "a", 2), ("beach", "a", 2),
+         ("passage", "w", 2), ("channel", "w", 2), ("strait", "w", 2), ("bay", "w", 2), ("bight", "w", 2),
+         ("cove", "w", 2), ("inlet", "w", 2), ("harbour", "w", 2), ("anchorage", "w", 2), ("beach", "a", 2),
          ("point", "a", 2), ("cape", "a", 2), ("head", "a", 2), ("cave", "p", 2), ("arch", "p", 2),
          ("island", "a", 2))
 SEA_ONLY = ("reef", "pinnacle", "shoal", "bank", "ledge", "seamount", "knoll", "passage", "channel")
+TOWNS = ("town", "city", "suburb", "village", "locality")  # named on the topo map, too small to read from far out
 
 
 def read_names(path):
@@ -1177,7 +1180,10 @@ def read_names(path):
                 rank = int(r[4]) if r[4] else 2
             except ValueError:
                 continue
-            rows.append((r[0], lat, lon, r[3] if r[3] in ("p", "a") else "p", rank, r[5], r[6].lower()))
+            kind = r[3] if r[3] in ("p", "a", "w") else "p"
+            if kind == "a" and any(k == "w" and plain(r[0]).endswith(word) for word, k, _ in KINDS):
+                kind = "w"  # a bay
+            rows.append((r[0], lat, lon, kind, rank, r[5], r[6].lower()))
     return rows
 
 
@@ -1255,17 +1261,52 @@ def printed_names(features):
     return out
 
 
+def new_names(names, have):
+    """Those of the charts' names that the Gazetteer (have) hasn't. On a chart a big bay's name may be a good way off."""
+    places = by_place((name, lon, lat) for name, kind, lon, lat in have)
+    water = {word for word, k, _ in KINDS if k == "w"}
+    return [n for n in names if not is_there(places, plain(n[0]), n[2], n[3], WIDE if n[1] in water else SAME)]
+
+
+def far_names(on_map, features):
+    """The topo map's own names that are written over it as well, at the zooms where its print is too small to read:
+    (lon, lat, text, kind, rank, zoom), the biggest in print first, and the first third of them of a higher rank. Zoom
+    10 is its 1:250,000 maps at a sixth of their size: only the FAR biggest have room there, and no rocks. Zoom 13 is
+    its 1:50,000 ones at a quarter. on_map: from choose_names(); features: the topo map's names as LINZ lists them,
+    with the size each is printed in"""
+    sizes = {}
+    for f in features:
+        p = f.get("properties") or {}
+        try:
+            size = float(p.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0.0
+        for k in forms(str(p.get("name") or "")):
+            sizes[k] = max(size, sizes.get(k, 0.0))
+    order = ("town", "city", "island", "harbour", "bay")  # where the sizes don't say
+    rows = sorted(set(on_map), key=lambda r: (-max(sizes.get(k, 0.0) for k in forms(r[2])),
+                                              order.index(r[4]) if r[4] in order else len(order), r[2]))
+    return [r[:4] + (1 if i < len(some) / 3 else 2, z)
+            for z, some in ((10, [r for r in rows if r[3] != "p"][:FAR]), (13, rows)) for i, r in enumerate(some)]
+
+
 def is_there(places, key, lon, lat, far=SAME):
     """Is there a place of this name about here?"""
     return any(abs(x - lon) < far and abs(y - lat) < far for x, y in places.get(key, ()))
 
 
-def choose_names(rows, official, printed):
+def choose_names(rows, official, printed, on_map=None):
     """What the map names, as (lon, lat, text, kind, rank), and the local names with no place yet.
     rows: sea_names.csv; official: the Gazetteer's and the charts' (None: they couldn't be asked); printed: the
-    names the topo map already prints, as by_place() makes them (None: not known)."""
+    names the topo map already prints, as by_place() makes them (None: not known). on_map: a list that gets the names
+    left to the topo map, of the sea, the shore and the towns: (lon, lat, text, kind, what sort of place)."""
     where = by_place((name, lon, lat) for name, kind, lon, lat in official or ())
     points, unplaced, shown = [], [], {}
+
+    def prints(name, lon, lat):
+        """Does the topo map print this name here, alone or in a longer one ("Kawhitu or Stanley Island")?"""
+        words = " %s " % plain(name)
+        return any(words in " %s " % k and is_there(printed, k, lon, lat) for k in printed)
     for name, lat, lon, kind, rank, at, area in rows:
         if lat is None:
             box = NAME_AREAS.get(area, (-180.0, -90.0, 180.0, 90.0))
@@ -1280,25 +1321,26 @@ def choose_names(rows, official, printed):
             on_topo = printed is not None and is_there(printed, under, lon, lat)
             if printed is None or on_topo:
                 shown.setdefault(under, []).append((lon, lat))  # the topo map has it: only a local name is added
-            if on_topo and under == plain(name):
+            if on_topo and prints(name, lon, lat):
                 continue
         points.append((lon, lat, name, kind, rank))
         shown.setdefault(plain(name), []).append((lon, lat))
+    local = by_place((p[2], p[0], p[1]) for p in points)
     every = {}
     for name, ftype, lon, lat in official or ():
         for k in forms(name):
             every.setdefault(k, []).append((lon, lat))
     for name, ftype, lon, lat in official or ():
         key = plain(name)
-        if any(is_there(shown, k, lon, lat) for k in forms(name)):
+        kind = next((k for k in KINDS + tuple((t, "a", 2) for t in TOWNS) if k[0] in ftype.lower()), None)
+        on_topo = printed is not None and any(
+            is_there(printed, k, lon, lat, WIDE if all(is_there({k: [(lon, lat)]}, k, *p) for p in every[k]) else SAME)
+            for k in forms(name))
+        if on_topo and on_map is not None and kind and not any(is_there(local, k, lon, lat) for k in forms(name)):
+            on_map.append((lon, lat, name, kind[1], kind[0]))
+        if on_topo or any(is_there(shown, k, lon, lat) for k in forms(name)):
             continue
-        if printed is not None and any(
-                is_there(printed, k, lon, lat, WIDE if all(is_there({k: [(lon, lat)]}, k, *p) for p in every[k]) else SAME)
-                for k in forms(name)):
-            continue
-        low = ftype.lower()
-        kind = next((k for k in KINDS if k[0] in low), None)
-        if kind is None or (printed is None and kind[0] not in SEA_ONLY):
+        if kind is None or kind[0] in TOWNS or (printed is None and kind[0] not in SEA_ONLY):
             continue  # not a sea name; or one the topo map most likely prints, when that can't be checked
         shown.setdefault(key, []).append((lon, lat))
         points.append((lon, lat, name, kind[1], kind[2]))
@@ -1607,6 +1649,8 @@ class Coast:
         self.topo = topo
         self.sources = sorted(sources, key=lambda s: s.rank)
         self.names = names
+        self.named = None  # name_points(), once they've been asked for
+        self.on_topo = []  # printed_points(), before those outside the map's limits are left off
         self.areas = areas
         self.west = west
         self.sea_rgb = sea_rgb
@@ -1814,17 +1858,23 @@ class Coast:
         return got
 
     # -- the names
+    def printed_points(self):
+        """The topo map's own names to write over it as well, where its print is too small (after name_points())"""
+        return [p for p in self.on_topo if bool(self.within(np.array([p[0]]), np.array([p[1]]))[0])]
+
     def name_points(self):
         if self.names is None:
             return []
+        if self.named is not None:  # they were asked for already
+            return self.named
         points, unplaced = self.names()
         self.limits()
-        keep = []
+        keep = self.named = []
         for p in points:
             if bool(self.within(np.array([p[0]]), np.array([p[1]]))[0]):
                 keep.append(p)
         for c in self.closed:
-            keep.append(((c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2, short_name(c.name), "a", 9))
+            keep.append(((c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2, short_name(c.name), "x", 0))
         self.say("Names: %d on the map%s" % (len(keep) - len(self.closed), "" if not unplaced else (
             "; %d local ones have no place yet (sea_names.csv): %s" % (len(unplaced), ", ".join(unplaced[:60])))))
         return keep
@@ -2049,10 +2099,13 @@ def real(a, bm, net):
         try:  # and the names on the charts, which have some the Gazetteer hasn't
             extra = chart_names(wfs.features(LAYER_SEA_NAMES, box))
             say("LINZ's charts have %d names of sea places in the area." % len(extra))
-            official = (official or []) + extra
+            official = (official or []) + new_names(extra, official or [])
         except NotUsable:
             pass  # the Gazetteer has nearly all of them
-        return choose_names(rows, official, printed)
+        on_map = []
+        got = choose_names(rows, official, printed, on_map)
+        coast.on_topo = far_names(on_map, feats) if printed is not None else []
+        return got
     coast.names = names
     coast.sources.append(Chart(chart, coast.bounds(), lambda lon, lat: coast.within(lon, lat, land=True)[1], say))
     coast.sources.sort(key=lambda s: s.rank)

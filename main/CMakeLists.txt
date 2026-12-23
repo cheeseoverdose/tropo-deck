@@ -18,8 +18,8 @@ if(CONFIG_KD_BOARD_TBEAM1W)
     set(board_def KD_TBEAM1W=1)
 else()
     # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md), the T-Deck's only Bluetooth device
-    set(board app_main.c hw_tdeck.c tiles.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
-              voice.c ui/gfx.c ui/ui.c)
+    set(board app_main.c hw_tdeck.c tiles.c names.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c
+              kestrel_nimble.c voice.c ui/gfx.c ui/ui.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0)
 endif()

@@ -5,13 +5,15 @@
 //   /maps/topo/<z>/<cx>_<cy>.tdp     LINZ Topo50 and Topo250
 //   /maps/aerial/<z>/<cx>_<cy>.tdp   LINZ's aerial photos
 //   /maps/sea/<z>/<cx>_<cy>.tdp      the sea floor: topo tiles with the depths drawn on their sea, only where
-//                                    there are depths (the map screen shows the topo pack everywhere else)
+//                                    there are depths (the map screen shows the topo pack everywhere else); its
+//                                    names are beside them (names.c)
 // one file per block of 64 x 64 Web Mercator tiles (cx = x / 64, cy = y / 64). A file: "TDPK", version, zoom, the
 // tiles' format, the block, then 4096 index entries (offset, length; length 0: no tile, the sea), then the tiles.
 // Format 0 (topo, sea): its palette (count, then RGB565 little endian) and the zlib-packed 256 x 256 palette indices.
 // Format 1 (aerial): a baseline JPEG, 256 x 256 (components/tjpgd). Decoded tiles stay in PSRAM, the most recently
 // used kept, whichever pack they came from.
 #include "tiles.h"
+#include "names.h"
 #include "hw.h"
 #include "tjpgd.h"
 #include <stdio.h>
@@ -136,6 +138,7 @@ bool tiles_open(const char *sd_root)
 {
 	for (int i = 0; i < TILES_LAYERS; i++)
 		open_layer(&L[i], sd_root);
+	names_open(sd_root);
 	if (!zbuf)
 		zbuf = BIGALLOC(256 * 256);
 	if (!idx)

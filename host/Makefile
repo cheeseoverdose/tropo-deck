@@ -8,16 +8,20 @@ TL = ../components/tlink
 TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
-all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion \
+all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox $(BIN)/test_companion \
 	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I$(TL)/include $< $(TLSRC) -lm -o $@
 
-$(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/tiles.h ../components/tjpgd/tjpgd.c
+$(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/tiles.h ../main/names.c ../main/names.h ../components/tjpgd/tjpgd.c
 	@mkdir -p $(BIN)
-	$(CC) $(CFLAGS) -I../main -I../components/tjpgd test_tiles.c ../main/tiles.c ../components/tjpgd/tjpgd.c -lz -o $@
+	$(CC) $(CFLAGS) -I../main -I../components/tjpgd test_tiles.c ../main/tiles.c ../main/names.c ../components/tjpgd/tjpgd.c -lz -lm -o $@
+
+$(BIN)/test_names: test_names.c ../main/names.c ../main/names.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -I../main test_names.c ../main/names.c -lm -o $@
 
 $(BIN)/test_inbox: test_inbox.c ../main/inbox.c ../main/inbox.h
 	@mkdir -p $(BIN)
@@ -28,6 +32,7 @@ test: all
 	$(BIN)/test_link
 	$(BIN)/test_smodem
 	$(BIN)/test_tiles
+	$(BIN)/test_names
 	$(BIN)/test_inbox
 	$(BIN)/test_companion $(BIN)/companion-state.json
 	$(BIN)/test_wspr
@@ -60,7 +65,7 @@ $(BIN)/libcodec2.a: $(C2OBJ)
 # The screens, drawn on the computer with a test map pack
 TNB = ../components/tnb
 APPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
-	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/scr_map.c \
+	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/scr_map.c \
 	../main/scr_main.c ../main/scr_extra.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c
 TNBSRC = $(wildcard $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
 SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include -I../components/tjpgd -I$(C2)/include
@@ -83,7 +88,7 @@ $(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_kestrel $(BIN)/test_voice: $(
 	$(CC) $(SIMFLAGS) -Werror $^ -lm -o $@
 
 # Everything that takes bytes from outside, given wrong ones by the thousand
-$(BIN)/test_random: test_random.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) ../main/tiles.c ../components/tjpgd/tjpgd.c $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a quad_jpeg.h
+$(BIN)/test_random: test_random.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) ../main/tiles.c ../main/names.c ../components/tjpgd/tjpgd.c $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a quad_jpeg.h
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $(filter-out %.h,$^) -lz -lm -o $@
 

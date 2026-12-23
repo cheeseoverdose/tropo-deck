@@ -9,7 +9,7 @@
 #   area     where to look for it: cuvier, great mercury, mercury, mercury bay, tairua, aldermen or mayor. There
 #            are many Rocky Bays; one found twice in its area is left off too.
 #   kind     p: a spot (a rock, a reef, a pinnacle, a dive site): it gets a cross.  a: an area (a bay, a point).
-#   rank     0: shown from zoom 13;  1: from zoom 14;  2: from zoom 15.
+#   rank     0: shown from zoom 12;  1: from zoom 13;  2: from zoom 14.
 #   source   where the name comes from.
 #
 # Positions marked "survey site" are where Waikato Regional Council's reef divers worked, at the named place.
