@@ -11,6 +11,7 @@
 #include "app.h"
 #include "ui/ui.h"
 #include "tiles.h"
+#include "names.h"
 #include "navigate/nav_geo.h"
 #include <math.h>
 #include <stdlib.h>
@@ -141,19 +142,43 @@ static uint32_t m_per_px10(void)
 }
 
 // ---- Tiles --------------------------------------------------------------------------------------------------------
+// A color with room between its red, green and blue for all three to be mixed at once
+static inline uint32_t wide(uint16_t c) { return (c | (uint32_t)c << 16) & 0x07E0F81Fu; }
+static inline uint32_t mix(uint32_t a, uint32_t b, uint32_t n) { return (a + ((b - a) * n >> 5)) & 0x07E0F81Fu; }
+
+// Pixel i of f to each of the tile's, as 32nds of one of the tile's pixels from the middle of its first
+static inline int tile_at(int i, int f, int first)
+{
+	int v = first * 32 + (2 * i + 1) * 16 / f - 16;
+	return v < 0 ? 0 : v > 255 * 32 ? 255 * 32 : v;
+}
+
+// Part of tile t from (ox, oy), w x h of its pixels, magnified f times to the screen at (sx, sy), smoothly: its names
+// and lines have no steps. Each row of the screen is mixed from two of the tile's, stretched along once and kept
 static void draw_scaled(const uint16_t *t, int sx, int sy, int f, int ox, int oy, int w, int h)
 {
-	// part of tile t from (ox, oy), w x h source pixels, magnified f times to the screen at (sx, sy)
-	uint16_t *fb = hw_fb();
-	for (int j = 0; j < h * f; j++) {
-		int yy = sy + j;
-		if (yy < MAP_Y || yy >= LCD_H)
-			continue;
-		const uint16_t *row = t + (oy + j / f) * 256 + ox;
-		for (int i = 0; i < w * f; i++) {
-			int xx = sx + i;
-			if (xx >= 0 && xx < LCD_W)
-				fb[yy * LCD_W + xx] = row[i / f];
+	static uint32_t line[2][LCD_W];
+	int have[2] = { -1, -1 };
+	int x0 = sx > 0 ? sx : 0, x1 = sx + w * f < LCD_W ? sx + w * f : LCD_W;
+	int y0 = sy > MAP_Y ? sy : MAP_Y, y1 = sy + h * f < LCD_H ? sy + h * f : LCD_H;
+	for (int y = y0; y < y1; y++) {
+		int v = tile_at(y - sy, f, oy), r[2] = { v >> 5, v >> 5 < 255 ? (v >> 5) + 1 : 255 };
+		for (int k = 0; k < 2; k++) {
+			uint32_t *l = line[r[k] & 1];
+			if (have[r[k] & 1] == r[k])
+				continue;
+			have[r[k] & 1] = r[k];
+			const uint16_t *row = t + r[k] * 256;
+			for (int x = x0; x < x1; x++) {
+				int u = tile_at(x - sx, f, ox), c = u >> 5;
+				l[x] = mix(wide(row[c]), wide(row[c < 255 ? c + 1 : 255]), (uint32_t)u & 31);
+			}
+		}
+		const uint32_t *a = line[r[0] & 1], *b = line[r[1] & 1];
+		uint16_t *d = hw_fb() + y * LCD_W;
+		for (int x = x0; x < x1; x++) {
+			uint32_t c = mix(a[x], b[x], (uint32_t)v & 31);
+			d[x] = (uint16_t)(c | c >> 16);
 		}
 	}
 }
@@ -310,6 +335,73 @@ static void draw_me(const nav_view_t *v)
 	}
 }
 
+// ---- The sea floor's names (names.c) --------------------------------------------------------------------------------
+static const font_t *name_font(const name_t *n, bool small)
+{
+	int from = n->kind == 'x' ? 13 : n->rank <= 1 ? 0 : 16;	// the zoom it is in the bigger letters from
+	return !small && zv >= from ? &F8 : &F6;
+}
+
+static int name_size(const name_t *n, bool small, int *h)
+{
+	const font_t *f = name_font(n, small);
+	int w = 0, lines = 0;
+	for (const char *s = n->text; s; s = strchr(s, '\n') ? strchr(s, '\n') + 1 : NULL) {
+		int l = (int)strcspn(s, "\n") * f->w;
+		w = l > w ? l : w;
+		lines++;
+	}
+	*h = lines * f->h;
+	return w;
+}
+
+// Its lettering, dx and dy off where it goes. These fonts have no macrons: the letter, and a bar over it
+static void name_text(const nput_t *p, int dx, int dy, uint16_t c)
+{
+	const font_t *f = name_font(p->n, p->small);
+	int y = p->ty + dy;
+	for (const char *s = p->n->text; s; y += f->h) {
+		int l = (int)strcspn(s, "\n"), room = p->w - l * f->w;
+		int x = p->tx + dx + (p->side < 0 ? 0 : p->side > 0 ? room : room / 2);
+		for (int i = 0; i < l; i++, x += f->w) {
+			uint8_t b = (uint8_t)s[i];
+			bool bar = b >= 0x80 && b <= 0x89;
+			char one[2] = { bar ? "aeiouAEIOU"[b - 0x80] : (char)b, 0 };
+			g_text(f, x, y, one, c);
+			if (bar)
+				g_hline(x + 1, y + (b < 0x85 ? f->ascent * 3 / 10 : 0), f->w - 2, c);
+		}
+		s = s[l] ? s + l + 1 : NULL;
+	}
+}
+
+static void draw_names(void)
+{
+	static EXT_BSS nput_t put[NAMES_SHOWN];
+	// clear of the lines at the top, the north arrow, the scale and the credit
+	const nbox_t taken[] = { { 0, MAP_Y, LCD_W, MAP_Y + 15 }, { LCD_W - 22, MAP_Y, LCD_W, MAP_Y + 46 },
+				 { 0, LCD_H - 24, 170, LCD_H }, { LCD_W - 132, LCD_H - 21, LCD_W, LCD_H } };
+	const nview_t v = { .zoom = zv, .view = { 0, MAP_Y, LCD_W, LCD_H }, .taken = taken,
+			    .ntaken = sizeof(taken) / sizeof(taken[0]), .at = to_screen, .size = name_size, .gap = 6 };
+	int n = names_place(&v, put);
+	const uint16_t white = RGB(255, 255, 255), black = RGB(0, 0, 0);
+	for (int i = n - 1; i >= 0; i--) {	// the most important last, on top
+		const nput_t *p = &put[i];
+		if (p->cross) {
+			g_fill(p->x - 4, p->y - 2, 9, 5, white);
+			g_fill(p->x - 2, p->y - 4, 5, 9, white);
+			g_fill(p->x - 3, p->y - 1, 7, 3, black);
+			g_fill(p->x - 1, p->y - 3, 3, 7, black);
+		}
+		if (!p->w)
+			continue;
+		for (int k = 0; k < 9; k++)	// white all round, so it reads on any depth
+			if (k != 4)
+				name_text(p, k % 3 - 1, k / 3 - 1, white);
+		name_text(p, 0, 0, p->n->kind == 'w' ? RGB(0, 56, 150) : p->n->kind == 'x' ? RGB(190, 16, 16) : black);
+	}
+}
+
 static void draw_scale(void)
 {
 	uint32_t mpp10 = m_per_px10();
@@ -419,6 +511,8 @@ static void map_draw(screen_t *s)
 	g_clip(0, MAP_Y, LCD_W, MAP_H);
 	draw_tiles();
 	g_clip(0, MAP_Y, LCD_W, MAP_H);
+	if (tiles_layer() == TILES_SEA)
+		draw_names();
 	app_lock();
 	if (heard_mode) {
 		navigate_aprs_each(app_time(), NAV_APRS_SHOW_S, aprs_pt, NULL);

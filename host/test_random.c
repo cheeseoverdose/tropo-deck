@@ -3,9 +3,9 @@
 //
 // Bytes from outside that are wrong. Everything on a T-Deck that takes bytes it didn't make itself is given
 // thousands of them here: the codec's frames and memos as files, messages off the link, APRS frames, the link's own
-// headers and blocks, the GPS's sentences, the Kestrel's Bluetooth advertisements, map tiles off the card. Random,
-// cut short, a bit wrong, nearly right. None of it may crash, hang, write outside its own memory or leave a file
-// where none belongs, and after each lot the real thing must still work.
+// headers and blocks, the GPS's sentences, the Kestrel's Bluetooth advertisements, map tiles and the sea floor's names
+// off the card. Random, cut short, a bit wrong, nearly right. None of it may crash, hang, write outside its own memory
+// or leave a file where none belongs, and after each lot the real thing must still work.
 //
 // The numbers come from one generator with a fixed start, so a run is the same every time (give another number of
 // rounds as the first argument for a longer one). GitHub's workflow runs this, and every other test here, a second
@@ -21,6 +21,7 @@
 #include "companion.h"
 #include "inbox.h"
 #include "kestrel_parse.h"
+#include "names.h"
 #include "tiles.h"
 #include "voice.h"
 #include "aprs/ax25.h"
@@ -61,6 +62,18 @@ static void fill(uint8_t *p, uint32_t n)
 		p[i] = (uint8_t)rnd();
 }
 static uint32_t rnd32(void *c) { (void)c; return rnd(); }
+
+// A screen for the sea floor's names: where a place is on it, and how big a name is
+static void name_at(int32_t lat, int32_t lon, int *x, int *y)
+{
+	*x = 160 + (int)(((int64_t)lon - 1758700000) / 4000);
+	*y = 120 - (int)(((int64_t)lat + 366400000) / 4000);
+}
+static int name_size(const name_t *n, bool small, int *h)
+{
+	*h = small ? 12 : 16;
+	return (int)strlen(n->text) * (small ? 6 : 8);
+}
 
 // The voice task, until it has nothing left to do
 static void voice_runs(void)
@@ -580,6 +593,53 @@ int main(int argc, char **argv)
 		snprintf(what, sizeof(what), "map tiles: %d damaged ones (%d still drew something), and then a whole photo draws right",
 			 rounds / 3, drawn);
 		check(px != NULL && (px[64 * 256 + 64] >> 11) > 20 && (px[64 * 256 + 192] >> 11) < 10, what);
+	}
+
+	// ---- The sea floor's names off the card ----------------------------------------------------------------------------
+	{
+		static const char real_names[] = "# names 1\n"
+			"-36.6400\t175.8700\tx\t0\t11\t22\tTe Whanganui-o-Hei /|Cathedral Cove Marine|Reserve: no fishing\n"
+			"-36.6420\t175.8710\tp\t0\t12\t22\tNever Fail Rock\n"
+			"-36.6440\t175.8650\tW\t1\t13\t13\tT\xC5\xAB" "hua Bay\n"
+			"-36.6380\t175.8750\ta\t2\t14\t22\tRed Head\n";
+		static const char telling[] = "\t\n|-.019pwax";	// what means something in it
+		static uint8_t text[sizeof(real_names) + 400];
+		char path[300];
+		static nput_t put[NAMES_SHOWN];
+		int kept = 0, placed = 0, off = 0;
+		snprintf(cmd, sizeof(cmd), "mkdir -p %s/maps/sea", root);
+		check(system(cmd) == 0, "(a folder for the names)");
+		snprintf(path, sizeof(path), "%s/maps/sea/names.txt", root);
+		for (int i = 0; i <= rounds; i++) {
+			uint32_t n = (uint32_t)sizeof(real_names) - 1;
+			memcpy(text, real_names, n);
+			if (i < rounds && i % 3 == 0) {		// a right first line, and then anything
+				n = 10 + rnd() % 400u;
+				fill(text + 10, n - 10);
+			} else if (i < rounds) {		// the real one with bytes wrong, or cut short
+				for (unsigned k = 0; k < 1 + (unsigned)i % 9u; k++)
+					text[10 + rnd() % (n - 10)] =
+						i % 2 ? (uint8_t)telling[rnd() % (sizeof(telling) - 1)] : (uint8_t)rnd();
+				if (i % 5 == 0)
+					n = rnd() % n;
+			}
+			FILE *f = fopen(path, "wb");
+			fwrite(text, 1, n, f);
+			fclose(f);
+			kept += names_open(root);
+			nview_t view = { .zoom = 10 + i % 8, .fine = i & 1, .view = { 0, 20, 320, 240 }, .at = name_at,
+					 .size = name_size, .gap = 6 };
+			int m = names_place(&view, put);
+			for (int k = 0; k < m; k++)
+				if (put[k].w) {
+					placed++;
+					off += put[k].tx < 0 || put[k].ty < 20 || put[k].tx + put[k].w > 320 ||
+					       put[k].ty + put[k].h > 240;
+				}
+		}
+		snprintf(what, sizeof(what), "the sea floor's names: %d damaged lists (%d names kept, %d put on a map, %d off its "
+			 "edge), and then the real one reads", rounds, kept, placed, off);
+		check(names_n() == 4 && strcmp(names_at(2)->text, "T\x84hua Bay") == 0 && off == 0 && placed > 0, what);
 	}
 
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", top);

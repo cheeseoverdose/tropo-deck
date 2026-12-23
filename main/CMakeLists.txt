@@ -24,13 +24,13 @@ elseif(CONFIG_KD_BOARD_TDP4)
               p4/draw.c p4/ui.c p4/keys.c p4/home.c p4/map.c p4/tcache.c p4/nav.c p4/compass.c p4/msgs.c p4/stations.c
               p4/settings.c p4/cwscr.c p4/keyer.c p4/apps.c p4/phone.c p4/qr.c p4/battery.c
               p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c
-              tiles.c kestrel.c kestrel_parse.c kestrel_nimble.c voice.c)
+              tiles.c names.c kestrel.c kestrel_parse.c kestrel_nimble.c voice.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0 KD_TDP4=1)
 else()
     # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md), the T-Deck's only Bluetooth device
-    set(board app_main.c hw_tdeck.c tiles.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
-              voice.c ui/gfx.c ui/ui.c)
+    set(board app_main.c hw_tdeck.c tiles.c names.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c
+              kestrel_nimble.c voice.c ui/gfx.c ui/ui.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0)
 endif()

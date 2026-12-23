@@ -2,7 +2,11 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 #include "draw.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 
 #include "assets/fonts.inc"
 #include "assets/icons.inc"
@@ -593,6 +597,66 @@ int d_wrap(const font_t *f, int x, int y, int w, const char *s, uint16_t c, int 
 		s += next;
 	}
 	return y - y0;
+}
+
+// A letter grown by GLOW pixels all round, with a smooth edge, 4 bits a pixel as the letters are. Made the first time
+// it is wanted, and kept: NULL when there is no memory for it
+#define GLOW 3
+#define GLOW_FONTS 3
+static const uint8_t *glow(const font_t *f, uint8_t ch)
+{
+	static EXT_BSS struct { const font_t *f; uint8_t *of[256]; } have[GLOW_FONTS];
+	// how much of a pixel this far off, across and down, the light of one reaches: 2.6 pixels, in sixteenths
+	static const uint8_t reach[GLOW + 1][GLOW + 1] = {
+		{ 16, 16, 16, 2 }, { 16, 16, 14, 0 }, { 16, 14, 4, 0 }, { 2, 0, 0, 0 } };
+	const tglyph_t *g = &f->g[ch];
+	int k = 0;
+	while (k < GLOW_FONTS && have[k].f && have[k].f != f)
+		k++;
+	if (k == GLOW_FONTS || !g->w)
+		return NULL;
+	have[k].f = f;
+	if (have[k].of[ch])
+		return have[k].of[ch];
+	int w = g->w + 2 * GLOW, h = g->h + 2 * GLOW, stride = (w + 1) / 2, from = (g->w + 1) / 2;
+#ifdef ESP_PLATFORM
+	uint8_t *o = heap_caps_calloc((size_t)(stride * h), 1, MALLOC_CAP_SPIRAM);
+#else
+	uint8_t *o = calloc((size_t)(stride * h), 1);
+#endif
+	if (!o)
+		return NULL;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			unsigned best = 0;
+			for (int dy = -GLOW; dy <= GLOW; dy++)
+				for (int dx = -GLOW; dx <= GLOW; dx++) {
+					int i = x - GLOW + dx, j = y - GLOW + dy;
+					unsigned r = reach[dy < 0 ? -dy : dy][dx < 0 ? -dx : dx];
+					if (!r || i < 0 || j < 0 || i >= g->w || j >= g->h)
+						continue;
+					uint8_t b = f->bits[g->off + (uint32_t)(j * from + (i >> 1))];
+					unsigned v = (i & 1 ? b & 15u : b >> 4) * r / 16;
+					best = v > best ? v : best;
+				}
+			o[y * stride + (x >> 1)] |= (uint8_t)(x & 1 ? best : best << 4);
+		}
+	have[k].of[ch] = o;
+	return o;
+}
+
+void d_glow(const font_t *f, int x, int y, const char *s, uint16_t c)
+{
+	if (y - GLOW >= cy1 || y + f->line + GLOW <= cy0)
+		return;
+	for (; *s; s++) {
+		const tglyph_t *g = &f->g[(uint8_t)*s];
+		int gx = x + g->x - GLOW, w = g->w + 2 * GLOW;
+		const uint8_t *bits = g->w && gx < cx1 && gx + w > cx0 ? glow(f, (uint8_t)*s) : NULL;
+		if (bits)
+			bitmap4(bits, gx, y + g->y - GLOW, w, g->h + 2 * GLOW, c);
+		x += g->adv;
+	}
 }
 
 void d_plate(const font_t *f, int x, int cy, const char *s, uint16_t c, uint16_t plate)

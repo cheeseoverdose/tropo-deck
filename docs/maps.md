@@ -88,7 +88,7 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
   card. The tiles are JPEG (`--quality`, 75 by default); downloaded ones are kept in `~/.tdeck-tiles`
   (roughly 10 GB more).
 - Zoom 16 (about 1.9 m a pixel) is roughly four times zoom 15's tiles and space: `--max-zoom 16`, over two
-  months on a standard key. Past zoom 15 the T-Deck magnifies the photos it has, as it does the topo maps.
+  months on a standard key. Past zoom 15 the T-Deck magnifies the photos it has, smoothly, as it does the topo maps.
 
 ## Build the sea floor (the east Coromandel and its islands)
 
@@ -172,11 +172,20 @@ To put that right by hand, save DOC's overview GPS file (GPX; doc.govt.nz, "Haur
 in the `--sea-data` folder and run it again. The line on the law's own maps is the one that counts, other rules
 (seafloor protection areas, closures by species, rahui) aren't shown, and DOC and MPI have the current ones.
 
-The names are the NZ Gazetteer's and LINZ's charts' reefs, rocks, banks, passages, bays and points that the topo map doesn't already
-print, and the local names in `tools/mappack/sea_names.csv` (dive sites, fishing marks, the islands' own names).
-Add your own there, one line each. A local name with no position of its own is looked up among the official ones
-in its own part of the coast; one that isn't found there, or is found twice, is listed at the end of the run and
-left off the map rather than guessed at.
+**The names** are the NZ Gazetteer's and LINZ's charts' reefs, rocks, banks, passages, bays and points that the topo
+map doesn't already print, and the local names in `tools/mappack/sea_names.csv` (dive sites, fishing marks, the
+islands' own names). Add your own there, one line each. A local name with no position of its own is looked up among the
+official ones in its own part of the coast; one that isn't found there, or is found twice, is listed at the end of the
+run and left off the map rather than guessed at.
+
+They aren't in the tiles but beside them, in `names.txt`, and whatever shows the map writes them over it in its own
+letters: the same size and as sharp at every zoom, black with white round them (water in blue, an area closed to
+fishing in red), the most important first where there isn't room for all. Rocks, reefs and pinnacles have a cross. The
+best known show from zoom 12, the rest from 13 and 14. What the topo map prints itself is only a smudge at zoom 10 and
+13 (its 1:250,000 and 1:50,000 maps at their smallest), so there the larger of those names, the towns too, are written
+over it. **Update the T-Deck's firmware before you put this pack on its card**: one from before 24 December 2026 doesn't
+know of `names.txt` and shows none of these names (the depths, and the red round the closed areas, are there all the
+same). A pack from before then has its names in its tiles, a bit ragged, and still shows as it did.
 
 The last lines say where the depths came from, source by source, and the whole map is also saved as one picture
 to look over on the PC (`~/.tdeck-tiles/sea/overview.png`). Running it again asks for nothing it already has.
@@ -197,9 +206,16 @@ header at 24 and the number of tiles at 28. The mark is a hash of what the block
 packed and every tile looked at for it; all zeros means a tile wouldn't come and the block isn't finished. Then
 4096 entries (offset, length; length 0 for sea), then the tiles, in the entries' order. A topo tile (format 0) is
 up to 64 colours (RGB565) and zlib-packed palette indices, which keeps the lines and lettering of a topo map
-sharp (a sea-floor tile is the same: the topo tile with its sea drawn on); a photo tile (format 1) is a baseline JPEG, which the T-Deck decodes with ChaN's TJpgDec
-(`components/tjpgd`). `info.txt` in each pack says what it holds and when it was built (its first line is the
-Settings row) and carries LINZ's attribution.
+sharp (a sea-floor tile is the same: the topo tile with its sea drawn on); a photo tile (format 1) is a baseline JPEG,
+which the T-Deck decodes with ChaN's TJpgDec (`components/tjpgd`). `info.txt` in each pack says what it holds and when
+it was built (its first line is the Settings row) and carries LINZ's attribution.
+
+`maps/sea/names.txt` is the sea floor's names (`main/names.c` reads it): UTF-8, `# names 1` on its first line, then a
+line for each, the most important first, with tabs between: latitude, longitude, kind, rank (0 to 2), the first and the
+last zoom it is shown at, the name (`|` where a long one goes on in a new line). Kinds: `p` a rock, reef or pinnacle,
+`w` water, `a` an island, point, beach or town, `x` an area closed to fishing; `P`, `W` and `A` are names the topo map
+prints too, at the zooms where they're too small to read there (a screen with very small pixels, like the T-Display
+P4's, shows them a zoom further in as well).
 
 ## Licence
 
@@ -209,6 +225,7 @@ from LINZ. CC BY 4.0", which the map shows over the photos. Topo50 is a 1:50,000
 compass in the hills.
 
 The sea floor's depths are LINZ's (its hydrographic surveys and coastal LiDAR, CC BY 4.0) and NIWA's (the Bay of
-Plenty grid, Lamarche et al. 2018, NIWA chart 109; the areas closed to fishing are the Department of Conservation's, CC BY 4.0; NIWA's grids come with NIWA's own terms, so read them before
-passing a pack on); its names are the NZ Gazetteer's (LINZ, CC BY 4.0) and local knowledge. The map shows "LINZ, DOC CC BY
-4.0; NIWA" and "Not for navigation". Carry the chart.
+Plenty grid, Lamarche et al. 2018, NIWA chart 109; the areas closed to fishing are the Department of Conservation's, CC
+BY 4.0; NIWA's grids come with NIWA's own terms, so read them before passing a pack on); its names are the NZ
+Gazetteer's (LINZ, CC BY 4.0) and local knowledge. The map shows "LINZ, DOC CC BY 4.0; NIWA" and "Not for navigation".
+Carry the chart.

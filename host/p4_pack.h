@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 // A small map for the T-Display P4's tests, written the way docs/maps.md says: every tile of the blocks around a place,
-// zooms 9 to 15, topo, aerial and sea floor. (The pictures use a better one, by tools/mappack.)
+// zooms 9 to 15, topo, aerial and sea floor, and the sea floor's names: one of each kind close by, and a crowd of them.
+// (The pictures use a better one, by tools/mappack.)
 #ifndef P4_PACK_H
 #define P4_PACK_H
 
@@ -80,5 +81,20 @@ static void pack_make(const char *root, double lat, double lon)
 			fclose(f);
 		}
 	}
+	snprintf(dir, sizeof(dir), "%s/maps/sea/names.txt", root);
+	FILE *f = fopen(dir, "w");
+	if (!f)
+		return;
+	static const struct { char kind; double dy, dx; const char *text; } some[] = {
+		{ 'x', 0.012, 0.004, "Te Whanganui-o-Hei /|Cathedral Cove Marine|Reserve: no fishing" },
+		{ 'p', -0.004, -0.004, "Never Fail Rock" }, { 'w', -0.012, 0.004, "T\xC5\xAB" "hua Bay" },
+		{ 'a', 0.004, -0.008, "An Island" } };
+	fprintf(f, "# names 1\n");
+	for (unsigned i = 0; i < sizeof(some) / sizeof(some[0]); i++)
+		fprintf(f, "%.6f\t%.6f\t%c\t0\t9\t22\t%s\n", lat + some[i].dy, lon + some[i].dx, some[i].kind, some[i].text);
+	for (int i = 0; i < 300; i++)
+		fprintf(f, "%.6f\t%.6f\t%c\t2\t%d\t22\tPlace|number %d\n", lat + (i * 37 % 101 - 50) * 0.004,
+			lon + (i * 53 % 103 - 51) * 0.004, "pwaPWA"[i % 6], 9 + i % 7, i);
+	fclose(f);
 }
 #endif

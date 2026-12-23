@@ -205,6 +205,23 @@ def png(img):
     return out.getvalue()
 
 
+def linz_box(layer, query):
+    """The box in a request, as LINZ's own server takes it: in the units the layer is kept in, latitude or northing
+    first. A box in the others isn't refused, there's just nothing in it. A test of (lon, lat), or None where it names
+    a column the layer hasn't got (which is refused)."""
+    metres = layer == ss.LAYER_TOPO50_NAMES
+    query = unquote(query)
+    m = re.search(r"cql_filter=bbox\((\w+),([-\d.,]+)\)", query)
+    if m and m.group(1) != ("GEOMETRY" if metres else "shape"):
+        return None
+    a0, b0, a1, b1 = (float(v) for v in (m.group(2) if m else re.search(r"&bbox=([-\d.,]+)", query).group(1)).split(","))
+
+    def inside(lon, lat):
+        b, a = ss.CRS[2193][1](lon, lat) if metres else (lon, lat)
+        return bool(a0 <= a <= a1 and b0 <= b <= b1)
+    return inside
+
+
 class Pretend(http.server.BaseHTTPRequestHandler):
     """LINZ's topo tiles, LINZ Basemaps' coastal heights, the LINZ Data Service's names and NIWA's image server,
     all of the made-up coast"""
@@ -243,6 +260,9 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                     return self.reply(403)
                 start = int(re.search(r"startIndex=(\d+)", query).group(1))
                 layer = int(re.search(r"layer-(\d+)", query).group(1))
+                inside = linz_box(layer, query)
+                if inside is None:
+                    return self.reply(400)
                 feats = []
                 if start == 0 and layer == ss.LAYER_GAZETTEER:
                     for name, kind, t, u in (("Lee Reef", "Reef", 905, 770), ("Sample Bay", "Bay", 1500, 330),
@@ -265,6 +285,7 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                         lo_, la_ = M.lonlat(float(t), float(u))
                         feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lo_, la_]},
                                       "properties": {"name": name}})
+                feats = [f for f in feats if any(inside(*v[:2]) for v in ss.vertices(f))]
                 return self.reply(200, json.dumps({"type": "FeatureCollection", "features": feats}).encode(),
                                   "application/json")
             if p[0] == "niwa":
@@ -292,17 +313,17 @@ class Pretend(http.server.BaseHTTPRequestHandler):
 Pretend.heights = staticmethod(Heights())
 
 
-def named(pack, t, u, z=16):
-    """Is there a name's black lettering on the tile of a place or the one to its right? (A name goes beside its
-    mark, which may be at the tile's edge.)"""
-    lo_, la_ = M.lonlat(float(t), float(u))
-    x, y = (int(v) // 256 for v in sea.lonlat_to_px(lo_, la_, z))
-    n = 0
-    for dx in (0, 1):
-        img = tile_in(pack, z, x + dx, y)
-        if img is not None:
-            n += near(img, sea.NAME, 4)
-    return n > 60
+def names_in(pack):
+    """names.txt, as {name: [(longitude, latitude, kind, rank, first zoom, last zoom), ...]}, and its names in order"""
+    out, order = {}, []
+    with open(os.path.join(pack, "names.txt"), encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    assert lines[0] == "# names 1" and lines[-1] == ""
+    for line in lines[1:-1]:
+        lat_, lon_, kind, rank, z0, z1, name = line.split("\t")
+        out.setdefault(name, []).append((float(lon_), float(lat_), kind, int(rank), int(z0), int(z1)))
+        order.append(name)
+    return out, order
 
 
 def main():
@@ -757,10 +778,93 @@ def run(work):
     check(img is None, "past the limits there is no tile: the T-Deck shows the topo map")
     img = packed_at(700.0, 500.0, 13)
     check(img is not None and near(img, (236, 238, 220)) > 20, "the land is the topo map's own, untouched")
-    with_names = sum(named(out, t, u) for _, t, u in M.names)
-    check(with_names == len(M.names), "the names are on the map (%d of %d)" % (with_names, len(M.names)))
+    marks = 0
+    for _, t, u in M.names:
+        wx, wy = (int(v) for v in sea.lonlat_to_px(*M.lonlat(float(t), float(u)), 16))
+        img, c_, r_ = tile_in(out, 16, wx // 256, wy // 256), wx % 256, wy % 256
+        marks += near(img[max(0, r_ - 9):r_ + 10, max(0, c_ - 9):c_ + 30], (255, 255, 255), 24)
+    check(marks == 0, "no name is in the tiles, nor a mark for one: they're written over them")
+
+    # NO FISHING, across a closed area: inside it, on the sea, not where the area's own name goes
+    area = coast.closed[0]
+    words = sea.closed_labels([area], 16, lambda wx, wy: True)
+    mx, my = sea.lonlat_to_px((area.box[0] + area.box[2]) / 2, (area.box[1] + area.box[3]) / 2, 16)
+    check(len(words) >= 3 and len(set(words)) == len(words)
+          and not any(abs(a_ - mx) < 130 and abs(b_ - my) < 45 for a_, b_ in words),
+          "NO FISHING is all over a closed area, but for its middle (%d times)" % len(words))
+    check(sea.closed_labels([area, area], 16, lambda wx, wy: True) == words, "and once where two areas lie on each other")
+    check(sea.closed_labels([area], 12, lambda wx, wy: True) == [], "and not from far out")
+    white = 0
+    for a_, b_ in words:
+        img = tile_in(out, 16, a_ // 256, b_ // 256)
+        if img is not None and 45 < a_ % 256 < 210 and 10 < b_ % 256 < 245:
+            part = img[b_ % 256 - 8:b_ % 256 + 9, a_ % 256 - 45:a_ % 256 + 46]
+            white = max(white, near(part, (255, 255, 255), 24))
+            red = near(part, sea.CLOSED, 40)
+    check(white > 150 and red > 60, "it's red with white round it (%d, %d)" % (white, red))
+
+    # what the topo map prints on the sea: no pale rim round it once the sea is dark, and the land left alone
+    base = np.empty((256, 256, 3), np.uint8)
+    base[:] = bm.SEA
+    img = Image.fromarray(base)
+    ink = np.asarray(sea.letters("Mercury Bay", 40))
+    big = np.zeros((256, 256), np.float32)
+    big[100:100 + ink.shape[0], 5:5 + min(240, ink.shape[1])] = ink[:, :240] / 255.0
+    base = np.round(base + (np.array((20, 110, 170)) - base) * big[..., None]).astype(np.uint8)
+    base[200:230, 40:80] = (200, 224, 180)  # an islet with bush on it
+    side = 256 + 2 * sea.PAD
+    deep = np.full((side, side), 35.2, np.float32)
+    pic = sea.draw_tile(base, deep, np.full((side, side), sea.Q_SURVEY, np.uint8), np.ones((side, side), bool), 15, 7, 9,
+                        sea_default=bm.SEA)
+    tint = np.array(sea.TINTS[-1], np.int16)
+    around = pic[95:105 + ink.shape[0], 2:252].astype(np.int16)
+    rim = int(((around - tint).max(axis=2) > 12).sum())
+    before = base.copy()
+    before[np.abs(base.astype(np.int16) - np.array(bm.SEA)).max(axis=2) <= sea.SEA_TOL] = tint
+    pale = int(((before[95:105 + ink.shape[0], 2:252].astype(np.int16) - tint).max(axis=2) > 12).sum())
+    check(rim == 0 and pale > 200, "the topo map's lettering has no pale rim on a dark sea (%d pixels; %d if it were left)"
+          % (rim, pale))
+    check((pic[200:230, 40:80] == (200, 224, 180)).all(), "and what is on land keeps its colours")
+
+    # closer in than the topo maps go they are magnified smoothly, and the tiles still meet
+    class Parent:
+        def base(self, z, x, y, rgb):
+            return M.topo(z, x, y, rgb)
+    lo_, la_ = M.lonlat(780.0, 520.0)
+    x15, y15 = (int(v) // 256 for v in sea.lonlat_to_px(lo_, la_, 15))
+    four = [sea.base_tile(Parent(), 16, 2 * x15 + a_, 2 * y15 + b_, 15, bm.SEA).astype(np.int16)
+            for b_ in (0, 1) for a_ in (0, 1)]
+    whole = np.vstack([np.hstack(four[:2]), np.hstack(four[2:])])
+    parent = M.topo(15, x15, y15, bm.SEA).astype(np.int16)
+    mean = whole.reshape(256, 2, 256, 2, 3).mean(axis=(1, 3))
+    check(np.abs(mean - parent).mean() < 6 and len(np.unique(whole.reshape(-1, 3), axis=0)) > 3 * len(
+        np.unique(parent.reshape(-1, 3), axis=0)), "the topo map is magnified smoothly")
+    check(np.abs(np.diff(whole, axis=1)).max() <= np.abs(np.diff(parent, axis=1)).max(), "and joins up between tiles")
 
     # ---- the names ------------------------------------------------------------------------------------------------
+    for text_, want_ in (("Never Fail Rock", "Never Fail Rock"), ("Radar Point Pinnacle", "Radar Point|Pinnacle"),
+                         ("Great Mercury Island (Ahuahu)", "Great Mercury Island|(Ahuahu)"),
+                         ("Kawhitu  or Stanley Island ", "Kawhitu or|Stanley Island"),
+                         ("Slipper Island / Whakahau HPA: no fishing", "Slipper Island /|Whakahau HPA:|no fishing"),
+                         ("Te Whanganui-o-Hei / Cathedral Cove Marine Reserve: no fishing",
+                          "Te Whanganui-o-Hei /|Cathedral Cove Marine|Reserve: no fishing"),
+                         ("Whakapapataringataringa", "Whakapapataringataringa"), ("Te Whanganui-o-Hei", "Te Whanganui-o-Hei"),
+                         ("", "")):
+        check(sea.in_lines(text_) == want_, "%r goes in the lines %r (%r)" % (text_, want_, sea.in_lines(text_)))
+    listed = os.path.join(work, "listed")
+    os.makedirs(listed)
+    n_ = sea.write_names(os.path.join(listed, "names.txt"), [
+        (175.8, -36.6, "Third Rock", "p", 2), (175.8, -36.61, "T\u016bhua Reef", "p", 0), (175.81, -36.6, "Second Bay", "w", 1),
+        (175.82, -36.6, "The Reserve", "x", 0)], [(175.7, -36.7, "Big Bay", "w", 1, 10), (175.7, -36.7, "An Island", "a", 2, 13)])
+    got_, order = names_in(listed)
+    check(n_ == 6 and order == ["The Reserve:|no fishing", "T\u016bhua Reef", "Big Bay", "An Island", "Second Bay",
+                                "Third Rock"], "the most important are first (%s)" % order)
+    check(got_["T\u016bhua Reef"] == [(175.8, -36.61, "p", 0, 12, 22)] and got_["Third Rock"][0][2:] == ("p", 2, 14, 22)
+          and got_["Second Bay"][0][2:] == ("w", 1, 13, 22), "each from its own zoom on in")
+    check(got_["Big Bay"] == [(175.7, -36.7, "W", 1, 10, 10)] and got_["An Island"][0][2:] == ("A", 2, 13, 13),
+          "and the topo map's own only where its print is too small")
+    check(got_[order[0]][0][2:] == ("x", 0, 11, 22) and not os.path.exists(os.path.join(listed, "names.txt.part")),
+          "a closed area says there's no fishing")
     feats = [
         {"properties": {"name": "Lee Reef", "feat_type": "Reef", "status": "Official Approved", "feat_id": 1},
          "geometry": {"type": "Point", "coordinates": [175.80, -36.60]}},
@@ -784,8 +888,12 @@ def run(work):
             ("Never Fail Rock", None, None, "p", 0, "", "mercury")]
     topo_has = ss.by_place([("Ahikopua Point", 175.791, -36.611), ("Coralie Bay", 175.80, -36.60),
                             ("Never Fail Rock", 175.87, -36.66)])
-    pts, unplaced = ss.choose_names(rows, official, topo_has)
+    left = []
+    pts, unplaced = ss.choose_names(rows, official, topo_has, left)
     texts = sorted(p[2] for p in pts)
+    check(sorted(left) == [(175.79, -36.61, "Ahikopua Point", "a", "point"), (175.799, -36.603, "Coralie Bay", "w", "bay"),
+                           (175.87, -36.66, "Never Fail Rock", "p", "rock")],
+          "what is left to the topo map's print is listed too, for the zooms where it can't be read (%s)" % left)
     check(texts == ["Kingfish Pt", "Lee Reef", "Roger's Spot"],
           "the local names, and the official ones the topo map doesn't print (%s)" % texts)
     check(unplaced == ["The Book Case"], "a local name nobody has placed is reported, not guessed")
@@ -806,6 +914,59 @@ def run(work):
     pts, unplaced = ss.choose_names(want[:1], bays[:2], ss.by_place([("Rocky Bay", 175.65, -36.80)]))
     check([(p[0], p[1]) for p in pts if p[2] == "Rocky Bay"] == [(175.81, -36.58)],
           "the topo map printing one Rocky Bay doesn't keep the other off the map (%s)" % pts)
+    def topo_names(*rows):
+        return ss.printed_names([{"properties": {"name": n}, "geometry": {"type": "Point", "coordinates": [x, y]}}
+                                 for n, x, y in rows])
+
+    def drawn(official, printed):
+        return sorted(p[2] for p in ss.choose_names([], official, printed)[0])
+    printed = topo_names(("Cuvier Island (Repanga Island)", 175.772, -36.436), ("Mercury Bay", 175.76, -36.80),
+                         ("Mayor Island (T\u016bhua)", 176.25, -37.29))
+    check(drawn([("Repanga Island (Cuvier Island)", "Island", 175.77, -36.43), ("Tuhua / Mayor Island", "Island", 176.26, -37.29),
+                 ("Fairchild Reef", "Reef", 175.79, -36.42)], printed) == ["Fairchild Reef"],
+          "a double name the topo map prints the other way round isn't put on again")
+    check(drawn([("Mercury Bay", "Bay", 175.83, -36.76)], printed) == [],
+          "nor a big bay whose lettering is some way from its middle")
+    check(drawn([("Mercury Bay", "Bay", 175.83, -36.76), ("Mercury Bay", "Bay", 175.95, -36.60)], printed)
+          == ["Mercury Bay", "Mercury Bay"], "but where two places have a name, one is only left off where it's printed")
+    check(drawn([("Rocky Bay (Sandy Bay)", "Bay", 175.70, -36.60), ("Sandy Bay", "Bay", 175.70, -36.68)],
+                topo_names(("Sandy Bay", 175.70, -36.68))) == ["Rocky Bay (Sandy Bay)"],
+          "and half a double name printed at another place doesn't count")
+    # an island's other name is only added where the topo map doesn't have it in its own
+    island = [("Kawhitu or Stanley Island", "Island", 175.88, -36.63)]
+    row = [("Kawhitu", None, None, "a", 1, "Kawhitu or Stanley Island|Stanley Island", "mercury")]
+    left = []
+    pts, _ = ss.choose_names(row, island, topo_names(("Kawhitu or Stanley Island", 175.88, -36.63)), left)
+    check(pts == [] and [n[2] for n in left] == ["Kawhitu or Stanley Island"], "a name the topo map prints as part of a "
+          "longer one isn't put on twice (%s, %s)" % (pts, left))
+    other = [("Stanley Island", "Island", 175.88, -36.63)]
+    left = []
+    pts, _ = ss.choose_names(row, other, topo_names(("Stanley Island", 175.88, -36.63)), left)
+    check([p[2] for p in pts] == ["Kawhitu"] and [n[2] for n in left] == ["Stanley Island"],
+          "and one it doesn't print is added (%s, %s)" % (pts, left))
+    left = []
+    ss.choose_names([("West Point", -36.4228, 175.7601, "p", 1, "", "")], [("West Point", "Point", 175.761, -36.4225)],
+                    topo_names(("West Point", 175.761, -36.4225)), left)
+    check(left == [], "a name that is on the map as a local one isn't there again from far out (%s)" % left)
+    # what is written over the topo map where its print is too small: the biggest print first, towns too, no rocks far out
+    left = []
+    prints = [("Whitianga", "Town", 175.70, -36.83, 12), ("Mercury Bay", "Bay", 175.76, -36.79, 14),
+              ("Old Man Rock", "Rock", 175.75, -36.78, 6), ("Hahei", "Locality", 175.80, -36.84, 8),
+              ("Red Head", "Point", 175.82, -36.75, None), ("Mt Maungatawhiri", "Hill", 175.70, -36.75, 9)]
+    ss.choose_names([], [p_[:4] for p_ in prints], topo_names(*[(p_[0],) + p_[2:4] for p_ in prints]), left)
+    far = ss.far_names(left, [{"properties": {"name": p_[0], "size": p_[4]}} for p_ in prints])
+    check([(f_[2], f_[4]) for f_ in far if f_[5] == 10] == [("Mercury Bay", 1), ("Whitianga", 1), ("Hahei", 2), ("Red Head", 2)],
+          "far out, the biggest names of the sea, the shore and the towns (%s)" % [f_[2:] for f_ in far])
+    check([f_[2] for f_ in far if f_[5] == 13] == ["Mercury Bay", "Whitianga", "Hahei", "Old Man Rock", "Red Head"],
+          "and at zoom 13 all of them")
+    check(len(ss.far_names([(175 + k / 100.0, -36.0, "Bay %d" % k, "w", "bay") for k in range(90)], [])) == ss.FAR + 90,
+          "but no more than there's room for")
+    # the charts' names, less those the Gazetteer has: a bay's may be a good way off, a rock's is another rock then
+    have = [("Mercury Bay", "Bay", 175.76, -36.79), ("Sunk Rock", "Rock", 175.80, -36.60)]
+    got = ss.new_names([("Mercury Bay", "bay", 175.83, -36.75), ("Sunk Rock", "rock", 175.801, -36.601),
+                        ("Sunk Rock", "rock", 175.86, -36.65), ("Danger Rocks", "rock", 175.80, -36.60)], have)
+    check([(n[0], n[2]) for n in got] == [("Sunk Rock", 175.86), ("Danger Rocks", 175.80)],
+          "the charts add only the names the Gazetteer hasn't (%s)" % got)
     got = ss.chart_names([{"properties": {"objnam": n}, "geometry": {"type": "Point", "coordinates": [175.8, -36.6]}}
                           for n in ("Rocky Bay", "Danger Rocks", "Anchoring Area", "Whitehead")])
     check([g[:2] for g in got] == [("Rocky Bay", "bay"), ("Danger Rocks", "rock")],
@@ -824,6 +985,54 @@ def run(work):
     wfs = ss.Wfs(ask, KEY, lambda s: None)
     got = wfs.features(ss.LAYER_GAZETTEER, (175.5, -37.0, 176.0, -36.5))
     check(len(got) == 6 and len(asked) == 2, "the names come by the second way of asking when the first is refused")
+
+    # a layer LINZ keeps in NZTM metres, as the topo map's names are: a box in degrees gets an empty list, not an error
+    cuvier = {"type": "Feature", "geometry": {"type": "Point", "coordinates": [175.77, -36.434]},
+              "properties": {"name": "Cuvier Island (Repanga Island)"}}
+    box, turned, down = (175.72, -36.47, 175.82, -36.40), [False], [False]
+
+    def strict(url):
+        asked.append(url)
+        if down[0]:
+            return 503, b"", None
+        layer = int(re.search(r"layer-(\d+)", url).group(1))
+        inside = linz_box(layer, url)
+        if inside is None:
+            return 400, b"<error/>", None
+        f = json.loads(json.dumps(cuvier))
+        if turned[0]:  # and if it gives its own metres back, whatever it was asked for
+            e, n = ss.CRS[2193][1](*f["geometry"]["coordinates"])
+            f["geometry"]["coordinates"] = [float(e), float(n)]
+        return 200, json.dumps({"features": [f] if layer != ss.LAYER_SEA_NAMES and inside(175.77, -36.434) else []}
+                               ).encode(), None
+    wfs = ss.Wfs(strict, KEY, lambda s: None)
+    del asked[:]
+    got = wfs.features(ss.LAYER_TOPO50_NAMES, box)
+    n0, e0, n1, e1 = (float(v) for v in re.search(r"&bbox=([-\d.,]+)", asked[0]).group(1).split(","))
+    check(len(got) == 1 and len(asked) == 1 and 5.9e6 < n0 < n1 < 6.0e6 and 1.84e6 < e0 < e1 < 1.86e6,
+          "the topo map's names are asked for in metres, northing first, and come the first time (%d asked)" % len(asked))
+    turned[0] = True
+    lo_, la_ = ss.feature_point(wfs.features(ss.LAYER_TOPO50_NAMES, box)[0])
+    check(abs(lo_ - 175.77) < 1e-6 and abs(la_ + 36.434) < 1e-6, "and are put in the right place if metres come back")
+    turned[0] = False
+    was, ss.IN_METRES = ss.IN_METRES, ()
+    check(len(wfs.features(ss.LAYER_TOPO50_NAMES, box)) == 1, "a layer kept in other units than it was is still found")
+    ss.IN_METRES = was
+    del asked[:]
+    try:
+        wfs.features(ss.LAYER_SEA_NAMES, box)
+        check(False, "a layer with nothing there says so")
+    except ss.NotUsable as e:
+        check(isinstance(e, ss.Nothing) and "nothing in the area" in str(e),
+              "a layer with nothing there says so, not the number of the last way of asking (%s)" % e)
+    down[0] = True
+    del asked[:]
+    try:
+        wfs.features(ss.LAYER_SEA_NAMES, box)
+        check(False, "a server that's down isn't taken for one with nothing there")
+    except ss.NotUsable as e:
+        check(not isinstance(e, ss.Nothing) and "503" in str(e) and len(asked) == 12,
+              "a server that's down isn't taken for one with nothing there (%s, %d asked)" % (e, len(asked)))
 
     # LINZ's other copy of the names (its ArcGIS server): its own shape, its own field names, more than one page
     pages = []
@@ -855,7 +1064,10 @@ def run(work):
     except ss.NotUsable as e:
         check("403" in str(e) and KEY not in str(e), "a refusal is said with its number and without the key")
     csv_rows = ss.read_names(os.path.join(HERE, "sea_names.csv"))
-    check(len(csv_rows) > 40 and all(r[3] in ("p", "a") for r in csv_rows), "sea_names.csv reads (%d names)" % len(csv_rows))
+    check(len(csv_rows) > 40 and all(r[3] in ("p", "a", "w") for r in csv_rows), "sea_names.csv reads (%d names)"
+          % len(csv_rows))
+    check({r[0]: r[3] for r in csv_rows}["Landing Bay"] == "w" and {r[0]: r[3] for r in csv_rows}["Repanga"] == "a",
+          "and a bay in it is water, an island isn't")
     placed = [r for r in csv_rows if r[1] is not None]
     check(all(r[6] in ss.NAME_AREAS for r in csv_rows), "every name in it says which part of the coast it's on")
     check(all(ss.NAME_AREAS[r[6]][0] <= r[2] <= ss.NAME_AREAS[r[6]][2] and ss.NAME_AREAS[r[6]][1] <= r[1]
@@ -899,6 +1111,10 @@ def run(work):
     check(0 < len(first) <= 24, "its first line fits the T-Deck's Settings (%r)" % first)
     check(tile_in(os.path.join(sd, "maps", "sea"), 15, *[int(v) // 256 for v in sea.lonlat_to_px(M.LON0, M.LAT0, 15)])
           is not None, "with a tile where the firmware's pretend walk starts")
+    got_, order = names_in(os.path.join(sd, "maps", "sea"))
+    check(len(order) == 11 and set(got_) == {"The Pinnacle", "Lee Reef", "Awash Rock", "Outer Pin", "Sample Bay",
+                                             "Sample Head", "Bird Island", "Made-up Marine Reserve:|no fishing"},
+          "and its names beside it (%s)" % order)
     check(not any(KEY in s for s in said), "no key in anything said")
     sea.SHORE_M = 10000.0
 
@@ -955,7 +1171,15 @@ def online(work):
               and "WARNING" not in text, "DOC's closed areas are on it")
         with open(os.path.join(pack, "info.txt"), encoding="utf-8") as f:
             check("closed to fishing: DOC" in f.read(), "and in its info.txt, with the date")
-        check(named(pack, 905, 770), "Lee Reef is named on the map")
+        got_, order = names_in(pack)
+        lo_, la_ = M.lonlat(905.0, 770.0)
+        reef = got_.get("Lee Reef", [()])[0]
+        check(len(reef) == 6 and abs(reef[0] - lo_) < 1e-5 and abs(reef[1] - la_) < 1e-5 and reef[2:] == ("p", 1, 13, 22),
+              "Lee Reef is in its names, at its place (%s)" % (reef,))
+        check(got_.get("Inner Passage", [("",) * 6])[0][2] == "w" and "Restricted Area" not in got_, "a passage as water")
+        check([v[2:] for v in got_.get("Sample Bay", [])] == [("W", 2, 10, 10), ("W", 2, 13, 13)]
+              and "Hill 3" not in got_, "the topo map's bay is there for the zooms where its print is too small (%s)" % order)
+        check(order[0] == "Pretend Marine Reserve:|no fishing", "and the closed area first of all (%s)" % order[0])
         check(KEY not in text and BMKEY not in text, "neither key is in anything said")
         first = dict(Pretend.counts)
         check(first.get("elev", 0) > 100 and first.get("lds", 0) > 60 and first.get("niwa", 0) >= 1
@@ -978,6 +1202,8 @@ def online(work):
               and "OK    Tide tables" in text, "--check says what works (%s)" % text)
         check(code == 3 and "NO    LINZ chart soundings" in text and "little or nothing round Cuvier" in text,
               "and what doesn't, and what that costs (the pretend LINZ has nothing at Cuvier)")
+        check("OK    NZ Gazetteer names: 6 on" in text and "OK    Topo map's own names: 33 on" in text
+              and "OK    Chart names: 2 on" in text, "the names are counted for the whole coast, not only round Cuvier")
         check(not os.listdir(os.path.join(sd, "maps", "sea")) and KEY not in text and BMKEY not in text,
               "and draws nothing, and shows no key")
 

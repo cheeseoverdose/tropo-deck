@@ -9,6 +9,7 @@
 #include "p4app.h"
 #include "tcache.h"
 #include "../tiles.h"
+#include "../names.h"
 #include "navigate/nav_geo.h"
 #include <math.h>
 #include <stdio.h>
@@ -375,6 +376,85 @@ static struct { uint8_t kind; char call[TL_CALL_LEN]; uint16_t num; int32_t lat,
 static bool on_map(float x, float y, float m)
 {
 	return x > -m && x < LCD_W + m && y > MAP_Y - m && y < MAP_Y + MAP_H + m;
+}
+
+// ---- The sea floor's names (../names.c) -----------------------------------------------------------------------------
+static int names_zoom(void) { return (int)floorf(zoom + 0.5f); }	// of the tiles under them
+static const font_t *name_font(const name_t *n, bool small)
+{
+	return !small && (n->kind == 'x' ? names_zoom() >= 13 : n->rank <= 1 || names_zoom() >= 16) ? &f28 : &f24;
+}
+
+// A line of a name, and where the next one starts (NULL: that was the last)
+static const char *name_line(const char *s, char line[64])
+{
+	size_t n = strcspn(s, "\n"), k = n < 63 ? n : 63;
+	memcpy(line, s, k);
+	line[k] = 0;
+	return s[n] ? s + n + 1 : NULL;
+}
+
+static int name_size(const name_t *n, bool small, int *h)
+{
+	const font_t *f = name_font(n, small);
+	char line[64];
+	int w = 0, lines = 0;
+	for (const char *s = n->text; s; lines++) {
+		s = name_line(s, line);
+		int l = d_textw(f, line);
+		w = l > w ? l : w;
+	}
+	*h = lines * f->line;
+	return w + 4;			// and the light round it
+}
+
+static void name_at(int32_t lat, int32_t lon, int *x, int *y)
+{
+	float fx, fy;
+	to_screen(lat, lon, &fx, &fy);
+	fx = fx < -1e6f ? -1e6f : fx > 1e6f ? 1e6f : fx;
+	fy = fy < -1e6f ? -1e6f : fy > 1e6f ? 1e6f : fy;
+	*x = (int)lroundf(fx);
+	*y = (int)lroundf(fy);
+}
+
+// up: how much of the map the card at the bottom covers; guided: the way to go is along the top
+static void draw_names(int up, bool guided)
+{
+	static EXT_BSS nput_t put[NAMES_SHOWN];
+	const uint16_t white = RGB(255, 255, 255), black = RGB(0, 0, 0);
+	int bottom = MAP_Y + MAP_H - up;
+	const nbox_t taken[] = { { LCD_W - 100, MAP_Y, LCD_W, MAP_Y + 100 }, { LCD_W - 100, bottom - 292, LCD_W, bottom },
+				 { 0, bottom - 134, 340, bottom }, { 0, MAP_Y, guided ? LCD_W : 0, guided ? MAP_Y + 112 : MAP_Y } };
+	const nview_t v = { .zoom = names_zoom(), .fine = true, .view = { 0, MAP_Y, LCD_W, bottom }, .taken = taken,
+			    .ntaken = sizeof(taken) / sizeof(taken[0]), .at = name_at, .size = name_size, .gap = 12 };
+	int n = names_place(&v, put);
+	for (int i = n - 1; i >= 0; i--) {	// the most important last, on top
+		const nput_t *p = &put[i];
+		if (p->cross) {
+			d_round(p->x - 11, p->y - 5, 22, 10, 3, white);
+			d_round(p->x - 5, p->y - 11, 10, 22, 3, white);
+			d_fill(p->x - 8, p->y - 2, 16, 4, black);
+			d_fill(p->x - 2, p->y - 8, 4, 16, black);
+		}
+		if (!p->w)
+			continue;
+		const font_t *f = name_font(p->n, p->small);
+		uint16_t c = p->n->kind == 'w' ? RGB(0, 56, 150) : p->n->kind == 'x' ? RGB(190, 16, 16) : black;
+		for (int k = 0; k < 2; k++) {	// the light round all its lines, then the letters
+			char line[64];
+			int y = p->ty;
+			for (const char *s = p->n->text; s; y += f->line) {
+				s = name_line(s, line);
+				int room = p->w - 4 - d_textw(f, line);
+				int x = p->tx + 2 + (p->side < 0 ? 0 : p->side > 0 ? room : room / 2);
+				if (k)
+					d_text(f, x, y, line, c);
+				else
+					d_glow(f, x, y, line, white);
+			}
+		}
+	}
 }
 
 static void draw_track(void)
@@ -1076,6 +1156,9 @@ static void map_draw(scr_t *s)
 	}
 	if (!over_ok)
 		refresh_over(v.serial);
+	int up = card_up(&v) ? PANEL_H + 26 : 0;
+	if (tiles_layer() == TILES_SEA && tiles_has(TILES_SEA))
+		draw_names(up, v.target.kind != NAV_TARGET_NONE);
 	draw_track();
 	draw_target(&v);
 	if (!pins_ok || pins_serial != photo_serial())
@@ -1102,7 +1185,7 @@ static void map_draw(scr_t *s)
 			d_line(x, y + b, x, y + a, w, c);
 		}
 	}
-	int bottom = MAP_Y + MAP_H - 14, up = card_up(&v) ? PANEL_H + 26 : 0;
+	int bottom = MAP_Y + MAP_H - 14;
 	draw_credit(14, bottom - up - 6);
 	draw_scale(14, bottom - up - (tiles_layer() == TILES_SEA ? 84 : 48));
 	if (th_night)			// the maps are drawn for daylight: in shades of red for the night, and all that is on them

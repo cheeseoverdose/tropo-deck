@@ -78,6 +78,8 @@ int d_text_r(const font_t *f, int right, int y, const char *s, uint16_t c);
 int d_text_fit(const font_t *f, int x, int y, int w, const char *s, uint16_t c);	// cut with ... when it is wider
 // Wrapped to w, lines at most (0: as many as it takes); center: each line in the middle. draw false: only its height
 int d_wrap(const font_t *f, int x, int y, int w, const char *s, uint16_t c, int lines, bool center, bool draw);
+// The light round a line of text, for a name straight on the map: this first, then the text over it
+void d_glow(const font_t *f, int x, int y, const char *s, uint16_t c);
 // On a plate of its own color (a name on the map): x, y its left edge and middle
 void d_plate(const font_t *f, int x, int cy, const char *s, uint16_t c, uint16_t plate);
 // In a picture that isn't the screen's: w x h of red, green and blue bytes. shade: 255 white letters, 0 black ones

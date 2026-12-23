@@ -7,13 +7,15 @@ A third pack beside the topo maps and the aerial photos, <out>/maps/sea/<z>/<x//
 pack's own format: the topo map with the sea filled in. Depth tints, a contour for every metre where the survey
 is good enough for one, spot depths, and the names of the reefs, rocks and bays. It covers the east Coromandel
 coast and its islands (AREAS), out to 10 km from the shore or 50 m of water, whichever comes first (--shore-km and
---max-depth set others). Depths are metres below chart datum, about the lowest tide, as on a chart.
+--max-depth set others). Depths are metres below chart datum, about the lowest tide, as on a chart. The names aren't in
+the tiles but beside them, in names.txt (write_names()): each screen writes them in its own letters.
 
 This file is the drawing: what a tile of depths looks like. The depths themselves come from the sources in
 sea_sources.py. Not for navigation: it is made from open survey data of very different ages and quality, and
 none of it is corrected the way a chart is.
 """
 import collections
+import itertools
 import math
 import os
 import re
@@ -29,7 +31,7 @@ from PIL import Image, ImageDraw, ImageFont
 MAX_DEPTH = 50.0  # metres below chart datum: the map stops there,
 SHORE_M = 10000.0  # or this far from the shore, whichever comes first (run() sets both from the command)
 DRIES = 2.5  # the shore is painted up to this far above chart datum (about high water at springs)
-PAD = 16  # pixels of a tile's neighbours that are looked at when it's drawn (contours, spot depths, names)
+PAD = 16  # pixels of a tile's neighbours that are looked at when it's drawn (contours, spot depths)
 
 Q_NONE, Q_ESTIMATE, Q_SURVEY = 0, 1, 2  # how good a depth is: none, a coarse grid or a chart, a modern survey
 NODATA = -32768  # in the kept depths (tenths of a metre)
@@ -44,7 +46,6 @@ MAJOR = (12, 46, 116)  # every tenth
 SOUNDING = (14, 34, 94)
 SOUNDING_EST = (70, 92, 140)  # a spot depth from a coarse grid
 CLOSED = (200, 16, 16)  # round and across the areas closed to fishing (marine reserves, high protection areas)
-NAME = (0, 0, 0)
 HALO = (255, 255, 255)
 SEA_TOL = 14  # how far (in 0-255 steps) a topo pixel may be from the sea's colour and still count as sea
 SPOT = 72  # pixels between spot depths
@@ -106,7 +107,6 @@ _SMALL = {
     "9": ("111", "101", "111", "001", "111"),
 }
 _glyphs = {}
-_CROSS = None
 
 
 def _glyph(table, ch):
@@ -114,12 +114,6 @@ def _glyph(table, ch):
     if key not in _glyphs:
         _glyphs[key] = np.array([[c == "1" for c in row] for row in table[ch]], dtype=bool)
     return _glyphs[key]
-
-
-def _make_cross():
-    c = np.zeros((5, 5), dtype=bool)
-    c[2, :] = c[:, 2] = True
-    return c
 
 
 def spot_mask(depth, exact):
@@ -140,29 +134,27 @@ def spot_mask(depth, exact):
     return m
 
 
-# ---- Names ---------------------------------------------------------------------------------------------------
-_font = None
-_names = {}
+# ---- Lettering in the tiles ------------------------------------------------------------------------------------------
+_fonts = {}
+_words = {}
 
 
-def _name_font():
-    global _font
-    if _font is None:
+def _font(size):
+    if size not in _fonts:
         try:
-            _font = ImageFont.load_default(size=10)  # Pillow's own: the same letters on every computer
+            _fonts[size] = ImageFont.load_default(size=size)  # Pillow's own: the same letters on every computer
         except TypeError:  # an older Pillow: its small bitmap font
-            _font = ImageFont.load_default()
-    return _font
+            _fonts[size] = ImageFont.load_default()
+    return _fonts[size]
 
 
-def name_mask(text):
-    """A name's picture (booleans), letters only. Pillow's own font has no macrons, so they are drawn here: a bar
-    over the letter."""
-    if text in _names:
-        return _names[text]
-    if not text:
-        return np.zeros((1, 1), dtype=bool)
-    font = _name_font()
+def letters(text, size=13):
+    """Lettering as a picture: how much of each pixel the letters cover (0 to 255), so their edges are smooth. Only
+    NO FISHING, and the made-up coast's topo map, are lettered here: the names of places are in names.txt. Pillow's
+    own font has no macrons, so they are drawn: a bar over the letter."""
+    if (text, size) in _words:
+        return _words[(text, size)]
+    font = _font(size)
     plain, bars = "", []
     for ch in unicodedata.normalize("NFD", text):
         if ch == "\u0304":
@@ -183,17 +175,18 @@ def name_mask(text):
         bx0, by0, bx1, by1 = d.textbbox((1 - x0 + a, 3 - y0), plain[i], font=font)
         top = max(0, min(by0, 3) - 2) if plain[i].isupper() else max(0, by0 - 2)
         d.line([(int(round(1 - x0 + a)) + 1, top), (int(round(1 - x0 + b)) - 1, top)], fill=255)
-    m = np.asarray(img) >= 112
-    _names[text] = m
+    m = np.asarray(img).copy()
+    _words[(text, size)] = m
     return m
 
 
 def _grow(m):
-    """A mask with every pixel's eight neighbours added (the white round a name)"""
-    g = np.zeros((m.shape[0] + 2, m.shape[1] + 2), dtype=bool)
+    """Lettering with every pixel's eight neighbours added (the white round it)"""
+    g = np.zeros((m.shape[0] + 2, m.shape[1] + 2), dtype=m.dtype)
     for dy in (0, 1, 2):
         for dx in (0, 1, 2):
-            g[dy:dy + m.shape[0], dx:dx + m.shape[1]] |= m
+            part = g[dy:dy + m.shape[0], dx:dx + m.shape[1]]
+            np.maximum(part, m, out=part)
     return g
 
 
@@ -205,7 +198,12 @@ def _stamp(out, mask, left, top, colour):
     if x0 >= x1 or y0 >= y1:
         return
     part = mask[y0 - top:y1 - top, x0 - left:x1 - left]
-    out[y0:y1, x0:x1][part] = colour
+    if part.dtype == bool:
+        out[y0:y1, x0:x1][part] = colour
+        return
+    cover = part[:, :, None].astype(np.float32) / 255.0
+    under = out[y0:y1, x0:x1].astype(np.float32)
+    out[y0:y1, x0:x1] = np.round(under + (np.array(colour, dtype=np.float32) - under) * cover).astype(np.uint8)
 
 
 # ---- Areas closed to fishing ----------------------------------------------------------------------------------------
@@ -276,25 +274,25 @@ def closed_masks(areas, z, x, y):
 
 
 def closed_labels(areas, z, at_sea):
-    """"No fishing", over and over across each area, so it's on the screen wherever in it the map is"""
+    """"No fishing", over and over across each area, so it's on the screen wherever in it the map is: the middle of
+    each, in world pixels. None where the area's own name goes, in its middle, which says so too (write_names())."""
     def within(a, wx, wy):
         m = closed_masks([a], z, wx // 256, wy // 256)
         return m is not None and bool(m[0][wy % 256, wx % 256])
     out = []
     if z < 13:
         return out
-    n = 256.0 * (1 << z)
     for a in areas:
         x0, y0 = lonlat_to_px(a.box[0], a.box[3], z)
         x1, y1 = lonlat_to_px(a.box[2], a.box[1], z)
+        mx, my = lonlat_to_px((a.box[0] + a.box[2]) / 2, (a.box[1] + a.box[3]) / 2, z)
         for r in range(int(y0) // 160, int(y1) // 160 + 1):
             for c in range(int(x0) // 300, int(x1) // 300 + 1):
                 wx, wy = c * 300 + 75 + (150 if r % 2 else 0), r * 160 + 80
-                if not at_sea(wx, wy) or not all(within(a, wx + k, wy) for k in (0, -34, 34)):
-                    continue  # the words are inside the area from end to end
-                out.append(((wx + 0.5) / n * 360.0 - 180.0,
-                            math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (wy + 0.5) / n)))),
-                            "NO FISHING", "a", 9))
+                if (wx, wy) in out or (abs(wx - mx) < 130 and abs(wy - my) < 45):
+                    continue
+                if at_sea(wx, wy) and all(within(a, wx + k, wy) for k in (0, -44, 44)):
+                    out.append((wx, wy))  # the words are inside the area from end to end
     return out
 
 
@@ -309,20 +307,34 @@ def sea_colour(base, where, default):
     return px[key == top].mean(axis=0).astype(np.int16)
 
 
+def around(mask, r):
+    """The pixels within r of one of the mask's"""
+    m = mask
+    for _ in range(r):
+        g = m.copy()
+        g[1:] |= m[:-1]
+        g[:-1] |= m[1:]
+        g[:, 1:] |= m[:, :-1]
+        g[:, :-1] |= m[:, 1:]
+        m = g
+    return m
+
+
 def wet_mask(dep, inside):
     """Where the map is drawn: inside its limits, with a depth, no deeper than MAX_DEPTH, no higher than the shore"""
     with np.errstate(invalid="ignore"):
         return inside & np.isfinite(dep) & (dep <= MAX_DEPTH) & (dep > -DRIES)
 
 
-def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228, 242), at_sea=None,
-              closed=None):
+def draw_tile(base, dep, qual, inside, z, x, y, words=(), sea_default=(206, 228, 242), at_sea=None, closed=None,
+              marks=()):
     """A sea-floor tile: the topo tile base (256 x 256 x 3) with its sea drawn from the depths. dep (metres below
     chart datum, NaN for none), qual and inside (within the map's limits) are the tile's with PAD pixels of its
-    neighbours all round. names: this zoom's, as place_names() lays them out. at_sea(wx, wy): is the topo map's pixel
-    there (in world pixels) sea? Asked for a spot depth's own place, in this tile or the next. closed: what
-    closed_masks() gives for the areas closed to fishing. Returns the picture, or None when
-    there's no sea floor to draw here (the topo tile is all there is to show)."""
+    neighbours all round. words: where NO FISHING goes at this zoom, as closed_labels() has it. marks: where the rocks
+    and reefs with a name are (world pixels), whose crosses go over the map: no spot depth is put under one.
+    at_sea(wx, wy): is the topo map's pixel there (in world pixels) sea? Asked for a spot depth's own place, in this
+    tile or the next. closed: what closed_masks() gives for the areas closed to fishing. Returns the picture, or None
+    when there's no sea floor to draw here (the topo tile is all there is to show)."""
     P = PAD
     mid = (slice(P, P + 256), slice(P, P + 256))
     wet = wet_mask(dep, inside)
@@ -336,7 +348,15 @@ def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228,
         like = np.abs(base.astype(np.int16) - colour).max(axis=2) <= SEA_TOL
         paint = w & like
         band = np.digitize(np.nan_to_num(d, nan=0.0), TINT_EDGES)
-    out[paint] = np.array(TINTS, dtype=np.uint8)[band][paint]
+    tint = np.array(TINTS, dtype=np.uint8)[band]
+    out[paint] = tint[paint]
+    # The topo map's own names and lines on the sea are a mix of ink and its light sea at their edges. The sea in it is
+    # made as dark as the sea is here, or every letter had a pale rim. (Ink on the sea: as dark as the sea or darker,
+    # and no greener or redder. What is on land isn't.)
+    b = base.astype(np.int16)
+    ink = w & ~like & (b <= colour + SEA_TOL).all(axis=2) & (b[..., 2] >= b[..., 1] - 6) & (b[..., 1] >= b[..., 0] - 6)
+    ink &= around(paint, 6)
+    out[ink] = np.minimum(255.0, base[ink] * (tint[ink] / np.maximum(colour, 1).astype(np.float32))).astype(np.uint8)
 
     # Contours: a pixel whose depth is on the other side of a level from the pixel to its right or below
     gy, gx = np.gradient(np.nan_to_num(dep, nan=0.0))
@@ -367,15 +387,12 @@ def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228,
         out[closed[0] & like & across] = CLOSED
         out[closed[1]] = CLOSED
 
-    # Spot depths, on a grid that every tile agrees on (every other row moved half a step along)
-    boxes = []
-    for left, top, text, mark in names:
-        m = name_mask(text)
-        left, top = left - x * 256, top - y * 256
-        if left > 256 + P or top > 256 + P or left + m.shape[1] < -P or top + m.shape[0] < -P:
-            continue
-        boxes.append((left - 2, top - 2, left + m.shape[1] + 2, top + m.shape[0] + 2, m, left, top,
-                      None if mark is None else (mark[0] - x * 256, mark[1] - y * 256)))
+    # Spot depths, on a grid that every tile agrees on (every other row moved half a step along), clear of the words and
+    # of the named rocks
+    m = letters("NO FISHING")
+    boxes = [(wx_ - x * 256 - m.shape[1] // 2, wy_ - y * 256 - m.shape[0] // 2) for wx_, wy_ in words]
+    clear = [(a - 2, b - 2, a + m.shape[1] + 2, b + m.shape[0] + 2) for a, b in boxes] + \
+        [(a - x * 256 - 6, b - y * 256 - 6, a - x * 256 + 7, b - y * 256 + 7) for a, b in marks]
     half = SPOT // 2
     r0 = (y * 256 - P) // SPOT
     for r in range(r0, (y * 256 + 256 + P) // SPOT + 1):
@@ -399,50 +416,15 @@ def draw_tile(base, dep, qual, inside, z, x, y, names=(), sea_default=(206, 228,
                 wx_, wy_ = px + x * 256, py + y * 256
                 if sum(at_sea(wx_ + a, wy_ + b) for a, b in ((0, 0), (-6, -4), (6, -4), (-6, 4), (6, 4))) < 4:
                     continue  # on land, whatever a coarse grid says
-            m = spot_mask(v, exact)
-            left, top = px - m.shape[1] // 2, py - 4
-            if any(left < b[2] and left + m.shape[1] > b[0] and top < b[3] and top + 9 > b[1] for b in boxes):
-                continue  # a name is here
-            _stamp(out, m, left, top, SOUNDING if exact else SOUNDING_EST)
-
-    # Names, white round black, and a small cross on the rock or reef itself
-    for b in boxes:
-        m, left, top, mark = b[4], b[5], b[6], b[7]
-        if mark is not None:
-            _stamp(out, _grow(_CROSS), mark[0] - 3, mark[1] - 3, HALO)
-            _stamp(out, _CROSS, mark[0] - 2, mark[1] - 2, NAME)
+            spot = spot_mask(v, exact)
+            left, top = px - spot.shape[1] // 2, py - 4
+            if any(left < c_[2] and left + spot.shape[1] > c_[0] and top < c_[3] and top + 9 > c_[1] for c_ in clear):
+                continue
+            _stamp(out, spot, left, top, SOUNDING if exact else SOUNDING_EST)
+    for left, top in boxes:
         _stamp(out, _grow(m), left - 1, top - 1, HALO)
-        _stamp(out, m, left, top, NAME)
+        _stamp(out, m, left, top, CLOSED)
     return out
-
-
-def place_names(points, z, taken=()):
-    """Where each name goes at a zoom, the most important first: beside its mark (right, left, above or below,
-    whichever is free), or over the middle of a bay. points: (lon, lat, text, kind, rank) with kind "p" a point
-    (a rock, a reef, a pinnacle: it gets a cross) or "a" an area. A name with no free place is left out at this
-    zoom, and its cross stays. Returns (left, top, text, mark) in world pixels."""
-    placed, boxes = [], list(taken)
-    for lon, lat, text, kind, rank in sorted(points, key=lambda p: (p[4], p[2])):
-        wx, wy = lonlat_to_px(lon, lat, z)
-        wx, wy = int(round(wx)), int(round(wy))
-        m = name_mask(text)
-        h, w = m.shape
-        if kind == "a":
-            spots = [(wx - w // 2, wy - h // 2)]
-        else:
-            spots = [(wx + 5, wy - h // 2 - 1), (wx - 5 - w, wy - h // 2 - 1), (wx - w // 2, wy - h - 4),
-                     (wx - w // 2, wy + 4)]
-        mark = None if kind == "a" else (wx, wy)
-        for left, top in spots:
-            box = (left - 3, top - 2, left + w + 3, top + h + 2)
-            if not any(box[0] < b[2] and box[2] > b[0] and box[1] < b[3] and box[3] > b[1] for b in boxes):
-                boxes.append(box)
-                placed.append((left, top, text, mark))
-                break
-        else:
-            if mark is not None:
-                placed.append((wx, wy, "", mark))
-    return placed
 
 
 # ---- The depths of a zoom from the zoom below: each pixel the mean of its four -----------------------------------
@@ -563,8 +545,8 @@ class MadeUp:
     title = "Made-up coast"
     credit = "Made up: not a real place"
     names = (("The Pinnacle", 1650, 900), ("Lee Reef", 905, 770), ("Awash Rock", 1050, 96), ("Outer Pin", 1250, 1100))
-    places = (("Sample Bay", 1500, 330, (40, 80, 150)), ("Bird Island", 780, 520, (0, 0, 0)),
-              ("Sample Head", 1080, -90, (0, 0, 0)))
+    places = (("Sample Bay", 1500, 330, (40, 80, 150), "w"), ("Bird Island", 780, 520, (0, 0, 0), "a"),
+              ("Sample Head", 1080, -90, (0, 0, 0), "a"))
 
     def __init__(self):
         self.closed = [Closed("Made-up Marine Reserve", [[self.lonlat(t, u) for t, u in (
@@ -610,7 +592,8 @@ class MadeUp:
         return u <= SHORE_M
 
     def topo(self, z, x, y, sea):
-        """The topo tile under it: land with contours and a shoreline, the flat sea, and three names"""
+        """The topo tile under it: land with contours and a shoreline, the flat sea, and three names. As on LINZ's they
+        are half the size with each zoom out: from 15 on its 1:50,000 maps, and from 12 on its 1:250,000 ones"""
         lon, lat = tile_lonlat(z, x, y)
         d, _ = self.depth(lon, lat)
         land = d < -2.0
@@ -628,17 +611,23 @@ class MadeUp:
         shore = np.zeros_like(land)
         shore[:-1, :-1] = (land[:-1, :-1] != land[:-1, 1:]) | (land[:-1, :-1] != land[1:, :-1])
         img[shore] = (40, 70, 120)
-        for text, t, u, colour in self.places:
+        for text, t, u, colour, _ in self.places:
             plon, plat = self.lonlat(t, u)
             wx, wy = lonlat_to_px(plon, plat, z)
-            m = name_mask(text)
+            m = letters(text, max(3, 24 >> max(0, 15 - z) if z > 12 else 16 >> max(0, 12 - z)))
             _stamp(img, m, int(round(wx)) - x * 256 - m.shape[1] // 2, int(round(wy)) - y * 256 - m.shape[0] // 2,
                    colour)
         return img
 
     def name_points(self):
-        """(lon, lat, text, kind, rank) for place_names()"""
-        return [self.lonlat(t, u) + (text, "p", 1 if i else 0) for i, (text, t, u) in enumerate(self.names)]
+        """(lon, lat, text, kind, rank) for write_names()"""
+        return [self.lonlat(t, u) + (text, "p", 1 if i else 0) for i, (text, t, u) in enumerate(self.names)] + \
+            [((c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2, c.name, "x", 0) for c in self.closed]
+
+    def printed_points(self):
+        """Its topo map's own names at the zooms where they're too small to read there: (lon, lat, text, kind, rank,
+        zoom)"""
+        return [self.lonlat(t, u) + (text, kind, 1, z) for z in (10, 13) for text, t, u, _, kind in self.places]
 
     def tiles(self, z):
         x0, y0 = lonlat_to_px(self.BBOX[0], self.BBOX[3], z)
@@ -655,22 +644,68 @@ class MadeUp:
 
 
 # ---- The pack ------------------------------------------------------------------------------------------------------
-NAME_ZOOM = {0: 13, 1: 14, 2: 15}  # the first zoom a name of each rank is drawn at (0: the best known)
+NAME_ZOOM = {0: 12, 1: 13, 2: 14}  # the first zoom a name of each rank is shown at (0: the best known)
+CLOSED_ZOOM = 11  # and the areas closed to fishing
 OVERVIEW_Z = 11  # the zoom the whole map is also saved at as one picture, to look over on the computer
+
+
+def in_lines(text, most=16):
+    """A name the way a map has it: a long one in two lines, or three, with a | where they part. Best before a bracket
+    or after one, after a slash or a colon (a double name); else with its lines about as long as each other."""
+    words = text.split()
+    text = " ".join(words)
+    if len(text) <= most:
+        return text
+    places = [i for i in range(1, len(words)) if words[i] != "/"]
+    good = {i for i in places if words[i][0] == "(" or words[i - 1][-1] in "/):"}
+    best = None
+    for cut in itertools.combinations(places, min(1 if len(text) <= 36 else 2, len(places))):
+        parts = [" ".join(words[i:j]) for i, j in zip((0,) + cut, cut + (len(words),))]
+        lengths = [len(p) for p in parts]
+        score = (max(lengths) + (6 if good and not good & set(cut) else 0), -min(lengths))
+        if best is None or score < best[0]:
+            best = (score, max(lengths), "|".join(parts))
+    return best[2] if best[1] <= 0.75 * len(text) else text
+
+
+def write_names(path, points, printed=()):
+    """names.txt, the names that go with the tiles. They aren't drawn into them: whatever shows the map (the T-Deck,
+    the T-Display P4, the Pi's page) writes them over it in its own letters, the same size and as sharp at every zoom.
+    A line each, between tabs, the most important first: latitude, longitude, kind, rank (0 the best known), the first
+    and the last zoom it is shown at, and the name (UTF-8), with a | where a long one goes on in a new line. The kinds:
+    p a rock, a reef or a pinnacle, which gets a cross; w water, a bay or a passage; a an island, a point, a beach or a
+    town; x an area closed to fishing. In capitals, P W A: the topo map has the name too, and at these zooms it is too
+    small to read there.
+    points: (lon, lat, text, kind, rank); printed: (lon, lat, text, kind, rank, zoom), in their own order. Returns how
+    many there are"""
+    rows = []
+    for lon, lat, text, kind, rank in points:
+        if kind == "x":
+            rows.append(((-1, 0, text), lat, lon, kind, rank, CLOSED_ZOOM, 22, text + ": no fishing"))
+        else:
+            rows.append(((rank, 0, text), lat, lon, kind, rank, NAME_ZOOM.get(rank, 14), 22, text))
+    for i, (lon, lat, text, kind, rank, z) in enumerate(printed):
+        rows.append(((0.5, i, text), lat, lon, kind.upper(), rank, z, z, text))
+    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
+        f.write("# names 1\n")
+        for _, lat, lon, kind, rank, z0, z1, text in sorted(rows):
+            f.write("%.6f\t%.6f\t%s\t%d\t%d\t%d\t%s\n" % (lat, lon, kind, rank, z0, z1, in_lines(text)))
+    os.replace(path + ".part", path)
+    return len(rows)
 
 
 def base_tile(field, z, x, y, top, sea):
     """The topo tile under a sea tile. Closer in than the topo maps go (top), the part of their closest tile,
-    magnified: what the T-Deck itself shows there."""
+    magnified, smoothly: its names and its shore without steps."""
     if z <= top:
         return field.base(z, x, y, sea)
     k = z - top
     parent = field.base(top, x >> k, y >> k, sea)
     if parent is None:
         return None
-    part = 256 >> k
-    ox, oy = (x & ((1 << k) - 1)) * part, (y & ((1 << k) - 1)) * part
-    return np.repeat(np.repeat(parent[oy:oy + part, ox:ox + part], 1 << k, axis=0), 1 << k, axis=1)
+    ox, oy = (x & ((1 << k) - 1)) * 256, (y & ((1 << k) - 1)) * 256
+    big = Image.fromarray(parent).resize((256 << k, 256 << k), Image.BILINEAR)
+    return np.asarray(big.crop((ox, oy, ox + 256, oy + 256)))
 
 
 def build(a, bm, field, outdir, workdir, say=None, overview=None):
@@ -721,8 +756,9 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
             t = sea_pixels(z, wx // 256, wy // 256)
             return t is None or bool(t[wy % 256, wx % 256])
 
-        names = place_names([p for p in points if p[4] == 9 or z >= NAME_ZOOM.get(p[4], 15)]
-                            + closed_labels(closed, z, at_sea), z)
+        words = closed_labels(closed, z, at_sea)
+        crosses = [tuple(int(round(v)) for v in lonlat_to_px(p[0], p[1], z)) for p in points
+                   if p[3] == "p" and z >= NAME_ZOOM.get(p[4], 14)]
         blocks = {}
         # an area closed to fishing is drawn whole, past the depths too: a line that stopped would look like its end
         shut = {t for c in closed for t in c.tiles(z)}
@@ -748,9 +784,10 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
                 if plain:
                     base = np.empty((256, 256, 3), dtype=np.uint8)
                     base[:] = sea
-                near = [n for n in names if x * 256 - 200 < n[0] < x * 256 + 456 and y * 256 - 40 < n[1] < y * 256 + 296]
-                pic = draw_tile(base, *store.padded(z, x, y), z, x, y, near, sea, at_sea,
-                                closed_masks(closed, z, x, y) if (x, y) in shut else None)
+                here = [[p for p in some if -80 < p[0] - x * 256 < 336 and -80 < p[1] - y * 256 < 336]
+                        for some in (words, crosses)]
+                pic = draw_tile(base, *store.padded(z, x, y), z, x, y, here[0], sea, at_sea,
+                                closed_masks(closed, z, x, y) if (x, y) in shut else None, here[1])
                 if pic is None:
                     if plain or not getattr(field, "every", False):
                         continue
@@ -759,7 +796,7 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
                     whole[(x, y)] = pic
                 items[(x, y)] = bm.encode_tile(Image.fromarray(pic), a.colors)
             if items:
-                sig = bm.block_sig("td%s|sea|%s|c%d" % (bm.VERSION, field.title, a.colors), "sea", z, tiles)
+                sig = bm.block_sig("td%s|sea2|%s|c%d" % (bm.VERSION, field.title, a.colors), "sea", z, tiles)
                 size += bm.write_block(zdir, z, cx, cy, items, bm.FMT_PALETTE, bm.NOSIG if missing else sig)
                 count += len(items)
                 wrote.add("%d_%d.tdp" % (cx, cy))
@@ -825,6 +862,11 @@ def run(a, bm, net):
     finally:
         if a.synthetic:
             shutil.rmtree(work, ignore_errors=True)
+    if total:
+        write_names(os.path.join(outdir, "names.txt"), field.name_points(), field.printed_points())
+        bm.say("The names are in names.txt, beside the tiles: the T-Deck, the T-Display P4 and the Pi write them on "
+               "the map themselves, sharp at every zoom. One with software from before 24 December 2026 shows none of "
+               "them: update it first.")
     if hasattr(field, "report"):
         field.report()
     if total:
@@ -847,6 +889,3 @@ def run(a, bm, net):
         return 3
     return 0 if total else 1
 
-
-if np is not None:
-    _CROSS = _make_cross()

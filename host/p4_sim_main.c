@@ -420,6 +420,15 @@ static void walk_there(void)
 	run(200);
 }
 
+// How much of the map is in a color: the letters of the sea floor's names, which nothing else on it is in
+static int inked(uint16_t c)
+{
+	int n = 0;
+	for (int i = LCD_W * UI_STATUS; i < LCD_W * (LCD_H - UI_TABS); i++)
+		n += sim_glass()[i] == c;
+	return n;
+}
+
 static void test_map(void)
 {
 	press(10001, TAB_MAP);
@@ -453,10 +462,26 @@ static void test_map(void)
 	press(10002, 1);		// the aerial photos
 	run(400);
 	shot("17_map_aerial");
+	const uint16_t water = RGB(0, 56, 150), closed = RGB(190, 16, 16);
+	CHECK(!inked(water) && !inked(closed));
 	press(1, -1);
 	press(10002, 2);
 	run(400);
 	shot("18_map_sea");
+	if (!dir) {			// the sea floor's names, in the middle of it and away from the buttons
+		scr_map_station("ZL1DMR-7");	// (a card at the bottom: they keep clear of that too)
+		run(400);
+		press(6, -1);
+		run(400);
+		press(4, -1);
+		run(900);
+		whole();
+		CHECK(inked(water) > 100 && inked(closed) > 300);
+		drag(300, 600, 200, 480, 200);	// and they are there while it moves
+		CHECK(inked(water) > 60);
+		press(4, -1);
+		run(900);
+	}
 	press(1, -1);
 	press(10002, 0);
 	run(400);
