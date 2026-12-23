@@ -6,7 +6,7 @@
 A third pack beside the topo maps and the aerial photos, <out>/maps/sea/<z>/<x//64>_<y//64>.tdp, in the topo
 pack's own format: the topo map with the sea filled in. Depth tints, a contour for every metre where the survey
 is good enough for one, spot depths, and the names of the reefs, rocks and bays. It covers the east Coromandel
-coast and its islands (AREAS), out to 10 km from the shore or 45 m of water, whichever comes first (--shore-km and
+coast and its islands (AREAS), out to 10 km from the shore or 50 m of water, whichever comes first (--shore-km and
 --max-depth set others). Depths are metres below chart datum, about the lowest tide, as on a chart.
 
 This file is the drawing: what a tile of depths looks like. The depths themselves come from the sources in
@@ -26,7 +26,7 @@ except ImportError:  # said in plain words by build_mappack.py
     np = None
 from PIL import Image, ImageDraw, ImageFont
 
-MAX_DEPTH = 45.0  # metres below chart datum: the map stops there,
+MAX_DEPTH = 50.0  # metres below chart datum: the map stops there,
 SHORE_M = 10000.0  # or this far from the shore, whichever comes first (run() sets both from the command)
 DRIES = 2.5  # the shore is painted up to this far above chart datum (about high water at springs)
 PAD = 16  # pixels of a tile's neighbours that are looked at when it's drawn (contours, spot depths, names)
@@ -553,7 +553,7 @@ class Depths:
 # ---- A made-up coast, for the tests and for pictures of the firmware's screens ---------------------------------------
 class MadeUp:
     """A coast that isn't anywhere: a shore running north-east with a bay, an island with a reef off it, two
-    pinnacles and a rock awash, 45 m of water a mile and a half out. Surveyed to the west, a coarse grid to the
+    pinnacles and a rock awash, 50 m of water about 2 km out. Surveyed to the west, a coarse grid to the
     east. --synthetic draws it where the firmware's pretend walk goes (host/sim_main.c)."""
 
     LAT0, LON0 = -39.2000, 175.5600
