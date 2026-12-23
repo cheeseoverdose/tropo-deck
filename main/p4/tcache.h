@@ -13,6 +13,7 @@
 enum { TC_LOADING, TC_READY, TC_EMPTY };	// on its way; here; the pack has nothing there
 
 bool tc_open(const char *sd_root);	// the packs on the card (tiles_open), and nothing kept from before
+void tc_again(void);			// every tile is read afresh: the colours they come in have changed
 void tc_frame(void);			// the map is about to be drawn: what it asks for from here on is what it wants
 // The tile, 256 x 256 RGB565, or NULL: *state says why. far: how far from the middle of the screen, any unit
 const uint16_t *tc_get(int layer, uint8_t z, uint32_t x, uint32_t y, uint32_t far, int *state);

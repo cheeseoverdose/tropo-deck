@@ -30,7 +30,21 @@
 #define SLOP 14
 #define TAP_R 44		// a tap this near a mark is on it
 
-static const uint16_t SEA = RGB(206, 228, 242), LAND = RGB(238, 236, 226), AERIAL_SEA = RGB(36, 60, 84);
+static const uint16_t PALE_SEA = RGB(206, 228, 242), PALE_LAND = RGB(238, 236, 226), AERIAL_SEA = RGB(36, 60, 84);
+
+// What a square is filled with where there is no tile, or none yet: under the dark sea floor its own sea and land, or
+// every tile on its way was a pale square first
+static uint16_t sea_fill(void)
+{
+	const uint16_t *other = tiles_dark_names();
+	return other ? other[DARK_SEA] : PALE_SEA;
+}
+
+static uint16_t land_fill(void)
+{
+	const uint16_t *other = tiles_dark_names();
+	return other ? other[DARK_PAPER] : PALE_LAND;
+}
 static const uint16_t C_TRACK = RGB(200, 30, 140), C_WPT = RGB(20, 40, 160), C_STA = RGB(214, 104, 0),
 	C_ME = RGB(224, 26, 26), C_PHOTO = RGB(112, 48, 160);
 
@@ -208,12 +222,15 @@ static void fill(uint16_t *dst, int x0, int y0, int x1, int y1, uint16_t c)
 
 // One square of the map from a layer: its own tile, a part of a closer one than the pack goes, or for now, while it
 // is read, a part of one that is here already. TC_EMPTY: the layer has nothing there, and nothing was drawn
+// back: from that many zooms further out at the least
 static int square(uint16_t *dst, int layer, int z, uint32_t tx, uint32_t ty, int x0, int y0, int x1, int y1,
-		  uint32_t far, bool fine)
+		  uint32_t far, bool fine, int back)
 {
-	if (!tiles_has(layer) || z < tiles_layer_zmin(layer))
+	if (!tiles_has(layer) || z - back < tiles_layer_zmin(layer))
 		return TC_EMPTY;
 	int k = z > tiles_layer_zmax(layer) ? z - tiles_layer_zmax(layer) : 0, st;
+	if (k < back)
+		k = back;
 	if (k > 5)
 		return TC_EMPTY;
 	const uint16_t *t = tc_get(layer, (uint8_t)(z - k), tx >> k, ty >> k, far, &st);
@@ -227,17 +244,19 @@ static int square(uint16_t *dst, int layer, int z, uint32_t tx, uint32_t ty, int
 		int part = 256 >> k;
 		blit(dst, t, (int)(tx & ((1u << k) - 1)) * part, (int)(ty & ((1u << k) - 1)) * part, part, x0, y0, x1, y1, fine);
 	} else if (st == TC_LOADING) {
-		fill(dst, x0, y0, x1, y1, layer == TILES_AERIAL ? RGB(92, 104, 92) : LAND);
+		fill(dst, x0, y0, x1, y1, layer == TILES_AERIAL ? RGB(92, 104, 92) : land_fill());
 	}
 	return st;
 }
+
+#define SEA_DETAIL_Z 17	// a metre a pixel (tools/mappack/sea.py)
 
 static void draw_tiles(uint16_t *dst, bool fine)
 {
 	tc_frame();
 	int layer = tiles_layer();
 	if (!tiles_has(layer)) {
-		fill(dst, 0, 0, LCD_W, MAP_H, LAND);
+		fill(dst, 0, 0, LCD_W, MAP_H, PALE_LAND);
 		return;
 	}
 	// The topo map is under the photos and under the sea floor: where they have no tile, it shows
@@ -255,7 +274,7 @@ static void draw_tiles(uint16_t *dst, bool fine)
 	double n = ldexp(1.0, z), size = world_px() / n;
 	double wx = cx * n - LCD_W / 2 / size, wy = cy * n - MAP_H / 2 / size;	// the top left corner, in tiles
 	if (size < 60) {		// zoomed out past everything the packs have
-		fill(dst, 0, 0, LCD_W, MAP_H, LAND);
+		fill(dst, 0, 0, LCD_W, MAP_H, land_fill());
 		return;
 	}
 	int64_t tx0 = (int64_t)floor(wx), ty0 = (int64_t)floor(wy);
@@ -264,16 +283,20 @@ static void draw_tiles(uint16_t *dst, bool fine)
 		for (int64_t tx = tx0; (tx - wx) * size < LCD_W; tx++) {
 			int x0 = (int)lround((tx - wx) * size), x1 = (int)lround((tx + 1 - wx) * size);
 			if (tx < 0 || ty < 0 || tx >= (int64_t)n || ty >= (int64_t)n) {
-				fill(dst, x0, y0, x1, y1, SEA);
+				fill(dst, x0, y0, x1, y1, sea_fill());
 				continue;
 			}
 			int dx = (x0 + x1) / 2 - LCD_W / 2, dy = (y0 + y1) / 2 - MAP_H / 2;
 			uint32_t far = (uint32_t)(dx * dx + dy * dy);
-			int st = square(dst, layer, z, (uint32_t)tx, (uint32_t)ty, x0, y0, x1, y1, far, fine);
+			int st = square(dst, layer, z, (uint32_t)tx, (uint32_t)ty, x0, y0, x1, y1, far, fine, 0);
+			// The sea floor has tiles from SEA_DETAIL_Z in only where a survey is that fine: elsewhere the zoom
+			// before it, magnified
+			for (int back = 1; st == TC_EMPTY && layer == TILES_SEA && back <= z - SEA_DETAIL_Z + 1; back++)
+				st = square(dst, layer, z, (uint32_t)tx, (uint32_t)ty, x0, y0, x1, y1, far, fine, back);
 			if (st == TC_EMPTY && topo)
-				st = square(dst, TILES_TOPO, z, (uint32_t)tx, (uint32_t)ty, x0, y0, x1, y1, far, fine);
+				st = square(dst, TILES_TOPO, z, (uint32_t)tx, (uint32_t)ty, x0, y0, x1, y1, far, fine, 0);
 			if (st == TC_EMPTY)
-				fill(dst, x0, y0, x1, y1, aerial ? AERIAL_SEA : SEA);
+				fill(dst, x0, y0, x1, y1, aerial ? AERIAL_SEA : sea_fill());
 		}
 	}
 }
@@ -422,7 +445,9 @@ static void name_at(int32_t lat, int32_t lon, int *x, int *y)
 static void draw_names(int up, bool guided)
 {
 	static EXT_BSS nput_t put[NAMES_SHOWN];
-	const uint16_t white = RGB(255, 255, 255), black = RGB(0, 0, 0);
+	const uint16_t *other = tiles_dark_names();	// on the dark sea floor: light letters, dark round them
+	const uint16_t white = other ? other[DARK_HALO] : RGB(255, 255, 255), black = other ? other[DARK_INK] : RGB(0, 0, 0);
+	const uint16_t water = other ? other[DARK_WATER] : RGB(0, 56, 150), shut = other ? other[DARK_CLOSED] : RGB(190, 16, 16);
 	int bottom = MAP_Y + MAP_H - up;
 	const nbox_t taken[] = { { LCD_W - 100, MAP_Y, LCD_W, MAP_Y + 100 }, { LCD_W - 100, bottom - 292, LCD_W, bottom },
 				 { 0, bottom - 134, 340, bottom }, { 0, MAP_Y, guided ? LCD_W : 0, guided ? MAP_Y + 112 : MAP_Y } };
@@ -440,7 +465,7 @@ static void draw_names(int up, bool guided)
 		if (!p->w)
 			continue;
 		const font_t *f = name_font(p->n, p->small);
-		uint16_t c = p->n->kind == 'w' ? RGB(0, 56, 150) : p->n->kind == 'x' ? RGB(190, 16, 16) : black;
+		uint16_t c = p->n->kind == 'w' ? water : p->n->kind == 'x' ? shut : black;
 		for (int k = 0; k < 2; k++) {	// the light round all its lines, then the letters
 			char line[64];
 			int y = p->ty;
@@ -1076,25 +1101,52 @@ static void layer_load(void)
 	layer_loaded = true;
 	if (hw_kv_get("maplayer", &l, 1))
 		tiles_use(l);
+	if (hw_kv_get("mapdark", &l, 1) && tiles_set_dark(l == 1))
+		tc_again();
 }
 
 static void show_layer(int l)
 {
+	bool dark = tiles_dark();
 	if (!tiles_use(l))
 		return;
+	if (dark)
+		tc_again();	// under the dark sea floor the topo map's tiles are dark too: by itself it has its own colours
 	uint8_t b = (uint8_t)l;
 	hw_kv_set("maplayer", &b, 1);
 	drawn.ok = false;
 	ui_dirty();
 }
 
+// The sea floor in its other colours (maps/sea/colours.txt), or in its own
+static void show_dark(bool on)
+{
+	if (on == tiles_dark() || !tiles_set_dark(on))
+		return;
+	uint8_t b = on;
+	hw_kv_set("mapdark", &b, 1);
+	tc_again();
+	drawn.ok = false;
+	ui_dirty();
+}
+
+static int dark_row;	// 1 while the menu has the sea floor's other colours in it
+
 static void layers_done(int i, void *c)
 {
 	(void)c;
 	if (i < TILES_LAYERS) {
+		if (i == TILES_SEA)
+			show_dark(false);
 		show_layer(i);
 		return;
 	}
+	if (dark_row && i == TILES_LAYERS) {
+		show_layer(TILES_SEA);
+		show_dark(true);
+		return;
+	}
+	i -= dark_row;
 	P4.map_show ^= i == 3 ? MAPS_STATIONS : i == 4 ? MAPS_WAYPOINTS : i == 5 ? MAPS_TRACK : MAPS_NO_PHOTOS;
 	p4_save();
 	over_ok = pins_ok = false;
@@ -1105,18 +1157,23 @@ static void layers_done(int i, void *c)
 
 void map_layers_menu(void)
 {
-	mitem_t it[TILES_LAYERS + 4];
+	mitem_t it[TILES_LAYERS + 5];
 	if (!layer_loaded)
 		layer_load();
 	static const uint8_t ic[TILES_LAYERS] = { IC_MOUNTAIN, IC_SATELLITE, IC_ANCHOR };
+	bool dark = tiles_layer() == TILES_SEA && tiles_dark();
 	for (int i = 0; i < TILES_LAYERS; i++)
-		it[i] = (mitem_t){ ic[i], names[i], tiles_layer_info(i), (uint8_t)(!tiles_has(i) ? MI_OFF : tiles_layer() == i ?
-			MI_ON : 0) };
-	it[3] = (mitem_t){ IC_STATIONS, "Stations heard", NULL, P4.map_show & MAPS_STATIONS ? MI_ON : 0 };
-	it[4] = (mitem_t){ IC_PIN, "Waypoints", NULL, P4.map_show & MAPS_WAYPOINTS ? MI_ON : 0 };
-	it[5] = (mitem_t){ IC_ROUTE, "Track", NULL, P4.map_show & MAPS_TRACK ? MI_ON : 0 };
-	it[6] = (mitem_t){ IC_PHOTO, "Photos", NULL, photos_shown() ? MI_ON : 0 };
-	ui_menu("What the map shows", NULL, it, TILES_LAYERS + 4, layers_done, NULL);
+		it[i] = (mitem_t){ ic[i], names[i], tiles_layer_info(i), (uint8_t)(!tiles_has(i) ? MI_OFF :
+			tiles_layer() == i && !dark ? MI_ON : 0) };
+	int n = TILES_LAYERS;
+	dark_row = tiles_dark_has();
+	if (dark_row)	// the same map with black water and bright lines
+		it[n++] = (mitem_t){ IC_ANCHOR, "Sea floor, dark", "Black water, bright lines", dark ? MI_ON : 0 };
+	it[n++] = (mitem_t){ IC_STATIONS, "Stations heard", NULL, P4.map_show & MAPS_STATIONS ? MI_ON : 0 };
+	it[n++] = (mitem_t){ IC_PIN, "Waypoints", NULL, P4.map_show & MAPS_WAYPOINTS ? MI_ON : 0 };
+	it[n++] = (mitem_t){ IC_ROUTE, "Track", NULL, P4.map_show & MAPS_TRACK ? MI_ON : 0 };
+	it[n++] = (mitem_t){ IC_PHOTO, "Photos", NULL, photos_shown() ? MI_ON : 0 };
+	ui_menu("What the map shows", NULL, it, n, layers_done, NULL);
 }
 
 static void map_draw(scr_t *s)
@@ -1460,19 +1517,26 @@ bool map_toggle_layer(void)
 	if (!layer_loaded)
 		layer_load();
 	int was = tiles_layer();
+	if (was == TILES_SEA && !tiles_dark() && tiles_dark_has()) {	// the sea floor, then the same in its other colours
+		show_dark(true);
+		return true;
+	}
+	bool dark = was == TILES_SEA && tiles_dark();
+	if (dark)
+		show_dark(false);
 	for (int k = 1; k < TILES_LAYERS; k++)
 		if (tiles_has((was + k) % TILES_LAYERS)) {
 			show_layer((was + k) % TILES_LAYERS);
 			return true;
 		}
-	return false;
+	return dark;
 }
 
 const char *map_layer_name(void)
 {
 	if (!layer_loaded)
 		layer_load();
-	return names[tiles_layer()];
+	return tiles_layer() == TILES_SEA && tiles_dark() ? "Sea floor, dark" : names[tiles_layer()];
 }
 
 bool map_ready(void) { return tiles_any(); }

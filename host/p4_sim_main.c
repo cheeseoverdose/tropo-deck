@@ -482,6 +482,47 @@ static void test_map(void)
 		press(4, -1);
 		run(900);
 	}
+	if (!dir) {			// the sea floor in its other colours: a row of its own in the menu, and light names
+		char p[200];
+		snprintf(p, sizeof(p), "%s/maps/sea/colours.txt", hw_sd_root());
+		FILE *f = fopen(p, "w");
+		fprintf(f, "# colours 1\nDark\nsea\tcee4f2\t000000\nland\t3a280c\tffffff\nname\tf8fcf8\t000000\n"
+			"water\t8ccbff\nclosed\tff6a6a\nc\t1234\t45bf\n");
+		fclose(f);
+		tc_open(hw_sd_root());
+		const uint16_t light = RGB(0x8c, 0xcb, 0xff), red = RGB(0xff, 0x6a, 0x6a);
+		int x, y;
+		press(1, -1);
+		CHECK(ui_find(10002, 3, &x, &y) && ui_find(10002, 7, &x, &y));	// one row more: the four after it are still there
+		press(10002, 3);
+		run(900);
+		whole();
+		CHECK(!strcmp(map_layer_name(), "Sea floor, dark") && tiles_dark());
+		CHECK(inked(light) > 60 && inked(red) > 200 && !inked(water) && !inked(closed));
+		uint32_t show = P4.map_show;
+		press(1, -1);
+		press(10002, 4);	// the row after it is the stations', as before
+		CHECK((P4.map_show ^ show) == MAPS_STATIONS && tiles_dark());
+		press(1, -1);
+		press(10002, 4);
+		CHECK(P4.map_show == show);
+		CHECK(map_toggle_layer() && !tiles_dark() && tiles_layer() != TILES_SEA);	// on round from it: the next pack
+		press(1, -1);
+		press(10002, 2);	// and the sea floor's own row is its own colours
+		run(900);
+		whole();
+		CHECK(!strcmp(map_layer_name(), "Sea floor") && !tiles_dark() && inked(water) > 60 && !inked(light));
+		CHECK(map_toggle_layer() && tiles_dark() && tiles_layer() == TILES_SEA);	// the key: the sea floor, then the dark one
+		for (int i = 0; i < 30; i++) {	// out past every pack: the screen is filled as dark as the map, not pale
+			press(3, -1);
+			run(300);
+		}
+		whole();
+		CHECK(inked(RGB(0x3a, 0x28, 0x0c)) > LCD_W * 200 && !inked(RGB(238, 236, 226)) && !inked(RGB(206, 228, 242)));
+		remove(p);
+		tc_open(hw_sd_root());
+		CHECK(!tiles_dark() && !tiles_dark_has() && tiles_layer() == TILES_SEA);	// a card without them: its own
+	}
 	press(1, -1);
 	press(10002, 0);
 	run(400);

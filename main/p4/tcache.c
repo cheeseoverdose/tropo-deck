@@ -71,6 +71,17 @@ bool tc_open(const char *root)
 
 void tc_frame(void) { frame++; }
 
+void tc_again(void)
+{
+	LOCK();
+	gen++;
+	for (int i = 0; i < TILES; i++)
+		if (slots[i].state != S_BUSY)
+			slots[i].state = S_FREE;
+	UNLOCK();
+	serial++;
+}
+
 static slot_t *find(int layer, uint8_t z, uint32_t x, uint32_t y)
 {
 	for (int i = 0; i < TILES; i++) {
