@@ -218,6 +218,20 @@ int main(void)
 	CHECK((on = find(n, "On It")) && on->from == '^' && on->y == 199 && on->ty == 200 - 16 - 1);
 	mid_lat -= 99000;
 
+	// no room where the topo map had it, in either size: the other side of its place, as far off, in its own letters;
+	// and back again when there is. With none there either, it isn't shown
+	CHECK(list("# names 1\n-36.6400\t175.8720\ta<-36.6400,175.8690\t1\t12\t22\tAn Island\n", 0) == 1);
+	const nbox_t left = { 0, 0, 145, 200 }, both[] = { { 0, 0, 145, 200 }, { 195, 0, 300, 200 } };
+	view.taken = &left;
+	CHECK(names_place(&view, put) == 1 && put[0].by == 1 && put[0].from == '>' && put[0].x == 200 && put[0].tx == 200 &&
+	      put[0].ty == 92 && put[0].w == 72 && !put[0].small && put[0].side < 0);
+	view.taken = both;
+	view.ntaken = 2;
+	CHECK(names_place(&view, put) == 1 && put[0].w == 0);
+	view.taken = &corner;
+	view.ntaken = 1;
+	CHECK(names_place(&view, put) == 1 && put[0].by == 0 && put[0].from == '<' && put[0].tx == 140 - 72);
+
 	// an island bigger than the map, its name printed off it: over the island itself
 	CHECK(list("# names 1\n-36.6400\t175.8700\ta<-36.6400,175.8300\t1\t12\t22\tBig Island\n", 0) == 1);
 	n = names_place(&view, put);

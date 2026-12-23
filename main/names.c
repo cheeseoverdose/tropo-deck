@@ -206,45 +206,39 @@ static bool room(const nbox_t *b, const nbox_t *used, int n, const nbox_t *own)
 	return true;
 }
 
-// Where on the screen a name is held, and how. Where the topo map had it, while that is on the map, or as good as, with
-// most of the name; else as far off on the other side of its own place; else, a big island's, over that. false: none of
-// them is on the map
-static bool held(const nview_t *v, name_t *a, nput_t *p)
+// Where on the screen a name is held, and how: by where the topo map had it (0), by as far off on the other side of its own
+// place (1), or by that place (2). false: that isn't on the map, nor as good as, with most of the name
+static bool held(const nview_t *v, int by, nput_t *p)
 {
+	const name_t *a = p->n;
 	int x, y, w = p->w, h = p->h;
+	if (by < 2 && !a->side)
+		return false;
 	v->at(a->lat, a->lon, &x, &y);
-	for (int by = a->side ? 0 : 2; by < 3; by++) {
-		p->x = x;
-		p->y = y;
-		p->from = by < 2 ? a->side : 0;
-		if (by < 2)
-			v->at(a->hlat, a->hlon, &p->x, &p->y);
-		if (by == 1) {
-			const char *to = strchr("<><^v^", a->side);
-			if (!to)
-				continue;	// it had it over its place
-			p->from = to[1];
-			if (a->side == '<' || a->side == '>')
-				p->x = 2 * x - p->x;
-			else
-				p->y = 2 * y - p->y;
-		}
-		int l = w / 3, r = l, up = h / 2, down = up;	// how far off the map that may be, each way
-		if (a->kind == 'p' || (by == 2 && a->side))
-			l = r = up = down = 0;
-		else if (p->from == '<' || p->from == '>')
-			l = p->from == '>' ? w / 5 : 0, r = p->from == '<' ? w / 5 : 0;
-		else if (p->from == '^' || p->from == 'v')
-			up = p->from == 'v' ? h / 3 : 0, down = p->from == '^' ? h / 3 : 0;
-		if (p->x < v->view.x0 - l || p->x >= v->view.x1 + r || p->y < v->view.y0 - up || p->y >= v->view.y1 + down)
-			continue;
-		if (a->by != by) {
-			a->by = (uint8_t)by;
-			a->spot = 0;
-		}
-		return true;
+	p->by = (uint8_t)by;
+	p->x = x;
+	p->y = y;
+	p->from = by < 2 ? a->side : 0;
+	if (by < 2)
+		v->at(a->hlat, a->hlon, &p->x, &p->y);
+	if (by == 1) {
+		const char *to = strchr("<><^v^", a->side);
+		if (!to)
+			return false;	// it had it over its place
+		p->from = to[1];
+		if (a->side == '<' || a->side == '>')
+			p->x = 2 * x - p->x;
+		else
+			p->y = 2 * y - p->y;
 	}
-	return false;
+	int l = w / 3, r = l, up = h / 2, down = up;	// how far off the map that may be, each way
+	if (a->kind == 'p' || (by == 2 && a->side))
+		l = r = up = down = 0;
+	else if (p->from == '<' || p->from == '>')
+		l = p->from == '>' ? w / 5 : 0, r = p->from == '<' ? w / 5 : 0;
+	else if (p->from == '^' || p->from == 'v')
+		up = p->from == 'v' ? h / 3 : 0, down = p->from == '^' ? h / 3 : 0;
+	return p->x >= v->view.x0 - l && p->x < v->view.x1 + r && p->y >= v->view.y0 - up && p->y < v->view.y1 + down;
 }
 
 int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
@@ -254,7 +248,7 @@ int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
 	static int zoom;
 	if (v->zoom != zoom)
 		for (int i = 0; i < count; i++)
-			names[i].spot = 0;
+			memset(names[i].spot, 0, sizeof(names[i].spot));
 	zoom = v->zoom;
 	int nused = 0, n = 0, m = v->gap > 3 ? v->gap - 1 : 3;
 	for (int i = 0; i < v->ntaken && i < 16; i++)
@@ -267,7 +261,8 @@ int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
 			continue;
 		nput_t p = { .n = a };
 		p.w = v->size(a, false, &p.h);
-		if (!held(v, a, &p))
+		// where the topo map had it; or, with that off the map, the other side of its place, or over a big island
+		if (!held(v, 0, &p) && !held(v, 1, &p) && !held(v, 2, &p))
 			continue;
 		p.cross = a->kind == 'p';
 		if (p.cross && all)
@@ -293,12 +288,21 @@ int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
 		}
 		bool put = false;
 		// in its letters, then in the smaller ones; an area closed to fishing after that over the crosses, if it has to
-		for (int t = 0; t < (p->n->kind == 'x' ? 3 : 2) * SPOTS && !put; t++) {
+		for (int t = 0; !put; t++) {
+			if (t == (p->n->kind == 'x' ? 3 : 2) * SPOTS) {
+				if (p->by)
+					break;
+				p->small = false;	// no room where the topo map had it: the other side of its place
+				p->w = v->size(p->n, false, &p->h);
+				if (!held(v, 1, p))
+					break;
+				t = 0;
+			}
 			if (t == SPOTS) {
 				p->small = true;
 				p->w = v->size(p->n, true, &p->h);
 			}
-			int k = t % SPOTS, x, y, last = whose[i]->spot;
+			int k = t % SPOTS, x, y, last = whose[i]->spot[p->by];
 			k = k == 0 ? last : k <= last ? k - 1 : k;	// the last one first, then the others in their order
 			p->side = spot(v, p, k, &x, &y);
 			nbox_t b = { x - 2, y, x + p->w + 2, y + p->h };
@@ -309,7 +313,7 @@ int names_place(const nview_t *v, nput_t out[NAMES_SHOWN])
 				p->tx = x;
 				p->ty = y;
 				used[nused++] = b;
-				whose[i]->spot = (uint8_t)k;
+				whose[i]->spot[p->by] = (uint8_t)k;
 			}
 		}
 		if (!put)
