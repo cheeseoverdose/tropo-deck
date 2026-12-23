@@ -1131,7 +1131,8 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="the microSD card's root, or a folder to copy to it")
     ap.add_argument("--min-zoom", type=int, default=None, help="8 (the sea floor: 10)")
     ap.add_argument("--max-zoom", type=int, default=None,
-                    help="15 is Topo50 at about 3.8 m a pixel (the default; the sea floor: 16)")
+                    help="15 is Topo50 at about 3.8 m a pixel (the default; the sea floor: 17, a metre a pixel, "
+                         "where a survey is that fine)")
     ap.add_argument("--topo50-from", type=int, default=13, help="the first zoom drawn from Topo50 (Topo250 below)")
     ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".tdeck-tiles"),
                     help="where downloaded tiles are kept on this computer")
@@ -1155,9 +1156,11 @@ def main(argv=None):
     ap.add_argument("--topo-top", type=int, default=15,
                     help="the sea floor: the closest zoom of the topo maps on the card (closer in, the sea-floor "
                          "tiles go over that zoom magnified, as the T-Deck shows it)")
-    ap.add_argument("--shore-km", type=float, default=None, help="the sea floor: how far out from the shore (10)")
+    ap.add_argument("--shore-km", type=float, default=None,
+                    help="the sea floor: how far out from the shore, 1 to 100 km (50)")
     ap.add_argument("--max-depth", type=float, default=None,
-                    help="the sea floor: how deep, in metres (50): the map stops at whichever of the two comes first")
+                    help="the sea floor: stop the map at this depth as well, in metres (it otherwise goes out to "
+                         "--shore-km however deep)")
     ap.add_argument("--sea-data", default=None,
                     help="the sea floor: a folder of depth files of your own (GeoTIFFs, or the zips LINZ sends them "
                          "in: LINZ's depth models, a survey LINZ sent you; and sounder logs: GPX, CSV or NMEA)")
@@ -1174,7 +1177,7 @@ def main(argv=None):
     if a.min_zoom is None:
         a.min_zoom = 10 if a.sea else 8
     if a.max_zoom is None:
-        a.max_zoom = 16 if a.sea else 15
+        a.max_zoom = 17 if a.sea and not a.synthetic else 16 if a.sea else 15
     global BBOX, AREA
     AREA, islands = ISLANDS[a.islands]
     try:

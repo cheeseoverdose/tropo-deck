@@ -198,6 +198,10 @@ def main():
               "in the lines it is printed in")
         check([n.text for n in sr.left] == ["Never There"], "the ones that aren't found are known (%s)" % [n.text for n in sr.left])
         check(more == {}, "no more tiles are wanted when the whole map is there")
+        inland_ = found.get("Inland")
+        under_ = set() if inland_ is None else {(x, y) for z_ in (15,) for x, y in coast.lettered.get(z_, ())}
+        check(inland_ is not None and coast._under(inland_, sr.own, 15, want[15])[0] <= under_ and under_ <= want[15],
+              "and every tile a name was taken off is known, the ones on the land too: they are in the pack whatever is in them")
 
         # ---- off the map
         was, now = m.bare, whole(coast, 15)
@@ -215,6 +219,12 @@ def main():
         left = np.abs(now[:, :370].astype(int) - was[:, :370]).max(axis=2) > 60
         check(edge or left.sum() < 0.25 * dark(np.asarray(m.img)[420:520, 230:380]).sum() + 400, "and little shows where a name "
               "was on land (%d pixels)" % left.sum())
+
+        def wet(a):  # what has the sea's own colour
+            return np.abs(a[:, :372].astype(int) - SEA).max(axis=2) <= 14
+        pond = int((wet(now) & ~wet(was)).sum())
+        check(pond < 40, "and none of the land is water for it: the pale edge of a letter is no sea (%d pixels; edge %d)"
+              % (pond, edge))
 
         # ---- at the other zooms: made from the map at its own size
         for z in (14, 13):

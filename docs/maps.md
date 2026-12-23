@@ -95,8 +95,9 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
 The topo map with its sea filled in: depth tints, a contour for every metre where the survey is good enough for
 one, spot depths, and the names of reefs, rocks, pinnacles and bays. It covers the east Coromandel coast from just
 north of Kennedy Bay round to Whiritoa, the Mercury Islands, Cuvier Island, the Aldermen and Mayor Island (Tuhua),
-out to 10 km from the shore or 50 m of water, whichever comes first. Depths are metres below chart datum (about the
-lowest tide), as on a chart. **It is not a chart and it is not for navigation**: it is put together from open
+out to 50 km from the shore, however deep that is. Of the mainland only the first kilometre in from the sea is kept:
+the rest of it is one plain colour, and the islands are whole. Depths are metres below chart datum (about the lowest
+tide), as on a chart. **It is not a chart and it is not for navigation**: it is put together from open
 survey data of very different ages and quality, and nothing corrects it the way a chart is corrected.
 
 ```
@@ -106,31 +107,46 @@ python3 tools/mappack/build_mappack.py --sea --out E:\ --sea-data C:\sea-data
 
 It asks for two keys and saves neither: the LINZ Data Service key (the topo tiles it draws on, mostly on the PC
 already from the topo pack, and the official names) and the Basemaps key (the coastal LiDAR; just Enter leaves the
-LiDAR out). The pack goes in `maps/sea/`, zoom 10 to 16. Keep the topo pack on the card: the sea floor has tiles
-only where there are depths, and the T-Deck shows the topo map everywhere else.
+LiDAR out). The pack goes in `maps/sea/`, zoom 10 to 17, about half a gigabyte. Zoom 17 is a metre a pixel, as fine as
+the finest surveys, and has tiles only where there is a survey (a grid of 10 m or finer): everywhere else zoom 16 is
+all there is to show, and the T-Deck magnifies it. Keep the topo pack on the card: past the sea floor's edge the T-Deck shows the topo map. The
+PC needs about 20 GB free for what is downloaded and unzipped on the way, and the first run takes a few hours, most of
+it the LiDAR coming and the closest zoom being drawn.
 
-**How far and how deep.** `--shore-km 5` or `--max-depth 80` on the end of the command change the two limits (1 to
-20 km, 5 to 200 m). On the open coast the sea floor here falls away steadily, so 50 m of water often comes before
-10 km does, and round Cuvier, the Aldermen and Mayor Island long before: the end of the run says how much of each
-area's water was too deep and left off. Further out the depths are mostly from the coarse grids and the charts, so
-mostly broken contours. A run with narrower limits takes the wider one's files off the card.
+**How far.** `--shore-km 20` on the end of the command sets another distance (1 to 100 km), and `--max-depth 80` stops
+the map at a depth, which it otherwise doesn't. `--max-zoom 16` leaves zoom 17 out. Past the grids, 20 km or so out
+from the islands, the depths are an ocean grid's with a value every kilometre or so: broken contours, and few numbers.
+A run with narrower limits takes the wider one's files off the card.
 
 **Before the long run, try it with `--check` on the end** of the same command: a minute or two, one small thing from
 every server, and a line for each: OK, or NO with the reason and what the map would be without it. It draws nothing.
 
-Where the depths come from, the finest grid first, each filling only what the ones before it left empty:
+Where the depths come from, the best first. Each fills only what the ones before it left empty, and where two
+meet, the poorer one is brought to the better one over the last few hundred metres, so a contour runs on from one
+into the other; the better one is never changed. Only the sea floor is compared: a laser survey has the cliffs as
+well as the water, and what two sources say of the land moves nothing. Among surveys the best is the one that is out
+by the least, as LINZ says of each (0.2 m for the Bay of Plenty 2012 and Whitianga Harbour surveys, 0.4 m for Mercury
+Bay 2009, 0.7 m for Great Barrier 2008, 0.9 m for the Auckland Marine Disposal Site, about 0.35 m for the coastal
+LiDAR), then the newer, then the finer. For any other survey LINZ's figure is read from the description the Data
+Service puts in the zip beside the file (its `.txt`: "Vertical accuracy is +/- 0.2m"), so leave the zips as they
+come; a file with no figure is taken as what is usual for its kind and year, gets no half-metre lines, and the run's
+line for each file says which it was. The end of the
+run lists how far apart each two were where they met.
 
 1. **Depth files of your own** (`--sea-data`, a folder; leave it out if you have none). GeoTIFFs, or the zips the
-   LINZ Data Service sends them in, in NZTM, UTM 60S, longitude and latitude or NIWA's Mercator. Depths (positive
-   down) and heights (negative down) are told apart. Free from data.linz.govt.nz (Export, GeoTIFF), and worth
-   getting before the first run:
+   LINZ Data Service sends them in, in NZTM, UTM 60S, longitude and latitude or NIWA's Mercator, of any size (they are
+   read a piece at a time). Depths (positive down) and heights (negative down) are told apart. Free from
+   data.linz.govt.nz (Export, GeoTIFF), and worth getting before the first run:
+   - Bay of Plenty Multibeam 2m Depth Model (2012), which has Mayor Island, and the 2024 one
    - Coromandel Peninsula, Mercury Bay and Mercury Islands Multibeam 5m Depth Model (a ship's survey, 2009-10)
-   - Great Mercury Island Bathymetric LiDAR 2.5m (2013)
-   - Whitianga Harbour Multibeam 1m (2013)
+   - Great Barrier Island (Aotea Island) Multibeam 1m Depth Model (2008)
+   - Auckland Marine Disposal Site Multibeam 5m (2008) and Auckland Explosives Dumping Ground Multibeam 5m (2008): deep
+     water off Great Barrier and Cuvier, where there is otherwise a grid of 20 m or the ocean's
+   - Whitianga Harbour Multibeam 1m (2013), Great Mercury Island Bathymetric LiDAR 2.5m (2013), Motiti Island
+     Bathymetric LiDAR 2.5m (2013)
 
-   NIWA's Hauraki Gulf grid (20 m, 2025 revision, on Zenodo: `Hauraki_topobathy_DEM.tif`) may reach Cuvier Island,
-   and is finer than the charts there if it does. Anything LINZ sends you from its archive goes in the same folder. A file whose
-   heights are in NZVD2016 rather than chart datum needs `nzvd` somewhere in its name.
+   Anything LINZ sends you from its archive goes in the same folder. A file whose heights are in NZVD2016 rather than
+   chart datum needs `nzvd` somewhere in its name.
 2. **Your own sounder logs**, in the same folder: a GPX track with depths in it (Garmin's), a CSV with columns called
    latitude, longitude and depth (and time; depths in feet if the column says ft), or a plotter's NMEA log. This is
    the way to whole-metre contours where nobody has published a survey: the sea floor is filled in 25 m either side
@@ -139,29 +155,59 @@ Where the depths come from, the finest grid first, each filling only what the on
    hand in the same folder, with the year in the file's name). That tide is
    Whitianga's: at Cuvier or Mayor Island the real one is a little different, and so is a day of big swell or a
    low barometer. A log with no times counts as an estimate (broken contours). `--sounder-offset 0.4` adds the
-   transducer's depth under the surface, if your sounder doesn't. They rank after LINZ's surveys and LiDAR.
-3. **LINZ's coastal LiDAR, 1 m** (3D Coastal Mapping, 2024-26), fetched as height tiles from LINZ Basemaps and kept
-   in `~/.tdeck-tiles/sea`. When this was written it covered Kennedy Bay round to Whitianga and Hahei, Tairua to
-   Whangamata and Whiritoa, and Mayor Island. The script looks first at where there is any, so new areas LINZ
-   publishes are picked up by running it again.
-4. **NIWA's Bay of Plenty grid, 25 m** (Lamarche et al. 2018), from NIWA's image server: south of about 36 46 S, so
-   the Aldermen, Mayor Island and the gaps on the mainland coast. A coarse grid, filled in from old soundings near
-   the islands.
-5. **LINZ's chart soundings and depth contours** (from the LINZ Data Service, the 1:45,000 electronic charts), with
-   the depths between them worked out: an estimate, and what there is round Cuvier Island and wherever nothing
-   above reaches. Nothing further than 2 km from a depth on the chart is guessed at, and a rock nobody has sounded
-   isn't on it. LINZ has paused its updates of this copy of the charts since May 2024.
+   transducer's depth under the surface, if your sounder doesn't.
+3. **LINZ's coastal LiDAR, 1 m** (3D Coastal Mapping, 2024-26), fetched as height tiles of 0.6 m pixels from LINZ
+   Basemaps and kept in `~/.tdeck-tiles/sea` (LINZ's tiles take the nearest value of its 1 m grid, and at that size
+   none is left out; some tens of thousands of tiles, about an hour the first time). When this was written it covered
+   Kennedy Bay round to Whitianga and Hahei, Tairua to Whangamata and Whiritoa, and Mayor Island. The script looks
+   first at where there is any, so new areas LINZ publishes are picked up by running it again. Every depth it has is used: where its last ones thin out,
+   in water too deep for it, they pull the grid under them to themselves.
+4. **NIWA's Hauraki Gulf grid, 20 m** (Mackay 2025, CC BY 4.0), one file of 223 MB that the script fetches from Zenodo
+   once and keeps: the Coromandel's north and east as far as Cuvier Island and Great Mercury. If it won't come, the run
+   says so, with where to get `Hauraki_topobathy_DEM.tif` by hand for the `--sea-data` folder.
+5. **NIWA's Bay of Plenty grid, 25 m** (Lamarche et al. 2018), from NIWA's image server: south of about 36 46 S, so
+   the Aldermen, Mayor Island and the mainland coast. Both grids are put together from ships' sonar and old soundings:
+   a contour every 2 m, drawn paler than a survey's.
+6. **LINZ's chart soundings and depth contours** (from the LINZ Data Service, the electronic charts), with
+   the depths between them worked out: an estimate, with broken contours, and what there is round the outer Mercury
+   Islands. Nothing further than 2 km from a depth on the chart is guessed at. LINZ has paused its updates of this copy
+   of the charts since May 2024.
+7. **The ocean grid** of the Global Multi-Resolution Topography synthesis (GMRT, CC BY 4.0), a value every kilometre
+   or so, moved up or down to agree with every sounding the charts have: the open sea beyond all of the above.
+
+**The charts' rocks.** A rock, wreck or shallow sounding on LINZ's charts that a grid runs over (a grid of 20 m has
+no pinnacle 10 m across) is put back into it, as high as the chart says, with sides of one in five. How high it stands
+is the chart's; its shape isn't known, so the contours round it are broken ones. From zoom 14 each of the charts' rocks
+that stays under water has a cross, and from zoom 15 the depth over it.
+
+**How true it is.** A survey's depths are used as they are, to the centimetre. A between-values depth in a grid is on a
+smooth curve that never goes past the values round it. The depths a contour is drawn through are smoothed, or a
+survey's noise would break every line up, but by no more than 0.1 m at zoom 15 to 17 (half of what the best survey may
+itself be out), and no more than a tenth of the step between two lines further out; spot depths are never smoothed, and
+as on a chart they are never rounded up. Where two surveys cover the same water the map is the one LINZ says is out
+by less, not the finer one. Zoomed out, a pixel is the mean of the sea floor in it, without the land in it. `test_sea.py` holds it to that.
 
 What you see:
 
-- Zoom 15 and 16: a contour every metre, every fifth darker, every tenth darkest. Zoom 14: every 2 m. Zoom 13:
-  5 m. Zoom 12: 10 m. Further out: 20 m. On a steep face the fine contours give way to the darker ones.
+- From a survey, zoom 15 to 17: a contour every metre, every fifth darker, every tenth darkest. Zoom 14: every 2 m.
+  Zoom 13: 5 m. Zoom 12: 10 m. Further out: 20 m. On a steep face the fine contours give way to the darker ones.
+- At zoom 17, where LINZ says the survey is good to 0.3 m or better, on a grid of 2.5 m or finer (the Bay of Plenty
+  and Whitianga Harbour ones), a paler line every half metre between those. A survey that may be 0.4 m or more out
+  gets none: half a metre of that would be a line through its own error.
+- From NIWA's grids: a paler line every 2 m (5 m at zoom 13). From the charts and the ocean grid: broken lines, every
+  5 or 10 m: an estimate, not a survey.
+- The lines are drawn where the depth is, soft-edged, and run on from tile to tile and from one survey into the next.
 - Spot depths in metres; where the water is shallow and closely surveyed the tenths follow, small and low, as on
   a chart (`7` with a small `6` is 7.6 m). What dries at low water is sand-coloured.
-- From a coarse grid the contours are broken, no closer than 5 m, and the spot depths are paler, with no tenths:
-  an estimate, not a survey. Where two surveys meet there can be a step.
+- The topo map's kilometre grid goes on across the sea, thin and even.
 - Where nothing has depths, nothing is drawn: the plain topo map.
 - "Not for navigation" stays on the screen while the sea floor is the map.
+
+**Light and dark.** The same tiles can be shown in other colours: black water, bright blue lines, the shallows
+blue, the land dark and the names white, as on a plotter. Water that has no depths (past the map's edge, or up a
+harbour nobody has surveyed) is dark grey there, not black: black is deep water that was measured. `colours.txt`,
+beside the tiles, says what each colour becomes, and the T-Deck (the layer key goes on from "Sea floor" to "Sea
+floor: Dark"), the T-Display P4 and the Pi (their layer menus) offer both.
 
 **Areas closed to fishing** are drawn with a red line and broken red diagonals, and NO FISHING over and over inside:
 marine reserves, and the high protection areas that came in on 25 October 2025. On this coast those are the Aldermen
@@ -194,9 +240,11 @@ written over the top. It needs Arial, which every Windows PC has (or Liberation 
 zoom is made from the map at its own size as well, zoom 13 for the 1:250,000 one (or 12, if LINZ's tiles of it stop there)
 and 15 for the 1:50,000, and is smoother than LINZ's own smaller tiles; what of that isn't on the PC yet is fetched.
 
-**Update the T-Deck's firmware before you put this pack on its card**: one from before 24 December 2026 doesn't know of
-`names.txt` and shows none of these names (the depths, and the red round the closed areas, are there all the same). A pack
-from before then has its names in its tiles, a bit ragged, and still shows as it did.
+**Update the T-Deck's firmware before you put this pack on its card.** The firmware that knows this pack is the one
+whose layer key goes on from "Sea floor" to "Sea floor: Dark" (from the afternoon of 24 December 2026). An older one
+has no dark colours and shows the topo map at the closest zoom wherever the sea floor has no tile there; one from
+before 24 December doesn't know of `names.txt` either and shows none of these names. A pack from before then has its
+names in its tiles, a bit ragged, and still shows as it did.
 
 The last lines say where the depths came from, source by source, and the whole map is also saved as one picture
 to look over on the PC (`~/.tdeck-tiles/sea/overview.png`). Running it again asks for nothing it already has.
@@ -222,6 +270,15 @@ sharp (a sea-floor tile is the same, with up to 128: the topo tile with its sea 
 is a baseline JPEG, which the T-Deck decodes with ChaN's TJpgDec (`components/tjpgd`). `info.txt` in each pack says
 what it holds and when it was built (its first line is the Settings row) and carries LINZ's attribution.
 
+`maps/sea/colours.txt` is the sea floor's other colours (`main/tiles.c` reads it): `# colours 1`, what they are called,
+then a line for each thing, with tabs between: `sea`, the topo map's own sea colour and what it becomes; `land`, what
+the topo map's paper becomes and what its black ink (every other colour of its, by how dark it is); `name`, the names'
+letters and what is round them; `water` and `closed`, the names of water and of closed areas; and `c`, one of the sea
+floor's own colours as a tile has it (RGB565, four hex digits) and what it becomes. A sea-floor tile's pixels are told
+apart by their colour alone, so the builder keeps everything of the topo map's in such a tile off those colours (a
+pixel that would have one is a shade to the side of it), and the white round a spot depth is not the paper's white.
+The topo pack's own tiles, where they show under the dark sea floor, go by `sea` and `land` only.
+
 `maps/sea/names.txt` is the sea floor's names (`main/names.c` reads it): UTF-8, `# names 1` on its first line, then a
 line for each, the most important first, with tabs between: latitude, longitude, kind, rank (0 to 2), the first and the
 last zoom it is shown at, the name (`|` where a long one goes on in a new line). Kinds: `p` a rock, reef or pinnacle,
@@ -239,8 +296,9 @@ imagery isn't LINZ's own copyright: it is open data LINZ publishes under CC BY 4
 from LINZ. CC BY 4.0", which the map shows over the photos. Topo50 is a 1:50,000 map: carry a printed map and a
 compass in the hills.
 
-The sea floor's depths are LINZ's (its hydrographic surveys and coastal LiDAR, CC BY 4.0) and NIWA's (the Bay of
-Plenty grid, Lamarche et al. 2018, NIWA chart 109; the areas closed to fishing are the Department of Conservation's, CC
+The sea floor's depths are LINZ's (its hydrographic surveys, charts and coastal LiDAR, CC BY 4.0), NIWA's (the Hauraki
+Gulf grid, Mackay 2025, CC BY 4.0; the Bay of Plenty grid, Lamarche et al. 2018, NIWA chart 109) and GMRT's (Ryan et al.
+2009, CC BY 4.0; the areas closed to fishing are the Department of Conservation's, CC
 BY 4.0; NIWA's grids come with NIWA's own terms, so read them before passing a pack on); its names are the NZ
 Gazetteer's (LINZ, CC BY 4.0) and local knowledge. The map shows "LINZ, DOC CC BY 4.0; NIWA" and "Not for navigation".
 Carry the chart.

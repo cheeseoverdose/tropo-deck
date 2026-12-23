@@ -6,14 +6,14 @@
 A third pack beside the topo maps and the aerial photos, <out>/maps/sea/<z>/<x//64>_<y//64>.tdp, in the topo
 pack's own format: the topo map with the sea filled in. Depth tints, a contour for every metre where the survey
 is good enough for one, spot depths, and the names of the reefs, rocks and bays. It covers the east Coromandel
-coast and its islands (AREAS), out to 10 km from the shore or 50 m of water, whichever comes first (--shore-km and
---max-depth set others). Depths are metres below chart datum, about the lowest tide, as on a chart. The names aren't in
-the tiles but beside them, in names.txt (write_names()): each screen writes them in its own letters. The topo map's own
-are taken off it for that, where they can be (sea_print.py).
+coast and its islands (AREAS in sea_sources.py), out to 50 km from the shore (--shore-km sets another), however deep
+that is. Depths are metres below chart datum, about the lowest tide, as on a chart. Of the mainland only what is within
+1 km of the sea is kept (INLAND_M). The names aren't in the tiles but beside them, in names.txt (write_names()): each
+screen writes them in its own letters. The topo map's own are taken off it for that, where they can be (sea_print.py).
 
 This file is the drawing: what a tile of depths looks like. The depths themselves come from the sources in
-sea_sources.py. Not for navigation: it is made from open survey data of very different ages and quality, and
-none of it is corrected the way a chart is.
+sea_sources.py, joined where they meet (sea_join.py). Not for navigation: it is made from open survey data of very
+different ages and quality, and none of it is corrected the way a chart is.
 """
 import collections
 import itertools
@@ -30,45 +30,106 @@ except ImportError:  # said in plain words by build_mappack.py
     np = None
 from PIL import Image, ImageDraw, ImageFont
 
+import sea_join
 import sea_print
 
 _MEDIANCUT = getattr(getattr(Image, "Quantize", Image), "MEDIANCUT")  # older Pillows keep these on Image itself
 _NODITHER = getattr(getattr(Image, "Dither", Image), "NONE")
 
-MAX_DEPTH = 50.0  # metres below chart datum: the map stops there,
-SHORE_M = 10000.0  # or this far from the shore, whichever comes first (run() sets both from the command)
-DRIES = 2.5  # the shore is painted up to this far above chart datum (about high water at springs)
-PAD = 16  # pixels of a tile's neighbours that are looked at when it's drawn (contours, spot depths)
+EVERY_DEPTH, FAR_OUT = math.inf, 50000.0
+MAX_DEPTH = EVERY_DEPTH  # metres below chart datum: how deep the map goes (--max-depth sets a limit),
+SHORE_M = FAR_OUT  # and how far from the shore (run() sets both from the command)
+INLAND_M = 1000.0  # how much of the mainland is kept, from the sea in: the rest of it is one plain colour
+DRIES = sea_join.ABOVE  # the shore is painted up to this far above chart datum (about high water at springs)
+PAD = 20  # pixels of a tile's neighbours that are looked at when it's drawn (contours, spot depths)
 
-Q_NONE, Q_ESTIMATE, Q_SURVEY = 0, 1, 2  # how good a depth is: none, a coarse grid or a chart, a modern survey
-NODATA = -32768  # in the kept depths (tenths of a metre)
+# How good a depth is: none; the ocean grid (a value every kilometre or so); worked out from a chart's soundings; a grid of
+# 20 or 25 m made from ships' sonar; a survey; a survey good to 0.3 m or better on a grid of 2.5 m or finer
+Q_NONE, Q_ROUGH, Q_ESTIMATE, Q_GRID, Q_SURVEY, Q_BEST = 0, 1, 2, 3, 4, 5
+NODATA = -(1 << 31)  # in the kept depths (hundredths of a metre)
 
-# Depth tints, the shallowest first: what dries at low water, then 0-2, 2-5, 5-10, 10-20, 20-30 and past 30 m
-TINT_EDGES = (0.0, 2.0, 5.0, 10.0, 20.0, 30.0)
+# Depth tints, the shallowest first: what dries at low water, then 0-2, 2-5, 5-10 and so on, and past 1000 m
+TINT_EDGES = (0.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
 TINTS = ((230, 232, 196), (214, 241, 243), (191, 230, 241), (168, 216, 238), (144, 199, 233), (121, 182, 226),
-         (101, 165, 217))
-MINOR = (74, 131, 192)  # a contour
-INDEX = (30, 82, 154)  # every fifth one
-MAJOR = (12, 46, 116)  # every tenth
-SOUNDING = (14, 34, 94)
-SOUNDING_EST = (70, 92, 140)  # a spot depth from a coarse grid
-CLOSED = (200, 16, 16)  # round and across the areas closed to fishing (marine reserves, high protection areas)
-HALO = (255, 255, 255)
+         (101, 165, 217), (87, 151, 207), (75, 138, 196), (65, 125, 185), (56, 112, 173), (48, 100, 161))
+
+
+def exact(rgb):
+    """A colour as a screen has it: the T-Deck's tiles keep 5 bits of red, 6 of green and 5 of blue. What is drawn here is
+    drawn in such colours, so each is known again by whatever shows the map, and can be shown as another (write_colours())"""
+    r, g, b = (int(v) for v in rgb)
+    return (r >> 3 << 3 | r >> 5, g >> 2 << 2 | g >> 6, b >> 3 << 3 | b >> 5)
+
+
+def packed(rgb):
+    """The same as the two bytes it is in a tile"""
+    return (int(rgb[0]) & 0xF8) << 8 | (int(rgb[1]) & 0xFC) << 3 | int(rgb[2]) >> 3
+
+
+SOUNDING = exact((14, 34, 94))
+SOUNDING_EST = exact((70, 92, 140))  # a spot depth that isn't from a survey, in water not too dark for it
+CLOSED = exact((200, 16, 16))  # round and across the areas closed to fishing (marine reserves, high protection areas)
+HALO = exact((255, 255, 247))  # round a number or a cross. Not the topo map's own white: that is its paper (colours.txt)
+LAND = exact((238, 236, 226))  # the mainland further in than INLAND_M
+ROCK = exact((12, 20, 60))  # the cross on a charted rock
 SEA_TOL = 14  # how far (in 0-255 steps) a topo pixel may be from the sea's colour and still count as sea
 SPOT = 72  # pixels between spot depths
+ROCK_ZOOM = 14  # the first zoom with the chart's rocks on it
+
+# What a line in the water is: nothing; a contour of a survey, every fifth and every tenth one; one of anything less, and
+# every tenth; the map grid. How far each is from the water's own colour towards INK, in the shallows and in deep water
+NO_LINE, FINE, FIFTH, TENTH, PALE, PALE_TENTH, GRID = range(7)
+INK = (8, 34, 100)
+STRENGTH = ((0.0, 0.0), (0.44, 0.62), (0.72, 0.86), (0.94, 1.0), (0.32, 0.52), (0.62, 0.8), (0.13, 0.2))
+STEPS = 4  # how many shades a line's soft edge has
+
+# The other colours the same map can be shown in, "Dark": black water with bright lines, the shallows blue, as on a plotter.
+# The tiles are in the colours above; colours.txt, beside them, says what each becomes (write_colours())
+DARK_TINTS = ((52, 74, 40), (22, 78, 138), (14, 60, 116), (8, 44, 94), (4, 30, 70), (2, 18, 46), (0, 8, 24), (0, 0, 0),
+              (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0))
+DARK_INK = (70, 180, 255)
+DARK_STRENGTH = ((0.0, 0.0), (0.55, 0.62), (0.8, 0.86), (1.0, 1.0), (0.45, 0.5), (0.75, 0.8), (0.16, 0.14))
+DARK = {SOUNDING: (235, 240, 245), SOUNDING_EST: (150, 170, 195), CLOSED: (255, 70, 70), HALO: (0, 0, 0), LAND: (58, 40, 12),
+        ROCK: (255, 255, 255)}
+DARK_TOPO = ((58, 40, 12), (255, 255, 255))  # the topo map's own colours, by how dark each is: its paper, its black ink
+DARK_SEA = (26, 32, 42)  # and its own sea, where there are no depths: not the black of deep water that has them
+DARK_NAMES = ((255, 255, 255), (0, 0, 0), (140, 203, 255), (255, 106, 106))  # letters, round them; of water; of closed areas
+
+# The contours of each quality at each zoom: (every so many metres, the kind of line, and how many pixels apart they are
+# when they start to fade, and when they are gone: on a steep face the fine ones make way for the others)
+_FAR = ((20, PALE, 3.6, 2.2), (100, PALE_TENTH, 2.0, 1.2), (500, TENTH, 0.0, 0.0))
+_ROUGH = ((10, PALE, 3.6, 2.2), (50, PALE_TENTH, 2.0, 1.2), (500, PALE_TENTH, 0.0, 0.0))
+CONTOURS = {
+    15: {Q_SURVEY: ((1, FINE, 3.6, 2.2), (5, FIFTH, 2.6, 1.6), (10, TENTH, 2.0, 1.2), (50, TENTH, 0.0, 0.0)),
+         Q_GRID: ((2, PALE, 3.6, 2.2), (10, PALE_TENTH, 2.0, 1.2), (50, PALE_TENTH, 0.0, 0.0)),
+         Q_ESTIMATE: ((5, PALE, 3.6, 2.2), (10, PALE_TENTH, 2.0, 1.2), (50, PALE_TENTH, 0.0, 0.0)), Q_ROUGH: _ROUGH},
+    14: {Q_SURVEY: ((2, FINE, 3.6, 2.2), (10, TENTH, 2.0, 1.2), (50, TENTH, 0.0, 0.0)),
+         Q_GRID: ((2, PALE, 3.6, 2.2), (10, PALE_TENTH, 2.0, 1.2), (50, PALE_TENTH, 0.0, 0.0)),
+         Q_ESTIMATE: ((5, PALE, 3.6, 2.2), (10, PALE_TENTH, 2.0, 1.2), (50, PALE_TENTH, 0.0, 0.0)), Q_ROUGH: _ROUGH},
+    13: {Q_SURVEY: ((5, FINE, 3.6, 2.2), (10, FIFTH, 2.6, 1.6), (50, TENTH, 0.0, 0.0)),
+         Q_GRID: ((5, PALE, 3.6, 2.2), (10, PALE_TENTH, 2.0, 1.2), (50, TENTH, 0.0, 0.0)),
+         Q_ESTIMATE: ((10, PALE, 3.6, 2.2), (50, PALE_TENTH, 0.0, 0.0)), Q_ROUGH: _ROUGH},
+    12: {Q_SURVEY: ((10, FINE, 3.6, 2.2), (50, TENTH, 2.0, 1.2), (100, TENTH, 0.0, 0.0)),
+         Q_GRID: ((10, PALE, 3.6, 2.2), (50, PALE_TENTH, 2.0, 1.2), (100, TENTH, 0.0, 0.0)),
+         Q_ESTIMATE: _FAR, Q_ROUGH: _FAR},
+    11: {Q_SURVEY: ((20, FINE, 3.6, 2.2), (100, TENTH, 2.0, 1.2), (500, TENTH, 0.0, 0.0)),
+         Q_GRID: _FAR, Q_ESTIMATE: _FAR, Q_ROUGH: _FAR},
+}
+# Metres: how far a depth may be moved, for the sake of a clean line. Less than a survey itself may be out (0.2 m, the best
+# of them), and under a tenth of the step between two lines at every zoom
+CONTOURS[16] = CONTOURS[15]
+# a metre a pixel: where the survey is good enough for it, a line every half metre, paler than the metres'
+CONTOURS[17] = dict(CONTOURS[15])
+CONTOURS[17][Q_BEST] = ((0.5, PALE, 3.6, 2.2), (1, FINE, 3.0, 1.8), (5, FIFTH, 2.6, 1.6), (10, TENTH, 2.0, 1.2), (50, TENTH, 0.0, 0.0))
+STEADY = {15: 0.1, 14: 0.2, 13: 0.4, 12: 0.8, 11: 1.5}
+DETAIL_Z = 17  # from this zoom in, a metre a pixel, the map has tiles only where a survey is that fine: elsewhere zoom 16 is
+#                all there is to show, and the screens magnify it
 
 
-def intervals(z):
-    """The contours drawn at a zoom: (every, the darker ones, the darkest ones), in metres"""
-    if z >= 15:
-        return 1, 5, 10
-    if z == 14:
-        return 2, 10, 20
-    if z == 13:
-        return 5, 10, 20
-    if z == 12:
-        return 10, 20, 40
-    return 20, 40, 40
+def levels(z, quality):
+    """The contours drawn at a zoom of depths this good, as CONTOURS has them"""
+    table = CONTOURS[min(17, max(11, z))]
+    return table.get(quality) or table[min(quality, Q_SURVEY)]
 
 
 # ---- Where things are -------------------------------------------------------------------------------------------
@@ -334,15 +395,162 @@ def wet_mask(dep, inside):
         return inside & np.isfinite(dep) & (dep <= MAX_DEPTH) & (dep > -DRIES)
 
 
+_LOOKS = None
+
+
+def _shades(tints, ink, strength):
+    """Every colour the water and the lines in it have: the tints, then for each kind of line and each shade of it the tints
+    with that much of the ink in them"""
+    rows = [np.array(tints, dtype=np.float64)]
+    deep = (np.arange(len(tints)) / (len(tints) - 1.0))[:, None]
+    for kind in range(1, len(strength)):
+        strong = strength[kind][0] + (strength[kind][1] - strength[kind][0]) * deep
+        for shade in range(1, STEPS + 1):
+            rows.append(rows[0] + (np.array(ink) - rows[0]) * strong * shade / STEPS)
+    return np.round(np.concatenate(rows)).astype(np.int64)
+
+
+def looks():
+    """The colours of the water and of the lines in it, by look(): a row for each. No two the same, nor the same as any
+    other colour drawn here: each is a colour a tile can keep exactly"""
+    global _LOOKS
+    if _LOOKS is None:
+        used = {packed(c) for c in DARK}
+        out = []
+        for c in _shades(TINTS, INK, STRENGTH).tolist():
+            # the nearest colour that isn't taken: a step of green, of blue, of red...
+            for dr, dg, db in sorted(((r, g, b) for r in (0, 8, -8) for g in (0, 4, -4, 8, -8) for b in (0, 8, -8)),
+                                     key=lambda d: (abs(d[0]) + abs(d[1]) + abs(d[2]), d)):
+                near = exact(tuple(min(255, max(0, v + d)) for v, d in zip(c, (dr, dg, db))))
+                if packed(near) not in used:
+                    break
+            used.add(packed(near))
+            out.append(near)
+        _LOOKS = np.array(out, dtype=np.uint8)
+    return _LOOKS
+
+
+def write_colours(path, sea_rgb):
+    """colours.txt, the other colours the map can be shown in. The T-Deck, the T-Display P4 and the Pi read it, and offer the
+    map in these as well as in its own. "# colours 1", the name of them, then a line for each thing, between tabs: sea, the
+    topo map's own sea colour and what it becomes; land, what the topo map's white paper becomes and what its black ink (every
+    other colour of its, by how dark it is); name, the names' letters and what is round them; water and closed, the names of
+    water and of the areas closed to fishing; then c, one of the sea floor's own colours as a tile has it (four hex digits:
+    5 bits of red, 6 of green, 5 of blue) and what it becomes"""
+    def six(c):
+        return "%02x%02x%02x" % tuple(int(v) for v in c)
+    rows = ["# colours 1", "Dark", "sea\t%s\t%s" % (six(sea_rgb), six(DARK_SEA)),
+            "land\t%s\t%s" % (six(DARK_TOPO[0]), six(DARK_TOPO[1])), "name\t%s\t%s" % (six(DARK_NAMES[0]), six(DARK_NAMES[1])),
+            "water\t%s" % six(DARK_NAMES[2]), "closed\t%s" % six(DARK_NAMES[3])]
+    pairs = list(zip(looks().tolist(), _shades(DARK_TINTS, DARK_INK, DARK_STRENGTH).tolist())) + list(DARK.items())
+    rows += ["c\t%04x\t%04x" % (packed(a), packed(b)) for a, b in sorted((tuple(a), tuple(b)) for a, b in pairs)]
+    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(rows) + "\n")
+    os.replace(path + ".part", path)
+
+
+def look(band, kind, shade):
+    """Which of looks() a pixel has: its depth's tint, the kind of line on it, and how much of one (0 to STEPS)"""
+    row = np.where(shade > 0, (kind.astype(np.int32) - 1) * STEPS + shade, 0)
+    return row * len(TINTS) + band
+
+
+def _shift(a, dy, dx):
+    """An array moved over, its edge repeated"""
+    h, w = a.shape
+    return a[np.clip(np.arange(h) - dy, 0, h - 1)][:, np.clip(np.arange(w) - dx, 0, w - 1)]
+
+
+def contours(dep, qual, z, x, y):
+    """The contours of a tile: the kind of line on each of its pixels and how much of one there is (0 to STEPS). dep and
+    qual are its depths, and how good they are, with PAD pixels of its neighbours round them: a line that goes on into the
+    next tile meets it there. A line runs where the depth is exactly its own, soft at its edges, and as wide on a flat bottom
+    as on a steep one. A survey's depths are smoothed first by up to STEADY, or its noise would break the line up. What is
+    less than a grid gets broken lines: an estimate. Returns (the kinds, how much, the depths the lines were drawn through)"""
+    P = PAD
+    kinds, much = np.zeros((256, 256), dtype=np.uint8), np.zeros((256, 256), dtype=np.uint8)
+    known = np.isfinite(dep)
+    mid = (slice(P, P + 256), slice(P, P + 256))
+    q = qual[mid]
+    if not known[mid].any():
+        return kinds, much, dep[mid]
+    survey = known & (qual >= Q_SURVEY)
+    if z <= 12:
+        dep = sea_join.smooth(dep, known, 2, STEADY[max(11, z)])
+    elif survey.any():  # only the survey, and what is close beside it: the rest is smooth already
+        even = sea_join.smooth(dep, known, 5, STEADY[min(15, z)])
+        near = np.minimum(1.0, 6.0 * sea_join.tent(survey.astype(np.float32), 4)).astype(np.float32)
+        dep = dep + near * (even - dep)
+    a = dep[P - 1:P + 257, P - 1:P + 257]
+    d = a[1:-1, 1:-1]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        lo = hi = a
+        for m in ((slice(None, -1), slice(None)), (slice(None), slice(None, -1))):  # the least and the most round each
+            for _ in (0, 1):
+                n = tuple(slice(1, None) if v.stop == -1 else v for v in m)
+                lo, hi = np.fmin(lo[m], lo[n]), np.fmax(hi[m], hi[n])
+        gy, gx = 0.5 * (a[2:, 1:-1] - a[:-2, 1:-1]), 0.5 * (a[1:-1, 2:] - a[1:-1, :-2])
+        steep = np.maximum(np.hypot(gx, gy), 1e-5)  # metres a pixel
+        low, high = float(np.nanmin(lo)), float(np.nanmax(hi))
+        broad = dash = None
+        for k in np.unique(q[known[mid]]):
+            if k == Q_NONE:
+                continue
+            here = q == k
+            for step, kind, start, gone in levels(z, int(k)):
+                if math.floor(low / step) == math.floor(high / step) or high <= 0.0:
+                    continue  # no line of these in the tile
+                n = np.rint(d / step)
+                at = n * step
+                on = here & (lo <= at) & (hi >= at) & (n > 0)
+                if not on.any():
+                    continue
+                # where the depth goes from one side of the level to the other, between a pixel and the next: the line is
+                # there, and a pixel to either side of that at the most, however flat the bottom is
+                side = a > np.pad(at, 1, mode="edge")
+                cross = np.zeros(a.shape, dtype=bool)
+                cross[:, :-1] |= side[:, :-1] != side[:, 1:]
+                cross[:-1, :] |= side[:-1, :] != side[1:, :]
+                cross[:, 1:] |= cross[:, :-1].copy()
+                cross[1:, :] |= cross[:-1, :].copy()
+                on &= cross[1:-1, 1:-1]
+                if not on.any():
+                    continue
+                wide = 0.95 if kind in (TENTH, PALE_TENTH) else 0.62 if kind == FIFTH else 0.5
+                cover = wide + 0.5 - np.abs(d - at) / steep
+                if start:
+                    if broad is None:  # how steep it is about here: the lines come and go slowly, not pixel by pixel
+                        g = np.zeros(dep.shape, dtype=np.float32)
+                        g[1:-1, 1:-1] = np.hypot(dep[1:-1, 2:] - dep[1:-1, :-2], dep[2:, 1:-1] - dep[:-2, 1:-1]) * 0.5
+                        ok = np.isfinite(g)
+                        g[~ok] = 0.0
+                        broad = np.maximum(sea_join.tent(g, 4)[mid] / np.maximum(sea_join.tent(ok.astype(np.float32), 4)[mid],
+                                                                                0.02), 1e-6)
+                    cover = np.minimum(cover, 1.0) * np.clip((step / broad - gone) / (start - gone), 0.0, 1.0)
+                if k <= Q_ESTIMATE:
+                    if dash is None:  # along the line, whichever way it runs
+                        wx, wy = np.meshgrid(np.arange(256.0) + (x * 256) % 5760, np.arange(256.0) + (y * 256) % 5760)
+                        ax, ay = np.abs(gx), np.abs(gy)
+                        run = np.where(ay > 2.4 * ax, wx, np.where(ax > 2.4 * ay, wy, np.where(gx * gy < 0, wx + wy, wx - wy) * 0.75))
+                        dash = run % 9.0 < 5.5
+                    cover = np.where(dash, cover, 0.0)
+                shade = np.rint(np.clip(np.nan_to_num(cover, nan=0.0), 0.0, 1.0) * STEPS).astype(np.uint8)
+                on &= (shade > 0) & (shade >= much)
+                kinds[on] = kind
+                much[on] = shade[on]
+    return kinds, much, d
+
+
 def draw_tile(base, dep, qual, inside, z, x, y, words=(), sea_default=(206, 228, 242), at_sea=None, closed=None,
-              marks=()):
-    """A sea-floor tile: the topo tile base (256 x 256 x 3) with its sea drawn from the depths. dep (metres below
-    chart datum, NaN for none), qual and inside (within the map's limits) are the tile's with PAD pixels of its
-    neighbours all round. words: where NO FISHING goes at this zoom, as closed_labels() has it. marks: where the rocks
-    and reefs with a name are (world pixels), whose crosses go over the map: no spot depth is put under one.
-    at_sea(wx, wy): is the topo map's pixel there (in world pixels) sea? Asked for a spot depth's own place, in this
-    tile or the next. closed: what closed_masks() gives for the areas closed to fishing. Returns the picture, or None
-    when there's no sea floor to draw here (the topo tile is all there is to show)."""
+              marks=(), rocks=(), grid=None):
+    """A sea-floor tile: the topo tile base (256 x 256 x 3; None where there is only sea) with its sea drawn from the
+    depths. dep (metres below chart datum, NaN for none), qual and inside (within the map's limits) are the tile's with PAD
+    pixels of its neighbours all round. words: where NO FISHING goes at this zoom, as closed_labels() has it. marks: where the
+    rocks and reefs with a name are (world pixels), whose crosses go over the map: no spot depth is put under one. rocks: the
+    charts' rocks, (world pixels, the depth over it or None). at_sea(wx, wy): is the topo map's pixel there (in world pixels)
+    sea? Asked for a spot depth's own place, in this tile or the next. closed: what closed_masks() gives for the areas closed
+    to fishing. grid: how far each pixel is from the map grid's lines (from the upright ones, from the level ones; pixels).
+    Returns the picture, or None when there's no sea floor to draw here (the topo tile is all there is to show)."""
     P = PAD
     mid = (slice(P, P + 256), slice(P, P + 256))
     wet = wet_mask(dep, inside)
@@ -350,66 +558,87 @@ def draw_tile(base, dep, qual, inside, z, x, y, words=(), sea_default=(206, 228,
     if not w.any() and closed is None:
         return None
     d = dep[mid]
-    out = base.copy()
-    with np.errstate(invalid="ignore"):
-        colour = sea_colour(base, w & (d > 1.0), sea_default)
+    kinds, much, even = contours(dep, qual, z, x, y)
+    with np.errstate(invalid="ignore"):  # the tints change where the lines are
+        band = np.digitize(np.nan_to_num(even, nan=0.0), TINT_EDGES)
+    line = None if grid is None else np.minimum(*grid)
+    if base is None:  # nothing but sea
+        out = np.empty((256, 256, 3), dtype=np.uint8)
+        out[:] = sea_default
+        like, paint, ink = np.ones((256, 256), dtype=bool), w, None
+        if line is not None and not w.all():  # past the map's edge the grid goes on, as on the topo map
+            c = np.clip(1.2 - line, 0.0, 1.0)[..., None]
+            out = np.round(out + (np.array((128, 196, 226), dtype=np.float32) - out) * c).astype(np.uint8)
+    else:
+        out = base.copy()
+        with np.errstate(invalid="ignore"):
+            colour = sea_colour(base, w & (d > 1.0), sea_default)
         like = np.abs(base.astype(np.int16) - colour).max(axis=2) <= SEA_TOL
+        if grid is not None:
+            # The topo map's own grid line with sea on both sides of it is sea: the line is drawn again below, all of one
+            # strength. (LINZ's runs a little askew to the tiles' pixels, and came out in dashes, dark and light)
+            wide = 1 << max(0, z - 15)  # (closer in than the topo maps go, theirs is magnified, and its lines with it)
+            for far, (dy, dx) in zip(grid, ((0, 4 * wide), (4 * wide, 0))):
+                like = like | ((far < 2.3 * wide) & _shift(like, dy, dx) & _shift(like, -dy, -dx))
         paint = w & like
-        band = np.digitize(np.nan_to_num(d, nan=0.0), TINT_EDGES)
-    tint = np.array(TINTS, dtype=np.uint8)[band]
-    out[paint] = tint[paint]
-    # The topo map's own names and lines on the sea are a mix of ink and its light sea at their edges. The sea in it is
-    # made as dark as the sea is here, or every letter had a pale rim. (Ink on the sea: as dark as the sea or darker,
-    # and no greener or redder. What is on land isn't.)
-    b = base.astype(np.int16)
-    ink = w & ~like & (b <= colour + SEA_TOL).all(axis=2) & (b[..., 2] >= b[..., 1] - 6) & (b[..., 1] >= b[..., 0] - 6)
-    ink &= around(paint, 6)
-    out[ink] = np.minimum(255.0, base[ink] * (tint[ink] / np.maximum(colour, 1).astype(np.float32))).astype(np.uint8)
+        # The topo map's own names and lines on the sea are a mix of ink and its light sea at their edges. The sea in it is
+        # made as dark as the sea is here, or every letter had a pale rim. (Ink on the sea: as dark as the sea or darker,
+        # and no greener or redder. What is on land isn't.)
+        b = base.astype(np.int16)
+        ink = w & ~like & (b <= colour + SEA_TOL).all(axis=2) & (b[..., 2] >= b[..., 1] - 6) & (b[..., 1] >= b[..., 0] - 6)
+        ink &= around(paint, 6)
+        tint = np.array(TINTS, dtype=np.uint8)[band[ink]]
+        out[ink] = np.minimum(255.0, base[ink] * (tint / np.maximum(colour, 1).astype(np.float32))).astype(np.uint8)
 
-    # Contours: a pixel whose depth is on the other side of a level from the pixel to its right or below
-    gy, gx = np.gradient(np.nan_to_num(dep, nan=0.0))
-    steep = np.hypot(gx, gy)[mid]  # metres a pixel
-    right = dep[P:P + 256, P + 1:P + 257]
-    below = dep[P + 1:P + 257, P:P + 256]
-    ok = np.isfinite(d) & inside[mid] & paint & np.isfinite(right) & np.isfinite(below)
-    ok &= w | wet[P:P + 256, P + 1:P + 257] | wet[P + 1:P + 257, P:P + 256]
-    wx = (np.arange(256) + x * 256)[None, :]
-    wy = (np.arange(256) + y * 256)[:, None]
-    dash = ((wx + wy) // 3) % 2 == 0  # a contour from a coarse grid is broken: an estimate, not a survey
-    solid = (qual[mid] >= Q_SURVEY) | dash
-    every, darker, darkest = intervals(z)
-    with np.errstate(invalid="ignore"):
-        for step, colour, room in ((every, MINOR, 2.4), (darker, INDEX, 1.6), (darkest, MAJOR, 0.0)):
-            k = np.floor(d / step)
-            line = ok & ((k != np.floor(right / step)) | (k != np.floor(below / step)))
-            if room:
-                line &= steep * room <= step  # on a steep face only the darker contours are kept: no solid blue
-            line &= solid
-            if step < 5:
-                line &= qual[mid] >= Q_SURVEY  # a coarse grid doesn't know the sea floor to the metre
-            out[line] = colour
+    out = not_own(out)  # (what follows is known by its colours: nothing of the topo map's may have one of them)
+    if line is not None:
+        c = np.rint(np.clip(1.0 - line, 0.0, 1.0) * STEPS).astype(np.uint8)
+        free = much == 0
+        kinds[free] = GRID
+        much[free] = c[free]
+    code = look(band, kinds, much)
+    out[paint] = looks()[code[paint]]
 
     # Closed to fishing: a line round it, and thin broken diagonals across its water
     if closed is not None:
+        wx = (np.arange(256) + x * 256)[None, :]
+        wy = (np.arange(256) + y * 256)[:, None]
         across = ((wx - wy) % 28 == 0) & ((wx % 6) < 3)
         out[closed[0] & like & across] = CLOSED
         out[closed[1]] = CLOSED
 
+    # The charts' rocks: a cross, and the depth over it. Not where the topo map has one, or land
+    boxes = []
+    for wx_, wy_, over in rocks:
+        px, py = wx_ - x * 256, wy_ - y * 256
+        if not (-40 <= px < 296 and -40 <= py < 296) or (at_sea is not None and not all(
+                at_sea(wx_ + a, wy_ + b) for a, b in ((0, 0), (-4, 0), (4, 0), (0, -4), (0, 4)))):
+            continue
+        cross = np.zeros((7, 7), dtype=bool)
+        cross[3, :] = cross[:, 3] = True
+        _stamp(out, _grow(cross), px - 4, py - 4, HALO)
+        _stamp(out, cross, px - 3, py - 3, ROCK)
+        boxes.append((px - 6, py - 6, px + 7, py + 7))
+        if over is not None and over >= 0.05 and z > ROCK_ZOOM:
+            spot = spot_mask(over, True)
+            left, top = px + 6, py - 4
+            _stamp(out, _grow(spot), left - 1, top - 1, HALO)
+            _stamp(out, spot, left, top, ROCK)
+            boxes.append((left - 2, top - 2, left + spot.shape[1] + 2, top + 11))
+
     # Spot depths, on a grid that every tile agrees on (every other row moved half a step along), clear of the words and
-    # of the named rocks
+    # of the rocks
     m = letters("NO FISHING")
-    boxes = [(wx_ - x * 256 - m.shape[1] // 2, wy_ - y * 256 - m.shape[0] // 2) for wx_, wy_ in words]
-    clear = [(a - 2, b - 2, a + m.shape[1] + 2, b + m.shape[0] + 2) for a, b in boxes] + \
+    signs = [(wx_ - x * 256 - m.shape[1] // 2, wy_ - y * 256 - m.shape[0] // 2) for wx_, wy_ in words]
+    clear = boxes + [(a - 2, b - 2, a + m.shape[1] + 2, b + m.shape[0] + 2) for a, b in signs] + \
         [(a - x * 256 - 6, b - y * 256 - 6, a - x * 256 + 7, b - y * 256 + 7) for a, b in marks]
     half = SPOT // 2
-    r0 = (y * 256 - P) // SPOT
-    for r in range(r0, (y * 256 + 256 + P) // SPOT + 1):
+    for r in range((y * 256 - P) // SPOT, (y * 256 + 256 + P) // SPOT + 1):
         py = r * SPOT + half - y * 256
         off = half if r % 2 else 0
-        c0 = (x * 256 - P - off) // SPOT
-        for c in range(c0, (x * 256 + 256 + P - off) // SPOT + 1):
+        for c in range((x * 256 - P - off) // SPOT, (x * 256 + 256 + P - off) // SPOT + 1):
             px = c * SPOT + half + off - x * 256
-            if not (-P + 9 <= px < 256 + P - 9 and -P + 6 <= py < 256 + P - 6):
+            if not (-P + 8 <= px < 256 + P - 8 and -P + 6 <= py < 256 + P - 6):
                 continue
             j, i = py + P, px + P
             if not (wet[j, i] and wet[j - 5, i - 8] and wet[j - 5, i + 8] and wet[j + 5, i - 8] and wet[j + 5, i + 8]):
@@ -420,7 +649,9 @@ def draw_tile(base, dep, qual, inside, z, x, y, words=(), sea_default=(206, 228,
             exact = qual[j, i] >= Q_SURVEY
             if v < 1.0 and not exact:
                 continue  # a coarse grid doesn't know where the shore is to the pixel
-            if at_sea is not None:
+            if qual[j, i] == Q_ROUGH and (r % 4 or c % 2):
+                continue  # one that has a value every kilometre says as much with fewer
+            if at_sea is not None and not (base is None and 6 <= px < 250 and 4 <= py < 252):
                 wx_, wy_ = px + x * 256, py + y * 256
                 if sum(at_sea(wx_ + a, wy_ + b) for a, b in ((0, 0), (-6, -4), (6, -4), (-6, 4), (6, 4))) < 4:
                     continue  # on land, whatever a coarse grid says
@@ -428,15 +659,71 @@ def draw_tile(base, dep, qual, inside, z, x, y, words=(), sea_default=(206, 228,
             left, top = px - spot.shape[1] // 2, py - 4
             if any(left < c_[2] and left + spot.shape[1] > c_[0] and top < c_[3] and top + 9 > c_[1] for c_ in clear):
                 continue
-            _stamp(out, spot, left, top, SOUNDING if exact else SOUNDING_EST)
-    for left, top in boxes:
+            _clear(out, _grow(spot), left - 1, top - 1, band, paint)
+            _stamp(out, spot, left, top, SOUNDING if exact or v >= 50.0 else SOUNDING_EST)
+    for left, top in signs:
         _stamp(out, _grow(m), left - 1, top - 1, HALO)
         _stamp(out, m, left, top, CLOSED)
     return out
 
 
-COLOURS = 128  # to a tile at least: the topo maps' 64 are LINZ's own few, and here there are its lines' soft edges too
+def _clear(out, mask, left, top, band, paint):
+    """Take the lines out from under a number: the water's own colour there"""
+    h, w = mask.shape
+    x0, y0 = max(0, left), max(0, top)
+    x1, y1 = min(256, left + w), min(256, top + h)
+    if x0 >= x1 or y0 >= y1:
+        return
+    part = mask[y0 - top:y1 - top, x0 - left:x1 - left] & paint[y0:y1, x0:x1]
+    out[y0:y1, x0:x1][part] = np.array(TINTS, dtype=np.uint8)[band[y0:y1, x0:x1][part]]
+
+
+COLOURS = 96  # to a tile, of the topo map's: LINZ's own few, and its lines' soft edges
 _OWN = None
+_TAKEN = None
+
+
+def own_colours():
+    """Every colour that is drawn here, as (r, g, b)"""
+    return [tuple(int(v) for v in c) for c in looks().tolist()] + [SOUNDING, SOUNDING_EST, CLOSED, HALO, LAND, ROCK]
+
+
+def _taken():
+    """Which of the 65,536 colours a tile can keep are drawn here, and for each of those the nearest that isn't"""
+    global _TAKEN
+    if _TAKEN is None:
+        own = {packed(c) for c in own_colours()}
+        mine = np.zeros(65536, dtype=bool)
+        mine[sorted(own)] = True
+        other = np.zeros((65536, 3), dtype=np.uint8)
+        steps = sorted(((r, g, b) for r in (0, 1, -1) for g in (0, 1, -1, 2, -2) for b in (0, 1, -1)),
+                       key=lambda d: (2 * abs(d[0]) + abs(d[1]) + 2 * abs(d[2]), d))  # (a step of green is half one of red)
+        for code in own:
+            r, g, b = code >> 11, code >> 5 & 63, code & 31
+            for dr, dg, db in steps:
+                r2, g2, b2 = r + dr, g + dg, b + db
+                if 0 <= r2 < 32 and 0 <= g2 < 64 and 0 <= b2 < 32 and (r2 << 11 | g2 << 5 | b2) not in own:
+                    break
+            else:
+                raise ValueError("no colour free beside %04x" % code)
+            other[code] = (r2 << 3 | r2 >> 2, g2 << 2 | g2 >> 4, b2 << 3 | b2 >> 2)
+        _TAKEN = (mine, other)
+    return _TAKEN
+
+
+def not_own(pic):
+    """A picture of the topo map with none of the colours that are drawn here: a pixel of it that would be kept as one of
+    those gets the colour next to it, a step the eye can't see. Whatever shows the map in its other colours (colours.txt)
+    knows the sea floor's pixels by their colour, and a stream or a grid line on the land that happened to have the
+    colour of 30 m of water came out as black as that is there."""
+    mine, other = _taken()
+    code = (pic[..., 0].astype(np.uint16) & 0xF8) << 8 | (pic[..., 1].astype(np.uint16) & 0xFC) << 3 | pic[..., 2] >> 3
+    hit = mine[code]
+    if not hit.any():
+        return pic
+    out = pic.copy()
+    out[hit] = other[code[hit]]
+    return out
 
 
 def encode(pic, colors):
@@ -446,13 +733,17 @@ def encode(pic, colors):
     in a colour of the land's."""
     global _OWN
     if _OWN is None:
-        _OWN = np.unique([r << 16 | g << 8 | b for r, g, b in TINTS + (MINOR, INDEX, MAJOR, SOUNDING, SOUNDING_EST, CLOSED,
-                                                                       HALO)])
+        _OWN = np.unique([int(r) << 16 | int(g) << 8 | int(b) for r, g, b in own_colours()])
     p = pic.reshape(-1, 3).astype(np.int32)
     key = p[:, 0] << 16 | p[:, 1] << 8 | p[:, 2]
     at = np.minimum(np.searchsorted(_OWN, key), len(_OWN) - 1)
     mine = _OWN[at] == key
-    here = np.unique(at[mine])
+    here = np.flatnonzero(np.bincount(at[mine], minlength=len(_OWN)))
+    if len(here) > 224:  # (every depth there is, on one tile: the faintest shades go)
+        keep = np.sort(np.argsort(-np.bincount(at[mine], minlength=len(_OWN)), kind="stable")[:224])
+        rgb = np.stack([_OWN >> 16, _OWN >> 8 & 255, _OWN & 255], axis=1)
+        nearest = keep[np.abs(rgb[:, None, :] - rgb[keep][None, :, :]).sum(axis=2).argmin(axis=1)]
+        at, here = np.where(mine, nearest[at], at), keep
     number = np.zeros(len(_OWN), dtype=np.uint8)
     number[here] = np.arange(len(here))
     out = np.empty(65536, dtype=np.uint8)
@@ -460,12 +751,12 @@ def encode(pic, colors):
     palette = [(int(k) >> 16, int(k) >> 8 & 255, int(k) & 255) for k in _OWN[here]]
     if not mine.all():
         rest = Image.fromarray(pic.reshape(-1, 3)[~mine][None, :, :])
-        room = max(2, min(256, colors) - len(here))
+        room = max(2, min(256 - len(here), colors))
         q = rest.quantize(colors=room, method=_MEDIANCUT, dither=_NODITHER)
         used = q.getextrema()[1] + 1
-        pal = q.getpalette()[:3 * used]
+        pal = not_own(np.array(q.getpalette()[:3 * used], dtype=np.uint8).reshape(1, used, 3))[0]
         out[~mine] = np.asarray(q)[0] + len(here)
-        palette += [tuple(pal[3 * i:3 * i + 3]) for i in range(used)]
+        palette += [tuple(int(v) for v in c) for c in pal]
     head = bytearray([len(palette) & 0xFF])
     for r, g, b in palette:
         head += struct.pack("<H", (r & 0xF8) << 8 | (g & 0xFC) << 3 | b >> 3)
@@ -474,12 +765,17 @@ def encode(pic, colors):
 
 # ---- The depths of a zoom from the zoom below: each pixel the mean of its four -----------------------------------
 def shrink(dep, qual, inside):
-    """Four tiles' worth (512 x 512) down to one"""
+    """Four tiles' worth (512 x 512) down to one. Each pixel is the mean of its four: of those that are sea floor, where
+    some are (a laser survey has the cliff as well as the water under it, and a pixel of both came out as high as the
+    cliff, and dry: zoomed out, the sea stopped a pixel short of every steep shore); else of the land they are."""
     with np.errstate(invalid="ignore"):
         d = dep.reshape(256, 2, 256, 2)
-        n = np.isfinite(d).sum(axis=(1, 3))
-        s = np.nansum(d, axis=(1, 3))
-        out = np.where(n > 0, s / np.maximum(n, 1), np.nan).astype(np.float32)
+        wet = d > -DRIES
+        n = wet.sum(axis=(1, 3))
+        s = np.where(wet, d, 0.0).sum(axis=(1, 3), dtype=np.float64)
+        dry = np.isfinite(d).sum(axis=(1, 3))
+        out = np.where(n > 0, s / np.maximum(n, 1), np.where(dry > 0, np.nansum(d, axis=(1, 3)) / np.maximum(dry, 1), np.nan))
+        out = out.astype(np.float32)
     q = qual.reshape(256, 2, 256, 2)
     qmin = np.where(q == Q_NONE, 255, q).min(axis=(1, 3))
     qo = np.where(qmin == 255, Q_NONE, qmin).astype(np.uint8)
@@ -488,13 +784,12 @@ def shrink(dep, qual, inside):
 
 
 class Depths:
-    """The depths of the tiles made so far, kept in a folder (tenths of a metre, zlib) with the latest in memory"""
+    """The depths of the tiles made so far, kept in a folder (hundredths of a metre, zlib) with the latest in memory"""
 
-    def __init__(self, folder, keep=96):
+    def __init__(self, folder, keep=240):
         self.folder = folder
         self.keep = keep
-        self.mem = {}
-        self.order = []
+        self.mem = collections.OrderedDict()
         self.have = {}  # zoom -> the tiles (x, y) kept
 
     def _path(self, z, x, y):
@@ -502,8 +797,9 @@ class Depths:
 
     def put(self, z, x, y, dep, qual, inside):
         with np.errstate(invalid="ignore"):
-            dm = np.where(np.isfinite(dep), np.clip(np.round(dep * 10.0), -32000, 32000), NODATA).astype("<i2")
-        data = zlib.compress(dm.tobytes() + qual.astype(np.uint8).tobytes() + np.packbits(inside).tobytes(), 3)
+            dm = np.where(np.isfinite(dep), np.clip(np.round(dep * 100.0), -2e9, 2e9), NODATA).astype("<i4")
+        dm[:, 1:] = dm[:, 1:] - dm[:, :-1]  # each less the one before it in its row: that packs small
+        data = zlib.compress(dm.tobytes() + qual.astype(np.uint8).tobytes() + np.packbits(inside).tobytes(), 1)
         path = self._path(z, x, y)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "wb") as f:
@@ -514,27 +810,30 @@ class Depths:
 
     def _remember(self, key, value):
         self.mem[key] = value
-        self.order.append(key)
-        while len(self.order) > self.keep:
-            old = self.order.pop(0)
-            if old not in self.order:
-                self.mem.pop(old, None)
+        self.mem.move_to_end(key)
+        while len(self.mem) > self.keep:
+            self.mem.popitem(last=False)
+        return value
 
     def get(self, z, x, y):
         """(depths, quality, inside) of a tile, or None when it has none"""
         key = (z, x, y)
         if key in self.mem:
+            self.mem.move_to_end(key)
             return self.mem[key]
         if (x, y) not in self.have.get(z, ()):
-            return None
+            return self.other(z, x, y)
         with open(self._path(z, x, y), "rb") as f:
             raw = zlib.decompress(f.read())
-        dm = np.frombuffer(raw, dtype="<i2", count=65536).reshape(256, 256)
-        dep = np.where(dm == NODATA, np.nan, dm / 10.0).astype(np.float32)
-        qual = np.frombuffer(raw, dtype=np.uint8, count=65536, offset=131072).reshape(256, 256)
-        inside = np.unpackbits(np.frombuffer(raw, dtype=np.uint8, offset=196608))[:65536].reshape(256, 256).astype(bool)
-        self._remember(key, (dep, qual, inside))
-        return self.mem[key]
+        dm = np.cumsum(np.frombuffer(raw, dtype="<i4", count=65536).reshape(256, 256), axis=1, dtype=np.int32)
+        dep = np.where(dm == NODATA, np.nan, dm / 100.0).astype(np.float32)
+        qual = np.frombuffer(raw, dtype=np.uint8, count=65536, offset=262144).reshape(256, 256)
+        inside = np.unpackbits(np.frombuffer(raw, dtype=np.uint8, offset=327680))[:65536].reshape(256, 256).astype(bool)
+        return self._remember(key, (dep, qual, inside))
+
+    def other(self, z, x, y):
+        """A tile that isn't kept"""
+        return None
 
     def padded(self, z, x, y):
         """A tile's depths with PAD pixels of its eight neighbours round it"""
@@ -558,23 +857,159 @@ class Depths:
                 inside[ty0:ty0 + sy1 - sy0, tx0:tx0 + sx1 - sx0] = t[2][sy0:sy1, sx0:sx1]
         return dep, qual, inside
 
+    def parent(self, z, x, y):
+        """Make a tile from the four a zoom closer"""
+        dep = np.full((512, 512), np.nan, dtype=np.float32)
+        qual = np.zeros((512, 512), dtype=np.uint8)
+        inside = np.zeros((512, 512), dtype=bool)
+        for dy in (0, 1):
+            for dx in (0, 1):
+                t = self.get(z + 1, 2 * x + dx, 2 * y + dy)
+                if t is not None:
+                    dep[dy * 256:dy * 256 + 256, dx * 256:dx * 256 + 256] = t[0]
+                    qual[dy * 256:dy * 256 + 256, dx * 256:dx * 256 + 256] = t[1]
+                    inside[dy * 256:dy * 256 + 256, dx * 256:dx * 256 + 256] = t[2]
+        self.put(z, x, y, *shrink(dep, qual, inside))
+
     def parents(self, z):
         """Make zoom z - 1 from zoom z: returns its tiles"""
-        done = set()
-        for px, py in sorted({(x // 2, y // 2) for x, y in self.have.get(z, ())}):
-            dep = np.full((512, 512), np.nan, dtype=np.float32)
-            qual = np.zeros((512, 512), dtype=np.uint8)
-            inside = np.zeros((512, 512), dtype=bool)
-            for dy in (0, 1):
-                for dx in (0, 1):
-                    t = self.get(z, 2 * px + dx, 2 * py + dy)
-                    if t is not None:
-                        dep[dy * 256:dy * 256 + 256, dx * 256:dx * 256 + 256] = t[0]
-                        qual[dy * 256:dy * 256 + 256, dx * 256:dx * 256 + 256] = t[1]
-                        inside[dy * 256:dy * 256 + 256, dx * 256:dx * 256 + 256] = t[2]
-            self.put(z - 1, px, py, *shrink(dep, qual, inside))
-            done.add((px, py))
+        done = {(x // 2, y // 2) for x, y in self.have.get(z, ())}
+        for px, py in sorted(done):
+            self.parent(z - 1, px, py)
         return done
+
+
+def _over(tiles):
+    """The tiles a zoom further out that these are in"""
+    return {(x // 2, y // 2) for x, y in tiles}
+
+
+def _under(tiles):
+    """The tiles a zoom closer in that these are made of"""
+    return {(2 * x + i, 2 * y + j) for x, y in tiles for i in (0, 1) for j in (0, 1)}
+
+
+class Floor(Depths):
+    """The depths of a whole map. Those of a tile with a survey in it are worked out at the closest zoom, kept, and averaged
+    for the zooms above. Most of a wide map is grids with a value every 20 m or more, though: those are smooth between their
+    values, and are worked out as a tile is drawn, at every fourth pixel or every other one (node()), with nothing kept."""
+    WHOLE = 13  # at this zoom and further out every tile is worked out whole, for those further out to be made from
+
+    def __init__(self, folder, field, keep=240):
+        Depths.__init__(self, folder, keep)
+        self.field = field
+        self.smooth = hasattr(field, "ground")
+        self.partial = set()  # the zooms that have tiles only where a survey is
+        self.nodes = {}
+
+    def node(self, z):
+        """How many pixels apart the depths of a tile with no survey in it are worked out at a zoom (4 m at the most, and
+        the grids have a value every 20: nothing of theirs is lost between), and what each pixel has of them: (pixels, weights,
+        the nearest to each pixel)"""
+        step = 4 if z >= 17 else 2 if z == 16 else 1
+        if step not in self.nodes:
+            n = (256 + 2 * PAD) // step + 1
+            at = (np.arange(256 + 2 * PAD) + 0.5) / step
+            i = np.minimum(at.astype(np.int64), n - 2)
+            between = np.zeros((256 + 2 * PAD, n), dtype=np.float32)
+            between[np.arange(len(at)), i] = 1.0 - (at - i)
+            between[np.arange(len(at)), i + 1] = at - i
+            self.nodes[step] = (step, between, np.minimum(np.round(at).astype(np.int64), n - 1))
+        return self.nodes[step]
+
+    def work_out(self, want, say):
+        """Everything that is kept. want: zoom -> the map's tiles. Returns zoom -> those with sea floor in them, as far as
+        that is known before they're drawn"""
+        zmax, zmin = max(want), min(want)
+        f = self.field
+        if not self.smooth or zmax <= self.WHOLE:
+            todo = sorted(want[zmax], key=lambda t: (t[1], t[0]))
+            say("zoom %d: the depths of %d tiles" % (zmax, len(todo)))
+            for n, (x, y) in enumerate(todo):
+                dep, qual, inside = f.sample(*tile_lonlat(zmax, x, y))
+                if getattr(f, "every", False) or wet_mask(dep, inside).any():
+                    self.put(zmax, x, y, dep, qual, inside)
+                if n and n % 1000 == 0:
+                    say("  %d / %d" % (n, len(todo)))
+            for z in range(zmax, zmin, -1):
+                self.parents(z)
+            return {z: set(self.have.get(z, ())) for z in range(zmin, zmax + 1)}
+        # The tiles with a survey in or beside them, at each zoom. From DETAIL_Z in only those are the map's, and they are
+        # looked for only under those of the zoom before
+        base = min(zmax, DETAIL_Z - 1)
+        found = {base: {t for t in want[base] if f.surveyed(base, *t)}}
+        for z in range(base + 1, zmax + 1):
+            found[z] = {t for t in _under(found[z - 1]) & want[z] if f.surveyed(z, *t)}
+            self.partial.add(z)
+        with_survey = {}
+        for z in range(zmax, max(zmin, self.WHOLE + 1) - 1, -1):
+            here = found[z] if z in found else {t for t in want[z] if f.surveyed(z, *t)}
+            with_survey[z] = here | _over(with_survey.get(z + 1, ()))
+        want = dict(want)
+        for z in self.partial:
+            want[z] = set(with_survey[z])
+        say("zoom %d: %d tiles, %d of them with a survey in them%s" % (base, len(want[base]), len(with_survey[base]), "".join(
+            "; zoom %d: those %d" % (z, len(want[z])) for z in sorted(self.partial))))
+        last = min(with_survey)
+        keep = {z: _under(with_survey[z - 1]) if z > last else set(with_survey[z]) for z in with_survey}
+        if last == self.WHOLE + 1 and zmin <= self.WHOLE:
+            with_survey[self.WHOLE] = _over(with_survey[last])
+            keep[last] = _under(with_survey[self.WHOLE])
+            keep[self.WHOLE] = want[self.WHOLE] | with_survey[self.WHOLE]
+        for z in sorted(keep, reverse=True):
+            todo = sorted(keep[z], key=lambda t: (t[1] >> 3, t[0] >> 3, t[1], t[0]))
+            for n, (x, y) in enumerate(todo):
+                if z == zmax:
+                    d, q, i = self._smooth(z, x, y)
+                    d, q = f.with_surveys(*tile_lonlat(z, x, y, PAD), d, q)
+                    self.put(z, x, y, *(v[PAD:PAD + 256, PAD:PAD + 256] for v in (d, q, i)))
+                elif (x, y) in with_survey[z]:
+                    self.parent(z, x, y)
+                else:
+                    self.put(z, x, y, *self._ground(z, x, y))
+                if n and n % 1000 == 0:
+                    say("  %d / %d" % (n, len(todo)))
+        for z in range(self.WHOLE, zmin, -1):
+            self.parents(z)
+        return want
+
+    def _ground(self, z, x, y):
+        """A tile's depths with no survey in them, each pixel worked out for itself"""
+        dep, qual = self.field.ground(*tile_lonlat(z, x, y))
+        return dep, qual, self.field.within(*tile_lonlat(z, x, y))
+
+    def _smooth(self, z, x, y):
+        """A tile's depths with PAD pixels round it, from every fourth pixel"""
+        n = 256.0 * (1 << z)
+        step, A, nearest = self.node(z)
+        i = np.arange(-PAD, 256 + PAD + 1, step, dtype=np.float64)
+        lon = (x * 256 + i) / n * 360.0 - 180.0
+        lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (y * 256 + i) / n))))
+        lon, lat = np.meshgrid(lon, lat)
+        dep, qual = self.field.ground(lon, lat)
+        known = np.isfinite(dep)
+        if known.all():
+            d = A @ dep @ A.T
+        else:
+            d = A @ np.where(known, dep, 0.0).astype(np.float32) @ A.T
+            w = A @ known.astype(np.float32) @ A.T
+            d = np.where(w > 0.6, d / np.maximum(w, 0.01), np.nan).astype(np.float32)
+        edge = self.field.within(lon, lat, soft=True)
+        inside = np.ones(d.shape, dtype=bool) if edge.min() > 0.5 else (A @ edge.astype(np.float32) @ A.T) > 0.5
+        return d, qual[nearest][:, nearest], inside
+
+    def other(self, z, x, y):
+        if not self.smooth or z <= self.WHOLE:
+            return None
+        P = PAD
+        d, q, i = self._smooth(z, x, y)
+        mid = (slice(P, P + 256), slice(P, P + 256))
+        return self._remember((z, x, y), (d[mid], q[mid], i[mid]))
+
+    def padded(self, z, x, y):
+        if self.smooth and z > self.WHOLE and (x, y) not in self.have.get(z, ()):
+            return self._smooth(z, x, y)
+        return Depths.padded(self, z, x, y)
 
 
 # ---- A made-up coast, for the tests and for pictures of the firmware's screens ---------------------------------------
@@ -763,38 +1198,47 @@ def base_tile(field, z, x, y, top, sea):
 
 
 def build(a, bm, field, outdir, workdir, say=None, overview=None):
-    """The whole sea pack from a field (the depths, the limits, the topo tiles under them and the names): the
-    depths at the closest zoom, each zoom above it from the one below, then every tile drawn and packed, a file
-    for each block of 64 x 64 as the topo pack has. Returns (tiles packed, bytes, tiles whose topo map wouldn't
-    come). overview: a file to save the whole map in as one picture (zoom OVERVIEW_Z)."""
+    """The whole sea pack from a field (the depths, the limits, the topo tiles under them and the names): the depths, then
+    every tile drawn and packed, a file for each block of 64 x 64 as the topo pack has. Returns (tiles packed, bytes, tiles
+    whose topo map wouldn't come). overview: a file to save the whole map in as one picture (zoom OVERVIEW_Z)."""
     say = say or bm.say
-    store = Depths(workdir)
     zmin, zmax = a.min_zoom, a.max_zoom
-    todo = list(field.tiles(zmax))
+    want = {z: set(field.tiles(z)) for z in range(zmin, zmax + 1)}
+    if hasattr(field, "plan"):
+        at = min(zmax, DETAIL_Z - 1)
+        field.plan(at, want[at])
     sea = tuple(getattr(field, "sea_rgb", bm.SEA))
-    say("zoom %d: the depths of %s" % (zmax, bm.plural(len(todo), "tile")))
-    kept = 0
-    for n, (x, y) in enumerate(todo):
-        lon, lat = tile_lonlat(zmax, x, y)
-        dep, qual, inside = field.sample(lon, lat)
-        if getattr(field, "every", False) or wet_mask(dep, inside).any():
-            store.put(zmax, x, y, dep, qual, inside)
-            kept += 1
-        if n and n % 500 == 0:
-            say("  %d / %d" % (n, len(todo)))
-    say("  %s with sea floor to draw" % bm.plural(kept, "tile"))
-    for z in range(zmax, zmin, -1):
-        store.parents(z)
+    store = Floor(workdir, field)
+    want = store.work_out(want, say)
     points = list(field.name_points())
     closed = list(getattr(field, "closed", ()))
     # the tiles of each zoom. An area closed to fishing is drawn whole, past the depths too: a line that stopped would
     # look like its end
-    want = {z: {t for c in closed for t in c.tiles(z)} | store.have.get(z, set()) for z in range(zmin, zmax + 1)}
-    more = field.names_off(want, sea, say)
-    field.get_ready({z: want[z] | more.get(z, set()) for z in want}, say)
+    want = {z: {t for c in closed for t in c.tiles(z)} | want[z] for z in want}
+    # and those with land in them: the land by the shore and the islands, which are the map's whether there is sea floor in
+    # the tile or not (shore); and the rest of the mainland, all one colour (inland), in which there is none to draw
+    shore, inland = {z: set() for z in want}, {z: set() for z in want}
+    if hasattr(field, "cover"):
+        for z in want:
+            if z not in store.partial:
+                shore[z], inland[z] = field.cover(z)
+                want[z] = want[z] - inland[z]
+    pictured = {z: want[z] | shore[z] for z in want}
+    named = dict(pictured)
+    for z in sorted(store.partial):  # where such a zoom has no tile the one before it is shown: a name is off both, or on both
+        named[z] = _under(named[z - 1])
+    more = field.names_off(named, sea, say)
+    # A name that was taken off the map is written by the screens instead: so every tile it was on is in the pack, with or
+    # without sea floor, or the topo pack's own tile showed there, the name still in it, and the screen wrote it again
+    lettered = getattr(field, "lettered", {})
+    more = {z: (more.get(z, set()) | lettered.get(z, set())) - inland[z] for z in want}
+    field.get_ready({z: pictured[z] | more[z] for z in want}, say)
     total = size = lost = 0
     whole = {}
     seen = collections.OrderedDict()  # the latest topo tiles, as "is this pixel sea?"
+    plain_land = np.empty((256, 256, 3), dtype=np.uint8)
+    plain_land[:] = LAND
+    flat = encode(plain_land, COLOURS)
 
     def sea_pixels(z, x, y):
         if (z, x, y) not in seen:
@@ -818,19 +1262,32 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
         words = closed_labels(closed, z, at_sea)
         crosses = [tuple(int(round(v)) for v in lonlat_to_px(p[0], p[1], z)) for p in points
                    if p[3] == "p" and z >= NAME_ZOOM.get(p[4], 14)]
+        crosses = _by_tile(crosses, 80)
+        rocks = _by_tile([tuple(int(round(v)) for v in lonlat_to_px(r[0], r[1], z)) + (r[2],)
+                          for r in getattr(field, "rocks", ())] if z >= ROCK_ZOOM else (), 40)
         blocks = {}
         shut = {t for c in closed for t in c.tiles(z)}
-        beside = more.get(z, set())  # these have the rest of a name in them, and no sea floor
-        for x, y in want[z] | beside:
+        beside = more[z]  # these have a name in them that was taken off, or the rest of one
+        if z in store.partial:
+            beside = set()
+        for x, y in pictured[z] | beside | inland[z]:
             blocks.setdefault((x // bm.BLOCK, y // bm.BLOCK), []).append((x, y))
         zdir = os.path.join(outdir, str(z))
         count = 0
         wrote = set()
+        todo = sum(len(t) for t in blocks.values()) - len(inland[z])
+        done = 0
         for cx, cy in sorted(blocks):
             tiles = sorted(blocks[(cx, cy)], key=lambda t: (t[1], t[0]))
             items = {}
             missing = False
             for x, y in tiles:
+                if (x, y) in inland[z]:
+                    items[(x, y)] = flat
+                    continue
+                done += 1
+                if done % 2000 == 0:
+                    say("  zoom %d: %d / %d" % (z, done, todo))
                 try:
                     base = base_tile(field, z, x, y, a.topo_top, sea)
                 except Exception as e:
@@ -839,23 +1296,27 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
                     lost += 1
                     missing = True
                     continue  # the T-Deck shows its topo tile there; the next run tries again
-                plain = base is None
-                if plain:
-                    base = np.empty((256, 256, 3), dtype=np.uint8)
-                    base[:] = sea
-                here = [[p for p in some if -80 < p[0] - x * 256 < 336 and -80 < p[1] - y * 256 < 336]
-                        for some in (words, crosses)]
-                pic = draw_tile(base, *store.padded(z, x, y), z, x, y, here[0], sea, at_sea,
-                                closed_masks(closed, z, x, y) if (x, y) in shut else None, here[1])
+                pic = None
+                if (x, y) in want[z]:
+                    pic = draw_tile(base, *store.padded(z, x, y), z, x, y,
+                                    [p for p in words if -80 < p[0] - x * 256 < 336 and -80 < p[1] - y * 256 < 336], sea,
+                                    at_sea, closed_masks(closed, z, x, y) if (x, y) in shut else None,
+                                    crosses.get((x, y), ()), rocks.get((x, y), ()),
+                                    field.grid(z, x, y) if hasattr(field, "grid") else None)
                 if pic is None:
-                    if (plain or not getattr(field, "every", False)) and (x, y) not in beside:
+                    if base is None or (not getattr(field, "every", False) and (x, y) not in beside
+                                        and (x, y) not in shore[z]):
                         continue
-                    pic = base
+                    pic = not_own(base)
+                gone = field.cut(z, x, y) if hasattr(field, "cut") else None
+                if gone is not None:
+                    pic = pic.copy()
+                    pic[gone] = LAND
                 if overview and z == OVERVIEW_Z:
                     whole[(x, y)] = pic
                 items[(x, y)] = encode(pic, max(COLOURS, a.colors))
             if items:
-                sig = bm.block_sig("td%s|sea3|%s|c%d" % (bm.VERSION, field.title, a.colors), "sea", z, tiles)
+                sig = bm.block_sig("td%s|sea4|%s|c%d" % (bm.VERSION, field.title, a.colors), "sea", z, tiles)
                 size += bm.write_block(zdir, z, cx, cy, items, bm.FMT_PALETTE, bm.NOSIG if missing else sig)
                 count += len(items)
                 wrote.add("%d_%d.tdp" % (cx, cy))
@@ -879,6 +1340,22 @@ def build(a, bm, field, outdir, workdir, say=None, overview=None):
     return total, size, lost
 
 
+def _by_tile(points, reach):
+    """Points in world pixels, by the tiles they are in or within reach of: (x, y) -> [point]"""
+    out = {}
+    for p in points:
+        for y in range((p[1] - reach) // 256, (p[1] + reach) // 256 + 1):
+            for x in range((p[0] - reach) // 256, (p[0] + reach) // 256 + 1):
+                out.setdefault((x, y), []).append(p)
+    return out
+
+
+def how_far():
+    """The map's limits, in words"""
+    return "out to %g km from the shore" % (SHORE_M / 1000) + (
+        " or %g m of water, whichever comes first" % MAX_DEPTH if math.isfinite(MAX_DEPTH) else ", however deep")
+
+
 def run(a, bm, net):
     """build_mappack.py --sea. Returns the exit code."""
     global SHORE_M, MAX_DEPTH
@@ -887,14 +1364,15 @@ def run(a, bm, net):
     import time
     started = time.time()
     if not 11 <= a.max_zoom <= 17 or a.min_zoom > a.max_zoom or a.min_zoom < 8:
-        raise bm.Halt("The sea floor's zooms: --max-zoom from 11 to 17 (16 is 2 m a pixel), --min-zoom from 8")
+        raise bm.Halt("The sea floor's zooms: --max-zoom from 11 to 17 (1 m a pixel, as fine as any survey), --min-zoom from 8")
+    SHORE_M, MAX_DEPTH = FAR_OUT, EVERY_DEPTH
     if a.shore_km is not None:
-        if not 1.0 <= a.shore_km <= 20.0:
-            raise bm.Halt("--shore-km goes from 1 to 20")
+        if not 1.0 <= a.shore_km <= 100.0:
+            raise bm.Halt("--shore-km goes from 1 to 100")
         SHORE_M = a.shore_km * 1000.0
     if a.max_depth is not None:
-        if not 5.0 <= a.max_depth <= 200.0:
-            raise bm.Halt("--max-depth goes from 5 to 200 metres")
+        if not a.max_depth >= 5.0:
+            raise bm.Halt("--max-depth is 5 metres or more (leave it out for no limit)")
         MAX_DEPTH = a.max_depth
     outdir = os.path.join(a.out, "maps", "sea")
     try:
@@ -902,7 +1380,7 @@ def run(a, bm, net):
     except OSError as e:
         raise bm.Halt("Can't make the folder %s: %s. Is that the card's drive letter?" % (outdir, e.strerror or e))
     bm.say("Tropo Deck map builder %s: the sea floor" % bm.VERSION)
-    bm.say("It goes out to %g km from the shore or %g m of water, whichever comes first." % (SHORE_M / 1000, MAX_DEPTH))
+    bm.say("It goes %s." % how_far())
     bm.say("The map goes to %s (%s)." % (outdir, bm.free_text(outdir)))
     overview = None
     if a.synthetic:
@@ -919,21 +1397,21 @@ def run(a, bm, net):
     try:
         total, size, lost = build(a, bm, field, outdir, work, overview=overview)
     finally:
-        if a.synthetic:
-            shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)  # the depths worked out on the way: gigabytes of them, and made again in minutes
     if total:
+        write_colours(os.path.join(outdir, "colours.txt"), getattr(field, "sea_rgb", bm.SEA))
         write_names(os.path.join(outdir, "names.txt"), field.name_points(), field.written())
-        bm.say("The names are in names.txt, beside the tiles: the T-Deck, the T-Display P4 and the Pi write them on "
-               "the map themselves, sharp at every zoom. One with software from before 24 December 2026 shows none of "
-               "them: update it first.")
+        bm.say("The names are in names.txt, beside the tiles, and the dark colours in colours.txt: the T-Deck, the "
+               "T-Display P4 and the Pi write the names on the map themselves, sharp at every zoom, and offer both sets "
+               "of colours. One with software from before the afternoon of 24 December 2026 has no dark colours, and "
+               "from before the 24th no names either: update it first.")
     if hasattr(field, "report"):
         field.report()
     if total:
         with open(os.path.join(outdir, "info.txt"), "w", encoding="utf-8") as f:
             # The first line is what the T-Deck's Settings shows (24 characters)
             f.write("%s %s\n" % (field.title[:13], time.strftime("%Y-%m-%d")))
-            f.write("Sea floor: metres below chart datum, to %g km from shore or %g m deep\n"
-                    % (SHORE_M / 1000, MAX_DEPTH))
+            f.write("Sea floor: metres below chart datum, %s\n" % how_far())
             f.write("%s\n" % field.credit)
             f.write("Not for navigation\n")
             if getattr(field, "closed_note", ""):

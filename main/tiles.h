@@ -28,4 +28,13 @@ const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, boo
 // tiles and reads them in a task of their own (p4/tcache.c). One caller at a time, and never beside tiles_open
 bool tiles_read(int layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty);
 void tiles_flush(void);
+// The sea floor's other colours (maps/sea/colours.txt, "Dark": black water and bright lines), where its pack has any.
+// While they're on, its tiles come in them, and so do the topo map's, which shows where it has none
+bool tiles_dark_has(void);
+bool tiles_dark(void);
+bool tiles_set_dark(bool on);		// false, and no change, if the pack has none
+const char *tiles_dark_name(void);	// what they're called ("Dark")
+// DARK_SEA, DARK_PAPER: what the topo map's sea and its paper become, for where the screen is filled with them
+enum { DARK_INK, DARK_HALO, DARK_WATER, DARK_CLOSED, DARK_SEA, DARK_PAPER };
+const uint16_t *tiles_dark_names(void);	// the names' colours while they're on (letters, round them, water's, closed areas'), or NULL
 #endif

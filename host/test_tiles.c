@@ -172,6 +172,50 @@ int main(void)
 	CHECK(!tiles_get(15, TX + 1, TY, &empty) && empty);	// no depths there: the map screen shows the topo tile
 	tp = tiles_get_from(TILES_TOPO, 15, TX, TY, &empty);
 	CHECK(tp && tp != px && tp[10 * 256 + 10] == RGB565(200, 40, 40));
+
+	// The sea floor's other colours (colours.txt): none on the card, none to pick
+	CHECK(!tiles_dark_has() && !tiles_dark() && !tiles_set_dark(true) && !tiles_dark_names());
+	{
+		char q[280];
+		snprintf(q, sizeof(q), "%s/maps/sea/colours.txt", root);
+		FILE *o = fopen(q, "w");
+		// the deep water becomes black, a line in it (not in this tile) bright; the topo map's sea black too, its
+		// paper brown and its ink white. (One of the sea floor's colours here is also the red of the topo pack's
+		// tile: that tile has none of the sea floor in it, and its red is still the topo map's)
+		fprintf(o, "# colours 1\nDark\nsea\tcee4f2\t000008\nland\t3a280c\tffffff\nname\tf0f0f0\t101010\n"
+			"water\t8ccbff\nclosed\tff6a6a\nc\t%04x\t0000\nc\t1234\t45bf\nc\t%04x\t07e0\nnot a line of it\n",
+			RGB565(101, 165, 217), RGB565(200, 40, 40));
+		fclose(o);
+	}
+	CHECK(tiles_open(root) && tiles_use(TILES_SEA));
+	CHECK(tiles_dark_has() && !tiles_dark() && strcmp(tiles_dark_name(), "Dark") == 0);
+	px = tiles_get(15, TX, TY, &empty);
+	CHECK(px && px[10 * 256 + 10] == RGB565(101, 165, 217) && !tiles_dark_names());	// in its own until they're picked
+	CHECK(tiles_set_dark(true) && tiles_dark());
+	px = tiles_get(15, TX, TY, &empty);
+	CHECK(px && px[10 * 256 + 10] == 0x0000 && px[10 * 256 + 200] == RGB565(0, 0, 8));	// its water, and the topo map's sea
+	tp = tiles_get_from(TILES_TOPO, 15, TX, TY, &empty);	// the topo map under it: by how dark each colour is
+	CHECK(tp && tp[10 * 256 + 10] != RGB565(200, 40, 40) && (tp[10 * 256 + 10] >> 11) > (RGB565(58, 40, 12) >> 11));
+	CHECK(tp && tp[10 * 256 + 10] != 0x07e0);	// and never as one of the sea floor's, whatever its colour
+	const uint16_t *nc = tiles_dark_names();
+	CHECK(nc && nc[DARK_INK] == RGB565(240, 240, 240) && nc[DARK_HALO] == RGB565(16, 16, 16) &&
+	      nc[DARK_WATER] == RGB565(0x8c, 0xcb, 0xff) && nc[DARK_CLOSED] == RGB565(0xff, 0x6a, 0x6a));
+	// and what the screen is filled with where no pack has a tile: its sea, its land
+	CHECK(nc && nc[DARK_SEA] == RGB565(0, 0, 8) && nc[DARK_PAPER] == RGB565(0x3a, 0x28, 0x0c));
+	CHECK(tiles_use(TILES_TOPO) && !tiles_dark_names());	// the topo map by itself is in its own colours
+	tp = tiles_get(15, TX, TY, &empty);
+	CHECK(tp && tp[10 * 256 + 10] == RGB565(200, 40, 40));
+	CHECK(tiles_use(TILES_SEA) && tiles_set_dark(false) && !tiles_dark());
+	px = tiles_get(15, TX, TY, &empty);
+	CHECK(px && px[10 * 256 + 10] == RGB565(101, 165, 217));
+	{	// one that isn't whole is left alone
+		char q[280];
+		snprintf(q, sizeof(q), "%s/maps/sea/colours.txt", root);
+		FILE *o = fopen(q, "w");
+		fprintf(o, "# colours 1\nDark\nsea\tcee4f2\t000008\nc\t1234\t45bf\n");
+		fclose(o);
+	}
+	CHECK(tiles_set_dark(true) && tiles_open(root) && !tiles_dark_has() && !tiles_dark());
 	snprintf(p, sizeof(p), "%s/maps/aerial", root);
 
 	// A broken photo: no tile, and no crash
