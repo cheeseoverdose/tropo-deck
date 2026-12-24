@@ -142,7 +142,7 @@ static void put_photo(void *ctx, const uint16_t *px, int w, int h)
 	room_t *r = ctx;
 	d_image(r->x + (r->w - w) / 2, r->y + (r->h - h) / 2, w, h, px, w);
 	if (th_night)
-		d_redden(r->x + (r->w - w) / 2, r->y + (r->h - h) / 2, w, h, false);
+		d_redden(r->x + (r->w - w) / 2, r->y + (r->h - h) / 2, w, h, RED_PHOTO);
 }
 
 // How a message of ours stands

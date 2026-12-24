@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <zlib.h>
 #include "app.h"
 #include "companion.h"
 #include "inbox.h"
@@ -587,6 +588,38 @@ int main(int argc, char **argv)
 			if (tiles_open(root) && tiles_use(fmt ? TILES_AERIAL : TILES_TOPO))
 				drawn += tiles_get(15, TX, TY, &empty) != NULL;
 		}
+		// Whole ones, in colors at random, but every third the bush's, which is also what dries at low water: read as the
+		// sea floor's tiles and as the topo maps' without the topo, which look at how the colors lie
+		static unsigned char pic[256 * 256], cell[256 * 256];
+		int whole = 0, not_whole = 0;
+		for (int i = 0; i < rounds / 20; i++) {
+			unsigned colors = 1 + rnd() % 256u, grain = rnd() % 6u;
+			tile[0] = (unsigned char)colors;	// (256 is 0)
+			for (unsigned k = 0; k < colors; k++) {
+				unsigned c = k % 3 == 1 ? 0xE758u : rnd();
+				tile[1 + 2 * k] = (unsigned char)c;
+				tile[2 + 2 * k] = (unsigned char)(c >> 8);
+			}
+			fill(cell, sizeof(cell));
+			for (unsigned k = 0; k < sizeof(pic); k++) {	// (and every fifth has numbers past its colors)
+				unsigned c = cell[(k / 256 >> grain) * 256 + (k % 256 >> grain)];
+				pic[k] = (unsigned char)(i % 5 ? c % colors : c);
+			}
+			uLongf len = sizeof(tile) - 1 - 2 * colors;
+			if (compress2(tile + 1 + 2 * colors, &len, pic, sizeof(pic), 1) != Z_OK)
+				continue;	// (noise in 256 colors doesn't pack)
+			for (int sea = 0; sea < 2; sea++) {
+				snprintf(dir, sizeof(dir), "%s/maps/%s", root, sea ? "sea" : "topo");
+				write_block(dir, 0, tile, (uint32_t)(1 + 2 * colors + len), (uint32_t)(1 + 2 * colors + len));
+				const uint16_t *got = tiles_open(root) ? tiles_get_from(sea ? TILES_SEA : TILES_BARE, 15, TX, TY,
+											&empty) : NULL;
+				whole += got != NULL;
+				not_whole += got == NULL;
+			}
+		}
+		snprintf(what, sizeof(what), "map tiles: %d whole ones in random colors all draw, the sea floor's and bare ones",
+			 whole);
+		check(whole > 0 && !not_whole, what);
 		snprintf(dir, sizeof(dir), "%s/maps/aerial", root);
 		write_block(dir, 1, quad_jpeg, sizeof(quad_jpeg), (uint32_t)sizeof(quad_jpeg));
 		const uint16_t *px = tiles_open(root) && tiles_use(TILES_AERIAL) ? tiles_get(15, TX, TY, &empty) : NULL;

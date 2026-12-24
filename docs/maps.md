@@ -5,10 +5,20 @@
 The map draws LINZ's Topo50 maps (zoom 13 to 15, about 3.8 m a pixel at the closest) and Topo250 (zoom 8 to 12) for the
 North and South Islands (Stewart Island included) from the microSD card. Zooming in past 15 magnifies the Topo50 tiles
 twice more. With the aerial pack on the card too, `a` on the map (or Settings > Map shows) switches between the topo
-map and LINZ's aerial photos; where a photo is missing the topo map shows instead. A third pack, the sea floor, puts
-depth contours, spot depths and names on the topo map's sea for one stretch of coast (below): `a` goes round the
-packs that are on the card, topo, aerial photos, sea floor. The T-Deck remembers which. On the T-Display P4 the
-button with the layers on it, at the top right of the map, chooses.
+map and LINZ's aerial photos; where a photo is missing the topo map shows instead. A third pack, the sea floor, has
+depth contours, spot depths and names for one stretch of coast (below): `a` goes round the packs that are on the card,
+topo, aerial photos, sea floor. The T-Deck remembers which.
+
+**With the sea floor picked there is no topo on the map**, at any zoom, on its own tiles or anywhere round them: the
+land is a bare map, the coast, rivers, roads, tracks, buildings and names, with no contour lines, bush or shading. It is
+made from the same tiles as they are read, by their colors, so there is no other pack to build. (LINZ prints contour
+lines and the roads' filling in the same orange, so the roads are left as their two black edges. And on a sea floor
+built before the afternoon of 24 December 2026 what dries at low water is land too: it has the color of the bush, and
+such a map doesn't say yet which colors are its own.)
+
+On the T-Display P4 the button with the layers on it, at the top right of the map, chooses among the three, and the one
+with the waves on it, there when the sea floor is on the card, goes to the sea floor and back to the map before. With
+none of it in view, it takes the map to the nearest. The radio remembers which map it was.
 
 ## Build the map pack (once, and again when LINZ updates the maps)
 
@@ -109,9 +119,9 @@ It asks for two keys and saves neither: the LINZ Data Service key (the topo tile
 already from the topo pack, and the official names) and the Basemaps key (the coastal LiDAR; just Enter leaves the
 LiDAR out). The pack goes in `maps/sea/`, zoom 10 to 17, about half a gigabyte. Zoom 17 is a metre a pixel, as fine as
 the finest surveys, and has tiles only where there is a survey (a grid of 10 m or finer): everywhere else zoom 16 is
-all there is to show, and the T-Deck magnifies it. Keep the topo pack on the card: past the sea floor's edge the T-Deck shows the topo map. The
-PC needs about 20 GB free for what is downloaded and unzipped on the way, and the first run takes a few hours, most of
-it the LiDAR coming and the closest zoom being drawn.
+all there is to show, and the T-Deck magnifies it. Keep the topo pack on the card: past the sea floor's edge the map is
+the topo pack's, without its topo. The PC needs about 20 GB free for what is downloaded and unzipped on the way, and
+the first run takes a few hours, most of it the LiDAR coming and the closest zoom being drawn.
 
 **How far.** `--shore-km 20` on the end of the command sets another distance (1 to 100 km), and `--max-depth 80` stops
 the map at a depth, which it otherwise doesn't. `--max-zoom 16` leaves zoom 17 out. Past the grids, 20 km or so out
@@ -200,7 +210,7 @@ What you see:
 - Spot depths in metres; where the water is shallow and closely surveyed the tenths follow, small and low, as on
   a chart (`7` with a small `6` is 7.6 m). What dries at low water is sand-coloured.
 - The topo map's kilometre grid goes on across the sea, thin and even.
-- Where nothing has depths, nothing is drawn: the plain topo map.
+- Where nothing has depths, nothing is drawn: the bare map, off the topo pack, so keep that one on the card.
 - "Not for navigation" stays on the screen while the sea floor is the map.
 
 **Light and dark.** The same tiles can be shown in other colours: black water, bright blue lines, the shallows

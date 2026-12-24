@@ -3,11 +3,11 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 //
 // The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, or the aerial photos, or the sea
-// floor (the topo map with depth contours, spot depths and names on its sea), with the track, waypoints, the way
-// to the target, where you are, and on the APRS map the stations heard. The trackball pans (a crosshair then marks the
-// middle); i and o zoom; c or Space comes back to you; Enter marks a waypoint (at the crosshair when panned). On the
-// APRS map n and p step through the stations heard that sent a position: the one picked is ringed, the map goes to
-// it, and the top line says who it is, how far, which way and how long ago.
+// floor (depth contours, spot depths and names on the water of a bare map: no contour lines or bush on its land), with
+// the track, waypoints, the way to the target, where you are, and on the APRS map the stations heard. The trackball
+// pans (a crosshair then marks the middle); i and o zoom; c or Space comes back to you; Enter marks a waypoint (at the
+// crosshair when panned). On the APRS map n and p step through the stations heard that sent a position: the one picked
+// is ringed, the map goes to it, and the top line says who it is, how far, which way and how long ago.
 #include "app.h"
 #include "ui/ui.h"
 #include "tiles.h"
@@ -206,11 +206,13 @@ static void draw_tiles(void)
 		return;
 	}
 	bool aerial = tiles_layer() == TILES_AERIAL, sea = tiles_layer() == TILES_SEA;
-	// The topo map is under the photos and under the sea floor: where they have no tile, it shows
-	bool topo = (aerial || sea) && tiles_has(TILES_TOPO);
-	int tlo = topo ? tiles_layer_zmin(TILES_TOPO) : 0, thi = topo ? tiles_layer_zmax(TILES_TOPO) : 0;
+	// The topo map is under the photos and under the sea floor: where they have no tile, it shows. Under the sea floor
+	// it is the bare one, as the land in the sea floor's own tiles is
+	const int under = sea ? TILES_BARE : TILES_TOPO;
+	bool topo = (aerial || sea) && tiles_has(under);
+	int tlo = topo ? tiles_layer_zmin(under) : 0, thi = topo ? tiles_layer_zmax(under) : 0;
 	// where no pack has a tile the screen is filled: under the dark sea floor with its sea and its land, not the pale ones
-	const uint16_t *other = tiles_dark_names();
+	const uint16_t *other = sea ? tiles_dark_names() : NULL;
 	const uint16_t SEA = other ? other[DARK_SEA] : PALE_SEA, LAND = other ? other[DARK_PAPER] : PALE_LAND;
 	int zlo = tiles_zmin(), zhi = tiles_zmax();
 	if (sea && topo) {	// zoomed out past the sea floor's pack, the topo maps are the map
@@ -263,11 +265,11 @@ static void draw_tiles(void)
 				// no photo or no depths here: the topo map, where there is one
 				bool e2 = false;
 				if (zt >= tlo && zt <= thi) {
-					t = tiles_get_from(TILES_TOPO, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &e2);
+					t = tiles_get_from(under, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &e2);
 				} else if (sea && zt > thi && zt - thi <= 4) {
 					// closer in than the topo maps go: the part of their closest tile, magnified
 					int k = zt - thi, part = 256 >> k;
-					const uint16_t *up = tiles_get_from(TILES_TOPO, (uint8_t)thi, (uint32_t)(tx >> k),
+					const uint16_t *up = tiles_get_from(under, (uint8_t)thi, (uint32_t)(tx >> k),
 									    (uint32_t)(ty >> k), &e2);
 					if (up) {
 						draw_part(up, sx, sy, f << k, (int)(tx & ((1 << k) - 1)) * part,

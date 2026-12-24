@@ -10,7 +10,7 @@ BIN = build
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_photo $(BIN)/p4-sim
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_photo $(BIN)/p4-sim
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -41,6 +41,7 @@ test: all
 	$(BIN)/test_kestrel
 	$(BIN)/test_voice
 	$(BIN)/test_voice_ui
+	$(BIN)/test_map_ui
 	$(BIN)/test_random
 	$(BIN)/test_p4
 	$(BIN)/test_photo $(BIN)/photo-state.json
@@ -81,10 +82,10 @@ $(BIN)/sim: sim_main.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) $^ -lz -lm -o $@
 
-# The T-Deck's Voice screens, keyed as a thumb keys them: the screens and the toolkit of the firmware
-$(BIN)/test_voice_ui: test_voice_ui.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
+# The T-Deck's Voice screens and its map, keyed as a thumb keys them: the screens and the toolkit of the firmware
+$(BIN)/test_voice_ui $(BIN)/test_map_ui: $(BIN)/%: %.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h quad_jpeg.h
 	@mkdir -p $(BIN)
-	$(CC) $(SIMFLAGS) -Werror $^ -lz -lm -o $@
+	$(CC) $(SIMFLAGS) -Werror $(filter-out %.h,$^) -lz -lm -o $@
 
 # The companion app's side of the radio, with the real link and the real services under it; voice memos likewise
 # (the T-Deck's, so they come with everything that is built for it)

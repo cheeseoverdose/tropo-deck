@@ -347,8 +347,8 @@ static void set_draw(scr_t *s)
 			sl = sleep_names[i];
 	ui_row(S_SLEEP, 0, &(row_t){ .icon = IC_CLOCK, .label = "Turn off after", .value = sl, .flags = R_NEXT });
 	ui_card_end();
-	ui_note("The P4 BOOT button on the side turns the screen off and on. The radio, the GPS and the track go on "
-		"without it.");
+	ui_note("The P4 BOOT button on the side turns the screen off and on. The radio and the track go on without it; "
+		"the GPS rests when nothing needs it.");
 
 	ui_head("When a message comes");
 	ui_card();
@@ -361,7 +361,7 @@ static void set_draw(scr_t *s)
 
 	ui_head("Maps");
 	ui_card();
-	ui_row(S_MAPS, 0, &(row_t){ .icon = IC_LAYERS, .label = "Map shown", .value = map_layer_name(), .flags = R_NEXT });
+	ui_row(S_MAPS, 0, &(row_t){ .icon = IC_LAYERS, .label = "Map shown", .sub = map_layer_name(), .flags = R_NEXT });
 	if (hw_sd_ok())
 		snprintf(b, sizeof(b), "%lu.%lu GB free", (unsigned long)(hw_sd_free() / 1000000000u),
 			 (unsigned long)(hw_sd_free() / 100000000u % 10u));
@@ -371,7 +371,7 @@ static void set_draw(scr_t *s)
 				   .flags = hw_sd_ok() ? R_STILL : R_WARN });
 	ui_row(0, 0, &(row_t){ .icon = IC_MOUNTAIN, .label = "Topo maps", .sub = map_info(), .flags = R_STILL });
 	ui_row(0, 0, &(row_t){ .icon = IC_SATELLITE, .label = "Aerial photos", .sub = map_aerial_info(), .flags = R_STILL });
-	ui_row(0, 0, &(row_t){ .icon = IC_ANCHOR, .label = "Sea floor", .sub = map_sea_info(), .flags = R_STILL });
+	ui_row(0, 0, &(row_t){ .icon = IC_WAVES, .label = "Sea floor", .sub = map_sea_info(), .flags = R_STILL });
 	ui_card_end();
 
 	ui_head("The rest");

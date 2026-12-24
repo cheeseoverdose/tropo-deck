@@ -5,8 +5,8 @@
 //   /maps/topo/<z>/<cx>_<cy>.tdp     LINZ Topo50 and Topo250
 //   /maps/aerial/<z>/<cx>_<cy>.tdp   LINZ's aerial photos
 //   /maps/sea/<z>/<cx>_<cy>.tdp      the sea floor: topo tiles with the depths drawn on their sea, only where
-//                                    there are depths (the map screen shows the topo pack everywhere else); its
-//                                    names are beside them (names.c)
+//                                    there are depths (the map screen shows the topo pack everywhere else, bare as
+//                                    the land in these is: see below); its names are beside them (names.c)
 // one file per block of 64 x 64 Web Mercator tiles (cx = x / 64, cy = y / 64). A file: "TDPK", version, zoom, the
 // tiles' format, the block, then 4096 index entries (offset, length; length 0: no tile, the sea), then the tiles.
 // Format 0 (topo, sea): its palette (count, then RGB565 little endian) and the zlib-packed 256 x 256 palette indices.
@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <dirent.h>
 
 #ifdef ESP_PLATFORM
@@ -36,10 +37,11 @@
 
 #if KD_TDP4
 #define CACHE 1		// not used there: p4/tcache.c keeps the tiles, a lot more of them
+#define FILES 10	// a screen there can lie on four blocks, and take three packs for each square of it
 #else
 #define CACHE 24
-#endif
 #define FILES 4
+#endif
 #define BLOCK 64
 #define JWORK (16 * 1024)	// TJpgDec's pool: its tables, the stream buffer and an MCU, with room to spare
 enum { FMT_PALETTE, FMT_JPEG };
@@ -84,7 +86,8 @@ bool tiles_ready(void) { return L[cur].ready; }
 uint8_t tiles_zmin(void) { return L[cur].zmin; }
 uint8_t tiles_zmax(void) { return L[cur].zmax; }
 const char *tiles_info(void) { return L[cur].info; }
-bool tiles_has(int layer) { return layer >= 0 && layer < TILES_LAYERS && L[layer].ready; }
+static int pack_of(int layer) { return layer == TILES_BARE ? TILES_TOPO : layer; }
+bool tiles_has(int layer) { return layer >= 0 && layer <= TILES_BARE && L[pack_of(layer)].ready; }
 bool tiles_any(void)
 {
 	for (int i = 0; i < TILES_LAYERS; i++)
@@ -92,19 +95,17 @@ bool tiles_any(void)
 			return true;
 	return false;
 }
-uint8_t tiles_layer_zmin(int layer) { return L[layer].zmin; }
-uint8_t tiles_layer_zmax(int layer) { return L[layer].zmax; }
-const char *tiles_layer_info(int layer) { return L[layer].info; }
+uint8_t tiles_layer_zmin(int layer) { return L[pack_of(layer)].zmin; }
+uint8_t tiles_layer_zmax(int layer) { return L[pack_of(layer)].zmax; }
+const char *tiles_layer_info(int layer) { return L[pack_of(layer)].info; }
 int tiles_layer(void) { return cur; }
 
 static bool dark_on;	// the sea floor's other colours are on
 
 bool tiles_use(int layer)
 {
-	if (!tiles_has(layer))
+	if (!tiles_has(layer) || layer >= TILES_LAYERS)
 		return false;
-	if (cur != layer && dark_on)
-		tiles_flush();	// the topo map's tiles are in the sea floor's colours only under it
 	cur = layer;
 	return true;
 }
@@ -124,14 +125,15 @@ static bool dark_there;
 bool tiles_dark_has(void) { return dark_there && L[TILES_SEA].ready; }
 bool tiles_dark(void) { return dark_on && tiles_dark_has(); }
 const char *tiles_dark_name(void) { return dk_name; }
-const uint16_t *tiles_dark_names(void) { return tiles_dark() && cur == TILES_SEA ? dk_names : NULL; }
+const uint16_t *tiles_dark_names(void) { return tiles_dark() ? dk_names : NULL; }
 
 bool tiles_set_dark(bool on)
 {
 	if (on && !tiles_dark_has())
 		return false;
-	if (on != dark_on)
-		tiles_flush();
+	for (int i = 0; i < CACHE && on != dark_on; i++)
+		if (cache[i].layer == TILES_SEA || cache[i].layer == TILES_BARE)
+			cache[i].valid = false;
 	dark_on = on;
 	return true;
 }
@@ -211,37 +213,33 @@ static void dark_open(const char *root)
 	dk_names[DARK_PAPER] = to565(dk_land[0]);
 }
 
-// A tile's colours in the others: one of the sea floor's own as the list has it; the topo map's sea as its sea; and the
-// rest of the topo map by how dark it is, from its paper to its ink (the Pi's map_packs.py does the same). own: it is one
-// of the sea floor's tiles. Only those have its colours in them, and the builder keeps the topo map's pixels off them; a
-// tile of the topo pack, shown under it, may have a stream of the very colour of 30 m of water, and that is still a stream
-static void recolour(uint16_t *pal, unsigned n, bool own)
+// Is it one of the sea floor's own colours? Only its tiles have those in them: the builder keeps the topo map's pixels
+// off them. (A tile of the topo pack may have a stream of the very colour of 30 m of water, and that is still a stream)
+static const swap_t *own_colour(uint16_t c)
 {
-	for (unsigned i = 0; i < n; i++) {
-		uint16_t c = pal[i];
-		int lo = 0, hi = nswaps - 1;
-		while (own && lo < hi) {
-			int mid = (lo + hi) / 2;
-			if (swaps[mid].from < c)
-				lo = mid + 1;
-			else
-				hi = mid;
-		}
-		if (own && nswaps && swaps[lo].from == c) {
-			pal[i] = swaps[lo].to;
-			continue;
-		}
-		int r = c >> 11, g = (c >> 5) & 63, b = c & 31;
-		uint8_t v[3] = { (uint8_t)(r << 3 | r >> 2), (uint8_t)(g << 2 | g >> 4), (uint8_t)(b << 3 | b >> 2) }, out[3];
-		if (abs(v[0] - dk_sea[0][0]) <= 14 && abs(v[1] - dk_sea[0][1]) <= 14 && abs(v[2] - dk_sea[0][2]) <= 14) {
-			pal[i] = to565(dk_sea[1]);
-			continue;
-		}
-		int dark = 255 - ((77 * v[0] + 150 * v[1] + 29 * v[2]) >> 8);
-		for (int k = 0; k < 3; k++)
-			out[k] = (uint8_t)(dk_land[0][k] + (dk_land[1][k] - dk_land[0][k]) * dark / 255);
-		pal[i] = to565(out);
+	int lo = 0, hi = nswaps - 1;
+	while (lo < hi) {
+		int mid = (lo + hi) / 2;
+		if (swaps[mid].from < c)
+			lo = mid + 1;
+		else
+			hi = mid;
 	}
+	return dark_there && swaps[lo].from == c ? &swaps[lo] : NULL;
+}
+
+// One of the topo map's in the other colours: its sea as theirs, and the rest by how dark it is, from its paper to its
+// ink (the Pi's map_packs.py does the same)
+static uint16_t in_the_dark(uint16_t c)
+{
+	int r = c >> 11, g = (c >> 5) & 63, b = c & 31;
+	uint8_t v[3] = { (uint8_t)(r << 3 | r >> 2), (uint8_t)(g << 2 | g >> 4), (uint8_t)(b << 3 | b >> 2) }, out[3];
+	if (abs(v[0] - dk_sea[0][0]) <= 14 && abs(v[1] - dk_sea[0][1]) <= 14 && abs(v[2] - dk_sea[0][2]) <= 14)
+		return to565(dk_sea[1]);
+	int dark = 255 - ((77 * v[0] + 150 * v[1] + 29 * v[2]) >> 8);
+	for (int k = 0; k < 3; k++)
+		out[k] = (uint8_t)(dk_land[0][k] + (dk_land[1][k] - dk_land[0][k]) * dark / 255);
+	return to565(out);
 }
 
 static void open_layer(layer_t *l, const char *sd_root)
@@ -398,11 +396,77 @@ static bool jpeg_to(const uint8_t *src, size_t n, uint16_t *px)
 	return jd_decomp(&jd, jpeg_out, 0) == JDR_OK;
 }
 
+// ---- The bare map ---------------------------------------------------------------------------------------------------
+// What the sea floor lies in: the land of its own tiles, which is the topo map's (tools/mappack/sea.py), and the topo
+// maps round them, both without the topo. The sea floor's own colors are known (colours.txt), and stay. The rest is
+// LINZ's, printed in a few inks (github.com/linz/topographic-qgis), and that tells what is what: orange is the contour
+// lines and the roads' filling, green what grows, gray the shading and the towns. They go, and the land is one color.
+// Black stays (names, the roads' edges, tracks, buildings), so do blue (the coast, rivers, lakes) and the highways' red.
+// The soft edge of a black line is as gray as the shading is: it stays where there is black beside it. Where a tile has
+// little black its colors may have none: a road's edge is a dark brown then, darker than a contour line is in the
+// deepest shade (on LINZ's own maps none is under 165), and it stays as a gray line.
+// A sea floor from before colours.txt has no list of its own colors. They are blue, navy and red, which stay, but for
+// what dries at low water: that has the color of the bush, and goes with it
+#define DRIES (230 >> 3 << 11 | 232 >> 2 << 5 | 196 >> 3)	// sea.py's first tint
+
+// The land, as dark as a color this bright (0 to 255) is under `from`: at 40 it is ink
+static uint16_t land(int bright, int from)
+{
+	static const uint8_t pale[2][3] = { { 238, 236, 226 }, { 0, 0, 0 } };
+	const uint8_t (*of)[3] = tiles_dark() ? dk_land : pale;
+	int k = bright >= from ? 32 : bright <= 40 ? 0 : (bright - 40) * 32 / (from - 40);
+	uint8_t c[3];
+	for (int i = 0; i < 3; i++)
+		c[i] = (uint8_t)(of[1][i] + (of[0][i] - of[1][i]) * k / 32);
+	return to565(c);
+}
+
+// Has the pixel p points at one of these beside it?
+static bool beside(const bool *these, const uint8_t *p, int x, int y)
+{
+	return (x > 0 && these[p[-1]]) || (x < 255 && these[p[1]]) || (y > 0 && these[p[-256]]) || (y < 255 && these[p[256]]);
+}
+
+// t: a tile's 256 x 256 numbers in its list of colors, pal. sea: it's one of the sea floor's
+static void bare(const uint8_t *t, const uint16_t *pal, bool sea, uint16_t *px)
+{
+	static uint16_t to[256], by_ink[256];	// what a color becomes, and what it does with black beside it
+	static bool goes[256], ink[256], flat[256];	// it is the topo; it is black; it dries at low water
+	const swap_t *dries = sea ? own_colour(DRIES) : NULL;
+	const uint16_t paper = land(255, 255), shore = !dries ? 0 : tiles_dark() ? dries->to : dries->from;
+	for (int i = 0; i < 256; i++) {
+		const swap_t *own = sea ? own_colour(pal[i]) : NULL;
+		int r = pal[i] >> 11, g = pal[i] >> 5 & 63, b = pal[i] & 31;
+		r = r << 3 | r >> 2;
+		g = g << 2 | g >> 4;
+		b = b << 3 | b >> 2;
+		int bright = r > g ? (r > b ? r : b) : (g > b ? g : b);
+		bool blue = b >= r + 12 && b >= g - 30, red = r - b >= 110 && 2 * (g - b) < r - b;
+		goes[i] = !own && !blue && !red;
+		ink[i] = goes[i] && bright <= 80;
+		flat[i] = own && own == dries;
+		to[i] = goes[i] ? land(bright, r - b >= 50 ? 165 : 140) :
+			!tiles_dark() ? pal[i] : own ? own->to : in_the_dark(pal[i]);
+		by_ink[i] = land(bright, 200);
+	}
+	for (int y = 0; y < 256; y++)
+		for (int x = 0; x < 256; x++, t++) {
+			uint16_t c = to[*t];
+			if (goes[*t]) {
+				if (ink[*t] || beside(ink, t, x, y))
+					c = by_ink[*t];
+				if (dries && c == paper && beside(flat, t, x, y))
+					c = shore;	// no land meets what dries, the coast is between: it's the soft edge of a line
+			}
+			*px++ = c;
+		}
+}
+
 static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty)
 {
 	*empty = false;
 	uint8_t fmt;
-	FILE *f = file_for(layer, z, x / BLOCK, y / BLOCK, &fmt);
+	FILE *f = file_for((uint8_t)pack_of(layer), z, x / BLOCK, y / BLOCK, &fmt);
 	if (!f) {
 		*empty = true;
 		return false;
@@ -426,23 +490,59 @@ static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *p
 	if (len <= hdr)
 		return false;	// a tile cut short: its colors are not all there, or no picture follows them
 	uint16_t pal[256];
-	for (unsigned i = 0; i < ncol; i++)
-		pal[i] = (uint16_t)(idx[1 + 2 * i] | idx[2 + 2 * i] << 8);
+	for (unsigned i = 0; i < 256; i++) {	// (a color that isn't in the list: the first)
+		const uint8_t *p = idx + 1 + 2 * (i < ncol ? i : 0);
+		pal[i] = (uint16_t)(p[0] | p[1] << 8);
+	}
 	if (!inflate_to(idx + hdr, len - hdr, zbuf, 256 * 256))
 		return false;
-	if (tiles_dark() && cur == TILES_SEA && layer != TILES_AERIAL)
-		recolour(pal, ncol, layer == TILES_SEA);
+	if (layer == TILES_SEA || layer == TILES_BARE) {
+		bare(zbuf, pal, layer == TILES_SEA, px);
+		return true;
+	}
 	for (int i = 0; i < 256 * 256; i++)
-		px[i] = pal[zbuf[i] < ncol ? zbuf[i] : 0];
+		px[i] = pal[zbuf[i]];
 	return true;
 }
 
 bool tiles_read(int layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty)
 {
 	*empty = false;
-	if (!tiles_has(layer) || z < L[layer].zmin || z > L[layer].zmax)
+	if (!tiles_has(layer) || z < tiles_layer_zmin(layer) || z > tiles_layer_zmax(layer))
 		return false;
 	return decode((uint8_t)layer, z, x, y, px, empty);
+}
+
+#define PLAIN 96	// bytes: only a tile of a single color, 87, is as short
+
+void tiles_walk(int layer, uint8_t z, bool (*each)(uint32_t x, uint32_t y, void *ctx), void *ctx)
+{
+	if (!tiles_has(layer) || !idx)
+		return;
+	char p[64];
+	layer = pack_of(layer);
+	snprintf(p, sizeof(p), "%s/%u", L[layer].root, z);
+	DIR *d = opendir(p);
+	struct dirent *e;
+	bool more = d != NULL;
+	while (more && (e = readdir(d)) != NULL) {
+		unsigned long cx, cy;
+		char ext[5];
+		uint8_t fmt;
+		if (sscanf(e->d_name, "%lu_%lu.%4s", &cx, &cy, ext) != 3 || strcasecmp(ext, "tdp") != 0)
+			continue;
+		FILE *f = file_for((uint8_t)layer, z, (uint32_t)cx, (uint32_t)cy, &fmt);
+		if (!f || fseek(f, 32, SEEK_SET) != 0 || fread(idx, 8, BLOCK * BLOCK, f) != BLOCK * BLOCK)
+			continue;
+		for (uint32_t i = 0; i < BLOCK * BLOCK && more; i++) {
+			const uint8_t *n = idx + i * 8 + 4;
+			uint32_t len = (uint32_t)n[0] | (uint32_t)n[1] << 8 | (uint32_t)n[2] << 16 | (uint32_t)n[3] << 24;
+			if (len > PLAIN)
+				more = each((uint32_t)cx * BLOCK + i % BLOCK, (uint32_t)cy * BLOCK + i / BLOCK, ctx);
+		}
+	}
+	if (d)
+		closedir(d);
 }
 
 const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty)
@@ -453,7 +553,7 @@ const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty)
 const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, bool *empty)
 {
 	*empty = false;
-	if (!tiles_has(layer) || z < L[layer].zmin || z > L[layer].zmax)
+	if (!tiles_has(layer) || z < tiles_layer_zmin(layer) || z > tiles_layer_zmax(layer))
 		return NULL;
 	int lru = 0;
 	for (int i = 0; i < CACHE; i++) {

@@ -128,7 +128,7 @@ typedef struct {
 	const char *label, *sub;
 	uint8_t flags;			// MI_*
 } mitem_t;
-enum { MI_ON = 1, MI_WARN = 2, MI_OFF = 4 };
+enum { MI_ON = 1, MI_WARN = 2, MI_OFF = 4, MI_LINE = 8 };	// MI_LINE: a line over it, where other choices begin
 #define MENU_MAX 24
 // A sheet of choices. cb gets the one chosen, after the sheet has gone; nothing when it is put away
 void ui_menu(const char *title, const char *note, const mitem_t *it, int n, void (*cb)(int sel, void *ctx), void *ctx);

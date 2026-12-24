@@ -5,8 +5,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// The packs on the card: the topo maps, the aerial photos and the sea floor (tiles.c)
-enum { TILES_TOPO, TILES_AERIAL, TILES_SEA, TILES_LAYERS };
+// The packs on the card: the topo maps, the aerial photos and the sea floor (tiles.c). TILES_BARE is the topo maps'
+// pack once more, as the bare map that the sea floor lies in: no contour lines, no bush, no shading. It goes wherever
+// a layer is asked for but tiles_use()
+enum { TILES_TOPO, TILES_AERIAL, TILES_SEA, TILES_LAYERS, TILES_BARE = TILES_LAYERS };
 
 bool tiles_open(const char *sd_root);	// every pack; true if any is there
 bool tiles_any(void);
@@ -27,9 +29,12 @@ const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, boo
 // The same read straight off the card into px (256 x 256), nothing kept: for the T-Display P4, whose map keeps its own
 // tiles and reads them in a task of their own (p4/tcache.c). One caller at a time, and never beside tiles_open
 bool tiles_read(int layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty);
+// Every tile a pack has at a zoom, told to each until it says false, but for those of a single color: the sea floor's
+// pack has the mainland in such tiles, and nothing is on them. It reads the pack's lists: one caller, as above
+void tiles_walk(int layer, uint8_t z, bool (*each)(uint32_t x, uint32_t y, void *ctx), void *ctx);
 void tiles_flush(void);
 // The sea floor's other colours (maps/sea/colours.txt, "Dark": black water and bright lines), where its pack has any.
-// While they're on, its tiles come in them, and so do the topo map's, which shows where it has none
+// While they're on, its tiles come in them, and so do the bare map's, which shows where it has none
 bool tiles_dark_has(void);
 bool tiles_dark(void);
 bool tiles_set_dark(bool on);		// false, and no change, if the pack has none

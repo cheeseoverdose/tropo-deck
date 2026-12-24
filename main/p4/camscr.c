@@ -39,7 +39,7 @@ static void put(void *ctx, const uint16_t *px, int w, int h)	// in the middle of
 	int x = b->x + (b->w - w) / 2, y = b->y + (b->h - h) / 2;
 	d_image(x, y, w, h, px, w);
 	if (th_night)
-		d_redden(x, y, w, h, false);
+		d_redden(x, y, w, h, RED_PHOTO);
 }
 
 static void again_when_changed(void)	// a photo or a small copy of one has come: drawn again
@@ -142,7 +142,7 @@ static void cam_draw(scr_t *s)
 		d_fill(0, y, LCD_W, CAM_VIEW_H, th_night ? th.acc : RGB(255, 255, 255));
 	} else if (st == CAM_RUNNING && hw_cam_view(hw_fb() + y * LCD_W, LCD_W)) {
 		if (th_night)
-			d_redden(0, y, CAM_VIEW_W, CAM_VIEW_H, false);
+			d_redden(0, y, CAM_VIEW_W, CAM_VIEW_H, RED_PHOTO);
 	} else {
 		d_fill(0, y, LCD_W, CAM_VIEW_H, plate);
 		d_icon(IC_CAMERA, 64, LCD_W / 2 - 32, y + 80, faint);

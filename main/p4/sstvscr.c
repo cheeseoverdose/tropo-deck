@@ -59,7 +59,7 @@ static void put_tv(int x, int y, const uint8_t *rgb, int h)
 	if (shown && shown_of)
 		d_image(x, y, SHOW_W, sh, shown, SHOW_W);
 	if (th_night)
-		d_redden(x, y, SHOW_W, sh, false);
+		d_redden(x, y, SHOW_W, sh, RED_PHOTO);
 }
 
 static void tv_draw(scr_t *s)

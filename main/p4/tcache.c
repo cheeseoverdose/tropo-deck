@@ -2,7 +2,6 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 #include "tcache.h"
 #include "../hw.h"
-#include "../tiles.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,7 +30,7 @@ static void take(SemaphoreHandle_t *m)
 #endif
 
 #define TILES 96
-enum { S_FREE, S_WANT, S_BUSY, S_READY, S_EMPTY };
+enum { S_FREE, S_WANT, S_BUSY, S_READY };
 typedef struct {
 	uint8_t state, layer, z;
 	uint32_t x, y;
@@ -43,6 +42,41 @@ static slot_t slots[TILES];
 static uint32_t frame = 1, serial;
 static uint32_t gen;			// the packs opened: a tile read off the ones before is thrown away
 static void (*waker)(void);
+
+// What the packs have nothing for: remembered here, so that a layer with holes in it (the sea floor inland, the photos
+// at sea) takes none of the tiles' places
+#define NONE_N 2048u
+static EXT_BSS struct { uint32_t x, y; uint8_t layer, z, on; } none[NONE_N];
+static unsigned nnone;
+
+static unsigned none_at(int layer, uint8_t z, uint32_t x, uint32_t y)	// where it is, or would be
+{
+	unsigned i = (x * 73856093u ^ y * 19349663u ^ z * 83492791u ^ (unsigned)layer * 2654435761u) % NONE_N;
+	while (none[i].on && (none[i].x != x || none[i].y != y || none[i].z != z || none[i].layer != layer))
+		i = (i + 1) % NONE_N;
+	return i;
+}
+
+static void none_clear(void)
+{
+	memset(none, 0, sizeof(none));
+	nnone = 0;
+}
+
+static void none_add(int layer, uint8_t z, uint32_t x, uint32_t y)
+{
+	if (nnone >= NONE_N / 2)	// full enough: what the map shows now is looked up once more
+		none_clear();
+	unsigned i = none_at(layer, z, x, y);
+	if (none[i].on)
+		return;
+	none[i].on = 1;
+	none[i].layer = (uint8_t)layer;
+	none[i].z = z;
+	none[i].x = x;
+	none[i].y = y;
+	nnone++;
+}
 
 uint32_t tc_serial(void) { return serial; }
 void tc_wake(void (*w)(void))
@@ -61,6 +95,7 @@ bool tc_open(const char *root)
 	for (int i = 0; i < TILES; i++)
 		if (slots[i].state != S_BUSY)
 			slots[i].state = S_FREE;
+	none_clear();
 	UNLOCK();
 	CARD_LOCK();
 	bool ok = tiles_open(root);
@@ -113,6 +148,10 @@ const uint16_t *tc_get(int layer, uint8_t z, uint32_t x, uint32_t y, uint32_t fa
 	const uint16_t *px = NULL;
 	bool ask = false;
 	LOCK();
+	if (none[none_at(layer, z, x, y)].on) {
+		UNLOCK();
+		return NULL;
+	}
 	slot_t *s = find(layer, z, x, y);
 	if (!s) {
 		// a free one, or the one longest unwanted; none that this picture needs, and not the one being read
@@ -142,7 +181,7 @@ const uint16_t *tc_get(int layer, uint8_t z, uint32_t x, uint32_t y, uint32_t fa
 		if (s->state == S_READY) {
 			px = s->px;
 			*state = TC_READY;
-		} else if (s->state != S_EMPTY) {
+		} else {
 			*state = TC_LOADING;
 		}
 	} else {
@@ -166,6 +205,13 @@ void tc_trim(void)
 	}
 	UNLOCK();
 	serial++;
+}
+
+void tc_walk(int layer, uint8_t z, bool (*each)(uint32_t x, uint32_t y, void *ctx), void *ctx)
+{
+	CARD_LOCK();
+	tiles_walk(layer, z, each, ctx);
+	CARD_UNLOCK();
 }
 
 static slot_t *next(void)
@@ -219,7 +265,9 @@ bool tc_work(void)
 	ok = tiles_read(s->layer, s->z, s->x, s->y, s->px, &empty);
 	CARD_UNLOCK();
 	LOCK();
-	s->state = g != gen ? S_FREE : ok ? S_READY : S_EMPTY;	// one that can't be read is left out, not tried for ever
+	s->state = g == gen && ok ? S_READY : S_FREE;
+	if (g == gen && !ok)		// (one that can't be read is left out too, not tried for ever)
+		none_add(s->layer, s->z, s->x, s->y);
 	serial++;
 	UNLOCK();
 	return true;

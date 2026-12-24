@@ -9,6 +9,7 @@
 #include "p4/sstv.h"
 #include "p4/tcache.h"
 #include "p4_pack.h"
+#include "names.h"
 #include "tiles.h"
 #include "companion.h"
 #include "cw.h"
@@ -434,6 +435,7 @@ static void test_map(void)
 	press(10001, TAB_MAP);
 	CHECK(ui_tab_now() == TAB_MAP);
 	run(400);
+	CHECK(!strcmp(map_layer_name(), "Topo map"));
 	shot("10_map");
 	drag(270, 700, 180, 480, 240);
 	shot("11_map_moved");
@@ -461,12 +463,14 @@ static void test_map(void)
 	shot("16_map_layers");
 	press(10002, 1);		// the aerial photos
 	run(400);
+	CHECK(!strcmp(map_layer_name(), "Aerial photos"));
 	shot("17_map_aerial");
 	const uint16_t water = RGB(0, 56, 150), closed = RGB(190, 16, 16);
 	CHECK(!inked(water) && !inked(closed));
 	press(1, -1);
 	press(10002, 2);
 	run(400);
+	CHECK(!strcmp(map_layer_name(), "Sea floor"));
 	shot("18_map_sea");
 	if (!dir) {			// the sea floor's names, in the middle of it and away from the buttons
 		scr_map_station("ZL1DMR-7");	// (a card at the bottom: they keep clear of that too)
@@ -506,13 +510,13 @@ static void test_map(void)
 		press(1, -1);
 		press(10002, 4);
 		CHECK(P4.map_show == show);
-		CHECK(map_toggle_layer() && !tiles_dark() && tiles_layer() != TILES_SEA);	// on round from it: the next pack
+		CHECK(map_toggle_layer() && !tiles_dark() && !strcmp(map_layer_name(), "Topo map"));	// on round: the next pack
 		press(1, -1);
 		press(10002, 2);	// and the sea floor's own row is its own colours
 		run(900);
 		whole();
 		CHECK(!strcmp(map_layer_name(), "Sea floor") && !tiles_dark() && inked(water) > 60 && !inked(light));
-		CHECK(map_toggle_layer() && tiles_dark() && tiles_layer() == TILES_SEA);	// the key: the sea floor, then the dark one
+		CHECK(map_toggle_layer() && !strcmp(map_layer_name(), "Sea floor, dark"));	// the sea floor, then the dark one
 		for (int i = 0; i < 30; i++) {	// out past every pack: the screen is filled as dark as the map, not pale
 			press(3, -1);
 			run(300);
@@ -521,11 +525,12 @@ static void test_map(void)
 		CHECK(inked(RGB(0x3a, 0x28, 0x0c)) > LCD_W * 200 && !inked(RGB(238, 236, 226)) && !inked(RGB(206, 228, 242)));
 		remove(p);
 		tc_open(hw_sd_root());
-		CHECK(!tiles_dark() && !tiles_dark_has() && tiles_layer() == TILES_SEA);	// a card without them: its own
+		CHECK(!tiles_dark_has() && !strcmp(map_layer_name(), "Sea floor"));	// a card without them: its own
 	}
 	press(1, -1);
 	press(10002, 0);
 	run(400);
+	CHECK(!strcmp(map_layer_name(), "Topo map"));
 	scr_map_station("ZL1DMR-7");
 	run(400);
 	shot("19_map_station");
@@ -1512,6 +1517,14 @@ static void test_battery(void)
 	home();
 }
 
+static void coast(int which)		// a card with these packs on it, and no others
+{
+	if (system("rm -rf /tmp/p4-coast"))
+		printf("couldn't clear /tmp/p4-coast\n");
+	pack_coast("/tmp/p4-coast", -39.2, 175.57, -38.85, 175.9, which);
+	tc_open("/tmp/p4-coast");
+}
+
 // ---- Shaken -------------------------------------------------------------------------------------------------------
 // Fingers anywhere doing anything, for as long as asked, while messages, positions, weather, memos, the GPS and the
 // Kestrel come and go and the clock jumps. Nothing is looked for but a crash, a hang, a mistake with memory (make san)
@@ -1575,7 +1588,7 @@ static void any_news(void)
 	const char *from = who[rnd(6)];
 	char t[160], b[200], me[TL_CALL_LEN];
 	app_mycall(me);
-	switch (rnd(16)) {
+	switch (rnd(17)) {
 	case 0: case 1:
 		any_text(t, 68);
 		snprintf(b, sizeof(b), ":%-9s:%s{%u", me, t, rnd(1000));
@@ -1673,6 +1686,15 @@ static void any_news(void)
 		R.tv_line = (uint16_t)rnd(257);
 		sim_button = (int)rnd(3);
 		break;
+	case 16: {			// another card, with other maps on it or none
+		static int which;
+		if (rnd(4) == 0 || !which)
+			coast(which = 1 + (int)rnd(15));
+		tc_open(rnd(3) ? "/tmp/p4-coast" : rnd(2) ? hw_sd_root() : "/nowhere");
+		S.night = rnd(2);
+		d_theme(S.night);
+		break;
+	}
 	}
 }
 
@@ -1716,6 +1738,281 @@ static void shake(unsigned seed, int steps)
 	CHECK(ui_top() == &scr_home);
 	printf("T-Display P4 shaken: %d steps from %u, %d failed; the slowest turn %.0f ms, on %s\n", steps, seed, bad,
 	       slowest, slow_on);
+}
+
+// ---- The sea floor, in a bare map -----------------------------------------------------------------------------------
+static int count(uint16_t c)		// the map's pixels of this color
+{
+	int n = 0;
+	for (int i = LCD_W * UI_STATUS; i < LCD_W * (LCD_H - UI_TABS); i++)
+		n += sim_glass()[i] == c;
+	return n < 200 ? 0 : n;		// (the smooth edges of the buttons have a few of any color)
+}
+
+static int photo(void) { return count(PK_PHOTO_LAND) + count(PK_PHOTO_SEA); }
+static int depths(void)
+{
+	int n = 0;
+	for (int z = 10; z <= 17; z++)
+		n += count(PK_SEA(z));
+	return n;
+}
+
+static bool settled(void)		// everything there is to read has been, and nothing is asked for again
+{
+	run(4500);			// (and a toast has gone)
+	uint32_t was = tc_serial();
+	run(2500);
+	return tc_serial() == was && !tc_busy();
+}
+
+// The same, with no contour line, bush or photo in any picture on the way there, and the bare land in the last
+static bool settled_bare(void)
+{
+	int n = 0;
+	for (int i = 0; i < 40; i++) {
+		run(24);
+		n += count(PK_LINES) + count(PK_BUSH) + photo();
+	}
+	return settled() && !n && !count(PK_LINES) && !count(PK_BUSH) && !photo() && count(PK_BARE) > 5000;
+}
+
+// The sea floor's names are written over it (names.c), on that map only, in letters that are all there
+static void test_names(void)
+{
+	static const font_t *const f[] = { &f24, &f28 };
+	for (unsigned k = 0; k < 2; k++)
+		for (int c = 0x21; c < 0x100; c++) {
+			char one[2] = { (char)c, 0 };
+			bool there = c < 0x7F || (c >= 0x80 && c <= 0x89) || (c > 0xA0 && c != 0xAD && c != 0xB5);
+			if (there && !f[k]->g[c].w)
+				printf("no letter 0x%02X in font %u\n", c, k);
+			CHECK(!there || (f[k]->g[c].w && d_textw(f[k], one) > 0));
+		}
+	coast(1 | 4);
+	FILE *t = fopen("/tmp/p4-coast/maps/sea/names.txt", "w");
+	CHECK(t != NULL);
+	if (!t)
+		return;
+	fprintf(t, "# names 1\n-38.8500\t175.9000\tx\t0\t10\t16\tNO FISHING|\xC5\x8Ctama\n"
+		"-38.8600\t175.9000\tw\t0\t10\t16\tMercury Bay\n-38.8400\t175.9050\tp\t1\t12\t16\tK\xC5\x8Dkako Reef\n");
+	fclose(t);
+	tc_open("/tmp/p4-coast");
+	CHECK(names_n() == 3);
+	const uint16_t red = RGB(190, 16, 16), blue = RGB(0, 56, 150);
+	fix(-38.85, 175.9, t_now(), 5, 0);
+	home();
+	press(10001, TAB_MAP);
+	press(4, -1);
+	CHECK(settled() && !count(red) && !count(blue));	// the topo map prints its own
+	press(14, -1);
+	CHECK(settled_bare() && count(red) > 300 && count(blue) > 300);
+	shot("e07_names");
+	drag(270, 700, 270, 560, 200);	// they go with the map
+	CHECK(count(red) > 300 && count(blue) > 300);
+	CHECK(settled_bare() && count(red) > 300 && count(blue) > 300);
+	press(14, -1);
+	CHECK(settled() && !count(red) && !count(blue));
+}
+
+static void test_sea_floor(void)
+{
+	int x, y;
+	coast(1 | 2 | 4);
+	fix(-39.2, 175.57, t_now(), 300, 0);
+	home();
+	press(10001, TAB_MAP);
+	press(4, -1);
+	CHECK(!(P4.map_show & MAPS_SEA) && !strcmp(map_layer_name(), "Topo map"));
+	CHECK(settled() && ui_find(14, -1, &x, &y) && count(PK_LINES) > 50000 && count(PK_WATER) > 50000 && !depths());
+	press(14, -1);			// on: none of it is here, so the map goes to it, all of it, 48 km away
+	CHECK(settled_bare() && depths() > 100000 && !strcmp(map_layer_name(), "Sea floor"));
+	shot("e01_sea_floor");
+	int n = depths();
+	press(14, -1);			// off, and the map stays where it is
+	CHECK(settled() && !depths() && count(PK_LINES) > 100000 && !strcmp(map_layer_name(), "Topo map"));
+	press(14, -1);
+	CHECK(settled_bare() && depths() == n);
+
+	// From as far out as the map goes to as close in: a bare map all the way, and the depths wherever there are any
+	for (int i = 0; i < 24; i++)
+		press(3, -1), run(300);
+	CHECK(settled_bare());
+	for (int i = 1; i <= 26; i++) {
+		int z = (11 + i) / 2;	// from zoom 5, half a zoom at a time: the nearest whole one
+		press(2, -1);
+		CHECK(settled_bare());
+		if (z >= 10 && z < 14)
+			CHECK(count(PK_SEA(z)) > 20000);
+		else if (z >= 14 && z < 16)	// (every other tile is missing here: the topo map's own, without the topo)
+			CHECK(count(PK_SEA(z)) > 20000 && count(PK_WATER) > 20000);
+		else if (z >= 17)	// where the last zoom has no tile the one before it is there, magnified
+			CHECK(count(PK_SEA(17)) > 10000 && (z > 17 || count(PK_SEA(16)) > 10000));
+		if (i == 20)
+			shot("e02_sea_floor_close");
+	}
+	shot("e03_sea_floor_closest");
+
+	// Where there is none of it, the bare map goes on, and a tap turns it off where the map is
+	press(4, -1);
+	for (int i = 0; i < 6; i++)
+		press(3, -1), run(300);
+	CHECK(settled_bare() && !depths() && count(PK_WATER) > 50000 && (P4.map_show & MAPS_SEA));
+	shot("e04_none_here");
+	press(14, -1);
+	CHECK(settled() && !(P4.map_show & MAPS_SEA) && count(PK_LINES) > 50000);
+	fix(-38.85, 175.75, t_now(), 5, 0);	// 9 km from the nearest of it: that comes into view, about as close as the map was
+	press(4, -1);
+	CHECK(settled() && !depths());
+	press(14, -1);
+	CHECK(settled_bare() && depths() > 20000);
+
+	// The sheet: one map of the three. The waves go back to the one that was picked before the sea floor
+	press(1, -1);
+	press(10002, 1);
+	CHECK(settled() && count(PK_PHOTO_LAND) > 50000 && !depths() && !strcmp(map_layer_name(), "Aerial photos"));
+	press(1, -1);
+	press(10002, 2);
+	CHECK(settled_bare() && depths() > 20000 && !strcmp(map_layer_name(), "Sea floor"));
+	S.night = true;
+	d_theme(true);
+	ui_dirty();
+	run(400);
+	shot("e05_sea_floor_night");
+	S.night = false;
+	d_theme(false);
+	press(14, -1);
+	CHECK(settled() && count(PK_PHOTO_LAND) > 50000 && !depths());
+	press(1, -1);
+	press(10002, 0);
+	CHECK(settled() && count(PK_LINES) > 50000 && !photo());
+	// Zoomed out farther than the sea floor goes: it goes to it
+	for (int i = 0; i < 24; i++)
+		press(3, -1), run(300);
+	press(14, -1);
+	CHECK(settled_bare() && depths() > 5000);
+	press(14, -1);
+	// The sheet opened from Settings turns it on without moving the map
+	fix(-39.2, 175.57, t_now(), 300, 0);
+	press(4, -1);
+	home();
+	press(7, T_SET);
+	reach(7, -1);
+	press(10002, 2);
+	CHECK(P4.map_show & MAPS_SEA);
+	press(10001, TAB_MAP);
+	CHECK(settled_bare() && !depths());
+	// Where none of the packs has anything, with all of them asked: that is looked up once
+	fix(-36.0, 178.5, t_now(), 0, 0);
+	press(4, -1);
+	CHECK(settled() && !depths() && !count(PK_BARE));
+	fix(-39.2, 175.57, t_now(), 300, 0);
+	press(4, -1);
+
+	// No sea floor on the card: no button for it, the map that was there before, and the sheet says where it goes
+	coast(1);
+	CHECK(settled() && !ui_find(14, -1, &x, &y) && !strcmp(map_layer_name(), "Topo map") && count(PK_LINES) > 50000);
+	press(1, -1);
+	CHECK(ui_find(10002, 0, &x, &y) && !ui_find(10002, 1, &x, &y) && !ui_find(10002, 2, &x, &y));
+	CHECK(ui_find(10002, 3, &x, &y));
+	shot("e06_no_sea_floor");
+	press(10002, 0);
+	for (int i = 0; i < 12; i++)
+		press(2, -1), run(300);
+	coast(2);			// the topo map picked, and only photos there: those
+	CHECK(settled() && !strcmp(map_layer_name(), "Aerial photos") && photo() > 100000);
+	// Nothing but the sea floor: it is the map, picked or not
+	coast(4);
+	CHECK(settled() && !ui_find(14, -1, &x, &y) && !strcmp(map_layer_name(), "Sea floor") && !(P4.map_show & MAPS_SEA));
+	press(1, -1);
+	press(10002, 2);
+	CHECK(settled_bare() && depths() > 5000);
+
+	tc_open(hw_sd_root());		// the card as it was
+	press(1, -1);
+	press(10002, 0);
+	fix(-39.2, 175.57, t_now(), 300, 0);
+	press(4, -1);
+	run(400);
+}
+
+// The sea floor's other colors, dark ones: they lie in a bare map as dark, and nothing pale is there on the way to it
+static int astray(void)
+{
+	return count(PK_LINES) + count(PK_BUSH) + count(PK_BARE) + count(PK_WATER) + photo() + depths() +
+	       count(pk_dim(PK_LINES)) + count(pk_dim(PK_BUSH));
+}
+
+static bool settled_dark(void)
+{
+	int n = 0;
+	for (int i = 0; i < 40; i++) {
+		run(24);
+		n += astray();
+	}
+	int map = count(PK_DARK_LAND) + count(PK_DARK_WATER);
+	for (int z = 10; z <= 17; z++)
+		map += count(PK_DARK(z));
+	return settled() && !n && !astray() && map > LCD_W * 400;
+}
+
+static int glow(void)			// how bright the map's red is, all in all: 0 to 31
+{
+	long n = 0;
+	for (int i = LCD_W * UI_STATUS; i < LCD_W * (LCD_H - UI_TABS); i++)
+		n += sim_glass()[i] >> 11;
+	return (int)(n / (LCD_W * (LCD_H - UI_TABS - UI_STATUS)));
+}
+
+static void test_sea_dark(void)
+{
+	int x, y;
+	coast(1 | 2 | 4 | 8);
+	fix(-38.85, 175.9, t_now(), 5, 0);
+	home();
+	press(10001, TAB_MAP);
+	press(4, -1);
+	CHECK(settled() && count(PK_LINES) > 50000 && !strcmp(map_layer_name(), "Topo map"));
+	press(1, -1);
+	CHECK(ui_find(10002, 7, &x, &y));	// a row for them
+	press(10002, 3);
+	CHECK(settled_dark() && !strcmp(map_layer_name(), "Sea floor, dark"));
+	shot("e08_sea_dark");
+	for (int i = 0; i < 24; i++)
+		press(3, -1), run(300);
+	CHECK(settled_dark());
+	for (int i = 1; i <= 26; i++) {
+		int z = (11 + i) / 2;
+		press(2, -1);
+		CHECK(settled_dark());
+		if (z >= 10 && z <= 17)
+			CHECK(count(PK_DARK(z)) > 20000);
+	}
+	fix(-39.2, 175.57, t_now(), 5, 0);	// away from it
+	press(4, -1);
+	for (int i = 0; i < 8; i++)
+		press(3, -1), run(300);
+	CHECK(settled_dark() && count(PK_DARK_WATER) > 50000);
+	int day = glow();
+	S.night = true;				// at night it is as dark as by day, and not turned about as a pale map is
+	d_theme(true);
+	ui_dirty();
+	run(400);
+	CHECK(glow() <= day);
+	shot("e09_sea_dark_night");
+	S.night = false;
+	d_theme(false);
+	press(14, -1);				// off: the topo map in its own colors; and on again, dark as before
+	CHECK(settled() && count(PK_LINES) > 50000 && count(PK_WATER) > 50000);
+	CHECK(!count(PK_DARK_LAND) && !count(PK_DARK_WATER));
+	press(14, -1);
+	CHECK(settled_dark());
+	press(1, -1);
+	press(10002, 2);			// the row above: in its own colors
+	CHECK(settled_bare() && !count(PK_DARK_LAND) && !strcmp(map_layer_name(), "Sea floor"));
+	press(14, -1);
+	tc_open(hw_sd_root());
+	run(400);
 }
 
 int main(int argc, char **argv)
@@ -1778,6 +2075,9 @@ int main(int argc, char **argv)
 	test_send_photo();
 	test_sstv();
 	test_battery();
+	test_names();
+	test_sea_floor();
+	test_sea_dark();
 	printf("T-Display P4 screens: %d checks, %d failed\n", checks, bad);
 	if (wild)
 		shake(seed, atoi(argv[3]));

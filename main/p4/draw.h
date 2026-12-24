@@ -56,9 +56,10 @@ void d_clip_get(int *x, int *y, int *w, int *h);
 
 void d_fill(int x, int y, int w, int h, uint16_t c);
 void d_tint(int x, int y, int w, int h, uint16_t c, int a);	// c over what is there
-// What is there in shades of red, for the night. ink: dark on light becomes light on dark (a printed map's lines and
-// names on black); else only darker (a photo)
-void d_redden(int x, int y, int w, int h, bool ink);
+// What is there in shades of red, for the night. A photo is only darker; a map drawn dark on light, as on paper, becomes
+// light on dark, its lines and names bright on black; and one that is light on dark already stays that way, as bright
+enum { RED_PHOTO, RED_PAPER, RED_DARK };
+void d_redden(int x, int y, int w, int h, int what);
 void d_round(int x, int y, int w, int h, int r, uint16_t c);	// a box with round corners, filled
 void d_round_tint(int x, int y, int w, int h, int r, uint16_t c, int a);
 void d_frame(int x, int y, int w, int h, int r, int t, uint16_t c);	// its outline, t thick

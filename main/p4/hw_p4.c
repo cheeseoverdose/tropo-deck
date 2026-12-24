@@ -311,7 +311,7 @@ static void sd_mount(void)
 		slot.d2 = 41;
 		slot.d3 = 42;
 		slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-		esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 12,
+		esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 18,
 						       .allocation_unit_size = 16 * 1024 };
 		e = esp_vfs_fat_sdmmc_mount("/sd", &host, &slot, &mc, &card);
 		sd_khz = khz[i];

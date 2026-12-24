@@ -145,16 +145,15 @@ void d_tint(int x, int y, int w, int h, uint16_t c, int a)
 	}
 }
 
-void d_redden(int x, int y, int w, int h, bool ink)
+void d_redden(int x, int y, int w, int h, int what)
 {
-	static uint16_t red[2][64];	// for each brightness
-	if (!red[1][0])
+	static uint16_t red[3][64];	// for each brightness
+	if (!red[RED_PAPER][0])
 		for (int i = 0; i < 64; i++) {
-			int k = 63 - i;
-			red[0][i] = RGB(2 + i * 122 / 63, i * i * 34 / 3969, i * i * 24 / 3969);
-			red[1][i] = RGB(5 + k * 222 / 63, k * k * 88 / 3969, k * k * 66 / 3969);
+			red[RED_PHOTO][i] = RGB(2 + i * 122 / 63, i * i * 34 / 3969, i * i * 24 / 3969);
+			red[RED_DARK][i] = red[RED_PAPER][63 - i] = RGB(5 + i * 222 / 63, i * i * 88 / 3969, i * i * 66 / 3969);
 		}
-	const uint16_t *to = red[ink];
+	const uint16_t *to = red[what];
 	int x1 = x + w > cx1 ? cx1 : x + w, y1 = y + h > cy1 ? cy1 : y + h;
 	uint16_t *fb = hw_fb();
 	for (y = y < cy0 ? cy0 : y; y < y1; y++) {

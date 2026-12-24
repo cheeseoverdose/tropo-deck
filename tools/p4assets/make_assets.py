@@ -25,13 +25,15 @@ import sys
 # marks. The text in the firmware is one byte a character (DEG is 0xB0, as Latin-1 has it)
 EXTRA = [0x0101, 0x0113, 0x012B, 0x014D, 0x016B, 0x0100, 0x0112, 0x012A, 0x014C, 0x016A, 0x2013, 0x2019, 0x2026,
          0x2191, 0x2193, 0x2212]
+# The typeface has no o with a macron, small or capital: it is made of an o and the bar over the u that has one
+BARRED = {0x014D: (0x6F, 0x75, 0x016B), 0x014C: (0x4F, 0x55, 0x016A)}	# the letter; one without its bar, and with it
 ASCII = list(range(0x20, 0x7F))
 LATIN = list(range(0xA0, 0x100))
 FIGURES = [ord(c) for c in " +-.:0123456789"] + [0xB0, 0x2212]
 
 # name, pixels, weight, characters: "all" (ASCII, Latin-1 and the extras), "ascii" (and the degree sign), "figures"
 FONTS = [
-    ("f24", 24, 500, "ascii"),
+    ("f24", 24, 500, "all"),
     ("f28", 28, 500, "all"),
     ("f34", 34, 500, "all"),
     ("f34b", 34, 700, "all"),
@@ -57,7 +59,7 @@ ICONS = [
     ("bolt", "bolt"), ("wifi", "wifi"), ("satellite", "satellite"), ("card", "device-sd-card"), ("chip", "cpu"),
     ("antenna", "building-broadcast-tower"), ("sun", "sun"), ("moon", "moon"), ("volume", "volume"), ("bell", "bell"),
     ("sunset", "sunset-2"), ("search", "search"), ("key", "keyboard"), ("clock", "clock"), ("power", "power"),
-    ("reply", "corner-down-left"), ("target", "target"), ("mountain", "mountain"), ("anchor", "anchor"),
+    ("reply", "corner-down-left"), ("target", "target"), ("mountain", "mountain"), ("waves", "ripple"),
     ("more", "dots-vertical"), ("refresh", "refresh"), ("lock", "lock"), ("qr", "qrcode"),
     # the camera, and the battery's page
     ("camera", "camera"), ("photo", "photo"), ("turn", "rotate-clockwise"), ("battery", "battery-3"), ("tv", "device-tv"),
@@ -110,6 +112,26 @@ def load_face(folder, weight):
     return faces
 
 
+def put_bar(letter, plain, barred):
+    """A letter with the bar that barred has and plain hasn't, over its middle. Each: [advance, left, top, rows]"""
+    adv, left, top, rows = letter
+    over = barred[3][:barred[2] - plain[2]]		# down to where the letter under it begins
+    ink = [i for r in over for i, v in enumerate(r) if v > 40]
+    bar = [r[min(ink):max(ink) + 1] for r in over]
+    w = max(len(rows[0]), len(bar[0]))
+    a, b = (w - len(rows[0])) // 2, (w - len(bar[0])) // 2
+    wide = lambda r, at: [0] * at + r + [0] * (w - at - len(r))
+    out = [wide(r, b) for r in bar] + [[0] * w] * (barred[2] - len(bar) - top)
+    low = [wide(r, a) for r in rows]
+    for i, r in enumerate(low):		# (an o is a little taller than a u: they may share a row)
+        at = barred[2] - top + i
+        if at < len(out):
+            out[at] = [max(p, q) for p, q in zip(out[at], r)]
+        else:
+            out.append(r)
+    return [adv, left - a, barred[2], out]
+
+
 def make_fonts(folder, path):
     import freetype
     with open(path, "w", encoding="ascii", newline="\n") as f:
@@ -138,19 +160,25 @@ def make_fonts(folder, path):
             glyphs = []
             digit_w = 0
             got = {}
-            for s, c in enumerate(slots):
-                if not c:
-                    continue
+            def drawn(c):
                 fc = next((x for x in faces if x.get_char_index(c)), None)
                 if fc is None:
-                    if which == "all" and c < 0x100 and c not in (0xAD,):
-                        print(f"{name}: no U+{c:04X}", file=sys.stderr)
-                    continue
+                    return put_bar(*(drawn(x) for x in BARRED[c])) if c in BARRED else None
                 fc.load_char(chr(c), freetype.FT_LOAD_RENDER | freetype.FT_LOAD_NO_HINTING)
                 g = fc.glyph
                 bm = g.bitmap
                 rows = [list(bm.buffer[y * bm.pitch:y * bm.pitch + bm.width]) for y in range(bm.rows)]
-                got[s] = [round(g.linearHoriAdvance / 65536), g.bitmap_left, g.bitmap_top, rows]
+                return [round(g.linearHoriAdvance / 65536), g.bitmap_left, g.bitmap_top, rows]
+
+            for s, c in enumerate(slots):
+                if not c:
+                    continue
+                one = drawn(c)
+                if one is None:
+                    if c != 0xAD:
+                        print(f"{name}: no U+{c:04X}", file=sys.stderr)
+                    continue
+                got[s] = one
                 if 0x30 <= c <= 0x39:
                     digit_w = max(digit_w, got[s][0])
             ascent = round(faces[0].size.ascender / 64)

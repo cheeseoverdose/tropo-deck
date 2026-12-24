@@ -71,7 +71,8 @@ swipe in from the left edge goes back, like the arrow at the top.
 | Tap a waypoint or a station | what it is, how far, go there, message it |
 | The round button | back to where you are, and follow |
 | Tap a photo | see it, send it, go there |
-| The layers button | topo, aerial photos, sea floor; stations, waypoints, photos and the track on or off |
+| The layers button | the topo map, the aerial photos or the sea floor, in its light colors or its dark ones; and stations, waypoints, the track and photos on or off |
+| The waves button | the sea floor, on a map with no contour lines (`docs/maps.md`), and back again. It is there when the sea floor is on the card; with none of it in view, the map goes to it. It comes in the colors it had last |
 
 - **The P4 BOOT button** on the side turns the screen off and on. It also goes off by itself after two minutes
   (**Settings**). The radio and the track carry on, and a message still beeps and buzzes; the GPS rests when nothing

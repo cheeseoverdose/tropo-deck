@@ -936,6 +936,8 @@ static void draw_sheet(void)
 			if (ui_visible(ry, rh)) {
 				bool off = sheet.flags[i] & MI_OFF;
 				uint16_t c = off ? th.dim : sheet.flags[i] & MI_WARN ? th.warn : th.fg;
+				if (sheet.flags[i] & MI_LINE)
+					d_fill(pad, ry, w, 2, th.line);
 				if (!off && ui_down(OWN_SHEET, i))
 					d_round(12, ry + 3, LCD_W - 24, rh - 6, 18, th.press);
 				int tx = pad;
