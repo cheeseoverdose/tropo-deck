@@ -1166,6 +1166,9 @@ def main(argv=None):
                          "in: LINZ's depth models, a survey LINZ sent you; and sounder logs: GPX, CSV or NMEA)")
     ap.add_argument("--check", action="store_true",
                     help="the sea floor: only try the keys and every server, a minute or two, and say what works")
+    ap.add_argument("--names-only", action="store_true",
+                    help="the sea floor: only put the names of sea_names.csv that have a position on the map that is in "
+                         "--out already. It draws nothing and asks for no key: a second")
     ap.add_argument("--sounder-offset", type=float, default=0.0,
                     help="the sea floor: metres to add to the depths in your own sounder logs (the transducer's depth "
                          "under the surface, if the sounder doesn't allow for it)")
@@ -1174,6 +1177,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.sea and a.aerial:
         ap.error("--sea and --aerial are two packs: one run each")
+    if a.names_only and not a.sea:
+        ap.error("--names-only is for the sea floor: --sea --names-only")
     if a.min_zoom is None:
         a.min_zoom = 10 if a.sea else 8
     if a.max_zoom is None:

@@ -1130,6 +1130,7 @@ class MadeUp(sea_print.Printed):
 
 
 # ---- The pack ------------------------------------------------------------------------------------------------------
+NAMES_HEAD = "# names 1"  # the first line of names.txt: what the rest of it is
 NAME_ZOOM = {0: 12, 1: 13, 2: 14}  # the first zoom a name of each rank is shown at (0: the best known)
 CLOSED_ZOOM = 11  # and the areas closed to fishing
 OVERVIEW_Z = 11  # the zoom the whole map is also saved at as one picture, to look over on the computer
@@ -1174,13 +1175,68 @@ def write_names(path, points, printed=()):
             rows.append(((rank, text), lat, lon, kind, rank, NAME_ZOOM.get(rank, 14), 22, text))
     for o, lon, lat, kind, at, rank, z0, z1, text in printed:
         rows.append(((o, text), lat, lon, kind + ("%s%.6f,%.6f" % (at[0], at[2], at[1]) if at else ""), rank, z0, z1, text))
-    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write("# names 1\n")
-        for _, lat, lon, kind, rank, z0, z1, text in sorted(rows):
-            f.write("%.6f\t%.6f\t%s\t%d\t%d\t%d\t%s\n" % (lat, lon, kind, rank, z0, z1,
-                                                         text if "|" in text else in_lines(text)))
-    os.replace(path + ".part", path)
+    _write_lines(path, [name_line(*r[1:]) for r in sorted(rows)])
     return len(rows)
+
+
+def name_line(lat, lon, kind, rank, z0, z1, text):
+    """A line of names.txt"""
+    return "%.6f\t%.6f\t%s\t%d\t%d\t%d\t%s" % (lat, lon, kind, rank, z0, z1, text if "|" in text else in_lines(text))
+
+
+def _write_lines(path, lines):
+    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join([NAMES_HEAD] + lines) + "\n")
+    os.replace(path + ".part", path)
+
+
+def add_names(path, rows):
+    """The local names that have a position, put in a names.txt that is there already: rows as sea_sources.read_names() has
+    them. Each goes among the others of its rank, as write_names() would have it, and takes the place of one that had its
+    name thereabouts. The topo map's own stay as they are. Returns how many there are, and how many the map didn't have"""
+    from sea_sources import SAME, plain
+    with open(path, encoding="utf-8", newline="") as f:
+        head, *lines = f.read().split("\n")
+    if head != NAMES_HEAD:
+        raise ValueError("%s isn't a list of names this builder knows" % path)
+    lines = [line.split("\t") for line in lines if line]
+
+    def local(q):
+        return len(q) == 7 and q[2] in ("p", "w", "a")
+    n = new = 0
+    for name, lat, lon, kind, rank, _, _ in rows:
+        if lat is None:
+            continue
+        rest = [q for q in lines if not (local(q) and plain(q[6].replace("|", " ")) == plain(name)
+                                         and abs(float(q[0]) - lat) < SAME and abs(float(q[1]) - lon) < SAME)]
+        n, new = n + 1, new + (len(rest) == len(lines))
+        before = [i for i, q in enumerate(rest)
+                  if q[2:3] == ["x"] or (local(q) and (int(q[3]), q[6].replace("|", " ")) < (rank, name))]
+        lines = rest
+        lines.insert(before[-1] + 1 if before else 0,
+                     name_line(lat, lon, kind, rank, NAME_ZOOM.get(rank, 14), 22, name).split("\t"))
+    _write_lines(path, ["\t".join(q) for q in lines])
+    return n, new
+
+
+def names_only(a, bm):
+    """build_mappack.py --sea --names-only: the local names on a map that is made already. No tile is drawn again and nobody
+    is asked for anything. Returns the exit code"""
+    from sea_sources import read_names
+    path = os.path.join(a.out, "maps", "sea", "names.txt")
+    if not os.path.isfile(path):
+        raise bm.Halt("There is no sea-floor map with its names beside it (%s): make the map first, with the same command "
+                      "without --names-only. Is that the card's drive letter?" % path)
+    rows = read_names(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sea_names.csv"))
+    try:
+        n, new = add_names(path, rows)
+    except (OSError, ValueError) as e:
+        raise bm.Halt("The names couldn't be put on the map: %s" % (getattr(e, "strerror", None) or e))
+    bm.say("Done: the names of sea_names.csv that have a position are on the map in %s: %d of them, %d new. Its tiles are "
+           "as they were." % (os.path.dirname(path), n, new))
+    bm.say("The T-Deck and the T-Display P4 have them the next time the card goes in. For the Pi: its GPS page, Sea floor "
+           "map, Load newer, and pick this map's folder: only the names are sent.")
+    return 0
 
 
 def base_tile(field, z, x, y, top, sea):
@@ -1363,6 +1419,8 @@ def run(a, bm, net):
     import tempfile
     import time
     started = time.time()
+    if a.names_only:
+        return names_only(a, bm)
     if not 11 <= a.max_zoom <= 17 or a.min_zoom > a.max_zoom or a.min_zoom < 8:
         raise bm.Halt("The sea floor's zooms: --max-zoom from 11 to 17 (1 m a pixel, as fine as any survey), --min-zoom from 8")
     SHORE_M, MAX_DEPTH = FAR_OUT, EVERY_DEPTH

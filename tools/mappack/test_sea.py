@@ -1567,6 +1567,41 @@ def run(work):
     own = {n: sorted(v[2][0] + "%d-%d" % v[4:] for v in got_.get(n, ())) for n in ("Sample Bay", "Sample Head", "Bird Island")}
     check(own == {"Sample Bay": ["w10-12", "w13-22"], "Sample Head": ["a10-12", "a13-22"], "Bird Island": ["a10-12", "a13-22"]},
           "its topo map's own at every zoom, for they're off the tiles (%s)" % own)
+    # ---- --names-only: the local names on a map that is made already ------------------------------------------------
+    pack = os.path.join(sd, "maps", "sea")
+    names_txt = os.path.join(pack, "names.txt")
+
+    def lines_now():
+        with open(names_txt, encoding="utf-8", newline="") as f:
+            return f.read().split("\n")
+    tiles_ = {os.path.join(d, f): os.stat(os.path.join(d, f)).st_mtime_ns
+              for d, _, files in os.walk(pack) for f in files if f != "names.txt"}
+    first_ = lines_now()
+    real_say, bm.say = bm.say, say
+    try:
+        code = bm.main(["--sea", "--names-only", "--out", sd])
+        once = lines_now()
+        again = bm.main(["--sea", "--names-only", "--out", sd]), lines_now()
+        told = " ".join(said[-3:])
+        nowhere = bm.main(["--sea", "--names-only", "--out", os.path.join(work, "no such card")])
+    finally:
+        bm.say = real_say
+    check(code == 0 and len(placed) > 50 and sorted(once) == sorted(first_ + [
+        sea.name_line(r[1], r[2], r[3], r[4], sea.NAME_ZOOM[r[4]], 22, r[0]) for r in placed]),
+          "--names-only puts the %d names with a position on a map that is made already, as a whole run writes them"
+          % len(placed))
+    check([n for n in names_in(pack)[1] if n in got_] == order and once[0] == "# names 1", "the others stay in their order")
+    rows_ = [q for q in (line.split("\t") for line in once[1:-1]) if q[2] in ("x", "p", "w", "a")]
+    keys_ = [(-1 if q[2] == "x" else int(q[3]), q[6].replace("|", " ")) for q in rows_]
+    check(keys_ == sorted(keys_), "and the new ones are among those of their rank")
+    check(len(tiles_) > 3 and all(os.stat(f).st_mtime_ns == t for f, t in tiles_.items()), "its tiles are left alone")
+    check(again == (0, once) and "%d of them, 0 new" % len(placed) in told, "a second time changes nothing, and says so (%s)" % told)
+    check(nowhere == 1 and "no sea-floor map" in said[-1], "without a map there it says that, and makes nothing")
+    a_, off = placed[0], sea.name_line(placed[0][1] + 0.01, placed[0][2], placed[0][3], 2, 14, 22, placed[0][0])
+    with open(names_txt, "w", encoding="utf-8", newline="") as f:
+        f.write("\n".join([off if line.endswith("\t" + sea.in_lines(a_[0])) else line for line in once]))
+    check(off in lines_now() and sea.add_names(names_txt, csv_rows) == (len(placed), 0) and lines_now() == once,
+          "a name that was thereabouts already, of another rank, is moved")
     check(not any(KEY in s for s in said), "no key in anything said")
     sea.SHORE_M = 10000.0
 

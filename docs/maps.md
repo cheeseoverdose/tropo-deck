@@ -242,6 +242,15 @@ official ones in its own part of the coast; one that isn't found there, or is fo
 run and left off the map rather than guessed at. The Aldermen's reefs and dive spots are read off a hand-drawn dive
 map: good to 30 m or so, 60 m at worst, except Len's Reef and one without a name, which LINZ's survey of 2020 measured.
 
+New names don't need the map drawn again. With a map already on the card,
+
+```
+python3 tools/mappack/build_mappack.py --sea --names-only --out E:\
+```
+
+puts every name in the list that has a position on it, in a second, and asks for no key. The rest waits for a whole run: a
+name without a position, taking one off that is no longer in the list, and moving a spot depth out from under a new cross.
+
 They aren't in the tiles but beside them, in `names.txt`, and whatever shows the map writes them over it in its own
 letters: the same size and as sharp at every zoom, black with white round them (water in blue, an area closed to
 fishing in red), the most important first where there isn't room for all. Rocks, reefs and pinnacles have a cross. The
