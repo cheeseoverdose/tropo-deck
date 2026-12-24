@@ -32,7 +32,7 @@ pip install requests pillow
 python3 tools/mappack/build_mappack.py --out E:\
 ```
 
-`--out` is the card's root (FAT32), or a folder you copy to the card afterwards. The pack goes in `maps/topo/`. It
+`--out` is the card's root, or a folder you copy to the card afterwards. The pack goes in `maps/topo/`. It
 builds both islands; `--islands north` or `--islands south` builds one.
 
 - It fetches only tiles that have map in them: each zoom looks only under the tiles that had map at the zoom before,
@@ -45,7 +45,8 @@ builds both islands; `--islands north` or `--islands south` builds one.
 - Downloaded tiles are kept in `~/.tdeck-tiles` (`--cache`; about 20 GB for both islands), so a rebuild only
   fetches what isn't there, and a North Island pack built first is reused when you build both.
 - Expect roughly 8 to 10 GB on the card for both islands (3 to 4 GB for the North Island): a 16 GB card holds it, a
-  32 GB one leaves room. Formatted FAT32.
+  32 GB one leaves room. Formatted FAT32 for the T-Deck. The T-Display P4 reads exFAT as well, which is how cards of
+  64 GB and up are sold, so a new card of any size goes straight into that one.
 - `--bbox 175.4,-39.4,175.9,-39.0` builds only part of the island (a quick test, or one trip's area).
 - It packs and writes one block of tiles at a time, so it needs little memory.
 

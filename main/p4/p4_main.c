@@ -43,7 +43,16 @@ static void voice_task(void *arg)
 static void tiles_task(void *arg)
 {
 	(void)arg;
+	sd_info_t i;
+	hw_sd_info(&i, false);
+	uint32_t card = i.gen;		// (the packs of the card that was in at the start are open: app_main)
 	for (;;) {
+		hw_sd_info(&i, false);
+		if (i.gen != card) {	// another card, or the same one back in: its packs are looked for, here and not by
+			card = i.gen;	// the screens' task, which a card mustn't keep waiting
+			if (hw_sd_ok())
+				tc_open(hw_sd_root());
+		}
 		if (tc_work())
 			vTaskDelay(1);
 		else

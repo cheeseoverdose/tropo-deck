@@ -104,6 +104,9 @@ static bool start(char *why, size_t n)	// (locked)
 	return ok;
 }
 
+void p4_sdmmc_lock(void) { lock(); }
+void p4_sdmmc_unlock(void) { xSemaphoreGive(mx); }
+
 bool hw_c6_start(char *why, size_t n)
 {
 	lock();

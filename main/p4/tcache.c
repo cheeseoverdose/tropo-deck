@@ -33,6 +33,8 @@ static void take(SemaphoreHandle_t *m)
 enum { S_FREE, S_WANT, S_BUSY, S_READY };
 typedef struct {
 	uint8_t state, layer, z;
+	uint8_t tries;			// times the card failed to give it ...
+	uint32_t again;			// ... and when it is asked for again (hw_ms; 0: whenever)
 	uint32_t x, y;
 	uint32_t frame;			// the picture it was last wanted for
 	uint32_t far;
@@ -41,6 +43,7 @@ typedef struct {
 static slot_t slots[TILES];
 static uint32_t frame = 1, serial;
 static uint32_t gen;			// the packs opened: a tile read off the ones before is thrown away
+static uint32_t hold;			// no card in use: nothing is asked for again before then (hw_ms; 0: no wait)
 static void (*waker)(void);
 
 // What the packs have nothing for: remembered here, so that a layer with holes in it (the sea floor inland, the photos
@@ -168,6 +171,8 @@ const uint16_t *tc_get(int layer, uint8_t z, uint32_t x, uint32_t y, uint32_t fa
 		}
 		if (s) {
 			s->state = S_WANT;
+			s->tries = 0;
+			s->again = 0;
 			s->layer = (uint8_t)layer;
 			s->z = z;
 			s->x = x;
@@ -214,9 +219,12 @@ void tc_walk(int layer, uint8_t z, bool (*each)(uint32_t x, uint32_t y, void *ct
 	CARD_UNLOCK();
 }
 
+static bool due(const slot_t *s, uint32_t now) { return !s->again || (int32_t)(now - s->again) >= 0; }
+
 static slot_t *next(void)
 {
 	slot_t *best = NULL;
+	uint32_t now = hw_ms();
 	for (int i = 0; i < TILES; i++) {
 		slot_t *s = &slots[i];
 		if (s->state != S_WANT)
@@ -225,7 +233,7 @@ static slot_t *next(void)
 			s->state = S_FREE;
 			continue;
 		}
-		if (!best || s->far < best->far)
+		if (due(s, now) && (!best || s->far < best->far))
 			best = s;
 	}
 	return best;
@@ -234,15 +242,21 @@ static slot_t *next(void)
 bool tc_busy(void)
 {
 	bool b = false;
+	uint32_t now = hw_ms();
+	if (hold && (int32_t)(now - hold) < 0)
+		return false;		// (waiting for the card isn't reading it: the map makes do with what it has)
 	LOCK();
 	for (int i = 0; i < TILES && !b; i++)
-		b = slots[i].state == S_BUSY || (slots[i].state == S_WANT && slots[i].frame + 2 >= frame);
+		b = slots[i].state == S_BUSY || (slots[i].state == S_WANT && slots[i].frame + 2 >= frame && due(&slots[i], now));
 	UNLOCK();
 	return b;
 }
 
 bool tc_work(void)
 {
+	if (hold && (int32_t)(hw_ms() - hold) < 0)
+		return false;
+	hold = 0;
 	LOCK();
 	slot_t *s = next();
 	uint32_t g = gen;
@@ -260,11 +274,26 @@ bool tc_work(void)
 		UNLOCK();
 		return false;
 	}
-	bool empty = false, ok = false;
+	bool empty = false, ok = false, trouble = false;
 	CARD_LOCK();
 	ok = tiles_read(s->layer, s->z, s->x, s->y, s->px, &empty);
+	trouble = !ok && tiles_trouble();
 	CARD_UNLOCK();
 	LOCK();
+	bool card = hw_sd_ok();
+	if (trouble && g == gen && (!card || ++s->tries < 3)) {
+		// The card didn't give it: neither here nor known to be nothing. It stays wanted, and is asked for again in a
+		// second. With no card in use, so is everything else: a card that is out fails as fast as it is asked. With
+		// one, the other tiles go on being read meanwhile, and this one is asked for three times: then it is a bad spot
+		// on the card under this tile, which is left out like one that can't be unpacked
+		s->state = S_WANT;
+		s->again = hw_ms() + 1000u;
+		s->again += !s->again;
+		if (!card)
+			hold = s->again;
+		UNLOCK();
+		return card;
+	}
 	s->state = g == gen && ok ? S_READY : S_FREE;
 	if (g == gen && !ok)		// (one that can't be read is left out too, not tried for ever)
 		none_add(s->layer, s->z, s->x, s->y);

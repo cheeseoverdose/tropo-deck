@@ -1664,13 +1664,24 @@ static void any_news(void)
 		photo_from(from, b, -39.2 + rnd(100) * 1e-4, 175.57 - rnd(100) * 1e-4, (int)rnd(24), rnd(3) ? 0 : 1 + rnd(4000));
 		break;
 	}
-	case 13:
+	case 13: {			// (and the card: in, out, one that can't be read, one that fails, one worn out)
+		extern int sim_sd_state, sim_sd_seen, sim_sd_wrong;
+		extern bool sim_sd_found, sim_sd_counted, sim_sd_ro;
 		sim_cam_there = rnd(5);
 		sim_cam_room = rnd(4);
 		sim_sd_in = rnd(6);
+		sim_sd_state = (int)rnd(4) == SD_OK ? SD_NONE : (int)rnd(4);
+		if (sim_sd_state == SD_OK)
+			sim_sd_state = SD_FAULT;
+		sim_sd_seen = (int)rnd(7);
+		sim_sd_found = rnd(2);
+		sim_sd_counted = rnd(4);
+		sim_sd_ro = rnd(8) == 0;
+		sim_sd_wrong = rnd(3) ? 0 : (int)rnd(500);
 		sim_roll = (float)rnd(360);
 		photo_look();
 		break;
+	}
 	case 14:
 		sim_pct = (int)rnd(103) - 1;
 		P4.saver = (uint8_t)rnd(SAVER_N);
@@ -2015,6 +2026,188 @@ static void test_sea_dark(void)
 	run(400);
 }
 
+// ---- The card: its row in Settings, and what is said when one goes, comes, can't be read or is worn out -----------------
+static void card_says(bool brief, const char *want)
+{
+	char t[80];
+	card_text(t, sizeof(t), brief);
+	if (strcmp(t, want)) {
+		printf("the card's line is \"%s\", not \"%s\"\n", t, want);
+		bad++;
+	}
+	if (d_textw(&f24, t) > UI_W - 100) {	// (the second line of a row with an icon: ui_row)
+		printf("the card's line \"%s\" is %d wide: too long for its row by %d\n", t, d_textw(&f24, t),
+		       d_textw(&f24, t) - (UI_W - 100));
+		bad++;
+	}
+	checks += 2;
+}
+
+static void toast_says(const char *want)
+{
+	run(300);
+	if (strcmp(ui_toast_text(), want)) {
+		printf("what is said is \"%s\", not \"%s\"\n", ui_toast_text(), want);
+		bad++;
+	}
+	checks++;
+	run(2700);			// ... and it has gone
+}
+
+static void test_card(void)
+{
+	extern int sim_sd_state, sim_sd_seen, sim_sd_wrong;
+	extern bool sim_sd_found, sim_sd_counted, sim_sd_ro;
+	extern uint64_t sim_sd_free;
+	static const char *const seen[] = { "Unreadable", "Unreadable", "Blank", "NTFS", "Linux format", "Mac format" };
+	char want[80];
+	home();
+	sim_sd_in = sim_sd_found = sim_sd_counted = true;
+	sim_sd_ro = false;
+	sim_sd_wrong = 0;
+	run(3000);
+	card_says(true, "28.0 GB free of 128 GB");
+	card_says(false, "128 GB exFAT, 40 MHz");
+	sim_sd_counted = false;
+	card_says(true, "128 GB. Counting what is free");
+	sim_sd_counted = true;
+	sim_sd_wrong = 1;
+	card_says(false, "128 GB exFAT, 40 MHz, 1 slip");
+	sim_sd_wrong = 123456;
+	card_says(false, "128 GB exFAT, 40 MHz, 999 slips");
+	sim_sd_wrong = 0;
+	// (the sizes cards come in, as their labels have them)
+	extern uint64_t sim_sd_card, sim_sd_size;
+	static const struct { uint64_t card, size, free; const char *full, *brief; } sizes[] = {
+		{ 63864569856ull, 63847792640ull, 59600000000ull, "63.8 GB exFAT, 40 MHz", "59.6 GB free of 64 GB" },
+		{ 512110190592ull, 512076873728ull, 488800000000ull, "512 GB exFAT, 40 MHz", "489 GB free of 512 GB" },
+		{ 1024209543168ull, 1024175636480ull, 999400000000ull, "1.0 TB exFAT, 40 MHz", "999 GB free of 1.0 TB" },
+		{ 2000398934016ull, 2000365379584ull, 1888800000000ull, "2.0 TB exFAT, 40 MHz", "1.8 TB free of 2.0 TB" },
+		{ 127865454ull * 512, 127800000ull * 512, 900000000ull, "65.4 GB exFAT, 40 MHz", "900 MB free of 65 GB" },
+	};
+	for (unsigned k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+		sim_sd_card = sizes[k].card;
+		sim_sd_size = sizes[k].size;
+		sim_sd_free = sizes[k].free;
+		card_says(false, sizes[k].full);
+		card_says(true, sizes[k].brief);
+	}
+	sim_sd_card = 128043712512ull;
+	sim_sd_size = 128010158080ull;
+	sim_sd_free = 28000000000ull;
+	// Taken out: said, and the map says why it has nothing to show
+	sim_sd_in = false;
+	sim_sd_state = SD_NONE;
+	toast_says("The card is out");
+	card_says(true, "None found. Put one in");
+	card_says(false, "None found");
+	// Its row, tapped with the slot still empty: looked into again, and said
+	sim_sd_found = false;
+	press(7, T_SET);
+	reach(8, -1);
+	toast_says("No card found");
+	shot("e10_card_none");
+	// One that a computer formatted some other way: which, and what to do about it
+	for (int k = 0; k <= SD_SEEN_MAC; k++) {
+		sim_sd_seen = k;
+		sim_sd_state = SD_FORMAT;
+		if (k == 0)
+			toast_says("This card can't be read: Settings says why");
+		snprintf(want, sizeof(want), "%s: use exFAT or FAT32", seen[k]);
+		card_says(true, want);
+		card_says(false, want);
+	}
+	run(300);
+	shot("e11_card_mac");
+	// One that keeps failing
+	sim_sd_state = SD_FAULT;
+	toast_says("The card failed: starting it again");
+	card_says(true, "It is failing. Tap to try again");
+	card_says(false, "It is failing");
+	// A good one put in, found by a tap on the row
+	sim_sd_found = true;
+	reach(8, -1);
+	toast_says("The card is in");
+	card_says(true, "28.0 GB free of 128 GB");
+	// ... which turns out to be worn out: it is kept, to be read
+	sim_sd_ro = true;
+	toast_says("The card can't be written any more");
+	card_says(true, "Worn out. It can only be read");
+	card_says(false, "128 GB exFAT, 40 MHz, read only");
+	CHECK(hw_sd_ok());
+	shot("e12_card_worn");
+	sim_sd_in = false;
+	sim_sd_state = SD_NONE;
+	toast_says("The card is out");
+	sim_sd_in = true;
+	toast_says("The card is in, for reading only");
+	sim_sd_ro = false;
+	run(300);
+	home();
+}
+
+// ---- The map, when the card fails under it -------------------------------------------------------------------------
+static bool first_tile(uint32_t x, uint32_t y, void *ctx)
+{
+	uint32_t *at = ctx;
+	at[0] = x;
+	at[1] = y;
+	at[2] = 1;
+	return false;
+}
+
+static int tile_is(uint8_t z, const uint32_t *at)
+{
+	int st;
+	tc_get(TILES_TOPO, z, at[0], at[1], z == 13 ? 0 : 1, &st);	// (the one at zoom 13 is wanted first)
+	return st;
+}
+
+static void test_map_card(void)
+{
+	extern int sim_sd_state;
+	char cmd[400];
+	uint32_t at[3] = { 0 }, other[3] = { 0 };
+	const uint8_t z = 13;
+	home();
+	tc_open(hw_sd_root());
+	tc_walk(TILES_TOPO, z, first_tile, at);
+	tc_walk(TILES_TOPO, 12, first_tile, other);
+	CHECK(at[2] && other[2] && tile_is(z, at) == TC_LOADING);
+	run(300);
+	CHECK(tile_is(z, at) == TC_READY);
+	// A bad spot on the card under the map: every block of this zoom opens, and can't be read. The tile is asked for
+	// three times, a second apart, in case it was the card's moment; then it is left out, like sea. The map doesn't
+	// wait for it for ever, and the card isn't asked for it for ever
+	snprintf(cmd, sizeof(cmd), "cd %s/maps/topo/%u && for f in *.tdp; do mv $f $f.was && mkdir $f || exit 1; done", sim_sd, z);
+	CHECK(system(cmd) == 0);
+	tc_open(hw_sd_root());		// (the files it had open are still the good ones, here)
+	CHECK(tile_is(z, at) == TC_LOADING && tile_is(12, other) == TC_LOADING);
+	run(300);
+	CHECK(tile_is(z, at) == TC_LOADING && tile_is(12, other) == TC_READY);	// (the rest of the map isn't kept waiting)
+	run(1200);
+	CHECK(tile_is(z, at) == TC_LOADING);
+	run(3000);
+	CHECK(tile_is(z, at) == TC_EMPTY);
+	// With no card in use it is another matter: nothing is given up, the map waits for a card
+	tc_open(hw_sd_root());
+	sim_sd_in = false;
+	sim_sd_state = SD_NONE;
+	CHECK(tile_is(z, at) == TC_LOADING);
+	run(9000);
+	CHECK(tile_is(z, at) == TC_LOADING);
+	// ... and has its tile when there is one (p4_main.c opens the packs again when a card is taken into use)
+	snprintf(cmd, sizeof(cmd), "cd %s/maps/topo/%u && for f in *.tdp.was; do rmdir ${f%%.was} && mv $f ${f%%.was} || exit 1; done",
+		 sim_sd, z);
+	CHECK(system(cmd) == 0);
+	sim_sd_in = true;
+	tc_open(hw_sd_root());
+	CHECK(tile_is(z, at) == TC_LOADING);
+	run(300);
+	CHECK(tile_is(z, at) == TC_READY);
+	run(3000);			// (what was said about the card has gone)
+}
+
 int main(int argc, char **argv)
 {
 	sim_ms_step = 1;		// time goes on while the code runs, as it does on the radio: a clock read twice isn't the same
@@ -2078,6 +2271,8 @@ int main(int argc, char **argv)
 	test_names();
 	test_sea_floor();
 	test_sea_dark();
+	test_card();
+	test_map_card();
 	printf("T-Display P4 screens: %d checks, %d failed\n", checks, bad);
 	if (wild)
 		shake(seed, atoi(argv[3]));

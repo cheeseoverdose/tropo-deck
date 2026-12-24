@@ -28,6 +28,7 @@ const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty);
 const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, bool *empty);
 // The same read straight off the card into px (256 x 256), nothing kept: for the T-Display P4, whose map keeps its own
 // tiles and reads them in a task of their own (p4/tcache.c). One caller at a time, and never beside tiles_open
+bool tiles_trouble(void);	// the read just made failed because the card did: nothing is known of that tile
 bool tiles_read(int layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty);
 // Every tile a pack has at a zoom, told to each until it says false, but for those of a single color: the sea floor's
 // pack has the mainland in such tiles, and nothing is on them. It reads the pack's lists: one caller, as above

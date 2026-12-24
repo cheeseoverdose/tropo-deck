@@ -546,6 +546,7 @@ void p4_poll(void)
 	msgs_poll();
 	voice_poll();
 	photos_poll();
+	card_poll();
 	phone_poll();
 	cw_poll();
 	kestrel_poll();

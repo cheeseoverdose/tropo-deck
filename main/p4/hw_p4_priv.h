@@ -39,6 +39,13 @@ typedef struct { uint8_t reg, val; } p4_regval_t;
 bool p4_regs(i2c_master_dev_handle_t d, const p4_regval_t *t, int n);
 
 void p4_power_init(void);		// once the settings can be read
+// The card's slot (hw_p4_sd.c). p4_sd_off: its lines low while its supply is off, as soon as the expander answers;
+// p4_sd_init: the card started and looked at, and its drive given to the file system
+void p4_sd_off(void);
+void p4_sd_init(void);
+// The SDMMC host has the card's slot and the C6's: only one task at a time turns either on or off (hw_p4_c6.c)
+void p4_sdmmc_lock(void);
+void p4_sdmmc_unlock(void);
 // A way of saving that is being tried (p4.h, SAVE_*): it begins; what could go wrong with it hasn't; it is over, and well
 enum { TRY_ON, TRY_FINE, TRY_OFF };
 void p4_try(int what, int how);

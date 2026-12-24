@@ -20,7 +20,7 @@ elseif(CONFIG_KD_BOARD_TDP4)
     # The T-Display P4: the 540 x 1168 touch screen (p4/), a map moved with a finger, a keyboard on the screen, and what
     # the T-Deck has: voice memos, the Kestrel, the phone app. And its camera
     set(board p4/p4_main.c p4/hw_p4.c p4/hw_p4_lcd.c p4/hw_p4_touch.c p4/hw_p4_audio.c p4/hw_p4_motion.c p4/hw_p4_c6.c
-              p4/hw_p4_cam.c p4/hw_p4_power.c
+              p4/hw_p4_cam.c p4/hw_p4_power.c p4/hw_p4_sd.c p4/sdcard.c
               p4/draw.c p4/ui.c p4/keys.c p4/home.c p4/map.c p4/tcache.c p4/nav.c p4/compass.c p4/msgs.c p4/stations.c
               p4/settings.c p4/cwscr.c p4/keyer.c p4/apps.c p4/phone.c p4/qr.c p4/battery.c
               p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c

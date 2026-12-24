@@ -23,6 +23,7 @@
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
+#include <errno.h>
 
 #ifdef ESP_PLATFORM
 #include "miniz.h"
@@ -304,6 +305,33 @@ bool tiles_open(const char *sd_root)
 	return tiles_any();
 }
 
+// A read that failed because the card did (pulled out, a wrong answer, busy), and not because nothing is there or the
+// pack is wrong: what was being read is tried again later, not taken for sea. On the T-Display P4, whose card can come
+// and go (p4/sdcard.h) and whose tiles are asked for again in a while (p4/tcache.c); the T-Deck asks at every picture,
+// and there a block that didn't open stays sea, as it always has
+static bool trouble;
+bool tiles_trouble(void) { return trouble; }
+
+static bool card_failed(FILE *f)
+{
+	if (!KD_TDP4)
+		return false;
+	return (f && ferror(f)) || errno == EIO || errno == EBADF || errno == ENODEV || errno == ETIMEDOUT ||
+	       errno == ENFILE || errno == ENOMEM;
+}
+
+static void file_drop(FILE *f)		// one the card failed under: opened afresh the next time
+{
+	for (int i = 0; i < FILES; i++) {
+		if (files[i].f == f) {
+			fclose(f);
+			files[i].f = NULL;
+			files[i].missing = false;
+			files[i].used = 0;
+		}
+	}
+}
+
 static FILE *file_for(uint8_t layer, uint8_t z, uint32_t cx, uint32_t cy, uint8_t *fmt)
 {
 	int lru = 0;
@@ -322,8 +350,11 @@ static FILE *file_for(uint8_t layer, uint8_t z, uint32_t cx, uint32_t cy, uint8_
 		fclose(c->f);
 	char p[80];
 	snprintf(p, sizeof(p), "%s/%u/%lu_%lu.tdp", L[layer].root, z, (unsigned long)cx, (unsigned long)cy);
+	errno = 0;
 	c->f = fopen(p, "rb");
-	c->missing = c->f == NULL;
+	c->missing = c->f == NULL && (errno == ENOENT || !card_failed(NULL));	// no such block: remembered
+	if (!c->f && !c->missing)
+		trouble = true;				// ... and the card not answering isn't
 	c->layer = layer;
 	c->z = z;
 	c->cx = cx;
@@ -332,10 +363,13 @@ static FILE *file_for(uint8_t layer, uint8_t z, uint32_t cx, uint32_t cy, uint8_
 	c->used = ++clock_;
 	if (c->f) {
 		uint8_t hdr[8];
+		errno = 0;
 		if (fread(hdr, 1, 8, c->f) != 8 || memcmp(hdr, "TDPK", 4) != 0 || hdr[7] > FMT_JPEG) {
+			if (card_failed(c->f))
+				trouble = true;
 			fclose(c->f);
 			c->f = NULL;
-			c->missing = true;
+			c->missing = !trouble;
 		} else {
 			c->fmt = hdr[7];
 		}
@@ -465,24 +499,38 @@ static void bare(const uint8_t *t, const uint16_t *pal, bool sea, uint16_t *px)
 static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty)
 {
 	*empty = false;
+	trouble = false;
 	uint8_t fmt;
 	FILE *f = file_for((uint8_t)pack_of(layer), z, x / BLOCK, y / BLOCK, &fmt);
 	if (!f) {
-		*empty = true;
+		*empty = !trouble;
 		return false;
 	}
 	uint32_t e = (y % BLOCK) * BLOCK + (x % BLOCK);
 	uint8_t ent[8];
-	if (fseek(f, 32 + (long)e * 8, SEEK_SET) != 0 || fread(ent, 1, 8, f) != 8)
+	errno = 0;
+	if (fseek(f, 32 + (long)e * 8, SEEK_SET) != 0 || fread(ent, 1, 8, f) != 8) {
+		if (card_failed(f)) {
+			trouble = true;
+			file_drop(f);
+		}
 		return false;
+	}
 	uint32_t off = (uint32_t)ent[0] | (uint32_t)ent[1] << 8 | (uint32_t)ent[2] << 16 | (uint32_t)ent[3] << 24;
 	uint32_t len = (uint32_t)ent[4] | (uint32_t)ent[5] << 8 | (uint32_t)ent[6] << 16 | (uint32_t)ent[7] << 24;
 	if (len == 0) {
 		*empty = true;
 		return false;
 	}
-	if (len > 256 * 1024 || fseek(f, (long)off, SEEK_SET) != 0 || fread(idx, 1, len, f) != len)
+	if (len > 256 * 1024)
 		return false;
+	if (fseek(f, (long)off, SEEK_SET) != 0 || fread(idx, 1, len, f) != len) {
+		if (card_failed(f)) {
+			trouble = true;
+			file_drop(f);
+		}
+		return false;
+	}
 	if (fmt == FMT_JPEG)
 		return jpeg_to(idx, len, px);
 	unsigned ncol = idx[0] ? idx[0] : 256;

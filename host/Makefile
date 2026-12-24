@@ -8,9 +8,21 @@ TL = ../components/tlink
 TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
+# The T-Display P4's card handling is tested with the radio's own file system: ESP-IDF's FatFs, which isn't in this
+# project. It is taken from the ESP-IDF at IDF_PATH (or FATFS=: its components/fatfs), and the copy the firmware is
+# built with is made of it by the same script, which takes cmake (../tools/fatfs_exfat.cmake). Without either that test
+# is left out, and says so
+FATFS ?= $(IDF_PATH)/components/fatfs
+ifneq ($(wildcard $(FATFS)/src/ff.c),)
+ifneq ($(shell command -v cmake),)
+CARD = $(BIN)/test_card
+endif
+endif
+FF = $(BIN)/fatfs/fatfs/src
+
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_photo $(BIN)/p4-sim
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_photo $(BIN)/p4-sim $(CARD)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -48,6 +60,8 @@ test: all
 	$(BIN)/p4-sim
 	$(BIN)/p4-sim --shake 1 3000
 	$(BIN)/p4-sim --shake 2 3000
+	@if [ -n "$(CARD)" ]; then $(BIN)/test_card $(BIN)/cards; \
+	else echo "card: not run (it takes cmake, and ESP-IDF's FatFs: IDF_PATH or FATFS says where that is)"; fi
 	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json \
 	  $(BIN)/photo-state.json; \
 	else echo "page: not run (no node here)"; fi
@@ -131,6 +145,19 @@ tbeam-shots: $(BIN)/tbeam-sim
 $(BIN)/test_p4: test_p4.c $(addprefix ../main/p4/, compass.c compass.h wmm2025.inc keyer.c keyer.h qr.c qr.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main test_p4.c ../main/p4/compass.c ../main/p4/keyer.c ../main/p4/qr.c -lm -o $@
+
+# Its card (test_card.c). FatFs is somebody else's code: a compiler's remarks on it are shown and don't stop the build
+$(FF)/ff.c: $(FATFS)/src/ff.c $(FATFS)/src/ffconf.h ../tools/fatfs_exfat.cmake
+	@mkdir -p $(BIN)/fatfs
+	cmake -DFROM=$(abspath $(FATFS)) -DTO=$(abspath $(BIN)/fatfs) -P ../tools/fatfs_exfat.cmake
+	@touch $@
+$(BIN)/fatfs/ff.o: $(FF)/ff.c ff_host/sdkconfig.h
+	$(CC) -O2 -g -Wall -Iff_host -I$(FF) -c $(FF)/ff.c -o $(BIN)/fatfs/ff.o
+	$(CC) -O2 -g -Wall -Iff_host -I$(FF) -c $(FF)/ffunicode.c -o $(BIN)/fatfs/ffunicode.o
+$(BIN)/test_card: test_card.c ../main/p4/sdcard.c ../main/p4/sdcard.h $(BIN)/fatfs/ff.o p4_pack.h quad_jpeg.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Wno-format-truncation -Wno-unused-function -Iff_host -I$(FF) -I../main test_card.c \
+		../main/p4/sdcard.c $(BIN)/fatfs/ff.o $(BIN)/fatfs/ffunicode.o -lz -lm -o $@
 
 # Its photos: packing, unpacking, what a file says, SSTV, and the store with the real link under it
 PHOTOSRC = $(addprefix ../main/p4/, photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c draw.c)

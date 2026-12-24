@@ -26,9 +26,9 @@ LilyGO sells several boards under this name. This firmware is for the **T-Displa
 | Radio | **SX1262** | LR2021: another chip, which this firmware has no driver for |
 | Frequency | **400-520 MHz** | 830-945 MHz: another module and another inside antenna |
 
-LilyGO's keyboard add-on isn't used. The microSD card is the T-Deck's: FAT32, with the same map pack
-(`docs/maps.md`). Have it in before turning the radio on. One put in later can be found under Settings, for its maps;
-messages go on being kept where they were at the start.
+LilyGO's keyboard add-on isn't used. The microSD card has the same map pack on it as the T-Deck's (`docs/maps.md`).
+It can be any card up to 2 TB, formatted **exFAT**, which is how cards of 64 GB and up (SDXC) are sold, or **FAT32**,
+and it can go in or come out while the radio is on. **The card**, below, has the rest.
 
 ## Flash it (Windows, Chrome or Edge)
 
@@ -81,6 +81,32 @@ swipe in from the left edge goes back, like the arrow at the top.
 - **The battery switch** on the other side is the way to turn the radio off. There is no "off" on the screen: LilyGO
   warns that this board can wake from deep sleep into its flashing mode.
 - The camera looks out of a hole at the top of the TFT's glass. Nothing you need to read is drawn under it.
+
+## The card
+
+- **Size and format.** microSD cards up to 2 TB: SD, SDHC and SDXC. Formatted exFAT or FAT32, with or without a
+  partition table, a Mac's included. A card formatted some other way (NTFS, a Mac's own format, Linux's) or not at all
+  is named for what it is under Settings > **microSD card**; a computer has to format it, because nothing in the radio
+  wipes a card.
+- **In and out.** A card put in is found within a few seconds, and one taken out is missed as soon. The map, the photos,
+  the memos and the files that came are then where the card is; without one, photos, memos and files go into the radio
+  itself. The list of messages stays where it was when the radio was turned on. Tapping the card's row in Settings
+  looks at once.
+- **Pulling it out while something is being saved** loses that one file, as it would in a camera. Everything already
+  saved stays whole, and the card goes on working in the radio afterwards. A computer's check of the card (Windows:
+  Properties > Tools > Check; a Mac: First Aid) tidies away what such a cut leaves behind.
+- **A card that gives trouble.** A read or a write that fails is tried three times. If the card still answers and
+  only that place on it fails, only that file or that square of the map is lost: the rest goes on. If tries keep going
+  wrong the card is started again at half the speed (20 MHz for 40), once. If nothing gets through, it is turned off and
+  on and started from nothing, after 3 seconds, then 6, and so on up to a minute. Settings > **Hardware** has the card's
+  size, format and speed, and how many reads or writes have slipped since the radio was turned on.
+- **A worn-out card** still reads and takes nothing more. The radio says so, keeps it for the map and stops writing to
+  it: time for another card. Tapping its row tries it again.
+- **What is free** on it is in its row in Settings. A big card takes a moment to count.
+
+It runs at 3.3 V and 40 MHz on four lines; the faster UHS modes aren't used. exFAT is Microsoft's, and Espressif, whose
+file system code this is, leaves it off for that reason: see their "Optional exFAT Support" before selling anything
+with this firmware in it.
 
 ## The camera
 
@@ -220,6 +246,12 @@ chip.
   `jpgenc.c` packs JPEG, `picture.c` reads what a file says of itself and draws it at any size, `photo.c` is the store,
   and `sstv.c` works out slow scan TV's tones.
 - `components_p4/` is Espressif's ESP-Hosted, which reaches the C6 (its `README.md` says from where).
+- The card: `sdcard.c` is what happens to it (found, lost, tried again, started again, kept for reading), with no
+  hardware in it, so that `host/test_card.c` can run it on a computer under the radio's own file system code, against
+  cards of 32 GB to 2 TB that other programs formatted and filled, with reads failing and cards pulled out in the
+  middle of a write. `hw_p4_sd.c` is the slot. The file system is ESP-IDF's FatFs with three changes, made to a copy of
+  it when the firmware is built (`tools/fatfs_exfat.cmake` says what and why): exFAT on, and two for an exFAT card that
+  was pulled out half way through a write, which FatFs as it comes can't get past.
 - The radio's reset and interrupt pins are on an I/O expander here, so `main/radio.c` asks the chip for its events
   over SPI instead of waiting for a pin: a thousand times a second while something is coming in, about 120 while not.
 - `battery.c` decides what is off, and `hw_p4_power.c` is the net under the savings that could stop the board: the first

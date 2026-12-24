@@ -60,7 +60,39 @@ void hw_buzz(int ms) { (void)ms; sim_buzzes++; }
 int hw_battery_ma(void) { return sim_ma; }
 bool hw_clock_get(uint32_t *t) { *t = sim_clock; return sim_clock != 0; }
 void hw_clock_set(uint32_t t) { sim_clock = t; }
-bool hw_sd_retry(void) { sim_sd_in = true; return true; }
+// The card (main/p4/sdcard.h). sim_sd_in: one is in use. Without: what the slot holds is sim_sd_state, a card that
+// can't be read (SD_FORMAT, of the kind sim_sd_seen), one that keeps failing, or nothing; and sim_sd_found is what
+// looking again finds there
+int sim_sd_state = SD_NONE, sim_sd_seen = SD_SEEN_NTFS, sim_sd_wrong;
+bool sim_sd_found = true, sim_sd_counted = true, sim_sd_ro;
+uint64_t sim_sd_free = 28000000000ull, sim_sd_card = 128043712512ull, sim_sd_size = 128010158080ull;
+static uint32_t sd_gen, sd_looks;
+void hw_sd_retry(void)
+{
+	sim_sd_in = sim_sd_found;
+	sd_looks++;
+}
+void hw_sd_info(sd_info_t *i, bool space)
+{
+	static bool was;
+	(void)space;
+	if (sim_sd_in && !was)
+		sd_gen++;
+	was = sim_sd_in;
+	memset(i, 0, sizeof(*i));
+	i->state = (uint8_t)(sim_sd_in ? SD_OK : sim_sd_state);
+	i->seen = (uint8_t)sim_sd_seen;
+	i->fs = SD_FS_EXFAT;
+	i->card = sim_sd_card;
+	i->size = sim_sd_size;
+	i->free = sim_sd_free;
+	i->free_known = sim_sd_counted;
+	i->khz = 40000;
+	i->ro = sim_sd_ro;
+	i->gen = sd_gen;
+	i->looks = sd_looks;
+	i->put_right = (uint32_t)sim_sd_wrong;
+}
 void hw_radio_reset(bool released) { (void)released; }
 int sim_tone;
 void hw_cw_tone(int state) { sim_tone = state; }
@@ -236,17 +268,28 @@ void hw_sound_ready(void) {}
 bool hw_c6_bt(char *why, size_t n) { return hw_c6_start(why, n); }
 const char *hw_c6_version(void) { return sim_c6 ? "2.12.3" : ""; }
 
+// (the screens' own words for the card, main/p4/settings.c, where a test has the screens; these where it hasn't)
+__attribute__((weak)) void card_text(char *t, size_t n, bool brief)
+{
+	(void)brief;
+	snprintf(t, n, "%s", hw_sd_ok() ? "128 GB exFAT, 40 MHz" : "None found");
+}
+
 bool hw_report(int i, const char **name, char *text, size_t n, bool *ok)
 {
 	static const struct { const char *name, *text; bool ok; } r[HW_REPORT_N] = {
 		{ "I/O expander", "XL9535", true }, { "Screen", "HI8561, 540 x 1168", true }, { "Touch", "HI8561", true },
 		{ "Radio", "SX1262", true }, { "GPS", "L76K, 9600 baud", true }, { "Compass", "ICM-20948", true },
 		{ "Battery gauge", "BQ27220: 3.91 V, 67%", true }, { "Clock", "PCF8563", true }, { "Sound", "ES8311", true },
-		{ "Vibration", "AW86224", true }, { "Camera", "OV2710, off", true }, { "microSD card", "29.7 GB at 40 MHz", true },
+		{ "Vibration", "AW86224", true }, { "Camera", "OV2710, off", true }, { "microSD card", "", true },
 		{ "Wi-Fi and Bluetooth", "ESP32-C6, not started yet", true },
 		{ "Chip and memory", "ESP32-P4 v1.3, 14 of 32 MB free", true } };
 	*name = r[i].name;
 	snprintf(text, n, "%s", r[i].text);
 	*ok = r[i].ok;
+	if (i == 11) {			// (as hw_p4.c has it: the screens' own words)
+		*ok = hw_sd_ok();
+		card_text(text, n, false);
+	}
 	return true;
 }

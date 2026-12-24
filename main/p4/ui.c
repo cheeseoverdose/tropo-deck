@@ -890,6 +890,7 @@ void ui_confirm(const char *text, const char *yes, bool warn, void (*cb)(void *)
 
 void ui_tell(const char *title, const char *text) { sheet_up(SH_TELL, title, text); }
 bool ui_sheet_up(void) { return sheet.kind != SH_NONE; }
+const char *ui_toast_text(void) { return toast; }
 
 void ui_sheet_close(void)
 {

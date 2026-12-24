@@ -36,6 +36,8 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
 CONFIG_FREERTOS_HZ=1000
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_USE_FASTSEEK=y
+# The card may be exFAT (tools/fatfs_exfat.cmake). ESP-IDF's FatFs only builds that way with volume labels on
+CONFIG_FATFS_USE_LABEL=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=15
 # With the screen off the processor may slow down while it waits (main/p4/hw_p4_power.c says when)

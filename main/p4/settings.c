@@ -327,6 +327,109 @@ void scr_radio_open(void)
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 static scr_t set;
+// ---- The microSD card ----------------------------------------------------------------------------------------------
+static void card_size(char *b, size_t n, uint64_t bytes, bool tenths)	// as it says on the card: 1 GB is 1000 MB
+{
+	if (bytes < 1000000000ull)
+		snprintf(b, n, "%u MB", (unsigned)(bytes / 1000000u));
+	else if (bytes >= 999500000000ull)
+		snprintf(b, n, "%u.%u TB", (unsigned)(bytes / 1000000000000ull), (unsigned)(bytes / 100000000000ull % 10u));
+	else if (tenths && bytes < 100000000000ull)
+		snprintf(b, n, "%u.%u GB", (unsigned)(bytes / 1000000000ull), (unsigned)(bytes / 100000000ull % 10u));
+	else
+		snprintf(b, n, "%u GB", (unsigned)((bytes + 500000000ull) / 1000000000ull));
+}
+
+// What is in the slot, in a line (short enough for the second line of a row). brief: for its row in Settings, which
+// a tap looks into again; or for the Hardware page
+void card_text(char *t, size_t n, bool brief)
+{
+	static const char *const kinds[] = { "", "FAT12", "FAT16", "FAT32", "exFAT" };
+	static const char *const seen[] = { "Unreadable", "Unreadable", "Blank", "NTFS", "Linux format", "Mac format" };
+	sd_info_t i;
+	char all[16], fr[16];
+	hw_sd_info(&i, brief);
+	switch (i.state) {
+	case SD_OK:
+		if (!brief) {
+			card_size(all, sizeof(all), i.card, true);
+			// (and how many reads or writes had to be tried again or failed, or that it is no longer written)
+			int k = snprintf(t, n, "%s %s, %d MHz", all, kinds[i.fs <= SD_FS_EXFAT ? i.fs : 0], i.khz / 1000);
+			unsigned wrong = (unsigned)(i.put_right + i.failed);
+			if (k > 0 && (size_t)k < n && i.ro)
+				snprintf(t + k, n - (size_t)k, ", read only");
+			else if (k > 0 && (size_t)k < n && wrong)
+				snprintf(t + k, n - (size_t)k, ", %u slip%s", wrong > 999 ? 999 : wrong, wrong == 1 ? "" : "s");
+			break;
+		}
+		card_size(all, sizeof(all), i.size, false);
+		card_size(fr, sizeof(fr), i.free, true);
+		if (i.ro)		// (a card at the end of its life: the map on it still works)
+			snprintf(t, n, "Worn out. It can only be read");
+		else if (i.free_known)
+			snprintf(t, n, "%s free of %s", fr, all);
+		else
+			snprintf(t, n, "%s. Counting what is free", all);
+		break;
+	case SD_FORMAT:		// (a computer formats it: nothing here wipes a card)
+		snprintf(t, n, "%s: use exFAT or FAT32", seen[i.seen <= SD_SEEN_MAC ? i.seen : 0]);
+		break;
+	case SD_FAULT:
+		snprintf(t, n, "%s", brief ? "It is failing. Tap to try again" : "It is failing");
+		break;
+	default:
+		snprintf(t, n, "%s", brief ? "None found. Put one in" : "None found");
+	}
+}
+
+static bool card_asked;
+static uint32_t card_asked_at;
+static void card_look(void)
+{
+	sd_info_t i;
+	hw_sd_info(&i, false);
+	card_asked = true;
+	card_asked_at = i.looks;
+	hw_sd_retry();
+}
+
+// A card going in or coming out, noticed by its own task (sdcard.h): said here, and the photos are looked for where
+// they now are. (The map's packs are opened again by the task that reads them, p4_main.c)
+void card_poll(void)
+{
+	static sd_info_t was;
+	static bool begun;
+	sd_info_t i;
+	hw_sd_info(&i, false);
+	if (!begun) {			// what was there when the radio started is no news
+		begun = true;
+		was = i;
+		return;
+	}
+	bool news = i.state != was.state || i.gen != was.gen;
+	if (i.ro && !was.ro)
+		ui_toast("The card can't be written any more");
+	else if (i.gen != was.gen && i.state == SD_OK)
+		ui_toast(i.ro ? "The card is in, for reading only" : "The card is in");
+	else if (i.state != was.state && i.state == SD_FORMAT)
+		ui_toast("This card can't be read: Settings says why");
+	else if (i.state != was.state && i.state == SD_FAULT)
+		ui_toast("The card failed: starting it again");
+	else if (i.state != was.state && i.state == SD_NONE && was.state == SD_OK)
+		ui_toast("The card is out");
+	if (card_asked && i.looks != card_asked_at) {
+		card_asked = false;
+		if (!news && i.state == SD_NONE)
+			ui_toast("No card found");
+	}
+	if (news)
+		photo_look();
+	if (news || i.free_known != was.free_known || i.free != was.free || i.put_right != was.put_right ||
+	    i.failed != was.failed || i.ro != was.ro)
+		ui_dirty();
+	was = i;
+}
+
 enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS };
 static const uint16_t sleeps[6] = { 30, 60, 120, 300, 600, 0 };
 static const char *const sleep_names[6] = { "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes", "Never" };
@@ -362,11 +465,7 @@ static void set_draw(scr_t *s)
 	ui_head("Maps");
 	ui_card();
 	ui_row(S_MAPS, 0, &(row_t){ .icon = IC_LAYERS, .label = "Map shown", .sub = map_layer_name(), .flags = R_NEXT });
-	if (hw_sd_ok())
-		snprintf(b, sizeof(b), "%lu.%lu GB free", (unsigned long)(hw_sd_free() / 1000000000u),
-			 (unsigned long)(hw_sd_free() / 100000000u % 10u));
-	else
-		snprintf(b, sizeof(b), "None found. Put one in, then tap here");
+	card_text(b, sizeof(b), true);
 	ui_row(S_CARD, 0, &(row_t){ .icon = IC_CARD, .label = "microSD card", .sub = b,
 				   .flags = hw_sd_ok() ? R_STILL : R_WARN });
 	ui_row(0, 0, &(row_t){ .icon = IC_MOUNTAIN, .label = "Topo maps", .sub = map_info(), .flags = R_STILL });
@@ -428,12 +527,7 @@ static void set_tap(scr_t *s, int id, int arg)
 		break;
 	case S_MAPS: map_layers_menu(); break;
 	case S_CARD:
-		if (hw_sd_retry()) {
-			tc_open(hw_sd_root());
-			ui_toast("The card is in");
-		} else {
-			ui_toast("No card found");
-		}
+		card_look();
 		break;
 	case S_COMPASS: scr_compass_open(); break;
 	case S_HW: scr_hardware_open(); break;

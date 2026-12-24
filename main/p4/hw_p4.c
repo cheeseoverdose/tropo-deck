@@ -25,9 +25,6 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
-#include "sd_pwr_ctrl_by_on_chip_ldo.h"
-#include "driver/sdmmc_host.h"
-#include "sdmmc_cmd.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -259,75 +256,11 @@ static void motor_run(int ms)
 void hw_buzz(int ms) { __atomic_store_n(&buzz_ms, ms, __ATOMIC_RELAXED); }
 
 // ---- Storage ------------------------------------------------------------------------------------------------------
-static sdmmc_card_t *card;
-static bool sd_ok, flash_ok;
-static int sd_khz;
+// (the microSD card is in hw_p4_sd.c)
+static bool flash_ok;
 static nvs_handle_t nvs;
 
-bool hw_sd_ok(void) { return sd_ok; }
-const char *hw_sd_root(void) { return "/sd"; }
 const char *hw_flash_root(void) { return flash_ok ? "/data" : NULL; }
-
-uint64_t hw_sd_free(void)		// counted once in a while: on a big card it takes a moment
-{
-	static uint64_t free_b;
-	static uint32_t at;
-	uint64_t total = 0;
-	if (!sd_ok)
-		return 0;
-	if (!at || hw_ms() - at > 60000u) {
-		at = ms_mark(hw_ms());
-		if (esp_vfs_fat_info("/sd", &total, &free_b) != ESP_OK)
-			free_b = 0;
-	}
-	return free_b;
-}
-
-static void sd_mount(void)
-{
-	static sd_pwr_ctrl_handle_t pwr;
-	if (!pwr) {			// the card's lines run off the chip's regulator 4
-		sd_pwr_ctrl_ldo_config_t lc = { .ldo_chan_id = 4 };
-		if (sd_pwr_ctrl_new_on_chip_ldo(&lc, &pwr) != ESP_OK)
-			pwr = NULL;
-	}
-	xl_set(XL_SD_N, true);		// off and on: a card left in the middle of something starts afresh
-	vTaskDelay(pdMS_TO_TICKS(60));
-	xl_set(XL_SD_N, false);
-	vTaskDelay(pdMS_TO_TICKS(60));
-	static const int khz[2] = { SDMMC_FREQ_HIGHSPEED, SDMMC_FREQ_DEFAULT };
-	esp_err_t e = ESP_FAIL;
-	for (int i = 0; i < 2 && e != ESP_OK; i++) {
-		sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-		host.slot = SDMMC_HOST_SLOT_0;
-		host.max_freq_khz = khz[i];
-		host.pwr_ctrl_handle = pwr;
-		sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-		slot.width = 4;
-		slot.clk = 43;
-		slot.cmd = 44;
-		slot.d0 = 39;
-		slot.d1 = 40;
-		slot.d2 = 41;
-		slot.d3 = 42;
-		slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-		esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 18,
-						       .allocation_unit_size = 16 * 1024 };
-		e = esp_vfs_fat_sdmmc_mount("/sd", &host, &slot, &mc, &card);
-		sd_khz = khz[i];
-		if (e == ESP_ERR_NOT_FOUND || e == ESP_ERR_TIMEOUT)
-			break;		// nothing in the slot: no use asking more slowly
-	}
-	sd_ok = e == ESP_OK;
-	ESP_LOGI(TAG, "microSD: %s", sd_ok ? "mounted" : esp_err_to_name(e));
-}
-
-bool hw_sd_retry(void)
-{
-	if (!sd_ok)
-		sd_mount();
-	return sd_ok;
-}
 
 static void storage_init(void)
 {
@@ -340,7 +273,7 @@ static void storage_init(void)
 	static wl_handle_t wl;
 	esp_vfs_fat_mount_config_t mc = { .format_if_mount_failed = true, .max_files = 6, .allocation_unit_size = 4096 };
 	flash_ok = esp_vfs_fat_spiflash_mount_rw_wl("/data", "store", &mc, &wl) == ESP_OK;
-	sd_mount();
+	p4_sd_init();
 }
 
 bool hw_kv_get(const char *key, void *buf, size_t len)
@@ -532,6 +465,7 @@ void hw_init(void)
 	p4_i2c2 = bus_new(I2C_NUM_1, 20, 21);
 	if (!xl_init())
 		ESP_LOGE(TAG, "the I/O expander doesn't answer: the screen and the radio stay in reset");
+	p4_sd_off();			// the card's supply is off: its lines too, until it is started (hw_p4_sd.c)
 	vTaskDelay(pdMS_TO_TICKS(100));	// the 3.3 V supply is up
 	(void)p4_cam_init();		// off, until it is wanted
 	lcd_ok = p4_lcd_init();
@@ -559,6 +493,7 @@ void hw_init(void)
 
 // ---- The Hardware page --------------------------------------------------------------------------------------------
 extern bool radio_chip_ok(char *err, size_t n);	// radio.c
+extern void card_text(char *t, size_t n, bool brief);	// settings.c: what the screens say of the card
 bool hw_report(int i, const char **name, char *t, size_t n, bool *ok)
 {
 	static const char *const names[HW_REPORT_N] = { "I/O expander", "Screen", "Touch", "Radio", "GPS", "Compass",
@@ -615,11 +550,8 @@ bool hw_report(int i, const char **name, char *t, size_t n, bool *ok)
 		break;
 	case 10: p4_cam_report(t, n, ok); break;
 	case 11:
-		*ok = sd_ok;
-		if (sd_ok)
-			snprintf(t, n, "%.1f GB at %d MHz", (double)card->csd.capacity * card->csd.sector_size / 1e9, sd_khz / 1000);
-		else
-			snprintf(t, n, "None found");
+		*ok = hw_sd_ok();
+		card_text(t, n, false);
 		break;
 	case 12: {
 		const char *v = hw_c6_version();

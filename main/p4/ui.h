@@ -136,6 +136,7 @@ void ui_confirm(const char *text, const char *yes, bool warn, void (*cb)(void *c
 void ui_tell(const char *title, const char *text);
 bool ui_sheet_up(void);
 void ui_sheet_close(void);
+const char *ui_toast_text(void);	// what is being said over everything at the moment, or ""
 
 // ---- The editors (keys.c) -----------------------------------------------------------------------------------------
 enum { ED_TEXT, ED_CALL, ED_NAME };	// any text; a callsign; a waypoint's name (capitals, figures, a few marks)

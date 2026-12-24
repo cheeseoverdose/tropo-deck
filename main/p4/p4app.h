@@ -72,6 +72,8 @@ void scr_map_photo(const photo_id_t *id);	// the map where it was taken, picked
 // A sheet of the stations heard, and a callsign to type. now: the one it is now, or NULL. cb: the one chosen
 void scr_choose_station(const char *title, const char *now, void (*cb)(const char *call));
 void photos_poll(void);
+void card_poll(void);				// a card put in or taken out (settings.c)
+void card_text(char *t, size_t n, bool brief);	// what is in the slot, in a line
 void msgs_poll(void);
 void voice_poll(void);
 void phone_poll(void);

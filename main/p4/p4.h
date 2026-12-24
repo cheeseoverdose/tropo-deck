@@ -8,6 +8,7 @@
 #define P4_H
 
 #include "hw.h"
+#include "sdcard.h"
 
 // A time to keep where 0 means there is none
 static inline uint32_t ms_mark(uint32_t ms) { return ms ? ms : 1u; }
@@ -82,7 +83,11 @@ void hw_buzz(int ms);			// the vibration motor
 int hw_battery_ma(void);		// into the battery (charging), or out of it (negative)
 bool hw_clock_get(uint32_t *t);		// the clock chip: seconds since 2000-01-01 UTC. False: it hasn't been set
 void hw_clock_set(uint32_t t);
-bool hw_sd_retry(void);			// a card put in after the start: looks for it again
+// The microSD card (sdcard.h). A card put in or taken out is noticed within a few seconds by itself; hw_sd_retry
+// looks at once, from nothing, and sd_info_t.looks moves when that is done. Neither waits for the card
+void hw_sd_retry(void);
+// space: what is free is wanted too (it is counted in a while, by the card's own task: free_known says when)
+void hw_sd_info(sd_info_t *i, bool space);
 
 // ---- The motion sensor --------------------------------------------------------------------------------------------
 // In the sensor's own axes, X towards the top of the screen: gravity's reaction in g (up is where it points), and the
