@@ -99,6 +99,12 @@ LAYER_FAR_CONTOURS = 50448
 # Rocks, wrecks and obstructions under the water, of the charts of harbours, of the coast close to and of the coast
 LAYERS_ROCKS = (50755, 50626, 50513, 50763, 50633, 50518, 50709, 50586, 50478)
 LAYER_SEA_NAMES = 50604  # Sea area/named water area points (Hydro, 1:22k - 1:90k): the names printed on the chart
+# NZ Bathymetric Surface Model Index: the outline of every depth model LINZ itself holds, with the name of the one to
+# download where it has put it up (lds_name) and the survey it is of. The first is the one it keeps up to date (Sept 2026);
+# its layers' own pages still point at the second
+LAYERS_SURVEYS = (122710, 95574)
+SURVEYS_PAGE = "https://data.linz.govt.nz/data/category/hydrographic-maritime/bathymetric-surfaces/"
+SURVEYS_ASK = "hydro@linz.govt.nz"
 LAYER_TOPO50_NAMES = 50280  # NZ Geographic Names (Topo, 1:50k): what the topo map prints,
 LAYER_TOPO250_NAMES = 50164  # and the 1:250,000 one, the map when it's zoomed well out
 # the layers LINZ keeps in NZTM (the topo maps'); its charts and Gazetteer are in degrees
@@ -132,9 +138,10 @@ CLOSED_SIGNS = ((MOTITI + " / Motuhaku Island (Schooner Rocks)", 176.52656, -37.
                 (MOTITI + " / Motunau Island (Plate Island)", 176.56019, -37.66229))
 # How far out a survey's depths may be, 19 times in 20 (metres), as LINZ says of each: where two cover the same water the
 # better one is the map, whichever is finer. By words in the file's name; then what is usual of its kind and its year
-STATED = ((("bay-of-plenty", "multibeam", "2012"), 0.2), (("whitianga-harbour", "multibeam"), 0.2),
-          (("mercury", "multibeam", "2009"), 0.4), (("great-barrier", "multibeam", "2008"), 0.7),
-          (("motiti", "lidar"), 0.47), (("great-mercury", "lidar"), 0.5),
+STATED = ((("bay-of-plenty", "multibeam", "2012"), 0.2), (("bay-of-plenty", "multibeam", "2024"), 0.31),
+          (("whitianga-harbour", "multibeam"), 0.2), (("whitianga-harbour", "lidar"), 0.47),
+          (("mercury", "multibeam", "2009"), 0.4), (("coromandel", "multibeam", "2020"), 0.51),
+          (("great-barrier", "multibeam", "2008"), 0.7), (("motiti", "lidar"), 0.47), (("great-mercury", "lidar"), 0.47),
           (("auckland", "disposal", "2008"), 0.9), (("explosives", "dumping", "2008"), 0.7))
 USUAL = {"multibeam": 0.3, "old multibeam": 0.4, "lidar": 0.5, "coastal lidar": 0.35, "sounder": 0.5}
 # Which of two surveys is used where both have a depth: the one whose depths, read off its grid, are likely to be nearer
@@ -150,9 +157,15 @@ def out_by(accuracy, cell):
     return math.hypot(accuracy, GRID_HIDES * cell)
 
 
+def slug(name):
+    """A file's name as the LINZ Data Service writes one: small letters and figures with hyphens between, no long vowels"""
+    bare = "".join(c for c in unicodedata.normalize("NFD", name) if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", "-", bare.lower())
+
+
 def stated(name):
     """How far out LINZ says a survey's depths may be, for the ones known here by their names; None for any other"""
-    low = re.sub(r"[^a-z0-9]+", "-", name.lower())
+    low = slug(name)
     for words, metres in STATED:
         if all(w in low for w in words):
             return metres
@@ -188,7 +201,7 @@ def datum_of(text):
 
 def how_good(name, cell):
     """(how far out a depth file's depths may be, the year of its survey or 0), from its name"""
-    low = re.sub(r"[^a-z0-9]+", "-", name.lower())
+    low = slug(name)
     years = [int(y) for y in re.findall(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)", low)]
     year = max(years) if years else 0
     metres = stated(name)
@@ -199,7 +212,10 @@ def how_good(name, cell):
     return USUAL["multibeam" if year >= 2013 else "old multibeam"], year
 
 
-BEST, BEST_CELL = 0.3, 2.5  # metres: a survey out by no more than this, on a grid this fine, gets a line every half metre
+# A line every half metre is for a survey that may be out by no more than a third of a metre (the lines are then one and a
+# half times its error apart), on a grid of 2.5 m or finer. LINZ gives its ships' surveys of the last few years as 0.3 or
+# 0.31 m (Hawke's Bay 2022, the Bay of Plenty 2024), and its older ones here as 0.4 m and more
+BEST, BEST_CELL = 1.0 / 3.0, 2.5
 SURVEY_CELL = 10.0  # metres: a grid this fine or finer counts as a survey (whole contours, tenths in the shallows),
 GRID_CELL = 30.0  # one up to this as a grid (a contour every 2 m), and a coarser one as an estimate (broken contours)
 # How a source is brought to a better one where they meet (sea_join.spread()): over how many metres a usual difference dies
@@ -484,7 +500,9 @@ class Tiff:
         self.dtype = np.dtype("%s%s%d" % (self.end, kind, bits // 8))
         self.packed, self.predictor = int(t.get(259, (1,))[0]), int(t.get(317, (1,))[0])
         if self.packed not in (1, 5, 8, 32773, 32946, 50000):
-            raise NotUsable("it is compressed in a way this doesn't read: export it again as an ordinary GeoTIFF")
+            raise NotUsable("it is a picture kept as JPEG, not a grid of depths: export the layer from LINZ again as GeoTIFF"
+                            if self.packed in (6, 7) else
+                            "it is compressed in a way this doesn't read: export it again as an ordinary GeoTIFF")
         if 322 in t:
             self.bw, self.bh = int(t[322][0]), int(t[323][0])
             self.at, self.long = t[324], t[325]
@@ -604,7 +622,11 @@ class Raster:
         tags = self.tiff.tags
         self.size = (self.tiff.width, self.tiff.height)
         if self.tiff.bands > 1:
-            raise NotUsable("it is a picture (%d bands), not a grid of depths" % self.tiff.bands)
+            raise NotUsable("it is a picture (%d bands), not a grid of depths: export the layer from LINZ again as GeoTIFF"
+                            % self.tiff.bands)
+        if self.tiff.dtype.kind == "u" and self.tiff.dtype.itemsize == 1:
+            raise NotUsable("it is a picture (greys from 0 to 255), not a grid of depths: export the layer from LINZ again "
+                            "as GeoTIFF")
         scale, tie, matrix = tags.get(33550), tags.get(33922), tags.get(34264)
         if scale and tie and len(tie) >= 6:
             self.dx, self.dy = float(scale[0]), float(scale[1])
@@ -630,6 +652,7 @@ class Raster:
         self.cell = self.dx * (111320.0 * 0.8 if geographic else 1.0)  # metres, near enough (longitude at 37 S)
         low = self.name.lower()
         label = os.path.join(os.path.basename(os.path.dirname(path)), self.name)
+        self.label = label
         self.accuracy, self.year = how_good(label, self.cell)
         if said is None:
             said = stated(label)
@@ -813,6 +836,24 @@ def short(name):
     return name
 
 
+# What a zip of a map that isn't a GeoTIFF has in it, by its files' endings
+NOT_GEOTIFF = ((".jpg", "a JPEG picture"), (".jpeg", "a JPEG picture"), (".jp2", "a JPEG 2000 picture"), (".png", "a PNG picture"),
+               (".asc", "an ASCII grid"), (".kea", "a KEA grid"), (".img", "an ERDAS grid"), (".xyz", "a list of points"),
+               (".bag", "a BAG surface"), (".ecw", "an ECW picture"))
+
+
+def not_geotiff(names):
+    """What a zip holds in place of a GeoTIFF ("a JPEG picture"), from its files' names; None if it has a GeoTIFF, or isn't
+    a map at all (the zip of this builder, say, kept in the same folder)"""
+    low = [n.lower() for n in names if not n.endswith("/")]
+    if any(n.endswith((".tif", ".tiff")) for n in low):
+        return None
+    for ending, what in NOT_GEOTIFF:
+        if any(n.endswith(ending) for n in low):
+            return what
+    return None
+
+
 def local_rasters(folder, unzip_to, say):
     """The depth files in a folder (and in its zips, opened beside the downloaded tiles): Rasters, finest first. LINZ's
     own word on how good each is comes with it, in the zip or in a file of the same name beside it"""
@@ -836,6 +877,10 @@ def local_rasters(folder, unzip_to, say):
                 try:
                     with zipfile.ZipFile(full) as z:
                         small = [m.filename for m in z.infolist() if m.file_size < 4000000]
+                        other = not_geotiff([m.filename for m in z.infolist()])
+                        if other:
+                            say("  %s is left out: it has %s in it and no GeoTIFF. Export the layer from LINZ again, with "
+                                "GeoTIFF as the format." % (f, other))
                         for m in z.infolist():
                             base = os.path.basename(m.filename)
                             if not base.lower().endswith((".tif", ".tiff")):
@@ -2084,6 +2129,26 @@ class Wfs:
                 break  # it isn't the box's units that it minds
         raise Nothing("nothing in the area came") if nothing else NotUsable(why)
 
+    def touching(self, layer, box):
+        """Every feature of a layer kept in degrees that LINZ says touches (lon0, lat0, lon1, lat1): outlines, which can
+        be a good deal bigger than the box, so none is dropped here for having no corner in it. Raises as features()"""
+        lon0, lat0, lon1, lat1 = box
+        d = ["%.5f" % v for v in (lat0, lon0, lat1, lon1)]
+        ways = ["&bbox=" + ",".join(d), "&bbox=" + ",".join(d[k] for k in (1, 0, 3, 2))]
+        ways += ["&cql_filter=" + quote("bbox(%s,%s)" % (column, ",".join(d))) for column in ("geom", "shape", "GEOMETRY")]
+        nothing, why = False, None
+        for where in ways:
+            try:
+                got = self._pages(layer, where)
+            except NotUsable as e:
+                if why in (None, "HTTP 400"):
+                    why = str(e)
+                continue
+            if got:
+                return got
+            nothing = True
+        raise Nothing("nothing in the area came") if nothing else NotUsable(why)
+
     @staticmethod
     def _wheres(layer, box):
         """The ways of asking for a box. LINZ wants it in the units the layer is kept in, latitude or northing first,
@@ -2338,6 +2403,211 @@ def get_closed(ask, nap, box, folder, keep, say):
 
 
 # ---- The whole coast: what sea.build() draws from -----------------------------------------------------------------
+def bounds_of(areas, west):
+    """(lon0, lat0, lon1, lat1) of everything a map of these areas could reach"""
+    pts = [p for _, poly in areas for p in poly]
+    pad_lat = (sea.SHORE_M + 1500.0) / 110950.0
+    lat0, lat1 = min(p[1] for p in pts) - pad_lat, max(p[1] for p in pts) + pad_lat
+    pad_lon = (sea.SHORE_M + 1500.0) / (111320.0 * math.cos(math.radians((lat0 + lat1) / 2)))
+    lon0 = min(p[0] for p in pts) - pad_lon
+    if west:
+        lon0 = max(lon0, min(p[0] for p in west) - 0.02)
+    return lon0, lat0, max(p[0] for p in pts) + pad_lon, lat1
+
+
+# ---- LINZ's own list of its depth surveys: which of them the map has, and which it could have ------------------
+REACH_CELL = 250.0  # metres: how finely the map's reach and a survey's outline are compared
+FEW_KM2 = 1.0  # a survey with less than this inside the map isn't worth a line
+# A file is told to be one of LINZ's depth models by the words that are the model's own: its place and its kind of survey.
+# These are the words every name has, and the ones for a kind of place, which count only in a name with no other ("Bay of
+# Islands")
+EVERY_NAME = frozenset("depth model models bathymetric the and of".split())
+ANY_PLACE = frozenset("island islands harbour bay strait sound inlet passage".split())
+ANY_KIND = frozenset("multibeam lidar".split())
+
+
+def rough_reach(areas, west, box, cell=REACH_CELL):
+    """Roughly where a map goes, without reading its shore: everything within SHORE_M of the areas' outlines (the land
+    is inside them, so this is a little generous) and east of the west line. (a mask of cells of that many metres, the
+    north first; a function that draws rings of (lon, lat) on a mask like it, less the holes given)"""
+    lon0, lat0, lon1, lat1 = box
+    kx = 111320.0 * math.cos(math.radians((lat0 + lat1) / 2)) / cell
+    ky = 110950.0 / cell
+    w, h = max(1, int(math.ceil((lon1 - lon0) * kx))), max(1, int(math.ceil((lat1 - lat0) * ky)))
+
+    def drawn(rings, holes=()):
+        img = Image.new("1", (w, h), 0)
+        pen = ImageDraw.Draw(img)
+        for fill, some in ((1, rings), (0, holes)):
+            for ring in some:
+                if len(ring) >= 3:
+                    pen.polygon([((lon - lon0) * kx, (lat1 - lat) * ky) for lon, lat in ring], fill=fill)
+        return np.asarray(img, dtype=bool)
+    inside = spread(np.logical_or.reduce([drawn([poly]) for _, poly in areas]), sea.SHORE_M / cell)
+    if west:
+        inside &= drawn([list(west) + [(179.9, west[-1][1]), (179.9, west[0][1])]])
+    return inside, drawn
+
+
+def polygons(f):
+    """A GeoJSON feature's polygons: [(its outline, [its holes])], each a list of (lon, lat)"""
+    g = f.get("geometry") or {}
+    c = g.get("coordinates") or []
+    out = []
+    for poly in (c if g.get("type") == "MultiPolygon" else [c] if g.get("type") == "Polygon" else []):
+        rings = [[p[:2] for p in vertices({"geometry": {"coordinates": ring}})] for ring in poly or ()]
+        if rings and len(rings[0]) >= 3:
+            out.append((rings[0], [r for r in rings[1:] if len(r) >= 3]))
+    return out
+
+
+def own_words(name):
+    """(the year in a depth model's name or 0, the words that are its own). The words are brought down to their consonants:
+    LINZ's list leaves the long vowels out of some names ("M't't' Island" for Motiti Island), and a file's name has them"""
+    name = re.sub(r"(?<=[^\W\d_])['?\u2019\u02bb\ufffd]+", "", name or "")
+    words = plain(name).split()
+    years = [int(w) for w in words if re.fullmatch(r"19[5-9]\d|20[0-4]\d", w)]
+    own = set(w for w in words if w not in EVERY_NAME and not re.fullmatch(r"\d+m?|m", w))
+    place = own - ANY_PLACE - ANY_KIND or own - ANY_KIND
+    return (years[-1] if years else 0), frozenset(re.sub(r"[aeiou]", "", w) or w for w in place | (own & ANY_KIND))
+
+
+def is_model(raster, name, cell):
+    """Is this depth file the model LINZ's list calls that, on a grid of that many metres?"""
+    year, own = own_words(name)
+    if not own - set(re.sub(r"[aeiou]", "", w) for w in ANY_KIND):
+        return False  # a name with no place in it is nobody's
+    low = plain(raster.label.replace("-", " ").replace("_", " "))
+    has = set(re.sub(r"[aeiou]", "", w) or w for w in low.split())
+    years = set(int(y) for y in re.findall(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)", low))
+    if year and years and year not in years:
+        return False
+    if cell and abs(raster.cell - cell) > 0.26 * cell:
+        return False
+    return own <= has
+
+
+def linz_surveys(features, inside, drawn, cell=REACH_CELL):
+    """LINZ's depth models with water in the map, out of its list's features: [{name: the one to download ("" if it
+    isn't put up), title: its survey, surface: LINZ's own name for the model, cell: metres, years: (first, last), km2:
+    how much of it is in the map, mask: where}], the most first. A model in several pieces is one."""
+    got = {}
+    for f in features:
+        p = {str(k).lower(): v for k, v in (f.get("properties") or {}).items()}
+
+        def word(key):
+            return " ".join(str(p.get(key) or "").split())
+        try:
+            res = float(p.get("surf_res") or 0.0)
+        except (TypeError, ValueError):
+            res = 0.0
+        mask = np.zeros(inside.shape, dtype=bool)
+        for ring, holes in polygons(f):
+            mask |= drawn([ring], holes)
+        mask &= inside
+        if not mask.any():
+            continue
+        name, title, surface = word("lds_name"), word("surv_title"), word("surf_name")
+        years = tuple(int(str(p.get(k))[:4]) if re.match(r"(19|20)\d\d", str(p.get(k) or "")) else 0
+                      for k in ("surv_start", "surv_end"))
+        key = plain(name) if name else (plain(title), plain(surface), res)
+        one = got.setdefault(key, {"name": name, "title": title, "surface": surface, "cell": res, "years": years,
+                                   "mask": np.zeros(inside.shape, dtype=bool)})
+        one["mask"] |= mask
+    for one in got.values():
+        one["km2"] = float(one["mask"].sum()) * (cell / 1000.0) ** 2
+    return sorted((s for s in got.values() if s["km2"] >= FEW_KM2), key=lambda s: (-s["km2"], s["name"], s["title"]))
+
+
+def say_surveys(surveys, rasters, folder, say):
+    """Say which of LINZ's depth models with water in the map are in the folder, which could be downloaded, and which LINZ
+    holds without having put them up. Returns (in the folder, to download, to ask for)"""
+    def line(s, name):
+        when = "" if not s["years"][0] else ", surveyed %d" % s["years"][0] if s["years"][1] in (0, s["years"][0]) \
+            else ", surveyed %d to %d" % s["years"]
+        return "    %s: %s%s, about %s km2 of it in this map" % (
+            name, "a %g m grid" % s["cell"] if s["cell"] else "a grid", when, "{:,.0f}".format(s["km2"]))
+
+    def same(a, b):  # two models of one survey: LINZ's list says so, or their names do but for the grid
+        return a is b or bool(a["title"] and a["title"] == b["title"]) or bool(
+            a["name"] and b["name"] and own_words(a["name"]) == own_words(b["name"]))
+
+    def under(a, b, most):  # is that much of a's water in the map b's too?
+        return float((a["mask"] & b["mask"]).sum()) >= most * float(a["mask"].sum())
+    here, there, held = [], [], []
+    for s in surveys:
+        if not s["name"]:
+            held.append(s)
+        elif any(is_model(r, s["name"], s["cell"]) for r in rasters):
+            here.append(s)
+        else:
+            there.append(s)
+    # a coarser model of a survey adds nothing where a finer one of it, in the folder or to be downloaded, has the same water
+    there = [s for s in there if not any(o is not s and same(o, s) and o["cell"] and s["cell"] and o["cell"] < s["cell"]
+                                         and under(s, o, 0.9) for o in here + there)]
+    # of the ones not put up: only what is finer than anything that can be had of the same water, and the finest of those
+    had = here + there
+    keep = []
+    for s in held:
+        if any(o["cell"] and (not s["cell"] or o["cell"] <= s["cell"]) and under(s, o, 0.5) for o in had):
+            continue
+        if any(o is not s and same(o, s) and o["cell"] and s["cell"] and o["cell"] < s["cell"] and under(s, o, 0.9) for o in held):
+            continue
+        keep.append(s)
+    held = sorted(keep, key=lambda s: (s["cell"] or 1e9, -s["km2"]))
+    say("LINZ's own list of its depth surveys has %s with water in this map:" % sea_plural(len(here) + len(there) + len(held),
+                                                                                         "depth model"))
+    if here:
+        say("  In your folder:")
+        for s in here:
+            say(line(s, s["name"]))
+    if there:
+        say("  NOT in your folder, and free to download (%s: find it by its name, Export, GeoTIFF; then put the zip in %s "
+            "as it comes):" % (SURVEYS_PAGE, folder or "the --sea-data folder"))
+        for s in there:
+            say(line(s, s["name"]))
+    elif here:
+        say("  Every one LINZ has put up for download is in your folder.")
+    if held:
+        say("  Held by LINZ and not put up for download, and finer than anything above has of the same water. Ask %s for "
+            "them by these names (subject: Hydro Bathy Data):" % SURVEYS_ASK)
+        for s in held[:20]:
+            say(line(s, "%s%s" % (s["title"] or "a survey", ", its model %s" % s["surface"] if s["surface"] else "")))
+        if len(held) > 20:
+            say("    and %d more, coarser" % (len(held) - 20))
+    if not (here or there or held):
+        say("  none came")
+    return here, there, held
+
+
+def list_surveys(wfs, areas, west, rasters, folder, say):
+    """Ask LINZ's list of its depth surveys what it has for this map, and say it. It is only told: nothing depends on it,
+    and a list that doesn't come is one line"""
+    try:
+        box = bounds_of(areas, west)
+        feats, why = None, None
+        for layer in LAYERS_SURVEYS:
+            try:
+                feats = wfs.touching(layer, box)
+                break
+            except Nothing:
+                feats = []
+                break
+            except NotUsable as e:
+                why = e
+        if feats is None:
+            say("LINZ's own list of its depth surveys didn't come (%s): it would say whether it has any for this map that "
+                "aren't in your folder. Nothing else depends on it." % why)
+            return None
+        inside, drawn = rough_reach(areas, west, box)
+        return say_surveys(linz_surveys(feats, inside, drawn), rasters, folder, say)
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except Exception as e:  # whatever is odd about the list, the map doesn't wait on it
+        say("LINZ's own list of its depth surveys couldn't be read (%s). Nothing else depends on it." % type(e).__name__)
+        return None
+
+
 def sea_plural(n, one):
     return "%d %s%s" % (n, one, "" if n == 1 else "s")
 
@@ -2442,14 +2712,7 @@ class Coast(sea_print.Printed):
     # -- the limits
     def bounds(self):
         """(lon0, lat0, lon1, lat1) of everything the map could reach"""
-        pts = [p for _, poly in self.areas for p in poly]
-        pad_lat = (sea.SHORE_M + 1500.0) / 110950.0
-        lat0, lat1 = min(p[1] for p in pts) - pad_lat, max(p[1] for p in pts) + pad_lat
-        pad_lon = (sea.SHORE_M + 1500.0) / (111320.0 * math.cos(math.radians((lat0 + lat1) / 2)))
-        lon0 = min(p[0] for p in pts) - pad_lon
-        if self.west:
-            lon0 = max(lon0, min(p[0] for p in self.west) - 0.02)
-        return lon0, lat0, max(p[0] for p in pts) + pad_lon, lat1
+        return bounds_of(self.areas, self.west)
 
     def _shore(self, z, tx0, ty0, nx, ny):
         """Read the topo map's tiles (nx x ny of them from tx0, ty0): what is land, a row of tiles at a time"""
@@ -3044,6 +3307,7 @@ def real(a, bm, net):
             sources += [Sounder(p, exact) for p, exact in ((good, True), (rough, False)) if len(p)]
     else:
         rasters = []
+    list_surveys(Wfs(src.ask, lds, net.nap), AREAS, WEST, rasters, a.sea_data, say)
     if bmk:
         net2 = bm.Net(a.rate or 12.0)  # Basemaps allows 1,000 tiles a minute
         net2.stop = net.stop  # one Ctrl+C stops both,

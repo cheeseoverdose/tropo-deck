@@ -44,7 +44,7 @@ DRIES = sea_join.ABOVE  # the shore is painted up to this far above chart datum 
 PAD = 20  # pixels of a tile's neighbours that are looked at when it's drawn (contours, spot depths)
 
 # How good a depth is: none; the ocean grid (a value every kilometre or so); worked out from a chart's soundings; a grid of
-# 20 or 25 m made from ships' sonar; a survey; a survey good to 0.3 m or better on a grid of 2.5 m or finer
+# 20 or 25 m made from ships' sonar; a survey; a survey good to a third of a metre or better on a grid of 2.5 m or finer
 Q_NONE, Q_ROUGH, Q_ESTIMATE, Q_GRID, Q_SURVEY, Q_BEST = 0, 1, 2, 3, 4, 5
 NODATA = -(1 << 31)  # in the kept depths (hundredths of a metre)
 
