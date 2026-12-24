@@ -433,11 +433,12 @@ def run(work):
         f.write(b"II*\x00 not really")
     rasters = ss.local_rasters(data, os.path.join(work, "unzipped"), say)
     names = [r.name for r in rasters]
-    check(names == ["made-up-multibeam-5m-depth-model.tif", "old-bathymetric-lidar-2.5m.tif"],
-          "the depth files are found, the zipped one too, the ship's survey before the old LiDAR (%s)" % names)
+    check(names == ["old-bathymetric-lidar-2.5m.tif", "made-up-multibeam-5m-depth-model.tif"],
+          "the depth files are found, the zipped one too; the LiDAR's 2.5 m grid before the ship's 5 m, which hides more than "
+          "the ship's survey is the better by (%s)" % names)
     check(sum("left out" in s for s in said) == 2, "a photo and a broken file are left out, and said")
     if len(rasters) == 2:
-        mb, old = rasters
+        old, mb = rasters
         check(mb.epsg == 32760 and abs(mb.cell - 5.0) < 1e-6 and mb.quality == sea.Q_SURVEY, "the survey's grid")
         check(old.epsg == 2193 and abs(old.cell - 2.5) < 1e-6, "the LiDAR's grid")
         lon2, lat2 = sea.tile_lonlat(16, *[int(v) // 256 for v in sea.lonlat_to_px(c_lon, c_lat, 16)])
@@ -509,6 +510,30 @@ def run(work):
           "what its depths are measured from is read there too: NZVD2016 is brought to chart datum, anything else is said")
     check(ss.Lidar.rank > 0.2 and ss.Lidar.rank < 0.4 and ss.Lidar.quality == sea.Q_SURVEY,
           "the coastal LiDAR comes after the best ships' surveys and before the older ones")
+    # Which survey is used where two have a depth: by how far out a depth read off its grid may be. The Coromandel's own:
+    # LINZ's accuracy for each, its grid, its year
+    mine = {"Whitianga 1 m": (0.2, 1.0, 2013), "Bay of Plenty 2 m": (0.2, 2.0, 2012), "Great Mercury LiDAR 2.5 m": (0.47, 2.5, 2013),
+            "Coromandel 2 m (2020)": (0.51, 2.0, 2020), "Coromandel 5 m (2009)": (0.4, 5.0, 2009),
+            "Great Barrier 1 m": (0.7, 1.0, 2008), "Auckland Disposal 5 m": (0.9, 5.0, 2008)}
+    order = sorted(mine, key=lambda k: ss.out_by(mine[k][0], mine[k][1]) - mine[k][2] * 1e-5)
+    check(order == list(mine), "a finer survey of about the same accuracy comes first: the Coromandel's 2 m of 2020 before its 5 m "
+          "of 2009, and neither before the Bay of Plenty's 2 m, good to 0.2 m (%s)" % order)
+    check(ss.out_by(0.3, 2.0) < ss.out_by(0.35, 2.0) and ss.out_by(0.3, 2.0) < ss.out_by(0.3, 5.0) and abs(ss.out_by(0.4, 5.0) - 0.6403) < 1e-4,
+          "the more accurate of two on the same grid, and the finer of two as accurate")
+    geotiff(os.path.join(work, "coarse.tif"), 32760, 5.0, small_box)
+    with zipfile.ZipFile(os.path.join(more_, "lds-coarse-multibeam-5m-depth-model-2009-GTiff.zip"), "w") as zf:
+        zf.write(os.path.join(work, "coarse.tif"), "Coarse Multibeam 5m Depth Model (2009).tif")
+        zf.writestr("coarse.txt", "Vertical accuracy is +/- 0.4m (95%)")
+    with zipfile.ZipFile(os.path.join(more_, "lds-fine-multibeam-2m-depth-model-2020-GTiff.zip"), "w") as zf:
+        zf.write(one, "Fine Multibeam 2m Depth Model (2020).tif")
+        zf.writestr("fine.txt", "Vertical accuracy is +/- 0.51m (95%)")
+    del said[:]
+    both = [r.name for r in ss.local_rasters(more_, os.path.join(work, "unzipped3"), say) if r.name.startswith(("Coarse", "Fine"))]
+    told = [t for t in said if "the first of these that has one is used" in t]
+    check(both == ["Fine Multibeam 2m Depth Model (2020).tif", "Coarse Multibeam 5m Depth Model (2009).tif"] and len(told) == 1
+          and told[0].index("Fine Multibeam 2m (2020) (2 m)") < told[0].index("Coarse Multibeam 5m (2009) (5 m)")
+          and told[0].index("somewhere-multibeam-2m-2019 (2 m)") < told[0].index("Fine Multibeam 2m (2020) (2 m)"),
+          "of two files, the 2 m grid good to 0.51 m is used before the 5 m grid good to 0.4 m, and the order is said (%s)" % (told or both))
     step = np.zeros((8, 8), np.float32)
     step[:, 4:] = 10.0
     fx, fy = np.meshgrid(np.linspace(1.0, 6.0, 80), np.linspace(1.0, 6.0, 80))

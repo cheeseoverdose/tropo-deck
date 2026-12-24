@@ -123,10 +123,14 @@ every server, and a line for each: OK, or NO with the reason and what the map wo
 Where the depths come from, the best first. Each fills only what the ones before it left empty, and where two
 meet, the poorer one is brought to the better one over the last few hundred metres, so a contour runs on from one
 into the other; the better one is never changed. Only the sea floor is compared: a laser survey has the cliffs as
-well as the water, and what two sources say of the land moves nothing. Among surveys the best is the one that is out
-by the least, as LINZ says of each (0.2 m for the Bay of Plenty 2012 and Whitianga Harbour surveys, 0.4 m for Mercury
-Bay 2009, 0.7 m for Great Barrier 2008, 0.9 m for the Auckland Marine Disposal Site, about 0.35 m for the coastal
-LiDAR), then the newer, then the finer. For any other survey LINZ's figure is read from the description the Data
+well as the water, and what two sources say of the land moves nothing. Among surveys the best is the one whose depths,
+read off its grid, are likely to be nearest the truth. That is what LINZ says the survey may be out by (0.2 m for the
+Bay of Plenty 2012 and Whitianga Harbour surveys, 0.4 m for Mercury Bay 2009, 0.51 m for the Coromandel 2020, 0.7 m for
+Great Barrier 2008, 0.9 m for the Auckland Marine Disposal Site, about 0.35 m for the coastal LiDAR) together with what
+its grid can't show: a tenth of a metre for each metre of its cell (half a cell from a measured depth, on ground that
+slopes 1 in 5). So the Coromandel's 2 m grid of 2020 comes before Mercury Bay's 5 m grid of 2009, though LINZ gives the
+older survey the smaller figure, and neither before the Bay of Plenty's 2 m grid, good to 0.2 m. Of two that come out
+the same, the newer. The run says the order it will use. For any other survey LINZ's figure is read from the description the Data
 Service puts in the zip beside the file (its `.txt`: "Vertical accuracy is +/- 0.2m"), so leave the zips as they
 come; a file with no figure is taken as what is usual for its kind and year, gets no half-metre lines, and the run's
 line for each file says which it was. The end of the
@@ -183,8 +187,8 @@ that stays under water has a cross, and from zoom 15 the depth over it.
 smooth curve that never goes past the values round it. The depths a contour is drawn through are smoothed, or a
 survey's noise would break every line up, but by no more than 0.1 m at zoom 15 to 17 (half of what the best survey may
 itself be out), and no more than a tenth of the step between two lines further out; spot depths are never smoothed, and
-as on a chart they are never rounded up. Where two surveys cover the same water the map is the one LINZ says is out
-by less, not the finer one. Zoomed out, a pixel is the mean of the sea floor in it, without the land in it. `test_sea.py` holds it to that.
+as on a chart they are never rounded up. Where two surveys cover the same water the map is the one whose depths are
+likely nearer the truth: its accuracy as LINZ gives it, and how fine its grid is (above). Zoomed out, a pixel is the mean of the sea floor in it, without the land in it. `test_sea.py` holds it to that.
 
 What you see:
 

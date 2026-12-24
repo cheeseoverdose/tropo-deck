@@ -137,6 +137,17 @@ STATED = ((("bay-of-plenty", "multibeam", "2012"), 0.2), (("whitianga-harbour", 
           (("motiti", "lidar"), 0.47), (("great-mercury", "lidar"), 0.5),
           (("auckland", "disposal", "2008"), 0.9), (("explosives", "dumping", "2008"), 0.7))
 USUAL = {"multibeam": 0.3, "old multibeam": 0.4, "lidar": 0.5, "coastal lidar": 0.35, "sounder": 0.5}
+# Which of two surveys is used where both have a depth: the one whose depths, read off its grid, are likely to be nearer
+# the truth. That is its own error and what its grid can't show: half a cell from a measured depth, on ground that slopes
+# 1 in 5, the depth is a tenth of the cell's width off. So a 2 m grid good to 0.5 m comes before a 5 m grid good to 0.4 m,
+# and a 2 m grid good to 0.2 m before them both
+GRID_HIDES = 0.1
+
+
+def out_by(accuracy, cell):
+    """How far out a depth read off a survey's grid may be, in metres: what the survey may be out by, and what a grid of
+    cells that size can't show"""
+    return math.hypot(accuracy, GRID_HIDES * cell)
 
 
 def stated(name):
@@ -629,8 +640,8 @@ class Raster:
             sea.Q_ESTIMATE
         if self.cell <= BEST_CELL and self.accuracy <= BEST and self.sure:
             self.quality = sea.Q_BEST  # good enough for a line every half metre: on LINZ's word only, not on a guess
-        # a survey by how good it is, then the newer, then the finer; a grid by how fine
-        self.rank = self.accuracy - self.year * 1e-5 + self.cell * 1e-4 if self.quality >= sea.Q_SURVEY else self.cell
+        # a survey by how far out a depth read off it may be (out_by()), then the newer; a grid by how fine
+        self.rank = out_by(self.accuracy, self.cell) - self.year * 1e-5 if self.quality >= sea.Q_SURVEY else self.cell
         self.shift = CD_BELOW_NZVD if "nzvd" in low or datum == "nzvd" else 0.0
         self.box = (self.x0, self.y0 - self.size[1] * self.dy, self.x0 + self.size[0] * self.dx, self.y0)
         self.sign = None
@@ -794,6 +805,14 @@ def _words(read, names):
     return (metres.pop() if len(metres) == 1 else None, datums.pop() if len(datums) == 1 else None)
 
 
+def short(name):
+    """A depth file's name as it is said in a list: without its ending, and without the words every one of LINZ's has"""
+    name = os.path.splitext(name)[0]
+    for words in (" Depth Model", " depth model", "-depth-model"):
+        name = name.replace(words, "")
+    return name
+
+
 def local_rasters(folder, unzip_to, say):
     """The depth files in a folder (and in its zips, opened beside the downloaded tiles): Rasters, finest first. LINZ's
     own word on how good each is comes with it, in the zip or in a file of the same name beside it"""
@@ -857,7 +876,12 @@ def local_rasters(folder, unzip_to, say):
         elif datum not in (None, "cd"):
             say("    its note says its depths are from \"%s\", which isn't chart datum: they are used as they are, and "
                 "may be out by the difference" % datum)
-    return sorted(out, key=lambda r: (r.rank, r.name))
+    out.sort(key=lambda r: (r.rank, r.name))
+    surveys = [r for r in out if r.quality >= sea.Q_SURVEY]
+    if len(surveys) > 1:
+        say("  Where more than one of them has a depth, the first of these that has one is used (the nearest the truth, "
+            "by its accuracy and how fine its grid is): " + "; ".join("%s (%.4g m)" % (short(r.name), r.cell) for r in surveys))
+    return out
 
 
 class _FileSource:
@@ -912,7 +936,7 @@ class Lidar:
     """LINZ's coastal LiDAR, a 1 m grid in NZVD2016, asked for as NZTM2000Quad tiles of 0.6 m pixels: every value of
     it. fetch(z, x, y) gives a tile's picture, or None for none."""
     name = "LINZ coastal LiDAR, 1 m (2024-26)"
-    rank = USUAL["coastal lidar"] - 0.02025  # (2025's)
+    rank = out_by(USUAL["coastal lidar"], 1.0) - 0.02025  # (2025's)
     quality = sea.Q_SURVEY
     join = JOIN[sea.Q_SURVEY]
     fine = True
@@ -1390,7 +1414,7 @@ class Sounder:
 
     def __init__(self, points, exact):
         self.name = "your own sounder logs" + ("" if exact else ", tide not known")
-        self.rank = USUAL["sounder"] if exact else 30.0
+        self.rank = out_by(USUAL["sounder"], 3.0) if exact else 30.0  # (as a survey with a depth every 3 m)
         self.quality = sea.Q_SURVEY if exact else sea.Q_ESTIMATE
         self.join = JOIN[self.quality]
         self.fine = True
