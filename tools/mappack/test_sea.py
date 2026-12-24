@@ -315,6 +315,13 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                         lo_, la_ = M.lonlat(300.0 + 40 * k, -200.0)
                         feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lo_, la_]},
                                       "properties": {"name": "Hill %d" % k}})
+                elif start == 0 and layer in ss.LAYERS_SURVEYS:  # its own list of its depth surveys: two, of the made-up coast
+                    for name, res, t0, t1 in (("Made Up Multibeam 5m Depth Model", 5.0, 0.0, 2000.0),
+                                              ("Further Out Multibeam 2m Depth Model (2021)", 2.0, 2000.0, 3500.0)):
+                        ring = [list(M.lonlat(t, u)) for t, u in ((t0, 0.0), (t1, 0.0), (t1, 1500.0), (t0, 1500.0), (t0, 0.0))]
+                        feats.append({"type": "Feature", "geometry": {"type": "MultiPolygon", "coordinates": [[ring]]},
+                                      "properties": {"lds_name": name, "surv_title": "A made-up survey of " + name.split()[0],
+                                                     "surf_res": res, "surv_start": "20210301", "surv_end": "20210420"}})
                 feats = [f for f in feats if any(inside(*v[:2]) for v in ss.vertices(f))]
                 return self.reply(200, json.dumps({"type": "FeatureCollection", "features": feats}).encode(),
                                   "application/json")
@@ -433,11 +440,12 @@ def run(work):
         f.write(b"II*\x00 not really")
     rasters = ss.local_rasters(data, os.path.join(work, "unzipped"), say)
     names = [r.name for r in rasters]
-    check(names == ["made-up-multibeam-5m-depth-model.tif", "old-bathymetric-lidar-2.5m.tif"],
-          "the depth files are found, the zipped one too, the ship's survey before the old LiDAR (%s)" % names)
+    check(names == ["old-bathymetric-lidar-2.5m.tif", "made-up-multibeam-5m-depth-model.tif"],
+          "the depth files are found, the zipped one too; the LiDAR's 2.5 m grid before the ship's 5 m, which hides more than "
+          "the ship's survey is the better by (%s)" % names)
     check(sum("left out" in s for s in said) == 2, "a photo and a broken file are left out, and said")
     if len(rasters) == 2:
-        mb, old = rasters
+        old, mb = rasters
         check(mb.epsg == 32760 and abs(mb.cell - 5.0) < 1e-6 and mb.quality == sea.Q_SURVEY, "the survey's grid")
         check(old.epsg == 2193 and abs(old.cell - 2.5) < 1e-6, "the LiDAR's grid")
         lon2, lat2 = sea.tile_lonlat(16, *[int(v) // 256 for v in sea.lonlat_to_px(c_lon, c_lat, 16)])
@@ -462,9 +470,16 @@ def run(work):
         "great-barrier-island-aotea-island-multibeam-1m-depth-model-2008.tif", "bay-of-plenty-multibeam-2m-depth-model-2024.tif",
         "somebody's survey.tif", "lds-auckland-marine-disposal-site-multibeam-5m-depth-model-2008-GTiff/x.tif",
         "auckland-explosives-dumping-ground-multibeam-5m-depth-model-2008.tif")}
-    check([v for v in good.values()] == [(0.2, 2012), (0.4, 2009), (0.5, 2013), (0.2, 2013), (0.7, 2008), (0.3, 2024), (0.4, 0),
+    check([v for v in good.values()] == [(0.2, 2012), (0.4, 2009), (0.47, 2013), (0.2, 2013), (0.7, 2008), (0.31, 2024), (0.4, 0),
                                          (0.9, 2008), (0.7, 2008)],
           "how far out each of LINZ's surveys may be is known by its name, and its year (%s)" % list(good.values()))
+    names_ = ("lds-bay-of-plenty-multibeam-2m-depth-model-2024-GTiff-JPEG/Bay of Plenty Multibeam 2m Depth Model (2024).tif",
+              "Coromandel Multibeam 2m Depth Model (2020).tif", "Whitianga Harbour Bathymetric LiDAR 5m Depth Model (2013).tif",
+              "Whitianga Harbour Multibeam 1m Depth Model (2013).tif", "M\u014dt\u012bt\u012b Island Bathymetric LiDAR 2.5m Depth Model (2013).tif",
+              "Coromandel Peninsula, Mercury Bay and Mercury Islands Multibeam 5m Depth Model (2009).tif",
+              "Bay of Plenty Multibeam 2m Depth Model (2012)-2.tif", "Somewhere Else Multibeam 2m Depth Model (2024).tif")
+    check([ss.stated(n_) for n_ in names_] == [0.31, 0.51, 0.47, 0.2, 0.47, 0.4, 0.2, None],
+          "by the names the LINZ Data Service gives its files too, long vowels and all (%s)" % [ss.stated(n_) for n_ in names_])
     # and for any other, LINZ's own word comes with the file: its description is in the zip, or beside it
     check([ss.said_of(t) for t in ("Vertical accuracy is +/- 0.2m (95%) Horizontal accuracy is +/- 0.7m (95%)",
                                    "<p>Vertical accuracy is +/- 0.70m (95%)</p>", "Horizontal accuracy is +/- 4.3m (95%)",
@@ -509,6 +524,240 @@ def run(work):
           "what its depths are measured from is read there too: NZVD2016 is brought to chart datum, anything else is said")
     check(ss.Lidar.rank > 0.2 and ss.Lidar.rank < 0.4 and ss.Lidar.quality == sea.Q_SURVEY,
           "the coastal LiDAR comes after the best ships' surveys and before the older ones")
+    # Which survey is used where two have a depth: by how far out a depth read off its grid may be. The Coromandel's own:
+    # LINZ's accuracy for each, its grid, its year
+    mine = {"Whitianga 1 m": (0.2, 1.0, 2013), "Bay of Plenty 2 m": (0.2, 2.0, 2012), "Bay of Plenty 2 m (2024)": (0.31, 2.0, 2024),
+            "Great Mercury LiDAR 2.5 m": (0.47, 2.5, 2013), "Coromandel 2 m (2020)": (0.51, 2.0, 2020),
+            "Coromandel 5 m (2009)": (0.4, 5.0, 2009), "Whitianga LiDAR 5 m": (0.47, 5.0, 2013),
+            "Great Barrier 1 m": (0.7, 1.0, 2008), "Auckland Disposal 5 m": (0.9, 5.0, 2008)}
+    order = sorted(mine, key=lambda k: ss.out_by(mine[k][0], mine[k][1]) - mine[k][2] * 1e-5)
+    check(order == list(mine), "a finer survey of about the same accuracy comes first: the Coromandel's 2 m of 2020 before its 5 m "
+          "of 2009, and neither before the Bay of Plenty's 2 m, good to 0.2 m (%s)" % order)
+    check(ss.out_by(0.3, 2.0) < ss.out_by(0.35, 2.0) and ss.out_by(0.3, 2.0) < ss.out_by(0.3, 5.0) and abs(ss.out_by(0.4, 5.0) - 0.6403) < 1e-4,
+          "the more accurate of two on the same grid, and the finer of two as accurate")
+    geotiff(os.path.join(work, "coarse.tif"), 32760, 5.0, small_box)
+    with zipfile.ZipFile(os.path.join(more_, "lds-coarse-multibeam-5m-depth-model-2009-GTiff.zip"), "w") as zf:
+        zf.write(os.path.join(work, "coarse.tif"), "Coarse Multibeam 5m Depth Model (2009).tif")
+        zf.writestr("coarse.txt", "Vertical accuracy is +/- 0.4m (95%)")
+    with zipfile.ZipFile(os.path.join(more_, "lds-fine-multibeam-2m-depth-model-2020-GTiff.zip"), "w") as zf:
+        zf.write(one, "Fine Multibeam 2m Depth Model (2020).tif")
+        zf.writestr("fine.txt", "Vertical accuracy is +/- 0.51m (95%)")
+    del said[:]
+    both = [r.name for r in ss.local_rasters(more_, os.path.join(work, "unzipped3"), say) if r.name.startswith(("Coarse", "Fine"))]
+    told = [t for t in said if "the first of these that has one is used" in t]
+    check(both == ["Fine Multibeam 2m Depth Model (2020).tif", "Coarse Multibeam 5m Depth Model (2009).tif"] and len(told) == 1
+          and told[0].index("Fine Multibeam 2m (2020) (2 m)") < told[0].index("Coarse Multibeam 5m (2009) (5 m)")
+          and told[0].index("somewhere-multibeam-2m-2019 (2 m)") < told[0].index("Fine Multibeam 2m (2020) (2 m)"),
+          "of two files, the 2 m grid good to 0.51 m is used before the 5 m grid good to 0.4 m, and the order is said (%s)" % (told or both))
+    # ---- LINZ's newest surveys are good to 0.31 m: a line every half metre. And what isn't depths is said, not passed over ----
+    more3 = os.path.join(work, "data3")
+    os.makedirs(more3)
+    for name_, acc in (("newest", "0.31"), ("nearly", "0.34")):
+        with zipfile.ZipFile(os.path.join(more3, "lds-%s-multibeam-2m-depth-model-2024-GTiff-JPEG.zip" % name_), "w") as zf:
+            zf.write(one, "%s Multibeam 2m Depth Model (2024).tif" % name_.capitalize())
+            zf.writestr("%s.txt" % name_, "Vertical accuracy is +/- %sm (95%%) Horizontal accuracy is +/- 1m (95%%) Vertical datum is "
+                        "Approximate Lowest Astronomical Tide." % acc)
+    with zipfile.ZipFile(os.path.join(more3, "lds-pictured-multibeam-2m-depth-model-2024-JPEG.zip"), "w") as zf:
+        zf.writestr("Pictured Multibeam 2m Depth Model (2024).jpg", b"\xff\xd8\xff\xe0 a picture")
+        zf.writestr("Pictured Multibeam 2m Depth Model (2024).jgw", "2\n0\n0\n-2\n0\n0\n")
+        zf.writestr("pictured.txt", "Vertical accuracy is +/- 0.31m (95%)")
+    with zipfile.ZipFile(os.path.join(more3, "lds-gridded-multibeam-2m-depth-model-2024-AAIGrid.zip"), "w") as zf:
+        zf.writestr("in a folder/gridded.asc", "ncols 2\nnrows 2\n")
+    with zipfile.ZipFile(os.path.join(more3, "tropo-deck-sea-floor-map.zip"), "w") as zf:  # the builder's own, kept beside them
+        zf.writestr("tropo-deck-sea-floor-map/tools/mappack/build_mappack.py", "print('the builder')")
+        zf.writestr("tropo-deck-sea-floor-map/README.md", "# Tropo Deck")
+    place = TiffImagePlugin.ImageFileDirectory_v2()
+    for tag, kind, v in ((33550, 12, (2.0, 2.0, 0.0)), (33922, 12, (0.0, 0.0, 0.0, float(small_box[0]), float(small_box[3]), 0.0)),
+                         (34735, 3, (1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, 32760))):
+        place[tag] = v
+        place.tagtype[tag] = kind
+    Image.new("L", (150, 150), 128).save(os.path.join(more3, "grey-multibeam-2m-depth-model-2024.tif"), tiffinfo=place)
+    Image.new("RGB", (150, 150), (9, 60, 120)).save(os.path.join(more3, "coloured-multibeam-2m-depth-model-2024.tif"), tiffinfo=place)
+    try:
+        Image.new("L", (160, 160), 128).save(os.path.join(more3, "squeezed-multibeam-2m-depth-model-2024.tif"), tiffinfo=place,
+                                             compression="jpeg")
+        squeezed = True
+    except Exception:
+        squeezed = False  # (a Pillow that can't write one)
+    del said[:]
+    got3 = {r.name.split()[0]: r for r in ss.local_rasters(more3, os.path.join(work, "unzipped4"), say)}
+    text3 = "\n".join(said)
+    check(sorted(got3) == ["Nearly", "Newest"] and got3["Newest"].accuracy == 0.31 and got3["Newest"].sure and got3["Newest"].year == 2024
+          and got3["Newest"].quality == sea.Q_BEST and got3["Nearly"].quality == sea.Q_SURVEY and abs(ss.BEST - 1.0 / 3.0) < 1e-9,
+          "a 2 m survey LINZ gives as good to 0.31 m gets a line every half metre, and one at 0.34 m doesn't; a zip called GTiff-JPEG "
+          "with a GeoTIFF in it is read like any other (%s)" % {k: (r.accuracy, r.quality) for k, r in got3.items()})
+    check("lds-pictured-multibeam-2m-depth-model-2024-JPEG.zip is left out: it has a JPEG picture in it and no GeoTIFF" in text3
+          and "AAIGrid.zip is left out: it has an ASCII grid in it and no GeoTIFF" in text3 and "GeoTIFF as the format" in text3
+          and "tropo-deck-sea-floor-map.zip" not in text3,
+          "a zip with a picture or another kind of grid in it is said to be left out, and why; one that isn't a map is passed over (%s)" % text3)
+    check("grey-multibeam-2m-depth-model-2024.tif is left out: it is a picture (greys from 0 to 255), not a grid of depths" in text3
+          and "coloured-multibeam-2m-depth-model-2024.tif is left out: it is a picture (3 bands), not a grid of depths" in text3
+          and (not squeezed or "squeezed-multibeam-2m-depth-model-2024.tif is left out: it is a picture kept as JPEG" in text3),
+          "and so is a picture called a GeoTIFF: grey, coloured or kept as JPEG (%s)" % text3)
+    check(ss.not_geotiff(["a/b.TIF", "a/b.jpg"]) is None and ss.not_geotiff(["x.txt", "y.xml"]) is None
+          and ss.not_geotiff(["d/", "d/p.JPG"]) == "a JPEG picture" and ss.not_geotiff([]) is None, "by the endings of what is in it")
+
+    # ---- LINZ's own list of its depth surveys: what it has for the map, and which of it is in the folder ---------------
+    import types
+    keep_shore, sea.SHORE_M = sea.SHORE_M, 50000.0
+    try:
+        box_ = ss.bounds_of(ss.AREAS, ss.WEST)
+        reach, drawn = ss.rough_reach(ss.AREAS, ss.WEST, box_)
+
+        def sq(lon0, lat0, lon1, lat1, turned=False):
+            ring = [(lon0, lat0), (lon1, lat0), (lon1, lat1), (lon0, lat1), (lon0, lat0)]
+            return [[b_, a_] if turned else [a_, b_] for a_, b_ in ring]
+
+        def at(lon, lat):
+            return bool((drawn([sq(lon - 0.006, lat - 0.005, lon + 0.006, lat + 0.005)]) & reach).any())
+        check(abs(reach.shape[0] * 0.25 - (box_[3] - box_[1]) * 110.95) < 1.0 and at(176.26, -37.29) and at(176.17, -37.63)
+              and at(175.77, -36.43) and at(176.42, -37.63) and not at(175.45, -36.90) and not at(176.26, -37.85)
+              and not at(176.85, -36.00),
+              "roughly where the map goes: Mayor Island, Tauranga's entrance and Motiti (within 50 km of it), Cuvier; not the "
+              "Firth of Thames, west of its line, nor further than 50 km from any of its coast")
+
+        def model(name, title, res, *squares, surface="", holes=(), turned=False, years=("20120101", "20130321"), kind="MultiPolygon"):
+            polys = [[sq(*q, turned=turned)] + [sq(*h_, turned=turned) for h_ in (holes if k == 0 else ())] for k, q in enumerate(squares)]
+            return {"type": "Feature", "geometry": {"type": kind, "coordinates": polys if kind == "MultiPolygon" else polys[0]},
+                    "properties": {"lds_name": name, "surv_title": title, "surf_res": res, "surf_name": surface, "surv_start": years[0],
+                                   "surv_end": years[1], "sound_tech": "found by multi-beam"}}
+        listed = [
+            model("Bay of Plenty Multibeam 2m Depth Model (2012)", "HYD2012/13-04 - Bay of Plenty (HS39)", 2.0, (176.15, -37.40, 176.38, -37.17)),
+            # in two pieces, one of them off Whakatane and outside the map; its corners given latitude first, as LINZ gives them
+            model("Bay of Plenty Multibeam 2m Depth Model (2024)", "HS79 - Bay of Plenty areas", 2.0, (176.10, -37.75, 176.50, -37.55),
+                  (176.90, -37.95, 177.10, -37.85), turned=True, years=("20241105", "20250314")),
+            model("Coromandel Multibeam 2m Depth Model (2020)", "HS71 - Coromandel", 2.0, (175.85, -37.05, 176.15, -36.90), kind="Polygon",
+                  years=("20201001", "20210301")),
+            model("", "HS71 - Coromandel", 1.0, (176.03, -36.99, 176.10, -36.94), surface="HS71_Aldermen_1m", years=("20201001", "20210301")),
+            model("", "HS71 - Coromandel", 8.0, (175.85, -37.05, 176.15, -36.90), surface="HS71_All_8m", years=("20201001", "20210301")),
+            model("Great Barrier Island (Aotea Island) Multibeam 1m Depth Model (2008)", "", 1.0, (175.45, -36.30, 175.60, -36.10),
+                  years=("20080101", "20080601")),
+            model("Great Barrier Island (Aotea Island) Multibeam 5m Depth Model (2008)", "", 5.0, (175.45, -36.30, 175.60, -36.10),
+                  years=("20080101", "20080601")),
+            model("T\u0101maki Strait Multibeam 1m Depth Model (2016)", "HS50", 1.0, (175.00, -36.95, 175.20, -36.80)),
+            # three places of one trial, as LINZ's are: Motiti's name with its long vowels left out, as its list has some
+            model("M't't' Island Bathymetric LiDAR 2.5m Depth Model (2013)", "MSAP LiDAR Trial", 2.5, (176.38, -37.66, 176.46, -37.60),
+                  years=("20130507", "20130510")),
+            model("Whitianga Harbour Bathymetric LiDAR 5m Depth Model (2013)", "MSAP LiDAR Trial", 5.0, (175.68, -36.88, 175.78, -36.80),
+                  years=("20130511", "20130524")),
+            # one far bigger than the map, with no corner in it, and a hole in it over Cuvier
+            model("Shipping Lane 1 Multibeam 20m Depth Model (1999)", "HS6/HS15 - Shipping Lane 1", 20.0, (170.0, -40.0, 179.5, -33.0),
+                  holes=((175.70, -36.50, 175.85, -36.38),), years=("19991006", "20040908")),
+            model("A Sliver Multibeam 2m Depth Model (2019)", "HS99", 2.0, (176.000, -37.200, 176.004, -37.196)),
+        ]
+        found = ss.linz_surveys(listed, reach, drawn)
+        by = {s_["name"] or s_["surface"]: s_ for s_ in found}
+        whole = reach.sum() * 0.25 ** 2
+        check(found[0]["name"].startswith("Shipping Lane 1") and abs(by["Shipping Lane 1 Multibeam 20m Depth Model (1999)"]["km2"]
+                                                                    - (whole - 0.15 * 88.9 * 0.12 * 110.95)) < 12.0
+              and "T\u0101maki Strait Multibeam 1m Depth Model (2016)" not in by and "A Sliver Multibeam 2m Depth Model (2019)" not in by
+              and 505 < by["Bay of Plenty Multibeam 2m Depth Model (2012)"]["km2"] < 545
+              and 770 < by["Bay of Plenty Multibeam 2m Depth Model (2024)"]["km2"] < 825
+              and by["Bay of Plenty Multibeam 2m Depth Model (2024)"]["years"] == (2024, 2025)
+              and 32 < by["HS71_Aldermen_1m"]["km2"] < 41 and by["HS71_Aldermen_1m"]["cell"] == 1.0,
+              "LINZ's list: each model's water inside the map, the most first; one bigger than the map counts, less its hole; one in "
+              "the Gulf or with only a sliver in the map doesn't (%s)" % [(s_["name"] or s_["surface"], round(s_["km2"])) for s_ in found])
+        mine_ = [types.SimpleNamespace(label=l_, cell=c_) for l_, c_ in (
+            ("lds-bay-of-plenty-multibeam-2m-depth-model-2012-GTiff/Bay of Plenty Multibeam 2m Depth Model (2012)-2.tif", 2.0),
+            ("lds-coromandel-multibeam-2m-depth-model-2020-GTiff/Coromandel Multibeam 2m Depth Model (2020).tif", 2.0),
+            ("lds-coromandel-peninsula-mercury-bay-and-mercury-islands-multibeam-5m-depth-model-2009-GTiff/Coromandel Peninsula, "
+             "Mercury Bay and Mercury Islands Multibeam 5m Depth Model (2009).tif", 5.0),
+            ("lds-great-barrier-island-aotea-island-multibeam-1m-depth-model-2008-GTiff/Great Barrier Island (Aotea Island) Multibeam "
+             "1m Depth Model (2008).tif", 1.0),
+            ("sea-data/M\u014dt\u012bt\u012b Island Bathymetric LiDAR 2.5m Depth Model (2013).tif", 2.5),
+            ("lds-whitianga-harbour-multibeam-1m-depth-model-2013-GTiff/Whitianga Harbour Multibeam 1m Depth Model (2013).tif", 1.0))]
+        del said[:]
+        here, there, held = ss.say_surveys(found, mine_, "C:\\sea-data", say)
+        text4 = "\n".join(said)
+        check([s_["name"] for s_ in here] == ["Bay of Plenty Multibeam 2m Depth Model (2012)", "Coromandel Multibeam 2m Depth Model (2020)",
+                                              "Great Barrier Island (Aotea Island) Multibeam 1m Depth Model (2008)",
+                                              "M't't' Island Bathymetric LiDAR 2.5m Depth Model (2013)"],
+              "which of them are in the folder is told by each file's name: its place, its year and its grid, with or without the "
+              "long vowels (%s)" % [s_["name"] for s_ in here])
+        check([s_["name"] for s_ in there] == ["Shipping Lane 1 Multibeam 20m Depth Model (1999)", "Bay of Plenty Multibeam 2m Depth Model (2024)",
+                                               "Whitianga Harbour Bathymetric LiDAR 5m Depth Model (2013)"],
+              "the ones to download are the rest: the Bay of Plenty's of 2024 though the one of 2012 is there, the laser survey of "
+              "Whitianga though the ship's is there and another place of the same trial is; not Great Barrier's 5 m grid, with "
+              "its 1 m grid in the folder (%s)" % [s_["name"] for s_ in there])
+        check([s_["surface"] for s_ in held] == ["HS71_Aldermen_1m"],
+              "of what LINZ holds and hasn't put up, only what is finer than anything to be had of the same water (%s)"
+              % [s_["surface"] for s_ in held])
+        check("has 8 depth models with water in this map" in text4 and "  In your folder:" in text4
+              and "NOT in your folder, and free to download (https://data.linz.govt.nz/data/category/hydrographic-maritime/bathymetric-"
+                  "surfaces/: find it by its name, Export, GeoTIFF; then put the zip in C:\\sea-data as it comes):" in text4
+              and "    Bay of Plenty Multibeam 2m Depth Model (2024): a 2 m grid, surveyed 2024 to 2025, about " in text4
+              and "Ask hydro@linz.govt.nz for them by these names (subject: Hydro Bathy Data):" in text4
+              and "    HS71 - Coromandel, its model HS71_Aldermen_1m: a 1 m grid, surveyed 2020 to 2021, about " in text4, "and it is all said (%s)" % text4)
+        del said[:]
+        all_here = ss.say_surveys([s_ for s_ in found if s_ in here], mine_, None, say)
+        check(all_here[1] == [] and "Every one LINZ has put up for download is in your folder." in "\n".join(said), "and so is having them all")
+        check(ss.own_words("M't't' Island Bathymetric LiDAR 2.5m Depth Model (2013)") == ss.own_words("M\u014dt\u012bt\u012b Island "
+              "Bathymetric LiDAR 2.5m Depth Model (2013)") == (2013, frozenset(("mtt", "ldr")))
+              and not ss.is_model(mine_[0], "Bay of Plenty Multibeam 2m Depth Model (2024)", 2.0)
+              and not ss.is_model(mine_[2], "Coromandel Multibeam 2m Depth Model (2020)", 2.0)
+              and not ss.is_model(mine_[5], "Whitianga Harbour Bathymetric LiDAR 5m Depth Model (2013)", 5.0)
+              and not ss.is_model(mine_[0], "Bay of Islands Multibeam 2m Depth Model (2012)", 2.0)
+              and ss.own_words("Bay of Islands Multibeam 2m Depth Model (2013)") == (2013, frozenset(("by", "slnds", "mltbm")))
+              and ss.own_words("Great Barrier Island (Aotea Island) Multibeam 1m Depth Model (2008)")
+              == (2008, frozenset(("grt", "brrr", "t", "mltbm")))
+              and not ss.is_model(mine_[0], "Multibeam 2m Depth Model (2012)", 2.0),
+              "a file isn't taken for another year's survey of the same place, the same place's other kind of survey, or another place's")
+
+        # asking LINZ for them: shapes that touch a box, whichever way round it wants the box
+        def asked(answers):
+            urls = []
+
+            def ask(url):
+                urls.append(unquote(url))
+                return answers(urls[-1])
+            return ss.Wfs(ask, "k", lambda s_: None), urls
+        body = json.dumps({"features": listed[:2]}).encode()
+        wfs_, urls = asked(lambda u: (200, body if "&bbox=175." in u else b'{"features": []}', None))
+        got_ = wfs_.touching(122710, box_)
+        check(len(got_) == 2 and len(urls) == 2 and "&bbox=-3" in urls[0] and "layer-122710" in urls[0],
+              "the list is asked for the map's box, latitude first and then the other way round (%s)" % len(urls))
+        wfs_, urls = asked(lambda u: (400, b"", None))
+        try:
+            wfs_.touching(122710, box_)
+            why_ = None
+        except ss.Nothing:
+            why_ = "nothing"
+        except ss.NotUsable as e:
+            why_ = str(e)
+        check(why_ == "HTTP 400" and len(urls) == 5, "and a refusal is told from an empty answer (%s, %d)" % (why_, len(urls)))
+        wfs_, urls = asked(lambda u: (200, b'{"features": []}', None))
+        try:
+            wfs_.touching(122710, box_)
+            why_ = None
+        except ss.Nothing:
+            why_ = "nothing"
+        except ss.NotUsable as e:
+            why_ = str(e)
+        check(why_ == "nothing", "(%s)" % why_)
+        # the whole of it, from a list that comes, one that comes from its other layer only, one that doesn't, and one that is odd
+        del said[:]
+        wfs_, urls = asked(lambda u: (200, json.dumps({"features": listed}).encode(), None) if "&bbox=-3" in u else (200, b'{"features": []}', None))
+        out_ = ss.list_surveys(wfs_, ss.AREAS, ss.WEST, mine_, "C:\\sea-data", say)
+        check(out_ is not None and [s_["name"] for s_ in out_[1]][1] == "Bay of Plenty Multibeam 2m Depth Model (2024)" and len(urls) == 1,
+              "asked once, and said")
+        del said[:]
+        wfs_, urls = asked(lambda u: (403, b"", None) if "layer-122710" in u else (200, json.dumps({"features": listed}).encode(), None))
+        out_ = ss.list_surveys(wfs_, ss.AREAS, ss.WEST, mine_, None, say)
+        check(out_ is not None and len(out_[0]) == 4 and "put the zip in the --sea-data folder" in "\n".join(said),
+              "its older layer is asked where the newer one is refused")
+        del said[:]
+        wfs_, urls = asked(lambda u: (403, b"", None))
+        check(ss.list_surveys(wfs_, ss.AREAS, ss.WEST, mine_, None, say) is None and len(said) == 1
+              and "didn't come (HTTP 403)" in said[0] and "Nothing else depends on it" in said[0], "a list that doesn't come is one line (%s)" % said)
+        del said[:]
+        wfs_, urls = asked(lambda u: (200, json.dumps({"features": [{"geometry": {"type": "MultiPolygon", "coordinates": [[[["a", "b"]]]]},
+                                                                      "properties": None}, 7, {"geometry": None}]}).encode(), None))
+        odd = ss.list_surveys(wfs_, ss.AREAS, ss.WEST, mine_, None, say)
+        check((odd is None and len(said) == 1 and "couldn't be read" in said[0]) or (odd == ([], [], []) and "none came" in said[-1]),
+              "and an odd one stops nothing (%s)" % said)
+    finally:
+        sea.SHORE_M = keep_shore
+
     step = np.zeros((8, 8), np.float32)
     step[:, 4:] = 10.0
     fx, fy = np.meshgrid(np.linspace(1.0, 6.0, 80), np.linspace(1.0, 6.0, 80))
@@ -1365,6 +1614,12 @@ def online(work):
               "its other colours are beside the tiles, and the depths worked out on the way are cleared up")
         check("coastal LiDAR" in text and "NIWA" in text and "made-up-multibeam" in text and "Where the depths" in text,
               "it says where the depths came from")
+        listing = text[text.find("LINZ's own list of its depth surveys"):]
+        check("LINZ's own list of its depth surveys has 2 depth models with water in this map:" in text
+              and listing.find("  In your folder:") < listing.find("    Made Up Multibeam 5m Depth Model: a 5 m grid, surveyed 2021, about ")
+              < listing.find("  NOT in your folder, and free to download") < listing.find("    Further Out Multibeam 2m Depth Model (2021): a 2 m grid")
+              and text.find("Depth files in") < text.find("LINZ's own list of its depth surveys"),
+              "and, from LINZ's own list of its surveys, which of them it has and which it could have (%s)" % listing[:700])
         check(os.path.isdir(os.path.join(cache, "sea", "elevation-coastal", "16"))
               and os.path.exists(os.path.join(cache, "sea", ss.HAURAKI_FILE))
               and os.path.isdir(os.path.join(cache, "sea", "niwa-bop25"))
