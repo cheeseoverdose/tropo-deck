@@ -2136,18 +2136,18 @@ class Wfs:
         d = ["%.5f" % v for v in (lat0, lon0, lat1, lon1)]
         ways = ["&bbox=" + ",".join(d), "&bbox=" + ",".join(d[k] for k in (1, 0, 3, 2))]
         ways += ["&cql_filter=" + quote("bbox(%s,%s)" % (column, ",".join(d))) for column in ("geom", "shape", "GEOMETRY")]
-        nothing, why = False, None
+        nothing = False
         for where in ways:
             try:
                 got = self._pages(layer, where)
             except NotUsable as e:
-                if why in (None, "HTTP 400"):
-                    why = str(e)
-                continue
+                if str(e) != "HTTP 400":  # refused, or no answer: another way of asking would get the same, and take as long
+                    raise
+                continue  # (which is only what a way of asking it doesn't know gets)
             if got:
                 return got
             nothing = True
-        raise Nothing("nothing in the area came") if nothing else NotUsable(why)
+        raise Nothing("nothing in the area came") if nothing else NotUsable("HTTP 400")
 
     @staticmethod
     def _wheres(layer, box):
@@ -2576,7 +2576,8 @@ def say_surveys(surveys, rasters, folder, say):
         if len(held) > 20:
             say("    and %d more, coarser" % (len(held) - 20))
     if not (here or there or held):
-        say("  none came")
+        say("  none came. If there are depth files of LINZ's in your folder, its list hasn't answered as it should: say so "
+            "when you ask about this. Nothing else depends on it.")
     return here, there, held
 
 
@@ -2595,6 +2596,8 @@ def list_surveys(wfs, areas, west, rasters, folder, say):
                 break
             except NotUsable as e:
                 why = e
+                if not str(e).startswith("HTTP 4"):
+                    break  # LINZ isn't answering: its other layer wouldn't either
         if feats is None:
             say("LINZ's own list of its depth surveys didn't come (%s): it would say whether it has any for this map that "
                 "aren't in your folder. Nothing else depends on it." % why)
