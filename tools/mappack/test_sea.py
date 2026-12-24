@@ -750,6 +750,20 @@ def run(work):
         check(ss.list_surveys(wfs_, ss.AREAS, ss.WEST, mine_, None, say) is None and len(said) == 1
               and "didn't come (HTTP 403)" in said[0] and "Nothing else depends on it" in said[0], "a list that doesn't come is one line (%s)" % said)
         del said[:]
+
+        def down(u):
+            raise OSError("no answer")
+        wfs_, urls = asked(down)
+        check(ss.list_surveys(wfs_, ss.AREAS, ss.WEST, mine_, None, say) is None and len(urls) == 3 and len(said) == 1
+              and "didn't come (OSError)" in said[0], "a LINZ that doesn't answer is asked three times and no more (%d, %s)" % (len(urls), said))
+        wfs_, urls = asked(lambda u: (503, b"", None))
+        try:
+            wfs_.touching(122710, box_)
+            why_ = None
+        except ss.NotUsable as e:
+            why_ = str(e)
+        check(why_ == "HTTP 503" and len(urls) == 3, "nor is one that is out of order asked every other way (%s, %d)" % (why_, len(urls)))
+        del said[:]
         wfs_, urls = asked(lambda u: (200, json.dumps({"features": [{"geometry": {"type": "MultiPolygon", "coordinates": [[[["a", "b"]]]]},
                                                                       "properties": None}, 7, {"geometry": None}]}).encode(), None))
         odd = ss.list_surveys(wfs_, ss.AREAS, ss.WEST, mine_, None, say)
