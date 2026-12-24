@@ -239,7 +239,8 @@ in the `--sea-data` folder and run it again. The line on the law's own maps is t
 map doesn't already print, and the local names in `tools/mappack/sea_names.csv` (dive sites, fishing marks, the
 islands' own names). Add your own there, one line each. A local name with no position of its own is looked up among the
 official ones in its own part of the coast; one that isn't found there, or is found twice, is listed at the end of the
-run and left off the map rather than guessed at.
+run and left off the map rather than guessed at. The Aldermen's reefs and dive spots are read off a hand-drawn dive
+map: good to 30 m or so, 60 m at worst, except Len's Reef and one without a name, which LINZ's survey of 2020 measured.
 
 They aren't in the tiles but beside them, in `names.txt`, and whatever shows the map writes them over it in its own
 letters: the same size and as sharp at every zoom, black with white round them (water in blue, an area closed to

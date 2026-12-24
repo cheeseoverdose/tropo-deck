@@ -91,11 +91,62 @@ Motuhoa,,,a,2,Shoe Island (Motuhoa)|Shoe Island,tairua,the island's own name
 Whakahau,,,a,2,Slipper Island (Whakahau)|Slipper Island,tairua,the island's own name
 
 # ---- The Aldermen Islands (Ruamaahu) ----
-Stingray Rock,,,p,0,,aldermen,pinnacle rising from 35 m to 8 m about a mile south of the group (dive guides)
+# "dive map": read off a hand-drawn dive sites map of the Aldermen (not to scale), laid over LINZ's outlines of the
+# islands. Good to 30 m or so, 60 m at worst; close round the islands only a name marks the spot there, so rougher.
+# "sonar": the top itself in LINZ's survey of 2020, with its depth at about the lowest tide.
+McGregor's Reef,-36.94077,176.10707,p,0,,aldermen,dive map
+Jim's Pin,-36.93801,176.10959,p,1,,aldermen,dive map: 12 m
+Rogers Reef,-36.94256,176.07833,p,1,,aldermen,dive map: 18 m
+Pretty Point,-36.94434,176.07639,p,1,,aldermen,dive map; the rock itself is LINZ's
+Camel,-36.94405,176.09385,p,1,,aldermen,dive map
+Dromedary,-36.94789,176.09221,p,1,,aldermen,dive map: 8 m (hard to read)
+Nell's Rock,-36.94727,176.10034,p,1,,aldermen,dive map
+Breaker Rocks,-36.95253,176.10695,p,1,,aldermen,dive map
+Gray's Pin,-36.95510,176.10298,p,1,,aldermen,dive map
+Nudibranch Reef,-36.96013,176.09205,p,1,,aldermen,dive map: 18 m
+Ironsides,-36.96474,176.08939,p,1,,aldermen,dive map: 24 m
+Unnamed Reef (17 m),-36.96979,176.09043,p,1,,aldermen,sonar: 17.4 m; from 36 m (a ring without a name on the dive map)
+Mado Rock,-36.97641,176.07391,p,1,,aldermen,dive map
+Cogs Rock,-36.97942,176.08417,p,1,,aldermen,dive map
+Stingray Rock,-36.98153,176.08072,p,0,,aldermen,dive map; pinnacle rising from 35 m to 8 m (dive guides: about a mile south of the group)
+Len's Reef (9 m),-36.99510,176.11027,p,0,,aldermen,sonar: 9.3 m; from 73 m (dive guides: from 8 m to over 70 m)
+# Hongiora (Flat Island on the dive map)
+Honeycomb Caverns,-36.95469,176.05440,p,1,,aldermen,dive map; 5-15 m (dive guides)
+Mesley's Bay,-36.95383,176.05783,a,2,,aldermen,dive map
+North Cave,-36.95376,176.06015,p,2,,aldermen,dive map
+Training Bay,-36.95746,176.05722,a,2,,aldermen,dive map
+Nudibranch Wall,-36.95890,176.05648,p,2,,aldermen,dive map
+# Middle Island, Nga Horo and the rocks round them
+Rolex Bay,-36.94996,176.07669,a,2,,aldermen,dive map
+Ugly Point,-36.95077,176.07731,a,2,,aldermen,dive map
+John's Corner,-36.95335,176.08681,p,2,,aldermen,dive map
+Tuatara,-36.95505,176.08162,p,2,,aldermen,dive map
+The Sieve,-36.95640,176.07823,p,2,,aldermen,dive map; the rock itself is LINZ's
+Stack Bay,-36.95768,176.07707,a,2,,aldermen,dive map
+Mooring Bay,-36.96020,176.07808,a,2,,aldermen,dive map; Severn Cove on the topo map
+Shark Alley,-36.96295,176.07667,w,2,,aldermen,dive map
+Gorilla,-36.96485,176.07783,p,2,,aldermen,dive map
+Boulder Bank,-36.96910,176.07706,a,2,,aldermen,dive map; by Half Island
+# Ruamahuanui (George Island on the dive map)
+Bell Bird Bay,-36.95106,176.08944,a,2,,aldermen,dive map
+The Rock Garden,-36.95291,176.08965,a,2,,aldermen,dive map
+Crucifix,-36.94833,176.09714,p,2,,aldermen,dive map; the rock itself is LINZ's
+Orca Bay,-36.94921,176.09751,a,2,,aldermen,dive map
+Maori Chief,-36.95295,176.09975,p,2,,aldermen,dive map
+Bishops Hat,-36.95389,176.10132,p,2,,aldermen,dive map; by The Spire
+Seal Colony,-36.95488,176.09806,a,2,,aldermen,dive map
+Black Bucket Bay,-36.95605,176.09498,a,2,,aldermen,dive map
+Packhorse Pt,-36.95625,176.09292,a,2,,aldermen,dive map
+# Ruamahuaiti (Alderman Island on the dive map)
+The Eyebrow,-36.97127,176.07884,p,2,,aldermen,dive map
+The Seahorse,-36.97193,176.08300,p,2,,aldermen,dive map; the rock itself is LINZ's
+The Finger,-36.97470,176.07701,p,2,,aldermen,dive map
+Anchor Bay,-36.97680,176.07904,a,2,,aldermen,dive map
+Toms Tool,-36.97591,176.08662,p,2,,aldermen,dive map
+Piglet,-36.97618,176.09009,p,2,,aldermen,dive map; Little Hump on the topo map
+Sternleg Rock,-36.97773,176.08867,p,2,,aldermen,dive map
+# without a place yet, unless the Gazetteer has one
 Dogger Reef,,,p,1,,aldermen,15 m (dive guides)
-Honeycomb Caverns,,,p,1,,aldermen,dive site
-Orca Bay,,,a,2,,aldermen,dive site
-Bishops Hat,,,p,2,,aldermen,dive site
 Boat Harbour,,,a,2,,aldermen,anchorage
 Rarotonga Bay,,,a,2,,aldermen,dive site
 The Spire,,,p,1,,aldermen,rock stack
