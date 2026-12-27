@@ -90,6 +90,9 @@ enum {
 	IC_TRUCK,
 	IC_WIFI1,
 	IC_WIFI2,
+	IC_CALENDAR,
+	IC_RISE,
+	IC_FALL,
 	IC_COUNT,
 	IC_NONE = 255
 };

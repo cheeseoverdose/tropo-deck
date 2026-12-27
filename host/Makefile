@@ -22,7 +22,7 @@ FF = $(BIN)/fatfs/fatfs/src
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -62,6 +62,7 @@ test: all
 	rm -rf $(BIN)/dmtrk && $(BIN)/test_dmtrk $(BIN)/dmtrk
 	$(BIN)/test_sat
 	$(BIN)/test_sats $(BIN)/sats
+	$(BIN)/test_tides
 	$(BIN)/test_pkt
 	$(BIN)/test_pkmemo
 	$(BIN)/test_photo $(BIN)/photo-state.json
@@ -174,6 +175,11 @@ $(BIN)/test_dm32: test_dm32.c tv_tone.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Wshadow -Wno-format-truncation -I../main -I../main/p4 test_dm32.c $(FAKERADIO) $(DM32SRC) -lm -o $@
 
+# The tides, against LINZ's printed tables
+$(BIN)/test_tides: test_tides.c tides_ref.inc ../main/p4/tidecalc.c ../main/p4/tidecalc.h ../main/p4/tidedata.inc
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Wshadow -I../main/p4 test_tides.c ../main/p4/tidecalc.c -lm -o $@
+
 # The satellites: their sums against two references, and what the P4 keeps of them
 $(BIN)/test_sat: test_sat.c sat_ref.inc ../main/p4/satcalc.c ../main/p4/satcalc.h
 	@mkdir -p $(BIN)
@@ -234,7 +240,7 @@ $(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ..
 P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
-	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c pkt.c pkmemo.c sats.c satcalc.c tvrx.c \
+	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c pkt.c pkmemo.c sats.c satcalc.c tides.c tidecalc.c tvrx.c \
 	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c) \
 	$(DM32SRC) fake_dm32.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1

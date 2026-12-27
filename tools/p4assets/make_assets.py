@@ -76,6 +76,8 @@ ICONS = [
     ("plane", "plane"), ("truck", "truck"),
     # how well a network is heard
     ("wifi1", "wifi-1"), ("wifi2", "wifi-2"),
+    # the tides
+    ("calendar", "calendar"), ("rise", "arrow-up"), ("fall", "arrow-down"),
 ]
 ICON_SIZES = (32, 48, 64)
 

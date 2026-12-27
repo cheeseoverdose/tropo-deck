@@ -321,7 +321,7 @@ void app_tab_badges(int n[TAB_N])
 // Three of them: Tropo complete's, with everything on it, and the homes of the two apps that each have a part of it,
 // the radio inside (433 radio) and where you are (GPS and maps). What they share is drawn and pressed by the same code
 enum { H_WHERE = 1, H_GOING, H_WX, H_CALL, H_MARK, H_SEND, H_APP, H_RADIO, H_RSEND, H_RMSG, H_GMARK, H_GMAP, H_ROW };
-enum { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET, A_ABOUT, A_N };
+enum { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET, A_ABOUT, A_TIDES, A_N };
 enum { HOME_ALL, HOME_RADIO, HOME_MAPS };
 enum { G_WPTS, G_COURSES, G_TRIP, G_LAYERS };
 static int home_kind(const scr_t *s) { return s == &scr_radio_home ? HOME_RADIO : s == &scr_gps_home ? HOME_MAPS : HOME_ALL; }
@@ -372,6 +372,7 @@ static void app_note(int i, char *b, size_t n, bool *hot)
 			fmt_freq_mhz(b, (int)n, S.freq_hz);
 		}
 		break;
+	case A_TIDES: tides_line(b, n, true); break;
 	default: break;
 	}
 }
@@ -506,15 +507,15 @@ static void home_draw(scr_t *s)
 tiles:;
 	// everything else, three to a line: all of it on Tropo complete's, on an app's what goes with it
 	static const char *const nm[A_N] = { "Voice", "Camera", "Photos", "CW", "WSPR", "Weather", "Kestrel", "Phone app",
-					    "Radio", "Battery", "Settings", "About" };
+					    "Radio", "Battery", "Settings", "About", "Tides" };
 	static const uint8_t ic[A_N] = { IC_MIC, IC_CAMERA, IC_PHOTO, IC_CW, IC_WSPR, IC_WEATHER, IC_KESTREL, IC_PHONE,
-					IC_RADIO, IC_BATTERY, IC_SETTINGS, IC_INFO };
-	static const uint8_t all[A_N] = { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET,
+					IC_RADIO, IC_BATTERY, IC_SETTINGS, IC_INFO, IC_WAVES };
+	static const uint8_t all[12] = { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET,
 					 A_ABOUT };
 	static const uint8_t radio[9] = { A_VOICE, A_CW, A_WSPR, A_CAM, A_PHOTOS, A_PHONE, A_RADIO, A_SET, A_ABOUT };
-	static const uint8_t maps[7] = { A_CAM, A_PHOTOS, A_WX, A_KES, A_POWER, A_SET, A_ABOUT };
+	static const uint8_t maps[8] = { A_TIDES, A_CAM, A_PHOTOS, A_WX, A_KES, A_POWER, A_SET, A_ABOUT };
 	const uint8_t *list = kind == HOME_RADIO ? radio : kind == HOME_MAPS ? maps : all;
-	int count = kind == HOME_RADIO ? 9 : kind == HOME_MAPS ? 7 : A_N;
+	int count = kind == HOME_RADIO ? 9 : kind == HOME_MAPS ? 8 : 12;
 	int gap = 12, gw = (UI_W - 2 * gap) / 3, gh = 152;
 	for (int k = 0; k < count; k++) {
 		int i = list[k];
@@ -598,6 +599,7 @@ static void home_tap(scr_t *s, int id, int arg)
 		case A_PHONE: scr_phone_open(); break;
 		case A_RADIO: scr_radio_open(); break;
 		case A_SET: scr_settings_open(); break;
+		case A_TIDES: scr_tides_open(); break;
 		default: scr_about_open(); break;
 		}
 		break;

@@ -62,17 +62,18 @@ flashing mode. Unplug the USB, turn the battery switch off, press Reset, wait a 
 
 ## The apps
 
-It starts on a screen with four of them:
+It starts on a screen with five of them:
 
 | App | What it is | Its tabs |
 |---|---|---|
 | **433 radio** | the radio inside, and nothing else | **Radio** (its channel, what it is doing, voice, CW, WSPR, photos to send, its settings), **Messages**, **Stations** |
 | **DM-32** | a DM-32UV on the USB socket, through its programming cable | **Radio**, **Messages**, **Pictures**, **GPS**, **More**: see **The DM-32 app**, below |
-| **GPS and maps** | where you are | **GPS** (your position, mark it, waypoints, courses, the trip, the map's layers, the camera and photos, the weather), **Map**, **Navigate** |
+| **GPS and maps** | where you are | **GPS** (your position, mark it, waypoints, courses, the trip, the map's layers, the tides, the camera and photos, the weather), **Map**, **Navigate** |
+| **Tides** | high and low water where you are, today and on any other day | **Tides**, **Days**, **Places**: see **The tides**, below |
 | **Tropo complete** | everything in one, as it was before there were apps | **Home**, **Map**, **Nav**, **Messages**, **Stations** |
 
-The three apps are made of the same screens as Tropo complete, under tabs of their own: a message is the same message
-in either, and a setting changed in one is changed in all. A screen an app has no tab for comes up over it, with an
+The apps are made of the same screens as Tropo complete where it has them, under tabs of their own: a message is the same
+message in either, and a setting changed in one is changed in all. A screen an app has no tab for comes up over it, with an
 arrow back: the stations on the map, from the 433 radio's **Stations**, is the map with a round back button at its top
 left.
 
@@ -203,6 +204,30 @@ page: the coast from Cape Colville to White Island and the sea off it. It goes o
 - **What it needs.** About 20 MB of the P4's memory, which it gives back when the camera wants it, when another app is
   opened, and two minutes after its page was last up; it opens again where it was. Waypoints, stations and photos are on
   the flat maps only: picked from their lists they open one.
+
+## The tides
+
+**Tides** on the start screen, or in **GPS and maps**. It has the tides of the port nearest to where the GPS says you are,
+and goes along with you; with no fix it is the port nearest to where you last were. With a DM-32UV on the cable and no fix
+of its own the P4 goes by the radio's. There is nothing to put on the card, and it needs no network: the P4 works them out.
+
+- **Tides**: the next high and the next low, when, how high and how long until then; how high the sea is now, whether it is
+  rising or falling, and a curve of it from six hours ago to eighteen on; and the highs and lows of the next two days.
+- **Days**: a week of them on a page, and on or back a week at a time. Tap a day for its curve.
+- **Places**: 192 of them, the nearest first. Tap one to have its tides instead of the nearest's, or **Find a place** by a
+  part of its name (with LilyGO's keyboard on, just type). **Whichever is nearest** goes back to the GPS.
+
+The nearest port is the nearest in a straight line: on a narrow piece of land that can be one on the other coast, and then
+you pick yours. Times are New Zealand's, summer time and all, also for the Chathams, whose own clocks are 45 minutes on.
+Heights are over chart datum, which is about the lowest the tide gets.
+
+**How good they are.** They are made from LINZ's own printed tables (Toitū Te Whenua Land Information New Zealand, CC BY 4.0),
+2025 to 2027, for 87 ports; the other 105 places go by the tide at one of those, a set time earlier or later, as LINZ's
+Nautical Almanac has it (its 2013-14 table; the page says which port, and "roughly" where LINZ calls it approximate). Held
+against LINZ's table for a year that was kept back, at the 84 ports that have a year to spare, they are 1.4 minutes and
+3.3 cm off (the rms over all of them; the tables themselves are rounded to 10 cm), and at the worst port 95 of 100 tides
+are within 7 minutes. That is the tables; the sea does what the wind and the air pressure have it do as well. **Don't
+navigate by it**: LINZ's published tables are the ones for that.
 
 ## The card
 
@@ -637,6 +662,11 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
   had gone over the top of the glass, and don't any more. Since they turn with the radio they are still that upright, but
   for one more row in Settings; the tests turn every page they come to both ways, and check that whatever could be pressed
   upright can be, that none of it is behind the camera's hole, and that no text is cut short.
+- The tides: `tidecalc.c` adds up 64 waves, each at a speed of the moon's or the sun's, whose sizes and delays at each port
+  are in `tidedata.inc`; `tides.c` is the pages. LINZ prints when it is high and how high, not the waves:
+  `tools/tides.py` works them back out of its tables, by fitting them to the times and heights of some 4,000 highs and lows
+  a port. `host/test_tides.c` holds the result against 3,255 of those (0.9 minutes and 3.2 cm off, rms), and against LINZ's
+  table for a month of 2028 at Tauranga that wasn't used (within 3 minutes and 8 cm).
 - The DM-32UV: `main/dm32_link.c` is the radio's debug link from the computer's side (Tropo's
   `docs/spec/debuglink.md`): a request in a frame, and the wait for its answer, one at a time. `main/dm32.c` is the
   cable's one owner, as Tropo Pi's `pi/radio_link.py` is: it finds the radio, keeps asking it how it is, and does what

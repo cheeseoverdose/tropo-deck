@@ -15,6 +15,7 @@
 #include "p4/dmapp.h"
 #include "p4/dmtrk.h"
 #include "p4/sats.h"
+#include "p4/tidecalc.h"
 #include "tv_tone.h"
 #include "p4/deep.h"
 #include "p4/sea3d.h"
@@ -628,7 +629,7 @@ static void babble(int16_t *out, int n, int rate, int step)
 
 // ---- The walk -----------------------------------------------------------------------------------------------------
 // Home's tiles: press(7, one of these)
-enum { T_VOICE, T_CAM, T_PHOTOS, T_CW, T_WSPR, T_WX, T_KES, T_PHONE, T_RADIO, T_BAT, T_SET, T_ABOUT };
+enum { T_VOICE, T_CAM, T_PHOTOS, T_CW, T_WSPR, T_WX, T_KES, T_PHONE, T_RADIO, T_BAT, T_SET, T_ABOUT, T_TIDES };
 static bool count_wpt(const nav_wpt_t *w, void *c) { (void)w; ++*(int *)c; return true; }
 static int wpt_n(void)
 {
@@ -2283,6 +2284,8 @@ static void any_app(void)
 	case 65: case 66: sim_roll = (float)rnd(4) * 90; sim_pitch = (float)rnd(3) * 45; break;
 	case 67: sim_room = (size_t)(rnd(4) ? 24 : rnd(16)) << 20; break;
 	case 68: deep_close(); break;
+	case 44: case 45: ui_app(&app_tides); ui_tab((int)rnd(3)); break;
+	case 46: case 47: fix(-34 - (double)rnd(140) / 10, 166 + (double)rnd(130) / 10, t_now(), 3, 0); break;	// anywhere round the country
 	default: break;
 	}
 }
@@ -2834,19 +2837,20 @@ static void to_apps(void)
 	run(2700);
 }
 
+enum { PK_RADIO, PK_DM32, PK_MAPS, PK_TIDES, PK_ALL, PK_N };	// the start screen's buttons, from the top
 static void test_apps(void)
 {
-	// the start screen: four apps, none of them up yet
+	// the start screen: the apps, none of them up yet
 	apps_start();
 	run(100);
 	CHECK(ui_app_now() == &app_picker && ui_depth() == 1);
 	shot("a0_apps");
 	int x, y;
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < PK_N; i++)
 		CHECK(ui_find(1, i, &x, &y));
 	CHECK(!ui_find(O_TAB, -1, &x, &y) && !ui_find(O_APPS, -1, &x, &y));	// no tabs under it
 	// Tropo complete is what it was: its five tabs, no Apps button, Home on top
-	press(1, 3);
+	press(1, PK_ALL);
 	CHECK(ui_app_now() == ui_app_complete() && ui_top() == &scr_home && ui_tab_now() == TAB_HOME);
 	CHECK(ui_find(O_TAB, 4, &x, &y) && !ui_find(O_APPS, -1, &x, &y));
 	press(O_TAB, TAB_MAP);
@@ -2857,13 +2861,13 @@ static void test_apps(void)
 	int buzzes = sim_buzzes;
 	hold_at(120, 28, 700);
 	CHECK(ui_app_now() == &app_picker && sim_buzzes == buzzes + 1);
-	press(1, 3);
+	press(1, PK_ALL);
 	press(7, T_SET);
 	CHECK(ui_depth() == 2);
 	hold_at(400, 20, 700);
 	CHECK(ui_app_now() == &app_picker && ui_depth() == 1);
 	// ... and a finger that only passes over it scrolls as it always did
-	press(1, 3);
+	press(1, PK_ALL);
 	drag_at(270, 30, 270, 400, 200);
 	CHECK(ui_app_now() == ui_app_complete());
 	// a tap on a sheet's name does nothing either: the sheet stays, and so does the app
@@ -2895,7 +2899,7 @@ static void test_apps(void)
 	run(2700);
 
 	// ---- 433 radio: the radio inside, and nothing else ----
-	press(1, 0);
+	press(1, PK_RADIO);
 	CHECK(ui_app_now() == &app_radio && ui_top() == &scr_radio_home);
 	shot("a1_radio");
 	CHECK(ui_find(O_APPS, 0, &x, &y) && (d_way == D_LEFT ? x > D_W - 84 : x < 84) && ui_find(O_TAB, 2, &x, &y) && !ui_find(O_TAB, 3, &x, &y));
@@ -2942,11 +2946,16 @@ static void test_apps(void)
 	run(2700);
 
 	// ---- GPS and maps ----
-	press(1, 2);
+	press(1, PK_MAPS);
 	CHECK(ui_app_now() == &app_maps && ui_top() == &scr_gps_home);
 	shot("a6_maps_home");
-	CHECK(ui_find(7, T_CAM, &x, &y) && ui_find(7, T_PHOTOS, &x, &y) && ui_find(7, T_WX, &x, &y) && !ui_find(7, T_CW, &x, &y));
+	CHECK(ui_find(7, T_TIDES, &x, &y) && ui_find(7, T_CAM, &x, &y) && ui_find(7, T_PHOTOS, &x, &y) && !ui_find(7, T_CW, &x, &y));
 	CHECK(!ui_find(7, T_VOICE, &x, &y) && !ui_find(7, T_RADIO, &x, &y) && !ui_find(9, -1, &x, &y));
+	ui_scroll_to(100000);
+	run(100);
+	CHECK(ui_find(7, T_WX, &x, &y) && ui_find(7, T_SET, &x, &y) && !ui_find(7, T_VOICE, &x, &y) && !ui_find(7, T_RADIO, &x, &y));
+	ui_scroll_to(0);
+	run(100);
 	int before = wpt_n();
 	press(11, -1);			// Mark here
 	CHECK(wpt_n() == before + 1);
@@ -2977,6 +2986,36 @@ static void test_apps(void)
 	CHECK(ui_depth() == 2);
 	press(O_BACK, -1);
 	to_apps();
+}
+
+// ---- The tides ----------------------------------------------------------------------------------------------------
+// What its button says, held against the sums themselves: the next high or low at that place, by the clock there
+static bool says_next(const char *place)
+{
+	char b[96], brief[32], want[96], hm[8], name[64];
+	tide_turn_t q[8];
+	const int p = tide_find(place);
+	const uint32_t t = app_time();
+	const int n = tide_turns(p, t, t + 86400, q, 8);
+	tides_line(b, sizeof(b), false);
+	tides_line(brief, sizeof(brief), true);
+	if (n < 3)
+		return false;
+	app_fmt_time(q[0].t + 30, hm, sizeof(hm));
+	d_from_utf8(name, sizeof(name), (const uint8_t *)place, (int)strlen(place));
+	snprintf(want, sizeof(want), "%s at %s, %s", q[0].high ? "High" : "Low", hm, name);
+	const bool is = !strcmp(b, want);
+	snprintf(want, sizeof(want), "%s %s", q[0].high ? "High" : "Low", hm);
+	if (!is || strcmp(brief, want))
+		printf("  (the tides: \"%s\", \"%s\" for %s)\n", b, brief, want);
+	return is && !strcmp(brief, want);
+}
+
+static bool tides_say(const char *what)	// that is in what its button says
+{
+	char b[96];
+	tides_line(b, sizeof(b), false);
+	return strstr(b, what) != NULL;
 }
 
 // The sea floor in 3D, one of the map's layers in the GPS and maps app (deep_card.c makes a small one)
@@ -4314,7 +4353,7 @@ static void test_dm32(void)
 	sim_pct = 71;
 	// until its app is opened the USB port isn't running at all
 	CHECK(!radio_parked() && !dm32_app_up() && !dm32_app_linked() && !sim_usb_on && sim_usb_starts == 0);
-	press(1, 1);
+	press(1, PK_DM32);
 	run(600);
 	CHECK(ui_app_now() == &app_dm32 && dm32_app_up() && !dm32_app_ready() && dm32_app_linked() && sim_usb_on);
 	// with nothing connected the P4's own radio stays on
@@ -4516,6 +4555,19 @@ static void test_dm32(void)
 	CHECK(ui_depth() == 1 && strstr(ui_toast_text(), "no fix"));
 	run(2700);
 	FK.fix = FK.had_fix = true;
+	{	// with no fix of the P4's own the tides go by the radio's
+		const bool had = sky.there;
+		const int32_t la = FK.lat, lo = FK.lon;
+		sky.there = false;
+		FK.lat = -378000000;
+		FK.lon = 1748700000;
+		run(6000);
+		CHECK(says_next("Raglan"));
+		FK.lat = la;
+		FK.lon = lo;
+		sky.there = had;
+		run(4000);
+	}
 
 	test_dm32_days();
 
@@ -4866,6 +4918,199 @@ static void tap_net(const char *ssid)
 	run(200);
 }
 
+// The tides' own app, and its page over GPS and maps
+static void test_tides(void)
+{
+	char b[96];
+	int x, y;
+	const double la = sky.lat, lo = sky.lon, alt = sky.alt;
+	// where the GPS says it is: the nearest place's, on the start screen's button and on its own page
+	fix(-36.8290, 175.7120, t_now(), 3, 0);
+	apps_open();
+	run(1500);
+	CHECK(says_next("Whitianga"));
+	shot("x0_apps_tides");
+	press(1, PK_TIDES);
+	run(200);
+	CHECK(ui_app_now() == &app_tides && ui_top() == &scr_tides && ui_find(O_APPS, 0, &x, &y) && ui_find(O_TAB, 2, &x, &y));
+	shot("x1_tides");
+	ui_scroll_to(100000);
+	run(100);
+	shot("x1_tides_foot");
+	ui_scroll_to(0);
+	// it goes along: down the other coast it is another's
+	fix(-37.7990, 174.8740, t_now(), 3, 0);
+	run(2500);
+	CHECK(says_next("Raglan"));
+	shot("x2_tides_raglan");
+	fix(-41.2850, 174.7800, t_now(), 3, 0);
+	run(2500);
+	CHECK(says_next("Wellington"));
+	shot("x2_tides_wellington");
+	fix(-41.0950, 174.8650, t_now(), 3, 0);
+	run(2500);
+	CHECK(says_next("Mana Marina"));
+	shot("x2_tides_mana");		// (hardly a tide at all)
+	fix(-37.0300, 175.8800, t_now(), 3, 0);
+	run(2500);
+	CHECK(says_next("Tairua"));	// (one that goes by another)
+	shot("x2_tides_tairua");
+	// a turn passes: the next one is next
+	tide_turn_t q[4];
+	CHECK(tide_turns(tide_find("Tairua"), app_time(), app_time() + 86400, q, 4) >= 3);
+	const uint32_t t0 = app_time();
+	app_set_time(q[0].t - 240);
+	run(2000);
+	shot("x3_tides_turning");
+	app_set_time(q[0].t + 5);
+	run(2000);
+	CHECK(says_next("Tairua"));
+	tides_line(b, sizeof(b), true);
+	CHECK(!strncmp(b, q[1].high ? "High" : "Low", 3));
+	app_set_time(t0);
+	run(1500);
+	// day by day: a week on and back, and today again
+	press(O_TAB, 1);
+	run(200);
+	CHECK(ui_top() == &scr_tide_days && ui_find(1, (int)((app_time() + 46800) / 86400u), &x, &y));
+	shot("x4_tides_days");
+	press(4, -1);
+	press(4, -1);
+	run(100);
+	CHECK(!ui_find(1, (int)((app_time() + 46800) / 86400u), &x, &y) && ui_find(1, (int)((app_time() + 46800) / 86400u) + 14, &x, &y));
+	shot("x4_tides_days_on");
+	press(2, -1);
+	press(3, -1);
+	run(100);
+	CHECK(ui_find(1, (int)((app_time() + 46800) / 86400u), &x, &y));
+	press(1, (int)((app_time() + 46800) / 86400u) + 1);
+	run(200);
+	CHECK(ui_depth() == 2 && ui_top() != &scr_tide_days);
+	shot("x5_tides_tomorrow");
+	press(1, -1);
+	run(100);
+	shot("x5_tides_today");
+	press(2, -1);
+	press(O_BACK, -1);
+	CHECK(ui_top() == &scr_tide_days);
+	// the clocks go back on Sunday 4 April 2027: that day has 25 hours, and every one of its highs and lows
+	press(4, -1);
+	const uint32_t was = app_time();
+	app_set_time(9955u * 86400u - 11u * 3600u);	// (two in the morning there, an hour before they do)
+	press(3, -1);
+	run(1500);
+	CHECK(ui_find(1, 9955, &x, &y));
+	press(1, 9955);
+	run(200);
+	shot("x5_tides_long_day");
+	press(O_BACK, -1);
+	app_set_time(was);
+	run(1500);
+	// another place: from the list, nearest first; by a part of its name; and the nearest again
+	press(O_TAB, 2);
+	run(200);
+	CHECK(ui_top() == &scr_tide_places && ui_find(2, tide_find("Tairua"), &x, &y));
+	shot("x6_tides_places");
+	press(UI_ACT0, -1);
+	run(100);
+	type("waitang");
+	shot("x6_tides_find");
+	press_key_done();
+	run(200);
+	CHECK(ui_find(2, tide_find("Waitangi - Chatham Island"), &x, &y) && ui_find(2, tide_find("Waitangi"), &x, &y) && !ui_find(2, tide_find("Tairua"), &x, &y));
+	shot("x6_tides_found");
+	press(O_TAB, 1);
+	press(O_TAB, 2);
+	press(2, tide_find("Waitangi - Chatham Island"));
+	run(200);
+	CHECK(ui_top() == &scr_tides && says_next("Waitangi - Chatham Island"));
+	ui_scroll_to(100000);
+	run(100);
+	shot("x7_tides_chathams");
+	ui_scroll_to(0);
+	press(O_TAB, 2);
+	run(100);
+	press(UI_ACT0, -1);
+	run(100);
+	type("opot");			// (there is no macron to be typed)
+	press_key_done();
+	run(200);
+	CHECK(ui_find(2, tide_find("\xC5\x8Cp\xC5\x8Dtiki Wharf"), &x, &y));
+	press(2, tide_find("\xC5\x8Cp\xC5\x8Dtiki Wharf"));
+	run(1500);
+	CHECK(says_next("\xC5\x8Cp\xC5\x8Dtiki Wharf"));
+	shot("x7_tides_picked");
+	fix(-36.8290, 175.7120, t_now(), 3, 0);
+	run(2500);
+	CHECK(says_next("\xC5\x8Cp\xC5\x8Dtiki Wharf"));	// (it stays the one that was picked)
+	press(O_TAB, 2);
+	press(UI_ACT0, -1);
+	run(100);
+	type("zz");
+	press_key_done();
+	run(200);
+	shot("x6_tides_none");
+	CHECK(!ui_find(2, -1, &x, &y));
+	press(UI_ACT0, -1);
+	run(100);
+	press(1, -1);
+	run(1500);
+	CHECK(ui_top() == &scr_tides && says_next("Whitianga"));
+	// far from all of them it says so, and one can still be picked
+	fix(-10.0000, 100.0000, t_now(), 3, 0);
+	run(2500);
+	CHECK(tides_say("None near here"));
+	shot("x8_tides_far");
+	press(O_TAB, 1);
+	shot("x8_tides_far_days");
+	press(100, -1);
+	CHECK(ui_top() == &scr_tide_places);
+	press(O_TAB, 0);
+	// no fix any more: where it was last. And no clock
+	fix(-36.8290, 175.7120, t_now(), 3, 0);
+	run(2500);
+	sky.there = false;
+	run(20000);
+	CHECK(says_next("Whitianga"));
+	shot("x9_tides_no_fix");
+	app_set_time(0);
+	run(1500);
+	CHECK(tides_say("Waiting for the time"));
+	shot("x9_tides_no_time");
+	press(O_TAB, 1);
+	shot("x9_tides_no_time_days");
+	app_set_time(t0 + 60);
+	sky.there = true;
+	run(1500);
+	// from GPS and maps it comes up over that, with the way back
+	to_apps();
+	press(1, PK_MAPS);
+	reach(7, T_TIDES);
+	run(200);
+	CHECK(ui_app_now() == &app_maps && ui_top() == &scr_tides && ui_depth() == 2);
+	reach(2, -1);			// the days ahead
+	CHECK(ui_top() == &scr_tide_days && ui_depth() == 3);
+	press(O_BACK, -1);
+	ui_scroll_to(0);
+	run(100);
+	press(1, -1);
+	CHECK(ui_top() == &scr_tide_places && ui_depth() == 3);
+	reach(2, tide_find("Tauranga"));
+	run(200);
+	CHECK(ui_top() == &scr_tides && ui_depth() == 2 && says_next("Tauranga"));
+	press(1, -1);
+	press(1, -1);
+	run(200);
+	CHECK(ui_top() == &scr_tides && says_next("Whitianga"));
+	press(O_BACK, -1);
+	CHECK(ui_top() == &scr_gps_home);
+	shot("xa_maps_home_tides");
+	CHECK(host_kv_file("/tmp/p4tides.bin", "tides", false));	// (where that was, for the next start)
+	to_apps();
+	fix(la, lo, t_now(), alt, 0);
+	run(1500);
+}
+
 static void test_wifi(void)
 {
 	static const wifi_net_t around[6] = {
@@ -5048,12 +5293,14 @@ static void test_again(void)
 	int x, y;
 	fake_reset();
 	CHECK(host_kv_file("/tmp/p4nets.bin", "wifinets", true));
+	CHECK(host_kv_file("/tmp/p4tides.bin", "tides", true));
 	sim_nets[0] = (wifi_net_t){ "Hill Road", -63, WA_WPA2 };
 	sim_nnets = 1;
 	snprintf(sim_net_pw, sizeof(sim_net_pw), "hamilton2468");
 	apps_start();
 	run(600);
 	CHECK(ui_app_now() == &app_picker && !ui_find(O_BANNER, -1, &x, &y));	// (nothing has just come)
+	CHECK(tides_say(", Whitianga") || tides_say("Waiting for the time"));	// (no fix yet: whose tides they were last)
 	shot("q0_again_apps");
 	// it goes back to the network it was on, with the password it keeps
 	run(5000);
@@ -5333,12 +5580,15 @@ static void test_keys(void)
 	shot("k0_keyboard_on");
 	// the first key only shows what is marked; the next ones move it; Enter opens it
 	hit(K_DOWN);
-	CHECK(marked(1, 0));
+	CHECK(marked(1, PK_RADIO));
 	hit(K_DOWN);
-	CHECK(marked(1, 2));
+	CHECK(marked(1, PK_MAPS));
 	hit(K_RIGHT);
-	CHECK(marked(1, 3));
+	CHECK(marked(1, PK_TIDES));
 	shot("k1_apps_marked");
+	hit(K_LEFT);
+	hit(K_DOWN);
+	CHECK(marked(1, PK_ALL));
 	hit(K_ENTER);
 	CHECK(ui_app_now() == ui_app_complete() && ui_top() == &scr_home && marked(1, -1));
 	shot("k2_home_marked");
@@ -5362,7 +5612,7 @@ static void test_keys(void)
 	CHECK(ui_top() == &scr_stas);
 	hit(KB_APPS);
 	CHECK(ui_app_now() == &app_picker);
-	press(1, 3);
+	press(1, PK_ALL);
 
 	// ---- a message: the letters open an answer, Enter sends it ----
 	hit(KB_F1 + 3);
@@ -5889,7 +6139,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_wifi, test_dm32, test_deep, test_keys, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_wifi, test_dm32, test_deep, test_keys, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (side)		// (one that held it the other way round has left it so)

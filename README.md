@@ -41,6 +41,7 @@ ESP-IDF v5.5.7 without a warning, which `.github/workflows/build.yml` checks on 
 | Weather | the APRS weather stations heard, the nearest within 30 km (a Tropo Pi's Kestrel among them), on Home and the Weather page |
 | Kestrel (T-Deck, T-Display P4) | a Kestrel DROP read over Bluetooth every 15 s (`docs/bluetooth.md`) as the radio's own weather, and in its position beacon when you turn that on |
 | Wi-Fi (T-Display P4) | off, on a network that is there already (its password typed once and kept, eight networks), or a hotspot for the phone app; one at a time, chosen on one page (`docs/t-display-p4.md`). Not yet run on the board |
+| Tides (T-Display P4) | high and low water at the port nearest to where the GPS says you are, or at any of 192 places round New Zealand: now, today and on any other day, worked out on the radio with no network, from LINZ's tables; not for navigation (`docs/t-display-p4.md`) |
 | Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
 | CW | real Morse on 70 cm (`docs/cw.md`): the carrier keyed from a key on a pin, the keyboard or the phone page; a carrier heard by its strength, decoded to text and played as a tone by the phone page and the P4's own speaker. No key jack on these boards: the key goes on IO17 (T-Beam), across the trackball switch (T-Deck) or on the expansion header (P4, which has an iambic keyer for paddles). Not yet on a radio |
 | WSPR beacon | sends WSPR on 432.3015 MHz (`docs/wspr.md`): callsign, locator and power, on a schedule or one at a time, with a drift correction; sending only, a receiver with WSJT-X decodes it. Checked against the reference decoder on a computer, not yet on a radio |
@@ -123,6 +124,7 @@ sea-floor map against a made-up coast, and the names printed on a made-up map) o
 | `components_p4/` | Espressif's ESP-Hosted, for the T-Display P4's Wi-Fi and Bluetooth chip (its `README.md` says from where; Apache-2.0) |
 | `tools/mappack/` | the map pack builder |
 | `tools/p4assets/` | makes the T-Display P4's letters and icons |
+| `tools/tides.py` | works the waves of each port's tide out of LINZ's tide tables |
 | `docs/` | the air protocol, maps, the T-Beam 1W, the T-Display P4 |
 | `host/` | tests and the screen simulator |
 
@@ -130,4 +132,5 @@ MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`). Codec
 the LGPL 2.1 and its FFT under a BSD licence (`components/codec2/README.md`): a firmware image for the T-Deck or the
 T-Display P4 contains it. The P4's has Espressif's ESP-Hosted (`components_p4/`), the start-up tables of the TFT and the
 camera (`main/p4/hi8561_init.inc`, `main/p4/ov2710_init.inc`) and the numbers for the camera's colors
-(`main/p4/camtune.c`) in it as well, all Apache-2.0.
+(`main/p4/camtune.c`) in it as well, all Apache-2.0. Its tides (`main/p4/tidedata.inc`) contain data sourced from Toitū Te
+Whenua Land Information New Zealand's tide tables and Nautical Almanac, licensed for reuse under CC BY 4.0 and worked up.
