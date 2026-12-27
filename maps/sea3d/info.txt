@@ -1,0 +1,5 @@
+Coromandel to White Island 2026-12-25
+The sea floor in 3D for the T-Display P4 (docs/maps.md in tropo-deck). Not for navigation.
+Sourced from the LINZ Data Service and licensed by Toitu Te Whenua Land Information New Zealand for re-use under CC BY 4.0. The marine
+reserve: Department of Conservation, CC BY 4.0. Ships' sonar further out: GMRT, CC BY 4.0. The sea between the surveys: content, datasets
+and imagery provided by NIWA, under NIWA's own terms: for your own use, not for sale. A few reefs' positions: Wikivoyage, CC BY-SA 4.0.
