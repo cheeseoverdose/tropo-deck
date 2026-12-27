@@ -12,7 +12,8 @@ each other and to DM-32UVs.
 warning, every screen has been drawn and worked with a pretend finger, by script and then at random while messages,
 positions, photos and the GPS came and went (`make -C host test`, `make -C host p4-shots`), and the photos, slow scan
 TV, the compass, the keyer and the QR code pass tests of their own. The drivers of the radio, the camera, the screen,
-the touch panel and the motion sensors, and the code that finds the GPS, have been run against pretend chips. Everything
+the touch panel, the motion sensors and the USB socket, and the code that finds the GPS, have been run against pretend
+chips. Everything
 that touches the board itself (the screen, touch, sound, the camera, the radio, Wi-Fi) is waiting for a real one, and so
 is every figure for the battery. **Settings > Hardware** lists each part and whether it answered: look there first.
 
@@ -58,10 +59,29 @@ flashing mode. Unplug the USB, turn the battery switch off, press Reset, wait a 
 4. Put the map card in.
 5. **Nav** > **Compass** > **Calibrate it**, if you want the map's arrow and the pointer to turn while you stand still.
 
+## The apps
+
+It starts on a screen with four of them:
+
+| App | What it is | Its tabs |
+|---|---|---|
+| **433 radio** | the radio inside, and nothing else | **Radio** (its channel, what it is doing, voice, CW, WSPR, photos to send, its settings), **Messages**, **Stations** |
+| **DM-32** | a DM-32UV on the USB socket, through its programming cable | **Radio**, **Messages**, **GPS**, **More**: see **The DM-32 app**, below |
+| **GPS and maps** | where you are | **GPS** (your position, mark it, waypoints, courses, the trip, the map's layers, the camera and photos, the weather), **Map**, **Navigate** |
+| **Tropo complete** | everything in one, as it was before there were apps | **Home**, **Map**, **Nav**, **Messages**, **Stations** |
+
+The three apps are made of the same screens as Tropo complete, under tabs of their own: a message is the same message
+in either, and a setting changed in one is changed in all. A screen an app has no tab for comes up over it, with an
+arrow back: the stations on the map, from the 433 radio's **Stations**, is the map with a round back button at its top
+left.
+
+**Back to the start screen:** the **Apps** button at the left of an app's tabs. Tropo complete has no such button, so
+that it is exactly what it was: there, and in any app, **hold a finger on the bar at the very top** for half a second.
+
 ## The screen
 
-Five tabs along the bottom: **Home**, **Map**, **Nav**, **Messages**, **Stations**. Everything else opens from Home. A
-swipe in from the left edge goes back, like the arrow at the top.
+Tropo complete has five tabs along the bottom: **Home**, **Map**, **Nav**, **Messages**, **Stations**. Everything else
+opens from Home. A swipe in from the left edge goes back, like the arrow at the top.
 
 | On the map | |
 |---|---|
@@ -229,11 +249,91 @@ socket on top marked C6 UART, and LilyGO's helper firmware in the P4 for a momen
 - With neither of them on, the chip is off. If it stops answering, the radio carries on without it and starts it afresh
   the next time one of them is wanted.
 
+## The DM-32 app
+
+A DM-32UV running Tropo, on its programming cable in the P4's wide USB socket: what Tropo Pi does with the radio
+(its `pi/README.md`), on the P4's screen. **This is its first stage**, and like the rest of Tropo P4 it has not been
+run on the board: the cable's side has been run against Tropo's own navigation code and a made-up radio, and the USB
+port's side against a made-up port with each kind of cable in it (**How it is built**).
+
+**The USB socket only has power while the P4 is fed from outside**: through one of its USB-C sockets, by a charger,
+a power bank or LilyGO's battery pack. On its own battery alone the socket has no 5 V, the cable's chip is dead and
+the P4 sees nothing in it. The app's first page says so whenever no cable is found, and says outright that the socket
+has no power when the P4 can tell it is running on its battery. The wide socket and the USB-C socket beside it (not
+the Basic USB one) are the same port: use one or the other.
+
+**Leave the USB port on** is the switch at the very top of the app's first page:
+
+- **Off**, as it starts: the USB port and the link to the radio shut down when you leave the app, and start again when
+  you come back.
+- **On**: they keep running in the other apps, with the start screen up and with the screen off. The radio's messages
+  still come up over whatever you are doing, and a tap on one opens it in the DM-32 app. A small handheld at the top of
+  the screen says the link is running, and the DM-32 row on the start screen says how it stands. It is kept, so the
+  port and the link then start with the P4 as well. It uses more battery.
+
+**The cable** is the radio's ordinary programming cable, a USB serial cable. Ones with a CH340 or CH341, a CP210x, an
+FT232 or FT231X, an older PL2303 (USB 067B:2303), or a chip that follows the USB serial class by the book (a CH9102,
+a CH343) are known. Any other is named on the page, with its USB numbers, as not one this can use.
+
+| Tab | What is on it |
+|---|---|
+| **Radio** | The cable and the radio found on it; the radio's channel, frequency, mode and power, **RX** or **TX** as it happens, its battery. Then where each thing below stands |
+| **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
+| **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; how full its track is; its trip computer |
+| **More** | **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
+
+**Still to come**, listed on More: pictures (SSTV), voice memos, mail, packet radio, DMR data, the 70 cm link through
+the DM-32UV, satellites, the radio's track copied by the day and deleted from it, and installing firmware and the
+codeplug's backups and editor. Tropo Pi has all of these.
+
+Good to know:
+
+- The radio keeps its newest eight messages. The P4 keeps what it saw of them while the cable was in, until it is
+  switched off: they are not yet saved on the card.
+- With **Leave the USB port on** off, nothing is sent down the cable while another app is up, and the port's own
+  electronics are off. The socket's 5 V isn't the P4's to switch: a cable left in it keeps its power for as long as the
+  P4 is fed from outside.
+- While the cable is in and the port is on, the P4's processor doesn't slow down with the screen off, which costs some
+  battery.
+- A cable that isn't found: take it out and put it in again with the screen on.
+- A message of yours waits for the one before it: the radio takes one at a time.
+
+### The P4's own radio, and a 5 W radio beside it
+
+A DM-32UV sends 5 W. A cable's length from the P4, on 70 cm, that puts more into the P4's receiver than the +10 dBm
+its radio chip is made to stand (roughly +6 dBm at a metre and +16 dBm at 30 cm into the antenna inside, by the
+distances, not by measurement). On 2 m there is far less to worry about. So:
+
+- **Once a DM-32's cable is plugged in and found, the P4's own radio is held off**, whatever its setting says. Until
+  then it listens as usual, with the DM-32 app up too. When the cable goes, the P4's radio stays off for another 30
+  seconds, so that a plug that works loose doesn't switch it on beside a radio that is sending.
+- That is so in every app while **Leave the USB port on** is on: **433 radio** then says it is held off for the DM-32.
+  With it off, leaving the DM-32 app puts the P4's radio back on, even with the DM-32 still plugged in, and says so.
+- **Protect the P4's radio** is the switch for all of it, on the app's page for the P4's own radio (the row is on the
+  app's first page and under More). Switched off, the P4's radio listens whenever it is turned on, with a DM-32
+  connected too, and nothing protects its receiver: the app asks before it lets go, and its first page then says
+  **Listening, not protected** in the warning color. Switching it back on takes effect at once. Either way it is kept
+  until it is changed.
+- **Off means off the antenna**, here and whenever the radio is switched off under Radio: the radio module's own
+  switch between sending and receiving is held on the sending side, with nothing sent, which takes the receiver off
+  the antenna; and the antenna switch is turned to the port that isn't in use. Once a second the radio chip is asked
+  what it is doing: anything but standby is put back to standby. **Keep the MMCX1 socket empty** unless **Antenna**
+  says it is the one in use.
+- That first switch is inside the radio module, and how it is wired is taken from how such modules are made, not from
+  a drawing of this one. If it is wired otherwise, the antenna switch still does its part.
+- **None of it holds with the P4 switched off at its battery switch**: the switches have no power then, and nothing
+  says where they rest. Keep the DM-32UV on low power or a couple of metres away, or leave the P4 on with its radio
+  off.
+- With the P4's radio on and listening it has to be on its antenna: only distance or low power protect it. That is so
+  whenever it isn't held off as above. The P4 only knows of a DM-32 on its cable: one that is merely near it, it can't
+  know of.
+- A transmitter this close can also get into the cable, which shows as the cable dropping out, not as damage:
+  clip-on ferrites on the cable help, a USB isolator more.
+
 ## What isn't there
 
-Ethernet, the USB-A socket and the keyboard add-on aren't used. The camera takes photos, not video. A file that isn't a
-photo is picked in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be done with this radio
-chip.
+Ethernet and the keyboard add-on aren't used. The camera takes photos, not video. A file that isn't a photo is picked
+in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be done with this radio chip.
 
 ## How it is built
 
@@ -245,7 +345,30 @@ chip.
 - Photos: `hw_p4_cam.c` runs the camera (an OV2710 on the MIPI-CSI lines, with the P4's own image processor),
   `jpgenc.c` packs JPEG, `picture.c` reads what a file says of itself and draws it at any size, `photo.c` is the store,
   and `sstv.c` works out slow scan TV's tones.
-- `components_p4/` is Espressif's ESP-Hosted, which reaches the C6 (its `README.md` says from where).
+- `components_p4/` is Espressif's ESP-Hosted, which reaches the C6, and Espressif's USB serial drivers, which open the
+  DM-32UV's cable (its `README.md` says from where).
+- The apps: `launch.c` has the start screen and each app's tabs; `ui.c` draws whichever app's tabs are up, and
+  `ui_go` takes a screen to its tab in an app that has one, or puts it over what is up in one that hasn't. Tropo
+  complete's tabs and screens are unchanged: every picture `make -C host p4-shots` took of them before the apps is the
+  same byte for byte after, but for twelve of pages that were scrolled down, where a card's rows came apart once its top
+  had gone over the top of the glass, and don't any more.
+- The DM-32UV: `main/dm32_link.c` is the radio's debug link from the computer's side (Tropo's
+  `docs/spec/debuglink.md`): a request in a frame, and the wait for its answer, one at a time. `main/dm32.c` is the
+  cable's one owner, as Tropo Pi's `pi/radio_link.py` is: it finds the radio, keeps asking it how it is, and does what
+  the screens (`p4/dmscr.c`) queue for it. `p4/hw_p4_usb.c` is the USB socket. `host/test_dm32.c` runs the first two
+  against a radio made up in `host/fake_dm32.c`, with answers late, garbled, in pieces and missing, the cable pulled
+  out and the radio switched off in the middle of everything; with `NAVSIM=` the path of Tropo's own
+  `tests/host/navSim`, it also reads the radio's real navigation code through its real debug link. The made-up radio
+  itself was checked against Tropo Pi's own link code and decoders, which read out of it what was put in.
+  `p4/hw_p4_usb.c` and Espressif's serial drivers, as they are, were run on a computer against a made-up USB host port:
+  a CH340, a CP210x, an FT232, a PL2303 and a CH9102 as real ones describe themselves, each opened and set to 115200
+  baud the way its chip is told, written to and read from, stuck, refusing, and pulled out at every moment of being
+  opened and in the middle of a write; and the port itself shut down and started again at each of those moments, over a
+  hundred times in a run, with cables coming and going, and what was left in it found again each time. That run is what
+  found the two changes made to Espressif's driver (`components_p4/README.md`). Shutting down goes through Espressif's
+  own code, in the order its examples have; a plug put in or pulled out within some millionths of a second of its last
+  step can still trip a check in there that restarts the P4. The radio's guard (**The P4's own radio, and a 5 W radio beside it**) was run the same
+  way against a made-up radio chip.
 - The card: `sdcard.c` is what happens to it (found, lost, tried again, started again, kept for reading), with no
   hardware in it, so that `host/test_card.c` can run it on a computer under the radio's own file system code, against
   cards of 32 GB to 2 TB that other programs formatted and filled, with reads failing and cards pulled out in the

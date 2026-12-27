@@ -18,12 +18,14 @@ if(CONFIG_KD_BOARD_TBEAM1W)
     set(board_def KD_TBEAM1W=1)
 elseif(CONFIG_KD_BOARD_TDP4)
     # The T-Display P4: the 540 x 1168 touch screen (p4/), a map moved with a finger, a keyboard on the screen, and what
-    # the T-Deck has: voice memos, the Kestrel, the phone app. And its camera
+    # the T-Deck has: voice memos, the Kestrel, the phone app. And its camera. Its apps (p4/launch.c): the complete one,
+    # and one each for the radio inside, for where you are, and for a DM-32UV on its USB socket (dm32.c, p4/dmscr.c)
     set(board p4/p4_main.c p4/hw_p4.c p4/hw_p4_lcd.c p4/hw_p4_touch.c p4/hw_p4_audio.c p4/hw_p4_motion.c p4/hw_p4_c6.c
               p4/hw_p4_cam.c p4/hw_p4_power.c p4/hw_p4_sd.c p4/sdcard.c
               p4/draw.c p4/ui.c p4/keys.c p4/home.c p4/map.c p4/tcache.c p4/nav.c p4/compass.c p4/msgs.c p4/stations.c
               p4/settings.c p4/cwscr.c p4/keyer.c p4/apps.c p4/phone.c p4/qr.c p4/battery.c
               p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c
+              p4/launch.c p4/dmscr.c p4/hw_p4_usb.c dm32.c dm32_link.c
               tiles.c names.c kestrel.c kestrel_parse.c kestrel_nimble.c voice.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0 KD_TDP4=1)
@@ -38,7 +40,8 @@ endif()
 idf_build_get_property(target IDF_TARGET)
 if(target STREQUAL "esp32p4")
     set(chip_requires esp_driver_sdmmc esp_driver_ledc esp_lcd esp_psram esp_hosted
-                      esp_driver_cam esp_driver_isp esp_driver_ppa esp_pm esp_mm)
+                      esp_driver_cam esp_driver_isp esp_driver_ppa esp_pm esp_mm
+                      usb usb_host_cdc_acm usb_host_ch34x_vcp usb_host_cp210x_vcp usb_host_ftdi_vcp)
 else()
     set(chip_requires esp_driver_sdspi)
 endif()

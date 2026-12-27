@@ -119,7 +119,7 @@ static void sl_tap(scr_t *s, int id, int arg)
 }
 
 scr_t scr_stas = { .title = "Stations heard", .draw = sl_draw, .tap = sl_tap, .tick = slow_tick, .act = { IC_MAP } };
-void scr_stations_open(void) { ui_tab(TAB_STA); }
+void scr_stations_open(void) { ui_go(&scr_stas); }
 
 // ---- One station --------------------------------------------------------------------------------------------------
 static scr_t page;

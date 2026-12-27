@@ -211,7 +211,7 @@ static void nav_tap(scr_t *s, int id, int arg)
 }
 
 scr_t scr_nav = { .title = "Navigate", .draw = nav_draw, .tap = nav_tap, .tick = every_second };
-void scr_nav_menu(void) { ui_tab(TAB_NAV); }
+void scr_nav_menu(void) { ui_go(&scr_nav); }
 
 // ---- The pointer --------------------------------------------------------------------------------------------------
 static scr_t ptr;

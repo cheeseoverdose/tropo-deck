@@ -245,7 +245,7 @@ void app_status_bar(void)
 	// the left of the camera's hole (UI_HOLE_X0): the time, the radio, the Wi-Fi
 	app_fmt_time(app_time(), b, sizeof(b));
 	int x = d_text(&f28, 36, y - 3, b, th.barfg) + 14;
-	if (R.present && S.radio_on) {
+	if (R.present && S.radio_on && !radio_parked()) {
 		bool tx = R.state == RADIO_TX, rx = R.state == RADIO_RX || cw_carrier();
 		if (tx || rx) {
 			const char *t = tx ? "TX" : "RX";
@@ -255,6 +255,10 @@ void app_status_bar(void)
 		} else {
 			d_icon(P4.ext_antenna ? IC_ANTENNA : IC_STATIONS, 32, x + 6, y, th.barfg);
 		}
+		x += 54;
+	}
+	if (dm32_app_linked()) {	// the DM-32's link is on: the handheld, bright once the radio answers
+		d_icon(IC_HANDHELD, 32, x + 6, y, dm32_app_ready() ? th.barfg : th.bardim);
 		x += 54;
 	}
 	if (web_on())
@@ -293,8 +297,13 @@ void app_tab_badges(int n[TAB_N])
 }
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
-enum { H_WHERE = 1, H_GOING, H_WX, H_CALL, H_MARK, H_SEND, H_APP };
+// Three of them: Tropo complete's, with everything on it, and the homes of the two apps that each have a part of it,
+// the radio inside (433 radio) and where you are (GPS and maps). What they share is drawn and pressed by the same code
+enum { H_WHERE = 1, H_GOING, H_WX, H_CALL, H_MARK, H_SEND, H_APP, H_RADIO, H_RSEND, H_RMSG, H_GMARK, H_GMAP, H_ROW };
 enum { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET, A_ABOUT, A_N };
+enum { HOME_ALL, HOME_RADIO, HOME_MAPS };
+enum { G_WPTS, G_COURSES, G_TRIP, G_LAYERS };
+static int home_kind(const scr_t *s) { return s == &scr_radio_home ? HOME_RADIO : s == &scr_gps_home ? HOME_MAPS : HOME_ALL; }
 
 static bool weather_now(weather_t *w, const nav_view_t *v)
 {
@@ -336,8 +345,8 @@ static void app_note(int i, char *b, size_t n, bool *hot)
 		if (!R.present) {
 			snprintf(b, n, "not found");
 			*hot = true;
-		} else if (!S.radio_on) {
-			snprintf(b, n, "off");
+		} else if (!p4_radio_on()) {
+			snprintf(b, n, "%s", radio_parked() ? "held off" : "off");
 		} else {
 			fmt_freq_mhz(b, (int)n, S.freq_hz);
 		}
@@ -346,16 +355,62 @@ static void app_note(int i, char *b, size_t n, bool *hot)
 	}
 }
 
+// The radio inside, as it is now: its channel, what it is doing, and the last station heard on it
+static void radio_card(void)
+{
+	char b[64], c[64], ago[24];
+	int y = ui_y(), h = 244, tx = UI_SIDE + 84, tw = UI_W - 104;
+	bool on = R.present && S.radio_on && !radio_parked();
+	d_round(UI_SIDE, y, UI_W, h, 20, ui_down(H_RADIO, 0) ? th.press : th.card);
+	ui_zone(H_RADIO, 0, UI_SIDE, y, UI_W, h, 0);
+	d_icon(P4.ext_antenna ? IC_ANTENNA : IC_STATIONS, 48, UI_SIDE + 18, y + 22, on ? (th_night ? th.fg : th.acc) : th.dim);
+	fmt_freq_mhz(b, sizeof(b), S.freq_hz);
+	snprintf(c, sizeof(c), "%s MHz", b);
+	d_text_fit(&f44b, tx, y + 14, tw, c, th.fg);
+	const char *st = !R.present ? "No radio chip found" : radio_parked() ? "Held off for the DM-32" : !S.radio_on ? "Off" :
+		R.err[0] ? R.err : R.state == RADIO_TX ? "Sending" : R.state == RADIO_RX ? "Receiving" : "Listening";
+	d_text_fit(&f28, tx, y + 74, tw, st, !R.present || (on && R.err[0]) ? th.warn : th.fg);
+	char call[TL_CALL_LEN];
+	app_mycall(call);
+	snprintf(b, sizeof(b), "%s  " T_DOT "  %d dBm", call[0] ? call : "No callsign", S.power_dbm);
+	d_text_fit(&f24, tx, y + 116, tw, b, th.dim);
+	d_text_fit(&f24, tx, y + 148, tw, P4.ext_antenna ? "Antenna on the MMCX1 socket" : "Antenna inside the case", th.dim);
+	station_t last;
+	app_lock();
+	bool heard = sta_count() > 0;
+	if (heard)
+		last = *sta_at(0);
+	app_unlock();
+	if (!on && R.present)
+		snprintf(b, sizeof(b), "%s", radio_guarded() ? "Its receiver is off the antenna" : "Not listening");
+	else if (heard) {
+		app_fmt_ago(last.ms, ago, sizeof(ago));
+		snprintf(b, sizeof(b), "Heard %s %s", last.call, ago);
+	} else {
+		snprintf(b, sizeof(b), "Nothing heard yet");
+	}
+	d_text_fit(&f24, tx, y + 180, tw, b, th.dim);
+	d_icon(IC_NEXT, 32, UI_SIDE + UI_W - 44, y + 26, th.dim);
+	ui_space(h + 14);
+}
+
 static void home_draw(scr_t *s)
 {
-	(void)s;
+	int kind = home_kind(s);
 	nav_view_t v;
 	bool fix = here(&v);
 	char b[64], c[64];
-	if (!S.call[0]) {
+	if (!S.call[0] && kind != HOME_MAPS) {
 		ui_row(H_CALL, 0, &(row_t){ .icon = IC_WARN, .label = "Set your callsign",
 					   .sub = "It can't send without one",
 					    .flags = R_NEXT | R_WARN });
+	}
+	if (kind == HOME_RADIO) {
+		radio_card();
+		static const char *const two[2] = { "Send position", "New message" };
+		static const uint8_t two_i[2] = { IC_SEND, IC_EDIT };
+		ui_buttons(H_RSEND, two, two_i, 2, -1);
+		goto tiles;
 	}
 	// where this is
 	int y = ui_y(), h = fix ? 172 : 104;
@@ -392,9 +447,15 @@ static void home_draw(scr_t *s)
 					    .flags = R_NEXT });
 		ui_space(4);
 	}
-	static const char *const two[2] = { "Mark here", "Send position" };
-	static const uint8_t two_i[2] = { IC_PIN_ADD, IC_SEND };
-	ui_buttons(H_MARK, two, two_i, 2, -1);
+	if (kind == HOME_MAPS) {
+		static const char *const two[2] = { "Mark here", "Open the map" };
+		static const uint8_t two_i[2] = { IC_PIN_ADD, IC_MAP };
+		ui_buttons(H_GMARK, two, two_i, 2, -1);
+	} else {
+		static const char *const two[2] = { "Mark here", "Send position" };
+		static const uint8_t two_i[2] = { IC_PIN_ADD, IC_SEND };
+		ui_buttons(H_MARK, two, two_i, 2, -1);
+	}
 	weather_t w;
 	if (weather_now(&w, &v)) {
 		int o = snprintf(b, sizeof(b), "%s%d.%d" DEG "C", w.temp_c10 < 0 ? T_MINUS : "", abs(w.temp_c10) / 10,
@@ -408,14 +469,35 @@ static void home_draw(scr_t *s)
 		ui_row(H_WX, 0, &(row_t){ .icon = IC_WEATHER, .label = b, .sub = c, .flags = R_NEXT });
 		ui_space(4);
 	}
-	// everything else, three to a line
+	if (kind == HOME_MAPS) {	// what the Nav tab has more of, a touch away
+		char n[24];
+		ui_card();
+		snprintf(n, sizeof(n), "%u", v.wpt_count);
+		ui_row(H_ROW, G_WPTS, &(row_t){ .icon = IC_PIN, .label = "Waypoints", .value = n, .flags = R_NEXT });
+		snprintf(n, sizeof(n), "%u", v.course_count);
+		ui_row(H_ROW, G_COURSES, &(row_t){ .icon = IC_ROUTE, .label = "Courses", .value = n, .flags = R_NEXT });
+		ui_row(H_ROW, G_TRIP, &(row_t){ .icon = IC_TRIP, .label = "Trip", .flags = R_NEXT });
+		ui_row(H_ROW, G_LAYERS, &(row_t){ .icon = IC_LAYERS, .label = "Map layers", .value = map_layer_name(),
+						  .flags = R_NEXT });
+		ui_card_end();
+		ui_space(4);
+	}
+tiles:;
+	// everything else, three to a line: all of it on Tropo complete's, on an app's what goes with it
 	static const char *const nm[A_N] = { "Voice", "Camera", "Photos", "CW", "WSPR", "Weather", "Kestrel", "Phone app",
 					    "Radio", "Battery", "Settings", "About" };
 	static const uint8_t ic[A_N] = { IC_MIC, IC_CAMERA, IC_PHOTO, IC_CW, IC_WSPR, IC_WEATHER, IC_KESTREL, IC_PHONE,
 					IC_RADIO, IC_BATTERY, IC_SETTINGS, IC_INFO };
+	static const uint8_t all[A_N] = { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET,
+					 A_ABOUT };
+	static const uint8_t radio[9] = { A_VOICE, A_CW, A_WSPR, A_CAM, A_PHOTOS, A_PHONE, A_RADIO, A_SET, A_ABOUT };
+	static const uint8_t maps[7] = { A_CAM, A_PHOTOS, A_WX, A_KES, A_POWER, A_SET, A_ABOUT };
+	const uint8_t *list = kind == HOME_RADIO ? radio : kind == HOME_MAPS ? maps : all;
+	int count = kind == HOME_RADIO ? 9 : kind == HOME_MAPS ? 7 : A_N;
 	int gap = 12, gw = (UI_W - 2 * gap) / 3, gh = 152;
-	for (int i = 0; i < A_N; i++) {
-		int gx = UI_SIDE + (i % 3) * (gw + gap), gy = ui_y() + (i / 3) * (gh + gap);
+	for (int k = 0; k < count; k++) {
+		int i = list[k];
+		int gx = UI_SIDE + (k % 3) * (gw + gap), gy = ui_y() + (k / 3) * (gh + gap);
 		if (!ui_visible(gy, gh))
 			continue;
 		bool hot;
@@ -432,7 +514,7 @@ static void home_draw(scr_t *s)
 		}
 		ui_zone(H_APP, i, gx, gy, gw, gh, 0);
 	}
-	ui_space((A_N + 2) / 3 * (gh + gap));
+	ui_space((count + 2) / 3 * (gh + gap));
 }
 
 static void home_tap(scr_t *s, int id, int arg)
@@ -443,6 +525,18 @@ static void home_tap(scr_t *s, int id, int arg)
 	case H_WHERE: scr_map_open(false); break;
 	case H_GOING: scr_pointer_open(); break;
 	case H_WX: scr_weather_open(); break;
+	case H_RADIO: scr_radio_open(); break;
+	case H_RMSG: scr_choose_station("Who is it to?", NULL, scr_compose); break;
+	case H_GMAP: scr_map_open(false); break;
+	case H_ROW:
+		switch (arg) {
+		case G_WPTS: scr_waypoints_open(); break;
+		case G_COURSES: scr_courses_open(); break;
+		case G_TRIP: scr_trip_open(); break;
+		default: map_layers_menu(); break;
+		}
+		break;
+	case H_GMARK:
 	case H_MARK: {
 		app_lock();
 		uint16_t n = navigate_mark("");
@@ -453,12 +547,13 @@ static void home_tap(scr_t *s, int id, int arg)
 			ui_toast("Needs a GPS fix");
 		break;
 	}
+	case H_RSEND:
 	case H_SEND: {
 		nav_view_t v;
 		if (!S.call[0])
 			ui_toast("Set your callsign first");
-		else if (!S.radio_on || !R.present)
-			ui_toast("The radio is off");
+		else if (!p4_radio_on() || !R.present)
+			ui_toast("%s", p4_radio_off());
 		else if (!here(&v))
 			ui_toast("Needs a GPS fix");
 		else {
@@ -498,6 +593,8 @@ static void home_tick(scr_t *s)
 }
 
 scr_t scr_home = { .title = APP_NAME, .draw = home_draw, .tap = home_tap, .tick = home_tick };
+scr_t scr_radio_home = { .title = "433 radio", .draw = home_draw, .tap = home_tap, .tick = home_tick };
+scr_t scr_gps_home = { .title = "GPS and maps", .draw = home_draw, .tap = home_tap, .tick = home_tick };
 
 // ---- Behind every screen ------------------------------------------------------------------------------------------
 static void bar_poll(void)		// something the bar shows has changed
@@ -539,6 +636,7 @@ static void declination_poll(void)	// the variation the bearings use, once there
 
 void p4_poll(void)
 {
+	dm32_app_poll();
 	compass_poll();
 	bar_poll();
 	clock_poll();

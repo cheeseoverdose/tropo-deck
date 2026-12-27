@@ -89,6 +89,26 @@ void hw_sd_retry(void);
 // space: what is free is wanted too (it is counted in a while, by the card's own task: free_known says when)
 void hw_sd_info(sd_info_t *i, bool space);
 
+// ---- The USB socket -----------------------------------------------------------------------------------------------
+// The wide socket (USB-A) is a host port: what goes into it here is a USB serial cable, which is what the DM-32UV's
+// programming cable is (hw_p4_usb.c). The socket has 5 V for it only while the board is fed 5 V through one of its
+// USB-C sockets: on the battery connector's cell alone there is none, and a cable in it isn't seen
+enum { USB_NONE, USB_OTHER, USB_SERIAL };	// nothing in it; something that isn't a serial cable; a serial cable, open
+typedef struct {
+	uint8_t state;			// USB_*
+	uint16_t vid, pid;
+	char chip[16];			// the cable's chip, in a word: CH340, CP210x, FTDI, PL2303, CDC
+	uint32_t plugs;			// counts whatever is put in
+	char why[56];			// what was the matter with the last thing that couldn't be used, or ""
+} hw_usb_t;
+void hw_usb_start(void);		// the port is wanted: it and its tasks are started (nothing runs before the first time)
+void hw_usb_stop(void);			// ... and no longer: its cable is let go and the port shut down, its electronics off
+void hw_usb_info(hw_usb_t *u);
+// What has come down the cable, up to max, waiting at most wait_ms for the first of it. 0: nothing; below 0: no cable
+int hw_usb_read(uint8_t *b, int max, uint32_t wait_ms);
+bool hw_usb_write(const uint8_t *b, int n);	// false: no cable, or it didn't go
+void hw_usb_drop(void);			// what has come and wasn't read is thrown away
+
 // ---- The motion sensor --------------------------------------------------------------------------------------------
 // In the sensor's own axes, X towards the top of the screen: gravity's reaction in g (up is where it points), and the
 // magnetic field in microtesla with nothing taken out of it (compass.h does that)

@@ -51,6 +51,62 @@ void hw_flush(void)
 }
 void hw_screen_on(bool on) { sim_screen_on = on; }
 
+// ---- The USB socket: a made-up DM-32UV on a made-up cable (fake_dm32.h) --------------------------------------------
+#include "fake_dm32.h"
+int sim_usb = USB_NONE;			// what is in the socket
+uint32_t sim_usb_plugs;
+bool sim_usb_on;			// the port is running: nothing in the socket is seen while it isn't
+int sim_usb_starts, sim_usb_stops;
+void hw_usb_start(void)
+{
+	if (!sim_usb_on)
+		sim_usb_starts++;
+	sim_usb_on = true;
+}
+void hw_usb_stop(void)
+{
+	if (sim_usb_on)
+		sim_usb_stops++;
+	sim_usb_on = false;
+	fake_drop();
+}
+void hw_usb_info(hw_usb_t *u)
+{
+	memset(u, 0, sizeof(*u));
+	if (!sim_usb_on)
+		return;
+	u->state = (uint8_t)sim_usb;
+	u->plugs = sim_usb_plugs;
+	if (sim_usb == USB_SERIAL) {
+		u->vid = 0x1A86;
+		u->pid = 0x7523;
+		snprintf(u->chip, sizeof(u->chip), "CH340");
+	} else if (sim_usb == USB_OTHER) {
+		u->vid = 0x0781;
+		u->pid = 0x5581;
+		snprintf(u->why, sizeof(u->why), "A memory stick, not a serial cable");
+	}
+}
+int hw_usb_read(uint8_t *b, int max, uint32_t wait_ms)
+{
+	if (!sim_usb_on || sim_usb != USB_SERIAL)
+		return -1;
+	int n = fake_take(b, max);
+	if (!n) {			// nothing came in that time: on the radio the cable's own task would have waited it out
+		sim_ms += wait_ms ? wait_ms : 1;
+		FK.ms += wait_ms ? wait_ms : 1;
+	}
+	return n;
+}
+bool hw_usb_write(const uint8_t *b, int n)
+{
+	if (!sim_usb_on || sim_usb != USB_SERIAL)
+		return false;
+	fake_feed(b, n);
+	return true;
+}
+void hw_usb_drop(void) { fake_drop(); }
+
 // ---- The rest -----------------------------------------------------------------------------------------------------
 bool sim_ext_antenna;
 int sim_buzzes, sim_ma = -180;

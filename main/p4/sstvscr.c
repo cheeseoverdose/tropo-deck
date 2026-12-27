@@ -131,8 +131,8 @@ static void go(void)
 		return;
 	if (!me[0]) {
 		ui_toast("Set your callsign first");
-	} else if (!S.radio_on || !R.present) {
-		ui_toast("The radio is off");
+	} else if (!p4_radio_on() || !R.present) {
+		ui_toast("%s", p4_radio_off());
 	} else if (cw_on()) {
 		ui_toast("CW mode is on");
 	} else if (companion_going()) {

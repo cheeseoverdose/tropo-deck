@@ -62,9 +62,35 @@ void ui_start(scr_t *const roots[TAB_N]);
 bool ui_loop(void);			// one pass: fingers, ticks, a picture when one is due. True: something is moving
 void ui_tab(int tab);			// to a tab's own screen; everything over it closes
 int ui_tab_now(void);
+
+// ---- Apps ---------------------------------------------------------------------------------------------------------
+// The tabs at the bottom are one app's. ui_start's five are the first app, Tropo complete, and the only one until
+// ui_app puts another's in their place: the same screens can then be another app's tabs, or come up over them
+typedef struct {
+	const char *name;		// under its icon
+	uint8_t icon;
+	scr_t *root;
+} ui_tabdef_t;
+typedef struct {
+	const char *name;
+	const ui_tabdef_t *tabs;
+	int n;				// 1 to TAB_N
+	bool apps;			// a button at the left of its tabs that goes to the apps (ui_apps_hook)
+	void (*badges)(int n[TAB_N]);	// how many new things each tab has, or NULL
+	void (*opened)(void);		// it has come up, and ...
+	void (*closed)(void);		// ... another is about to
+} ui_app_t;
+void ui_app(const ui_app_t *a);		// its tabs take over: every screen closes, and its first tab's comes up
+const ui_app_t *ui_app_now(void);
+const ui_app_t *ui_app_complete(void);	// ui_start's
+// To a screen that is a tab of some apps: its tab in an app that has it, and over whatever is up in one that hasn't
+void ui_go(scr_t *root);
+// What the apps button does, and holding a finger on the bar at the very top, which every app has. NULL: nothing
+void ui_apps_hook(void (*open)(void));
 void ui_push(scr_t *s);
 void ui_pop(void);
 void ui_pop_to(scr_t *s);		// everything over s closes
+int ui_depth(void);			// how many screens are up: 1 is a tab's own
 scr_t *ui_top(void);
 bool ui_shown(const scr_t *s);		// it is on top, with no sheet over it
 void ui_dirty(void);			// draw it again

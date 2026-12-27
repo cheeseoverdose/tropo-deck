@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 #include "ui.h"
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -13,7 +14,7 @@
 #define DIM_MS		6000u		// the light goes down this long before the screen sleeps
 
 // The toolkit's own zones
-enum { OWN_BACK = 10000, OWN_TAB, OWN_SHEET, OWN_SHEET_OUT, OWN_YES, OWN_NO, OWN_BANNER, OWN_TOAST };
+enum { OWN_BACK = 10000, OWN_TAB, OWN_SHEET, OWN_SHEET_OUT, OWN_YES, OWN_NO, OWN_BANNER, OWN_TOAST, OWN_APPS, OWN_APPS_HOLD };
 
 typedef struct {
 	int16_t x, y, w, h;
@@ -29,7 +30,10 @@ static int nzone;
 
 static scr_t *stack[12];
 static int depth;
-static scr_t *roots[TAB_N];
+static const ui_app_t *app;		// whose tabs are at the bottom
+static ui_tabdef_t first_tabs[TAB_N];	// ui_start's, which is Tropo complete
+static ui_app_t first;
+static void (*apps_hook)(void);
 static int tab;
 static volatile bool dirty_task;
 static bool dirty;
@@ -216,7 +220,7 @@ void ui_pop_to(scr_t *s)
 
 void ui_tab(int t)
 {
-	if (t < 0 || t >= TAB_N)
+	if (t < 0 || t >= app->n)
 		return;
 	bool same = t == tab && depth == 1;
 	drop_fingers();
@@ -226,15 +230,57 @@ void ui_tab(int t)
 		stack[0]->close(stack[0]);
 	tab = t;
 	depth = 1;
-	stack[0] = roots[t];
+	stack[0] = app->tabs[t].root;
 	if (same)		// its tab again: back to the top of it
 		stack[0]->scroll = 0;
 	shown();
 }
 
+const ui_app_t *ui_app_now(void) { return app; }
+const ui_app_t *ui_app_complete(void) { return &first; }
+void ui_apps_hook(void (*open)(void)) { apps_hook = open; }
+
+void ui_app(const ui_app_t *a)
+{
+	if (!a || a->n < 1 || a->n > TAB_N)
+		return;
+	const ui_app_t *was = app;
+	sheet.kind = SH_NONE;
+	drop_fingers();
+	while (depth > 1)
+		pop_one();
+	if (depth && stack[0]->close)
+		stack[0]->close(stack[0]);
+	depth = 0;
+	tab = -1;
+	if (was && was != a && was->closed)
+		was->closed();
+	app = a;
+	if (was != a && a->opened)
+		a->opened();
+	ui_tab(0);
+}
+
+void ui_go(scr_t *root)
+{
+	for (int i = 0; i < app->n; i++)
+		if (app->tabs[i].root == root) {
+			ui_tab(i);
+			return;
+		}
+	ui_push(root);			// not one of this app's tabs: over what is up, with the way back
+}
+
+int ui_depth(void) { return depth; }
+
 void ui_start(scr_t *const r[TAB_N])
 {
-	memcpy(roots, r, sizeof(roots));
+	static const char *const names[TAB_N] = { "Home", "Map", "Nav", "Messages", "Stations" };
+	static const uint8_t icons[TAB_N] = { IC_HOME, IC_MAP, IC_COMPASS, IC_MESSAGE, IC_STATIONS };
+	for (int i = 0; i < TAB_N; i++)
+		first_tabs[i] = (ui_tabdef_t){ .name = names[i], .icon = icons[i], .root = r[i] };
+	first = (ui_app_t){ .name = "Tropo", .tabs = first_tabs, .n = TAB_N, .badges = app_tab_badges };
+	app = &first;
 	depth = 0;
 	tab = -1;
 	memset(&sheet, 0, sizeof(sheet));
@@ -255,8 +301,8 @@ static void go_back(void)
 	}
 	if (depth > 1)
 		ui_pop();
-	else if (tab != TAB_HOME)
-		ui_tab(TAB_HOME);
+	else if (tab != 0)		// (the first tab is an app's home)
+		ui_tab(0);
 }
 
 // ---- Zones --------------------------------------------------------------------------------------------------------
@@ -333,7 +379,11 @@ static void own_tap(int id, int arg)
 			banner.tapped();
 		break;
 	case OWN_TOAST: toast[0] = 0; break;
-	default: break;
+	case OWN_APPS:
+		if (apps_hook)
+			apps_hook();
+		break;
+	default: break;		// (OWN_APPS_HOLD: the top bar does nothing when it is only tapped)
 	}
 }
 
@@ -583,6 +633,8 @@ static void fingers(uint32_t now)
 			dirty = true;
 			if (p->z.id < OWN_BACK && ui_top()->hold)
 				ui_top()->hold(ui_top(), p->z.id, p->z.arg);
+			else if (p->z.id == OWN_APPS_HOLD && apps_hook)
+				apps_hook();
 		}
 		if ((p->z.flags & Z_REPEAT) && since(now, p->t0) >= 400u && now - p->trep >= 80u) {
 			p->rep = true;
@@ -594,7 +646,8 @@ static void fingers(uint32_t now)
 
 // ---- The body -----------------------------------------------------------------------------------------------------
 static int cur_y;
-static int card_y = -1;			// where the card being drawn began
+#define NO_CARD INT_MIN
+static int card_y = NO_CARD;		// where the card being drawn began: over the top of the glass, when it is scrolled that far
 static bool card_first;
 
 int ui_y(void) { return cur_y; }
@@ -657,9 +710,9 @@ void ui_bar(int x, int y, int w, int h, int pct, uint16_t c)
 
 void ui_card_end(void)
 {
-	if (card_y >= 0 && cur_y > card_y)
+	if (card_y != NO_CARD && cur_y > card_y)
 		ui_corners(UI_SIDE, card_y, UI_W, cur_y - card_y, 20, th.bg);
-	card_y = -1;
+	card_y = NO_CARD;
 }
 
 static void chevron(int x, int cy, uint16_t c)
@@ -676,7 +729,7 @@ static void switch_at(int x, int cy, bool on, bool off)
 
 void ui_row(int id, int arg, const row_t *r)
 {
-	bool alone = card_y < 0;
+	bool alone = card_y == NO_CARD;
 	if (alone)
 		ui_card();
 	int h = r->sub && r->sub[0] ? 108 : 88, y = cur_y;
@@ -739,7 +792,7 @@ void ui_row(int id, int arg, const row_t *r)
 
 void ui_slider(int id, const char *label, const char *value, int v, int lo, int hi)
 {
-	bool alone = card_y < 0;
+	bool alone = card_y == NO_CARD;
 	if (alone)
 		ui_card();
 	int h = 118, y = cur_y, x = UI_SIDE;
@@ -1000,21 +1053,39 @@ static void draw_toast(int bottom)
 	ui_zone(OWN_TOAST, 0, x - 26, y, tw + 52, h + 28, 0);
 }
 
+#define APPS_W 84			// the button at the left of an app's tabs that goes to the apps
 static void draw_tabs(void)
 {
-	static const char *const names[TAB_N] = { "Home", "Map", "Nav", "Messages", "Stations" };
-	static const uint8_t icons[TAB_N] = { IC_HOME, IC_MAP, IC_COMPASS, IC_MESSAGE, IC_STATIONS };
 	int badge[TAB_N] = { 0 };
-	app_tab_badges(badge);
-	int y = LCD_H - UI_TABS;
+	if (app->badges)
+		app->badges(badge);
+	int y = LCD_H - UI_TABS, n = app->n, left = 0, room = LCD_W, words = 0;
 	d_fill(0, y, LCD_W, UI_TABS, th.bar);
-	for (int i = 0; i < TAB_N; i++) {
-		int x = i * LCD_W / TAB_N, w = LCD_W / TAB_N, cx = x + w / 2;
+	if (app->apps) {
+		if (ui_down(OWN_APPS, 0))
+			d_round(APPS_W / 2 - 36, y + 8, 72, 52, 26, d_mix(th.bar, th.barfg, 6));
+		d_icon(IC_APPS, 48, APPS_W / 2 - 24, y + 10, th.bardim);
+		d_text_c(&f24, APPS_W / 2, y + 62, "Apps", th.bardim);
+		d_fill(APPS_W - 1, y + 16, 2, UI_TABS - 32, d_mix(th.bar, th.barfg, 6));
+		ui_zone(OWN_APPS, 0, 0, y, APPS_W, UI_TABS, 0);
+		left = APPS_W;
+		room = LCD_W - APPS_W;
+		// each tab as wide as its name and its share of what is over: five names don't fit five equal parts
+		for (int i = 0; i < n; i++)
+			words += d_textw(&f24, app->tabs[i].name);
+	}
+	for (int i = 0, x = left; i < n; i++) {
+		int w = app->apps ? d_textw(&f24, app->tabs[i].name) + (room - words) / n : LCD_W / n;
+		if (!app->apps)
+			x = i * LCD_W / n;
+		else if (i == n - 1)
+			w = LCD_W - x;
+		int cx = x + w / 2, pill = w < 92 ? w - 8 : 84;
 		bool on = i == tab, down = ui_down(OWN_TAB, i);
 		if (on || down)
-			d_round(cx - 42, y + 8, 84, 52, 26, on ? (th_night ? th.acc : RGB(0, 110, 70)) : d_mix(th.bar, th.barfg, 6));
-		d_icon(icons[i], 48, cx - 24, y + 10, on ? th.accfg : th.barfg);
-		d_text_c(&f24, cx, y + 62, names[i], on ? th.barfg : th.bardim);
+			d_round(cx - pill / 2, y + 8, pill, 52, 26, on ? (th_night ? th.acc : RGB(0, 110, 70)) : d_mix(th.bar, th.barfg, 6));
+		d_icon(app->tabs[i].icon, 48, cx - 24, y + 10, on ? th.accfg : th.barfg);
+		d_text_c(&f24, cx, y + 62, app->tabs[i].name, on ? th.barfg : th.bardim);
 		if (badge[i]) {
 			char b[8];
 			snprintf(b, sizeof(b), "%d", badge[i] > 99 ? 99 : badge[i]);
@@ -1023,6 +1094,7 @@ static void draw_tabs(void)
 			d_text_c(&f24, cx + 12 + (bw < 32 ? 16 : bw / 2), y + 4, b, RGB(20, 20, 20));
 		}
 		ui_zone(OWN_TAB, i, x, y, w, UI_TABS, 0);
+		x += w;
 	}
 }
 
@@ -1063,7 +1135,7 @@ void ui_redraw(void)
 	if (!plain && s->scroll > 0 && !s->content) {	// opened part way down: how long it is has to be known first
 		d_clip(0, 0, 0, 0);
 		cur_y = 0;
-		card_y = -1;
+		card_y = NO_CARD;
 		s->draw(s);
 		s->content = cur_y + 14 + 24;
 		nzone = 0;
@@ -1075,7 +1147,7 @@ void ui_redraw(void)
 		s->scroll = s->content > bottom - top ? (float)(s->content - (bottom - top)) : 0;
 	cur_y = top - (plain ? 0 : (int)s->scroll);
 	int began = cur_y;
-	card_y = -1;
+	card_y = NO_CARD;
 	if (!plain)
 		cur_y += 14;
 	s->draw(s);
@@ -1099,6 +1171,8 @@ void ui_redraw(void)
 		s->foot(s, bottom);
 	}
 	app_status_bar();
+	if (apps_hook)			// a finger held on the bar at the very top: to the apps, from any of them
+		ui_zone(OWN_APPS_HOLD, 0, 0, 0, LCD_W, UI_STATUS, Z_HOLD);
 	if (!(s->flags & SCR_FULL))
 		draw_title(s);
 	if (!(s->flags & SCR_NOTABS))

@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
-# ESP-Hosted, for the T-Display P4
+# Espressif's parts for the T-Display P4: ESP-Hosted, and USB serial cables
+
+## ESP-Hosted
 
 The T-Display P4's ESP32-P4 has no Wi-Fi and no Bluetooth: they are in an ESP32-C6 beside it, which runs Espressif's
 ESP-Hosted firmware (LilyGO calls it the network adapter; `docs/t-display-p4.md`). These two components are this
@@ -28,3 +30,33 @@ Both are Apache-2.0 (`LICENSES/Apache-2.0.txt`; each folder has its own copy too
 To take a newer one: copy the same folders from the new commit, make the one change above, and put the commit here.
 The C6's firmware should be of the same version as this side, which is 2.12.3
 (`esp_hosted/host/esp_hosted_host_fw_ver.h`); Settings > Hardware on the radio shows what the C6 has.
+
+## USB serial cables
+
+The T-Display P4's wide USB socket is a host port, and what goes into it is a DM-32UV's programming cable: a USB
+serial cable (`main/p4/hw_p4_usb.c`, `docs/t-display-p4.md`). ESP-IDF has the host side of USB; the drivers that open
+a serial cable on it are Espressif's, from [esp-usb](https://github.com/espressif/esp-usb), commit
+`0a9b6faa043c1112df9ae6ef72c7234c3ff9f932`, folder `host/class/cdc/`:
+
+| Folder | What | Version |
+|---|---|---|
+| `usb_host_cdc_acm/` | a cable that follows the USB serial class (CDC-ACM), and the transfers under the other three | 2.5.0 |
+| `usb_host_ch34x_vcp/` | CH340 and CH341 | 2.2.1 |
+| `usb_host_cp210x_vcp/` | CP210x | 2.2.0 |
+| `usb_host_ftdi_vcp/` | FT232 and FT231X | 2.1.1 |
+
+All four are Apache-2.0 (each folder has its copy of the license).
+
+- Taken: the `.c` files, `include/`, `usb_host_cdc_acm`'s `interface/` and `private_include/`, the build file and the
+  license. Left out: the tests, the examples, the change logs and `idf_component.yml`, which asks the registry for
+  things.
+- Changed: the three cable chips' `CMakeLists.txt` name `usb_host_cdc_acm` as what they need, which their own copies
+  leave to the component manager.
+- Changed: `usb_host_cdc_acm/cdc_acm_host.c`, in two places (marked "Tropo Deck"):
+  - `cdc_acm_start()`, and the small `cdc_acm_release_idle()` above it. A cable pulled out in the instant between its
+    interface being claimed and its first read being asked for made Espressif's code restart the chip
+    (`ESP_ERROR_CHECK`). Here it is an error like any other: what had started is cancelled and called back, the
+    interface is let go, and opening the cable fails.
+  - `usb_event_cb()`. Something put in or pulled out while the driver was being shut down was handled through a pointer
+    that was no longer there. Here the pointer is read once, and with no driver left the event is dropped.
+- Nothing else in them is touched.

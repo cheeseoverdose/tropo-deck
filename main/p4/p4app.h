@@ -50,7 +50,26 @@ void p4_antenna(void);
 void p4_antenna_ask(void);
 
 // ---- The screens --------------------------------------------------------------------------------------------------
-extern scr_t scr_home, scr_map, scr_nav, scr_msgs, scr_stas;	// the tabs'
+extern scr_t scr_home, scr_map, scr_nav, scr_msgs, scr_stas;	// the tabs' (Tropo complete's)
+extern scr_t scr_radio_home, scr_gps_home;			// the homes of the 433 radio's app and of GPS and maps'
+
+// ---- The apps (launch.c) ------------------------------------------------------------------------------------------
+// Tropo complete, as it always was; and three that each do one of its jobs: the radio inside, the DM-32UV on the USB
+// socket, and where you are. The start screen picks one; from any of them it is a touch, or a hold on the top bar, away
+void apps_start(void);			// once the screens have started: the start screen, and the ways back to it
+void apps_open(void);			// to the start screen
+extern const ui_app_t app_radio, app_maps, app_dm32, app_picker;
+// The DM-32UV's (dmscr.c)
+bool dm32_app_up(void);			// its app is the one that is up
+bool dm32_app_linked(void);		// the USB port and the link are on: its app is up, or they are left on
+bool dm32_app_ready(void);		// ... and the radio answers on its cable
+void dm32_app_boot(void);		// once the screens have started: the port and the link, if they are left on
+void dm32_app_line(char *b, size_t n, bool *hot);	// what the start screen says of it, "" with the port off
+void dm32_app_poll(void);		// from the main loop
+// The radio is on: switched on in Settings, and not held off for a DM-32UV on its cable (dmscr.c). What to say if not
+static inline bool p4_radio_on(void) { return S.radio_on && !radio_parked(); }
+static inline const char *p4_radio_off(void) { return radio_parked() ? "The radio is held off for the DM-32" : "The radio is off"; }
+void dm32_task_start(void);		// the cable's own task, which only calls dm32_step (p4_main.c; the tests step it)
 void map_layers_menu(void);			// a sheet of the packs on the card, and of what is drawn over them
 void scr_map_station(const char *call);		// the map on a station heard, picked
 void scr_map_wpt(uint16_t number);		// ... on a waypoint
@@ -69,6 +88,7 @@ void scr_photo_for(const char *to);		// a sheet: take one, or choose one, for a 
 void scr_photo_send(const photo_id_t *id, const char *to);
 void scr_sstv_open(const photo_id_t *id);
 void scr_map_photo(const photo_id_t *id);	// the map where it was taken, picked
+void scr_map_spot(int32_t lat, int32_t lon, const char *name);	// the map on a place that isn't this radio's, named
 // A sheet of the stations heard, and a callsign to type. now: the one it is now, or NULL. cb: the one chosen
 void scr_choose_station(const char *title, const char *now, void (*cb)(const char *call));
 void photos_poll(void);

@@ -439,6 +439,7 @@ static void refresh_pins(void)
 // ---- What is picked -----------------------------------------------------------------------------------------------
 enum { SEL_NONE, SEL_STA, SEL_WPT, SEL_SPOT, SEL_PHOTO };
 static struct { uint8_t kind; char call[TL_CALL_LEN]; uint16_t num; int32_t lat, lon; photo_id_t photo; } sel;
+static char spot_name[NAV_NAME_LEN + 1];	// what a spot shown from elsewhere is called (scr_map_spot); "" one held here
 
 static bool on_map(float x, float y, float m)
 {
@@ -761,7 +762,8 @@ static void draw_credit(int x, int y)
 }
 
 // ---- The card at the bottom: what is picked, or the middle when the map has been moved ----------------------------
-enum { M_LAYERS = 1, M_IN, M_OUT, M_ME, M_GUIDE, M_CLOSE, M_MSG, M_GO, M_MORE, M_MARK, M_PANEL, M_OPEN, M_SEND, M_SEA };
+enum { M_LAYERS = 1, M_IN, M_OUT, M_ME, M_GUIDE, M_CLOSE, M_MSG, M_GO, M_MORE, M_MARK, M_PANEL, M_OPEN, M_SEND, M_SEA,
+       M_BACK };
 #define PANEL_H 206
 
 // Is there anything to say in it? (What was picked may have gone meanwhile)
@@ -854,6 +856,11 @@ static void panel(const nav_view_t *v)
 			sel.lon = lon;
 		}
 		fmt_away(name, sizeof(name), v, lat, lon);
+		if (sel.kind == SEL_SPOT && spot_name[0]) {	// one with a name: the name first, then how far it is
+			char away[sizeof(name)];
+			memcpy(away, name, sizeof(away));
+			snprintf(name, sizeof(name), "%s%s%s", spot_name, away[0] ? "  " : "", away);
+		}
 		if (!name[0])
 			snprintf(name, sizeof(name), "%s", sel.kind == SEL_SPOT ? "This spot" : "The middle");
 		fmt_grid(line, sizeof(line), lat, lon);
@@ -1400,6 +1407,11 @@ static void map_draw(scr_t *s)
 	if (up)
 		panel(&v);
 	bottom -= up;
+	int note_x = 14;
+	if (ui_depth() > 1) {		// over another app's screen, not a tab of its own: the way back, under the guide
+		ui_icon_button(M_BACK, 14, MAP_Y + (guided ? 126 : 14), 82, IC_BACK, false);
+		note_x = 110;
+	}
 	ui_icon_button(M_LAYERS, LCD_W - 96, MAP_Y + 14, 82, IC_LAYERS, false);
 	if (tiles_has(TILES_SEA) && !sea_only())
 		ui_icon_button(M_SEA, LCD_W - 96, MAP_Y + 14 + 82 + 14, 82, IC_WAVES, sea_on());
@@ -1407,10 +1419,10 @@ static void map_draw(scr_t *s)
 	ui_icon_button(M_OUT, LCD_W - 96, bottom - 82 * 2 - 14, 82, IC_MINUS, false);
 	ui_icon_button(M_IN, LCD_W - 96, bottom - 82 * 3 - 28, 82, IC_PLUS, false);
 	if (!tiles_any())
-		d_plate(&f24, 14, MAP_Y + (guided ? 128 : 34), hw_sd_ok() ? "No map pack on the card" : "No microSD card: no map",
+		d_plate(&f24, note_x, MAP_Y + (guided ? 128 : 34), hw_sd_ok() ? "No map pack on the card" : "No microSD card: no map",
 			th.fg, th.card);
 	else if (!fix && !guided)
-		d_plate(&f24, 14, MAP_Y + 34, "Waiting for a GPS fix", th.fg, th.card);
+		d_plate(&f24, note_x, MAP_Y + 34, "Waiting for a GPS fix", th.fg, th.card);
 }
 
 static void go_to(void)
@@ -1418,6 +1430,8 @@ static void go_to(void)
 	char name[NAV_NAME_LEN + 1] = "MAP";
 	if (sel.kind == SEL_PHOTO)
 		snprintf(name, sizeof(name), "PHOTO");
+	else if (sel.kind == SEL_SPOT && spot_name[0])
+		snprintf(name, sizeof(name), "%s", spot_name);
 	app_lock();
 	if (sel.kind == SEL_WPT) {
 		navigate_goto_wpt(sel.num);
@@ -1475,8 +1489,11 @@ static void map_tap(scr_t *s, int id, int arg)
 		else
 			scr_station_open(sel.call);
 		break;
+	case M_BACK: ui_pop(); break;
 	case M_MARK: {
 		char name[NAV_NAME_LEN + 1] = "";
+		if (sel.kind == SEL_SPOT)
+			snprintf(name, sizeof(name), "%s", spot_name);
 		app_lock();
 		uint16_t n = navigate_mark_at(sel.lat, sel.lon, name);
 		app_unlock();
@@ -1507,6 +1524,7 @@ static void map_tick(scr_t *s)
 		hw_buzz(20);
 		from_screen(down_x, down_y, &sel.lat, &sel.lon);
 		sel.kind = SEL_SPOT;
+		spot_name[0] = 0;
 		ui_dirty();
 	}
 	if (zooming) {
@@ -1617,7 +1635,7 @@ void scr_map_station(const char *call)
 		return;
 	}
 	P4.map_show |= MAPS_STATIONS;
-	ui_tab(TAB_MAP);
+	ui_go(&scr_map);
 	look_at(lat, lon);
 	sel.kind = SEL_STA;
 	snprintf(sel.call, sizeof(sel.call), "%s", call);
@@ -1632,7 +1650,7 @@ void scr_map_wpt(uint16_t number)
 	if (!ok)
 		return;
 	P4.map_show |= MAPS_WAYPOINTS;
-	ui_tab(TAB_MAP);
+	ui_go(&scr_map);
 	look_at(w.lat, w.lon);
 	sel.kind = SEL_WPT;
 	sel.num = number;
@@ -1646,7 +1664,7 @@ void scr_map_photo(const photo_id_t *id)
 		return;
 	P4.map_show &= (uint8_t)~MAPS_NO_PHOTOS;
 	pins_ok = false;
-	ui_tab(TAB_MAP);
+	ui_go(&scr_map);
 	look_at(p.i.lat, p.i.lon);
 	sel.kind = SEL_PHOTO;
 	sel.photo = me;
@@ -1656,7 +1674,19 @@ void scr_map_open(bool heard)
 {
 	if (heard)
 		P4.map_show |= MAPS_STATIONS;
-	ui_tab(TAB_MAP);
+	ui_go(&scr_map);
+}
+
+// A place that is none of this radio's own (the DM-32UV's position, one of its waypoints): shown as a spot held on the
+// map is, with its name, to go to or to mark
+void scr_map_spot(int32_t lat, int32_t lon, const char *name)
+{
+	ui_go(&scr_map);
+	look_at(lat, lon);
+	sel.kind = SEL_SPOT;
+	sel.lat = lat;
+	sel.lon = lon;
+	snprintf(spot_name, sizeof(spot_name), "%s", name ? name : "");
 }
 
 void scr_map_show_station(const char *call) { scr_map_station(call); }

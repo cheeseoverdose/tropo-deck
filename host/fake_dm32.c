@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+// A DM-32UV running Tropo, as far as its programming cable goes (fake_dm32.h)
+#include "fake_dm32.h"
+#include "dm32_link.h"
+#include <stdio.h>
+#include <string.h>
+
+fake_dm32_t FK;
+
+static uint8_t in[512], out[8192];
+static int nin, nout;
+static uint8_t stage[330];		// PUT's pieces (AX25_FRAME_MAX)
+static uint8_t last_seq;
+
+void fake_drop(void) { nout = 0; }
+int fake_waiting(void) { return nout; }
+
+int fake_take(uint8_t *b, int max)
+{
+	int n = nout < max ? nout : max;
+	memcpy(b, out, (size_t)n);
+	memmove(out, out + n, (size_t)(nout - n));
+	nout -= n;
+	return n;
+}
+
+void fake_wpts(int n)
+{
+	FK.nwpts = n > FK_WPTS ? FK_WPTS : n;
+	for (int i = 0; i < FK.nwpts; i++) {
+		FK.wpt[i].number = (uint16_t)(i + 1);
+		FK.wpt[i].symbol = (uint8_t)(i % 7 == 3 ? 1 : 0);
+		FK.wpt[i].lat = -376690000 - i * 9000;
+		FK.wpt[i].lon = 1751440000 + i * 12000;
+		FK.wpt[i].alt = (int16_t)(i % 5 == 4 ? INT16_MIN : 20 + i);
+		FK.wpt[i].time = 850000000u + (uint32_t)i * 600u;
+		if (i == 0)
+			snprintf(FK.wpt[i].name, sizeof(FK.wpt[i].name), "CARPARK");
+		else if (i == 1)
+			snprintf(FK.wpt[i].name, sizeof(FK.wpt[i].name), "SUMMIT");
+		else if (i % 9 == 0)
+			FK.wpt[i].name[0] = 0;		// one without a name
+		else
+			snprintf(FK.wpt[i].name, sizeof(FK.wpt[i].name), "WP%03dLONGX", i + 1);	// ten characters
+	}
+}
+
+void fake_courses(int n)
+{
+	FK.ncourses = n > FK_COURSES ? FK_COURSES : n;
+	for (int i = 0; i < FK.ncourses; i++) {
+		FK.crs[i].number = (uint16_t)(i + 1);
+		snprintf(FK.crs[i].name, sizeof(FK.crs[i].name), i ? "LOOP %d" : "RIDGE", i);
+		FK.crs[i].n = (uint8_t)(i == 2 ? 50 : 2 + i % 6);
+		for (int k = 0; k < FK.crs[i].n; k++)
+			FK.crs[i].wpt[k] = (uint16_t)(1 + (i + k) % (FK.nwpts ? FK.nwpts : 1));
+	}
+}
+
+void fake_reset(void)
+{
+	memset(&FK, 0, sizeof(FK));
+	nin = nout = 0;
+	FK.on = FK.tropo = FK.has_nav = FK.has_pkt = FK.has_aprs = true;
+	snprintf(FK.board, sizeof(FK.board), "DM-32UV");
+	snprintf(FK.git, sizeof(FK.git), "bde55720");
+	snprintf(FK.release, sizeof(FK.release), "v26.12");
+	snprintf(FK.features, sizeof(FK.features), "FM,SUBTONE,DMR,APRS,PACKET,NAVIGATE,NAV_FORGET,SSTV,HOST_VOICE,CPS_FAST,"
+		 "HOSTLINK,DEBUGLINK");
+	FK.ms = 754321;
+	snprintf(FK.state, sizeof(FK.state), "idle");
+	snprintf(FK.mode, sizeof(FK.mode), "fm");
+	snprintf(FK.zone, sizeof(FK.zone), "Waikato");
+	snprintf(FK.channel, sizeof(FK.channel), "Hamilton 690");
+	snprintf(FK.power, sizeof(FK.power), "5 W");
+	FK.number = 12;
+	FK.rx_hz = 146900000;
+	FK.tx_hz = 146300000;
+	FK.rssi = -118;
+	FK.battery = true;
+	FK.bat_pct = 82;
+	FK.bat_mv = 7900;
+	FK.nav_area = FK.fix = FK.had_fix = FK.recording = true;
+	FK.lat = -376712345;		// Hakarimata
+	FK.lon = 1751456789;
+	FK.alt = 374;
+	FK.time = 851773800u;		// 2026-12-27 08:30 NZDT
+	FK.kmh = 4;
+	FK.course = 62;
+	FK.hdop10 = 9;
+	FK.sats = 11;
+	FK.fix_age_ms = 400;
+	FK.points = 1234;
+	FK.capacity = 6885;
+	FK.odo_m = 5230;
+	FK.moving_s = 4200;
+	FK.stopped_s = 660;
+	FK.max_kmh = 7;
+	FK.alt_max = 374;
+	FK.alt_min = 18;
+	FK.ascent_m = 410;
+	FK.descent_m = 55;
+	fake_wpts(2);
+	fake_courses(1);
+	snprintf(FK.call, sizeof(FK.call), "ZL1TST-7");
+	snprintf(FK.block, sizeof(FK.block), "ok");
+	FK.aprs_hz = 144575000;
+	FK.pos_valid = true;
+	FK.next_s = 540;
+	FK.ssid = 7;
+	FK.aprs_tx = 1;
+	snprintf(FK.rf_fail, sizeof(FK.rf_fail), "none");
+	snprintf(FK.path, sizeof(FK.path), "WIDE1-1,WIDE2-1");
+	snprintf(FK.symbol, sizeof(FK.symbol), "/[");
+	FK.msg_serial = 5;
+}
+
+// ---- The messages list, newest first ------------------------------------------------------------------------------
+static fk_msg_t *msg_push(void)
+{
+	if (FK.nmsg == FK_MSGS)
+		FK.nmsg--;		// the oldest makes way
+	memmove(&FK.msg[1], &FK.msg[0], sizeof(FK.msg[0]) * (size_t)FK.nmsg);
+	FK.nmsg++;
+	memset(&FK.msg[0], 0, sizeof(FK.msg[0]));
+	FK.msg[0].ms = FK.ms;
+	FK.msg_serial++;
+	return &FK.msg[0];
+}
+
+void fake_msg_in(const char *from, const char *text)
+{
+	static int no = 40;
+	fk_msg_t *m = msg_push();
+	m->state = 0;
+	snprintf(m->from, sizeof(m->from), "%s", from);
+	snprintf(m->msgno, sizeof(m->msgno), "%d", ++no);
+	snprintf(m->text, sizeof(m->text), "%s", text);
+}
+
+void fake_msg_end(int state)
+{
+	for (int i = 0; i < FK.nmsg; i++)
+		if (FK.msg[i].state == 1) {
+			FK.msg[i].state = (uint8_t)state;
+			FK.msg_serial++;
+		}
+	FK.msg_pending = false;
+}
+
+// ---- Answers ------------------------------------------------------------------------------------------------------
+static void send_frame(uint8_t cmd, uint8_t seq, const uint8_t *payload, int n)
+{
+	uint8_t f[DL_FRAME_MAX];
+	if (FK.drop > 0) {
+		FK.drop--;
+		return;
+	}
+	if (FK.stale > 0) {		// an answer to the request before, come late
+		FK.stale--;
+		uint8_t old[1] = { 0 };
+		int k = dl_frame(f, cmd, (uint8_t)(seq - 1), old, 1);
+		memcpy(out + nout, f, (size_t)k);
+		nout += k;
+	}
+	if (FK.noise > 0) {		// line noise, a start that isn't one among it
+		FK.noise--;
+		static const uint8_t junk[9] = { 0x00, 0xA5, 0x11, 0xFF, 0xA5, 0x5A, 0x99, 0xA5, 0x00 };
+		memcpy(out + nout, junk, sizeof(junk));
+		nout += (int)sizeof(junk);
+	}
+	int k = dl_frame(f, cmd, seq, payload, n);
+	if (FK.garble > 0) {
+		FK.garble--;
+		f[k - 1] ^= 0x40;
+	}
+	if (nout + k > (int)sizeof(out))
+		return;
+	memcpy(out + nout, f, (size_t)k);
+	nout += k;
+}
+
+static int text_add(uint8_t *p, int at, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+#include <stdarg.h>
+static int text_add(uint8_t *p, int at, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf((char *)p + at, (size_t)(DL_REPLY_MAX - at), fmt, ap);
+	va_end(ap);
+	return at + (n < DL_REPLY_MAX - at ? n : DL_REPLY_MAX - at - 1);
+}
+
+static int view(uint8_t section, uint8_t *p)
+{
+	static const char *const names[] = { "core", "channel", "dmr", "dmr_call", "dmr_stats", "hotspot", "link", "features",
+					     "dmr_data", "storage", "dmr_ext", "dmr_data_stats", "roam", "aprs", "aprs_set" };
+	if (section > 40)
+		return -1;
+	p[0] = DL_OK;
+	dl_p32(p + 1, FK.ms);
+	p[5] = (uint8_t)(section == 40 ? 0xFF : section + 1);
+	int at = 6;
+	at = text_add(p, at, "section=%s\n", section < 15 ? names[section] : "other");
+	switch (section) {
+	case 0:
+		at = text_add(p, at, "view=6\nstate=%s\ntx_deny=none\ndata_deny=none\npacket_deny=none\ncan_tx=1\n"
+			      "txlim=off\ntxlim.n=0\ntxlim.refused=0\ntxlim.last_hz=0\nmode=%s\nam=0\nbcast=0\nbcast_fault=0\n"
+			      "bcast_khz=0\nvfo=0\nvfo_index=0\nzone_index=1\nzone_pos=3\nzone_size=16\nzone_count=4\n",
+			      FK.state, FK.mode);
+		at = text_add(p, at, "zone_name=%s\nchannel_number=%u\nchannel_name=%s\nrx_hz=%u\ntx_hz=%u\npower=2\n"
+			      "power_name=%s\npower_count=3\npower_names=0.5 W/2 W/5 W\nbands=136000000-174000000,400000000-"
+			      "480000000\ntemporary=0\ntemp=0x00\nsplit=0\nsplit_ok=0\nsquelch=3\nmonitor=0\ntone_ok=1\n"
+			      "rssi_dbm=%d\nnoise=12\nsql_close=0\ntx_elapsed_ms=0\ntot_s=180\n",
+			      FK.zone, FK.number, FK.channel, (unsigned)FK.rx_hz, (unsigned)FK.tx_hz, FK.power, FK.rssi);
+		break;
+	case 7:
+		at = text_add(p, at, "scan.built=1\nscan=off\nvox_on=0\nvox.mic=0\nvox.level=0\nrx_save.hw=1\n");
+		if (FK.battery)
+			at = text_add(p, at, "battery=ok\nbattery_pct=%d\nbattery_mv=%d\npower_off=0\n", FK.bat_pct, FK.bat_mv);
+		else
+			at = text_add(p, at, "battery=none\nsupply_mv=13800\npower_off=0\n");
+		at = text_add(p, at, "volume.soft=8\nvolume.src=knob\nvolume.max=16\n");
+		break;
+	case 13:
+		if (!FK.has_aprs) {
+			at = text_add(p, at, "aprs.built=0\n");
+			break;
+		}
+		at = text_add(p, at, "aprs.built=1\naprs.afsk_built=1\naprs.dmr_built=1\naprs.rx_built=1\naprs.igate_built=0\n"
+			      "aprs.call=%s\naprs.block=%s\naprs.freq_hz=%u\naprs.pos_src=gps\naprs.pos_valid=%d\n",
+			      FK.call, FK.block, (unsigned)FK.aprs_hz, FK.pos_valid);
+		if (FK.pos_valid)
+			at = text_add(p, at, "aprs.lat=%.7f\naprs.lon=%.7f\naprs.pos_age_s=1\n", FK.lat / 1e7, FK.lon / 1e7);
+		at = text_add(p, at, "aprs.next_s=%d\naprs.fix_wait=0\naprs.last_why=time\naprs.last_ms=%u\naprs.rf_active=0\n"
+			      "aprs.last_info=%s\naprs.rf_sent=%u\naprs.rf_failed=%u\naprs.rf_fail=%s\naprs.rf_busy=%u\n"
+			      "aprs.dmr_sent=%u\n", FK.next_s, (unsigned)(FK.ms - 60000u), FK.last_info, (unsigned)FK.rf_sent,
+			      (unsigned)FK.rf_failed, FK.rf_fail, (unsigned)FK.rf_busy, (unsigned)FK.dmr_sent);
+		break;
+	case 14:
+		at = text_add(p, at, "aprs.built=%d\naprs.tocall=APTRP1\nset.aprs_tx=%d\nset.aprs_region=3\nset.aprs_ssid=%d\n"
+			      "set.aprs_symbol=%s\nset.aprs_path=%s\nset.aprs_interval_s=600\nset.aprs_wx=0\n",
+			      FK.has_aprs, FK.aprs_tx, FK.ssid, FK.symbol, FK.path);
+		break;
+	default: break;
+	}
+	return at;
+}
+
+static int nav(const uint8_t *q, int len, uint8_t *p)
+{
+	if (!FK.has_nav || len < 1) {
+		p[0] = (uint8_t)(FK.has_nav ? DL_BAD_ARG : DL_UNAVAILABLE);
+		return 1;
+	}
+	if (!FK.nav_area && q[0] != 0) {
+		p[0] = DL_UNAVAILABLE;
+		return 1;
+	}
+	p[0] = DL_OK;
+	switch (q[0]) {
+	case 0: {			// INFO: debuglink_nav.c's info()
+		if (len != 1)
+			break;
+		memset(p + 1, 0, 78);
+		p[1] = 1;
+		p[2] = (uint8_t)((FK.nav_area ? 1 : 0) | (FK.fix ? 2 : 0) | (FK.recording ? 4 : 0) | (FK.fix ? 8 : 0) |
+				 (FK.kmh > 1 && FK.fix ? 16 : 0));
+		dl_p16(p + 3, (uint16_t)FK.nwpts);
+		p[5] = (uint8_t)FK.ncourses;
+		dl_p32(p + 6, FK.points);
+		dl_p32(p + 10, FK.capacity);
+		dl_p32(p + 14, FK.points ? 3 : 0xFFFFFFFFu);
+		dl_p16(p + 18, (uint16_t)(FK.points ? 0 : 0xFFFF));
+		dl_p32(p + 20, FK.points ? 7 : 0xFFFFFFFFu);
+		dl_p16(p + 24, (uint16_t)(FK.points ? 200 : 0xFFFF));
+		dl_p32(p + 26, (uint32_t)FK.lat);
+		dl_p32(p + 30, (uint32_t)FK.lon);
+		dl_p16(p + 34, (uint16_t)FK.alt);
+		dl_p32(p + 36, FK.time);
+		dl_p16(p + 40, FK.kmh);
+		dl_p16(p + 42, FK.course);
+		dl_p16(p + 44, FK.hdop10);
+		p[46] = FK.sats;
+		p[47] = 3;
+		dl_p32(p + 48, FK.had_fix ? FK.fix_age_ms : 0xFFFFFFFFu);
+		p[52] = 52;		// New Zealand's summer time: 13 hours in quarter hours
+		dl_p32(p + 53, FK.odo_m);
+		dl_p32(p + 57, FK.moving_s);
+		dl_p32(p + 61, FK.stopped_s);
+		dl_p16(p + 65, FK.max_kmh);
+		dl_p16(p + 67, (uint16_t)FK.alt_max);
+		dl_p16(p + 69, (uint16_t)FK.alt_min);
+		dl_p32(p + 71, FK.ascent_m);
+		dl_p32(p + 75, FK.descent_m);
+		return 79;
+	}
+	case 2:				// WPTS and COURSES: list(), a reply's worth from a slot on. A waypoint's slot here
+	case 3: {			// is twice its place plus 5, so that slots aren't places
+		if (len != 3)
+			break;
+		int from = dl_u16(q + 1), at = 4, count = 0, next = 0xFFFF;
+		int n = q[0] == 2 ? FK.nwpts : FK.ncourses;
+		for (int i = 0; i < n; i++) {
+			int slot = 2 * i + 5;
+			if (slot < from)
+				continue;
+			if (q[0] == 2) {
+				int l = (int)strlen(FK.wpt[i].name);
+				if (at + 18 + l > DL_REPLY_MAX || count == 255) {
+					next = slot;
+					break;
+				}
+				dl_p16(p + at, FK.wpt[i].number);
+				p[at + 2] = FK.wpt[i].symbol;
+				dl_p32(p + at + 3, (uint32_t)FK.wpt[i].lat);
+				dl_p32(p + at + 7, (uint32_t)FK.wpt[i].lon);
+				dl_p16(p + at + 11, (uint16_t)FK.wpt[i].alt);
+				dl_p32(p + at + 13, FK.wpt[i].time);
+				p[at + 17] = (uint8_t)l;
+				memcpy(p + at + 18, FK.wpt[i].name, (size_t)l);
+				at += 18 + l;
+			} else {
+				int l = (int)strlen(FK.crs[i].name), need = 4 + l + 2 * FK.crs[i].n;
+				if (at + need > DL_REPLY_MAX || count == 255) {
+					next = slot;
+					break;
+				}
+				dl_p16(p + at, FK.crs[i].number);
+				p[at + 2] = (uint8_t)l;
+				memcpy(p + at + 3, FK.crs[i].name, (size_t)l);
+				p[at + 3 + l] = FK.crs[i].n;
+				for (int k = 0; k < FK.crs[i].n; k++)
+					dl_p16(p + at + 4 + l + 2 * k, FK.crs[i].wpt[k]);
+				at += need;
+			}
+			count++;
+		}
+		dl_p16(p + 1, (uint16_t)next);
+		p[3] = (uint8_t)count;
+		return at;
+	}
+	default: break;
+	}
+	p[0] = DL_BAD_ARG;
+	return 1;
+}
+
+static int pkt(const uint8_t *q, int len, uint8_t *p)
+{
+	if (!FK.has_pkt || len < 1) {
+		p[0] = (uint8_t)(FK.has_pkt ? DL_BAD_ARG : DL_UNAVAILABLE);
+		return 1;
+	}
+	p[0] = DL_OK;
+	switch (q[0]) {
+	case 0: {			// POLL: debuglink_pkt.c's poll()
+		if (len != 2 || q[1] > 2)
+			break;
+		int k = (int)strlen(FK.call);
+		p[1] = 1;
+		p[2] = (uint8_t)(4 | (FK.msg_pending ? 32 : 0) | 64);
+		dl_p32(p + 3, FK.rx_hz);
+		dl_p32(p + 7, FK.tx_hz == FK.rx_hz ? FK.tx_hz : 0);
+		dl_p16(p + 11, 0);
+		p[13] = 0;
+		p[14] = 8;
+		dl_p32(p + 15, 17);
+		dl_p32(p + 19, 4);
+		dl_p32(p + 23, 0);
+		dl_p32(p + 27, 0);
+		dl_p32(p + 31, FK.msg_serial);
+		p[35] = (uint8_t)k;
+		memcpy(p + 36, FK.call, (size_t)k);
+		return 36 + k;
+	}
+	case 1:				// READ: no frames heard
+		if (len != 1)
+			break;
+		p[1] = 0;
+		return 2;
+	case 2: {			// PUT
+		if (len < 3)
+			break;
+		int at = dl_u16(q + 1), n = len - 3;
+		if (at + n > (int)sizeof(stage))
+			break;
+		memcpy(stage + at, q + 3, (size_t)n);
+		return 1;
+	}
+	case 3:				// SEND: packet mode is off
+		p[1] = 1;
+		return 2;
+	case 4: {			// MSGS
+		if (len != 1)
+			break;
+		int at = 2;
+		p[1] = (uint8_t)FK.nmsg;
+		for (int i = 0; i < FK.nmsg; i++) {
+			const fk_msg_t *m = &FK.msg[i];
+			int c = (int)strlen(m->from), no = (int)strlen(m->msgno), t = (int)strlen(m->text);
+			p[at] = m->state;
+			p[at + 1] = m->read;
+			dl_p32(p + at + 2, m->ms);
+			dl_p32(p + at + 6, (FK.ms - m->ms) / 1000u);
+			p[at + 10] = (uint8_t)c;
+			memcpy(p + at + 11, m->from, (size_t)c);
+			p[at + 11 + c] = (uint8_t)no;
+			memcpy(p + at + 12 + c, m->msgno, (size_t)no);
+			p[at + 12 + c + no] = (uint8_t)t;
+			memcpy(p + at + 13 + c + no, m->text, (size_t)t);
+			at += 13 + c + no + t;
+		}
+		return at;
+	}
+	case 5: {			// MSG_SEND: options, the length of the "CALL text" put
+		int n = len == 4 ? dl_u16(q + 2) : 0;
+		char line[9 + 1 + 67 + 1];
+		if (n < 3 || n > (int)sizeof(line) - 1)
+			break;
+		memcpy(line, stage, (size_t)n);
+		line[n] = 0;
+		char *text = strchr(line, ' ');
+		if (!text || text == line || !text[1] || (int)strlen(line) != n)
+			break;
+		*text++ = 0;
+		if (FK.refuse_msg || FK.msg_pending || !FK.call[0]) {
+			p[0] = DL_REFUSED;
+			return 1;
+		}
+		FK.last_opts = q[1];
+		fk_msg_t *m = msg_push();
+		m->state = (uint8_t)(q[1] & 1 ? 1 : 3);	// being sent until its ack, or sent with none asked for
+		m->read = 1;
+		snprintf(m->from, sizeof(m->from), "%s", line);
+		snprintf(m->text, sizeof(m->text), "%s", text);
+		if (q[1] & 1) {
+			static int no;
+			snprintf(m->msgno, sizeof(m->msgno), "%d", ++no);
+			FK.msg_pending = true;
+		}
+		return 1;
+	}
+	case 6:
+	case 7: {			// MSG_READ, MSG_DEL: the entry and its time, as MSGS gave them
+		if (len != 6 || q[1] >= FK.nmsg || FK.msg[q[1]].ms != dl_u32(q + 2))
+			break;
+		if (q[0] == 6) {
+			FK.msg[q[1]].read = 1;
+		} else {
+			if (FK.msg[q[1]].state == 1)
+				FK.msg_pending = false;
+			memmove(&FK.msg[q[1]], &FK.msg[q[1] + 1], sizeof(FK.msg[0]) * (size_t)(FK.nmsg - q[1] - 1));
+			FK.nmsg--;
+		}
+		FK.msg_serial++;
+		return 1;
+	}
+	default: break;
+	}
+	p[0] = DL_BAD_ARG;
+	return 1;
+}
+
+static int aprs(const uint8_t *q, int len, uint8_t *p)
+{
+	p[0] = (uint8_t)(FK.has_aprs ? DL_OK : DL_UNAVAILABLE);
+	if (!FK.has_aprs || len < 1)
+		return 1;
+	if (q[0] == 1) {		// SEND_NOW
+		FK.beacons_asked++;
+		if (FK.refuse_beacon || !FK.call[0] || !FK.pos_valid)
+			p[0] = DL_REFUSED;
+	} else if (q[0] == 5 && len == 6) {	// SET: field, value
+		uint32_t v = dl_u32(q + 2);
+		if (q[1] == 1 && v == 3)
+			FK.aprs_hz = 144575000;
+		else if (q[1] == 3 && v <= 15)
+			FK.ssid = (int)v;
+		else
+			p[0] = DL_BAD_ARG;
+	} else {
+		p[0] = DL_BAD_ARG;
+	}
+	return 1;
+}
+
+static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
+{
+	static uint8_t p[DL_REPLY_MAX + 8];
+	int n = 1;
+	FK.requests++;
+	FK.seen[cmd]++;
+	last_seq = seq;
+	p[0] = DL_OK;
+	if (FK.busy > 0 && cmd != DL_PING && cmd != DL_VERSION) {
+		FK.busy--;
+		p[0] = DL_BUSY;
+		send_frame((uint8_t)(cmd | 0x80), seq, p, 1);
+		return;
+	}
+	switch (cmd) {
+	case DL_PING:
+		memcpy(p + 1, q, (size_t)len);
+		n = 1 + len;
+		break;
+	case DL_VERSION:
+		n = 1 + snprintf((char *)p + 1, DL_REPLY_MAX - 1, "proto=1\nview=6\ngit=%s\ngit_time=1798000000\n%s%s%s"
+				 "source=official\nrepo=cheeseoverdose/tropo\nboard=%s\nfeatures=%s\ncodec=dm32-049\n"
+				 "display=160x128x16\ninset=0,0,0,0\nuptime_ms=%u\nreq_max=64\nreply_max=1024\n"
+				 "inject_max_ms=10000\nstart=en\npreset=tropo\noff=\n", FK.git, FK.release[0] ? "release=" : "",
+				 FK.release, FK.release[0] ? "\n" : "", FK.board, FK.features, (unsigned)FK.ms);
+		break;
+	case DL_INFO_CHIP:		// the HR_C7000's: the UID alone
+		memset(p + 1, 0, 29);
+		for (int i = 0; i < 12; i++)
+			p[7 + i] = (uint8_t)(0x30 + i);
+		memset(p + 23, 0xFF, 6);
+		p[29] = 1;
+		n = 30;
+		break;
+	case DL_GET_VIEW:
+		n = len >= 1 ? view(q[0], p) : -1;
+		if (n < 0) {
+			p[0] = DL_BAD_ARG;
+			n = 1;
+		}
+		break;
+	case DL_NAV: n = nav(q, len, p); break;
+	case DL_PKT: n = pkt(q, len, p); break;
+	case DL_APRS: n = aprs(q, len, p); break;
+	default:
+		p[0] = DL_UNKNOWN;
+		break;
+	}
+	send_frame((uint8_t)(cmd | 0x80), seq, p, n);
+}
+
+// What comes down the cable: debug frames, and between them lines for the radio's other protocols (a weather
+// sentence), as its host port takes them
+void fake_feed(const uint8_t *b, int n)
+{
+	if (!FK.on)
+		return;
+	for (int i = 0; i < n; i++) {
+		if (nin < (int)sizeof(in))
+			in[nin++] = b[i];
+		for (;;) {
+			if (!nin)
+				break;
+			if (in[0] != 0xA5) {	// a line: up to its end
+				int e = 0;
+				while (e < nin && in[e] != '\n' && in[e] != 0xA5)
+					e++;
+				if (e == nin && nin < (int)sizeof(in))
+					break;
+				if (e < nin && in[e] == '\n') {
+					int l = e < (int)sizeof(FK.last_line) - 1 ? e : (int)sizeof(FK.last_line) - 1;
+					memcpy(FK.last_line, in, (size_t)l);
+					FK.last_line[l] = 0;
+					while (l && (FK.last_line[l - 1] == '\r'))
+						FK.last_line[--l] = 0;
+					FK.lines++;
+					e++;
+				}
+				memmove(in, in + e, (size_t)(nin - e));
+				nin -= e;
+				continue;
+			}
+			if (nin < 2)
+				break;
+			if (in[1] != 0x5A) {	// only the 0xA5 is taken
+				memmove(in, in + 1, (size_t)(--nin));
+				continue;
+			}
+			if (!FK.tropo) {	// another firmware: these bytes mean nothing to it
+				nin = 0;
+				break;
+			}
+			if (nin < 6)
+				break;
+			int len = dl_u16(in + 4);
+			if (len > DL_REQ_MAX) {	// too long: answered as soon as its length has come
+				uint8_t e[2] = { DL_TOO_LONG, in[2] };
+				send_frame(0xFF, in[3], e, 2);
+				memmove(in, in + 6, (size_t)(nin - 6));
+				nin -= 6;
+				continue;
+			}
+			if (nin < 8 + len)
+				break;
+			bool good = dl_crc16(in + 2, (size_t)len + 4) == dl_u16(in + 6 + len);
+			if (FK.corrupt_request > 0) {
+				FK.corrupt_request--;
+				good = false;
+			}
+			if (!good) {
+				uint8_t e[2] = { DL_BAD_CRC, in[2] };
+				send_frame(0xFF, in[3], e, 2);
+			} else {
+				uint8_t q[DL_REQ_MAX];
+				memcpy(q, in + 6, (size_t)len);
+				request(in[2], in[3], q, len);
+			}
+			memmove(in, in + 8 + len, (size_t)(nin - 8 - len));
+			nin -= 8 + len;
+		}
+	}
+}

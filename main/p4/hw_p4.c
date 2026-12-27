@@ -131,7 +131,15 @@ static bool xl_init(void)
 		p4_reg_write(xl, 7, in1);
 }
 
-void hw_antenna(bool external) { xl_set(XL_ANTENNA, !external); }
+// The antenna switch: the port the radio uses, and while the radio is off the other one, which has no antenna on it
+// (the socket) or a worse one (the one inside): less of a transmitter close by reaches the radio that way (radio.c)
+static volatile bool ant_external, ant_off;
+static void ant_set(void) { xl_set(XL_ANTENNA, ant_off ? ant_external : !ant_external); }
+void hw_antenna(bool external)
+{
+	ant_external = external;
+	ant_set();
+}
 void hw_radio_reset(bool released) { xl_set(XL_RADIO_RST_N, released); }
 
 // ---- The battery gauge: a BQ27220 ---------------------------------------------------------------------------------
@@ -384,8 +392,15 @@ void hw_gps_write(const char *s)
 		uart_write_bytes(GPS_UART, s, strlen(s));
 }
 
-// ---- The radio's front end: the SX1262's own, and nothing after it --------------------------------------------------
-void hw_rf_mode(int mode) { (void)mode; }
+// ---- The radio's front end: the SX1262's own, and after it only the antenna switch -----------------------------------
+void hw_rf_mode(int mode)
+{
+	bool off = mode == HW_RF_OFF;
+	if (off == ant_off)		// (the expander is asked only when it changes: this is called for every packet)
+		return;
+	ant_off = off;
+	ant_set();
+}
 int8_t hw_rf_drive_dbm(int8_t out_dbm) { return out_dbm; }
 int8_t hw_rf_min_dbm(void) { return -9; }
 int8_t hw_rf_max_dbm(void) { return 22; }

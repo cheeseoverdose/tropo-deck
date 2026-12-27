@@ -8,6 +8,7 @@
 #include "../voice.h"
 #include "../wspr_svc.h"
 #include "../cw.h"
+#include "../dm32.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
@@ -84,6 +85,21 @@ static void photo_wake(void)
 		xTaskNotifyGive(photo_task_h);
 }
 
+// The DM-32UV's programming cable (../dm32.h): each step is a question and its answer, or a wait for the next one due.
+// Started when the link is first wanted (p4/dmscr.c); while it isn't, a step does nothing
+static void dm32_task(void *arg)
+{
+	(void)arg;
+	for (;;)
+		vTaskDelay(pdMS_TO_TICKS(dm32_step()));
+}
+
+void dm32_task_start(void)
+{
+	if (xTaskCreatePinnedToCore(dm32_task, "dm32", 8192, NULL, 4, NULL, 0) != pdPASS)
+		ESP_LOGE("app", "no memory for the cable's task");
+}
+
 static void splash(const char *line)
 {
 	hw_frame();
@@ -145,7 +161,8 @@ void app_main(void)
 	xTaskCreatePinnedToCore(photo_task, "photos", 10240, NULL, 2, &photo_task_h, 1);
 	ui_sleep_after(p4_sleep_s());
 	scr_t *const tabs[TAB_N] = { &scr_home, &scr_map, &scr_nav, &scr_msgs, &scr_stas };
-	ui_start(tabs);
+	ui_start(tabs);			// Tropo complete's five tabs ..
+	apps_start();			// .. and the start screen that picks it, or one of the three apps beside it
 	uint32_t last = 0;
 	for (;;) {
 		bool busy = ui_loop();

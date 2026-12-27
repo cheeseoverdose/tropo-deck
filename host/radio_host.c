@@ -58,6 +58,16 @@ bool radio_wspr(const wspr_job_t *job)
 void radio_wspr_cancel(void) {}
 
 #if KD_TDP4
+// Held off for the DM-32UV's app, and then off its antenna
+static bool parked;
+void radio_park(bool on)
+{
+	parked = on;
+	R.state = on || !S.radio_on ? RADIO_OFF : RADIO_IDLE;
+}
+bool radio_parked(void) { return parked; }
+bool radio_guarded(void) { return parked || !S.radio_on; }
+
 // SSTV: the same
 sstv_job_t sim_tv_job;
 int sim_tv_jobs;

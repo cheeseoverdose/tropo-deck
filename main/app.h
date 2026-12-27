@@ -128,6 +128,14 @@ extern radio_state_t R;
 extern tl_link_t LINK;			// lock before use
 void radio_start(void);			// its own task
 void radio_reconfigure(void);		// after a settings change
+#if KD_TDP4
+// The T-Display P4's radio held off whatever its setting says, while the DM-32UV's app is up (unless its switch there
+// says to let it listen): a 5 W radio on the same band, a cable's length away. Off, it is taken off its antenna
+// (radio.c): radio_guarded says the chip did that
+void radio_park(bool on);
+bool radio_parked(void);
+bool radio_guarded(void);
+#endif
 // Queues a message on the link (locks inside); returns its handle or -1
 int radio_send(const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len, bool reliable);
 // A WSPR transmission for the radio task to send (wspr_svc.c builds it): a bare carrier stepped through the tones.

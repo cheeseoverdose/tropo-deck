@@ -266,7 +266,7 @@ static void bat_draw(scr_t *s)
 	ui_card();
 	snprintf(b, sizeof(b), "%d of 16", p4_backlight_level());
 	ui_row(0, 0, &(row_t){ .icon = IC_SUN, .label = "Light", .value = b, .flags = R_STILL });
-	ui_row(0, 0, &(row_t){ .icon = IC_RADIO, .label = "Radio", .value = !R.present ? "not found" : !S.radio_on ? "off" :
+	ui_row(0, 0, &(row_t){ .icon = IC_RADIO, .label = "Radio", .value = !R.present ? "not found" : radio_parked() ? "held off" : !S.radio_on ? "off" :
 			      R.state == RADIO_TX ? "sending" : "listening", .flags = R_STILL });
 	ui_row(0, 0, &(row_t){ .icon = IC_SATELLITE, .label = "GPS", .value = hw_gps_resting() ? "resting" : "on", .flags = R_STILL });
 	kes_dev_t d;

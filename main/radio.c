@@ -242,6 +242,85 @@ static bool packet_wait(int64_t from, uint32_t air_us, uint32_t ms) { (void)from
 #endif
 
 // ---- Setup --------------------------------------------------------------------------------------------------------
+// DIO1: TX done, RX done, timeout, CRC error, header error. Kept in the status as well, without the pin: a preamble
+// detected and a valid LoRa header, which say a packet is arriving (lora_arriving)
+static const uint8_t irq_usual[8] = { 0x02, 0x77, 0x02, 0x63, 0, 0, 0, 0 };
+
+#if KD_TDP4
+// ---- Off, and off the antenna ---------------------------------------------------------------------------------------
+// With the radio off its receiver needn't be on the antenna, and is better off it: a transmitter close by on the same
+// band (a 5 W handheld on its programming cable, an arm's length away) can put more into the receiver than the +10 dBm
+// it is made to stand. The radio module's own switch between sending and receiving follows DIO2, which the chip raises
+// while it sends, and rests on receiving. So DIO2 is raised with nothing sent: it is made an interrupt line, and given
+// an interrupt that isn't cleared (a receive that times out at once). The antenna then leads to the transmitter's
+// output, which is made for power. hw_rf_mode(HW_RF_OFF) turns the antenna switch after it to the port not in use
+// as well. All of it holds only while the radio has power, and how the module is wired inside is taken from how such
+// modules are made, not from a drawing of this one: where it is otherwise, this changes nothing
+static volatile bool parked;		// held off whatever the setting says (the DM-32UV's app)
+static volatile bool guarded;
+void radio_park(bool on) { parked = on; }
+bool radio_parked(void) { return parked; }
+bool radio_guarded(void) { return guarded; }
+#define RADIO_ON() (S.radio_on && !parked)
+
+// The chip's own word for what it is doing: 2 standby on its RC oscillator, 3 on its crystal, 4 synthesizer, 5 receiving,
+// 6 sending
+static int chip_mode(void)
+{
+	uint8_t tx[2] = { 0xC0, 0 }, rx[2] = { 0, 0 };
+	xfer(tx, rx, 2);
+	return rx[1] >> 4 & 7;
+}
+
+static void guard(bool on)
+{
+	static const uint8_t rc[1] = { 0x00 }, line[1] = { 0x00 }, sw[1] = { 0x01 };
+	if (!on) {
+		irq_clear();
+		cmd(0x08, irq_usual, 8);
+		cmd(0x9D, sw, 1);	// DIO2 the chip's own again: up while it sends
+		guarded = false;
+		return;
+	}
+	cmd(0x80, rc, 1);		// standby, its oscillator off as well
+	cmd(0x9D, line, 1);
+	irq_clear();
+	static const uint8_t only[8] = { 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00 };	// the timeout alone, on DIO2 alone
+	cmd(0x08, only, 8);
+	bool up = false;
+	for (int i = 0; i < 2 && !up; i++) {
+		static const uint8_t brief[3] = { 0x00, 0x00, 0x01 };	// a receive of 15.6 us
+		cmd(0x82, brief, 3);
+		hw_delay_ms(15);	// (its oscillator takes 5 ms to start)
+		up = (irq_get() & 0x0200) != 0;
+	}
+	cmd(0x80, rc, 1);		// where the timeout left it, unless the receive never began
+	guarded = up && chip_mode() == 2;
+}
+
+// While it is off: the chip is in standby, nothing else, and DIO2 is still held up. Once a second. A chip found in any
+// other mode is put back in standby, and one found sending, which nothing here can ask of it while it is off, has its
+// switch let go as well; one that lost the held interrupt (a reset of its own) is given it again
+static void guard_check(void)
+{
+	static const uint8_t rc[1] = { 0x00 };
+	int mode = chip_mode();
+	if (mode != 2) {
+		cmd(0x80, rc, 1);
+		if (mode == 6) {
+			ESP_LOGE(TAG, "the radio was sending while off: stopped");
+			guard(false);
+			cmd(0x80, rc, 1);
+			return;
+		}
+	}
+	if (!(irq_get() & 0x0200) || !guarded)
+		guard(true);
+}
+#else
+#define RADIO_ON() (S.radio_on)
+#endif
+
 static void set_freq(void)
 {
 	uint32_t f = S.freq_hz;
@@ -318,10 +397,7 @@ static bool sx_init(void)
 	static const uint8_t ocp[1] = { 0x38 }, gain[1] = { 0x96 };
 	reg_write(0x08E7, ocp, 1);	// 140 mA
 	reg_write(0x08AC, gain, 1);	// boosted receive gain
-	// DIO1: TX done, RX done, timeout, CRC error, header error. Kept in the status as well, without the pin: a
-	// preamble detected and a valid LoRa header, which say a packet is arriving (lora_arriving)
-	static const uint8_t irq[8] = { 0x02, 0x77, 0x02, 0x63, 0, 0, 0, 0 };
-	cmd(0x08, irq, 8);
+	cmd(0x08, irq_usual, 8);
 	set_freq();
 	uint8_t tx[2] = { 0xC0, 0 }, rx[2];
 	xfer(tx, rx, 2);
@@ -661,7 +737,7 @@ static void wspr_tx(void)
 	uint32_t began = hw_ms();
 	int k = 0;
 	bool hot = false;
-	for (; k < WSPR_SYMBOLS && !wjob_cancel && S.radio_on; k++) {	// stopped from its screen, or the radio switched off
+	for (; k < WSPR_SYMBOLS && !wjob_cancel && RADIO_ON(); k++) {	// stopped from its screen, or the radio switched off
 		sleep_until_us(t0 + (int64_t)k * 8192 * 1000000 / 12000);
 		if (!hw_rf_tx_ok()) {
 			hot = true;
@@ -807,7 +883,7 @@ static void sstv_tx(void)
 		start = end;
 		if (!sstv_next(&s, &dhz, &end))
 			break;
-		if (sjob_cancel || !S.radio_on || !hw_rf_tx_ok() || hw_ms() - began > APP_AIR_MAX_MS) {
+		if (sjob_cancel || !RADIO_ON() || !hw_rf_tx_ok() || hw_ms() - began > APP_AIR_MAX_MS) {
 			whole = false;
 			break;
 		}
@@ -886,7 +962,7 @@ static void cw_run(void)
 	bool keyed = false, sent = false;
 	cw_tune();
 	rx_start();
-	while (cw_on() && S.radio_on) {
+	while (cw_on() && RADIO_ON()) {
 		uint32_t now = hw_ms();
 		if (!keyed && (hz != CW.hz || pw != CW.power_dbm)) {	// a setting changed: tuned again
 			hz = CW.hz;
@@ -998,14 +1074,26 @@ static void radio_task(void *arg)
 		if (cfg_seen != S.freq_hz + (uint32_t)S.calling + (uint32_t)S.power_dbm + (uint32_t)S.trim_cppm) {
 			cfg_seen = S.freq_hz + (uint32_t)S.calling + (uint32_t)S.power_dbm + (uint32_t)S.trim_cppm;
 			set_freq();
-			listen_calling();
-		}
-		if (!S.radio_on) {
 #if KD_TDP4
-			static const uint8_t rc[1] = { 0x00 };
-			cmd(0x80, rc, 1);	// its oscillator off as well
+			if (was_off) {	// off, it stays off the antenna and in standby: it listens again when it is turned on
+				static const uint8_t rc[1] = { 0x00 };
+				cmd(0x80, rc, 1);
+			} else
+#endif
+				listen_calling();
+		}
+		if (!RADIO_ON()) {
+#if KD_TDP4
 			if (sjob_pending)
 				radio_sstv_cancel();
+			static uint32_t looked;
+			if (!was_off) {
+				guard(true);	// off, and its receiver off the antenna
+				looked = hw_ms();
+			} else if (hw_ms() - looked >= 1000u) {
+				looked = hw_ms();
+				guard_check();
+			}
 #else
 			standby();
 #endif
@@ -1017,6 +1105,9 @@ static void radio_task(void *arg)
 		}
 		if (was_off) {	// turned back on: listening again
 			was_off = false;
+#if KD_TDP4
+			guard(false);
+#endif
 			listen_calling();
 		}
 #if KD_TDP4

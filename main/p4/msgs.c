@@ -99,7 +99,7 @@ static void slow_tick(scr_t *s)
 }
 
 scr_t scr_msgs = { .title = "Messages", .draw = ml_draw, .tap = ml_tap, .tick = slow_tick, .act = { IC_EDIT } };
-void scr_messages_open(void) { ui_tab(TAB_MSG); }
+void scr_messages_open(void) { ui_go(&scr_msgs); }
 
 // ---- The messages with one station --------------------------------------------------------------------------------
 static scr_t thread;

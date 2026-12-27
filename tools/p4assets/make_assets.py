@@ -64,6 +64,9 @@ ICONS = [
     # the camera, and the battery's page
     ("camera", "camera"), ("photo", "photo"), ("turn", "rotate-clockwise"), ("battery", "battery-3"), ("tv", "device-tv"),
     ("sleep", "zzz"),
+    # the apps, and the DM-32UV on the USB socket. own: drawn here (tools/p4assets/own), not one of Tabler's
+    ("apps", "layout-grid"), ("usb", "usb"), ("handheld", "own:handheld"), ("mail", "mail"), ("download", "download"),
+    ("list", "list-details"),
 ]
 ICON_SIZES = (32, 48, 64)
 
@@ -218,7 +221,9 @@ def make_icons(folder, path):
         bits = bytearray()
         offs = {s: [] for s in ICON_SIZES}
         for name, src in ICONS:
-            with open(os.path.join(folder, "icons", "outline", src + ".svg"), encoding="utf-8") as h:
+            where = os.path.join(os.path.dirname(os.path.abspath(__file__)), "own", src[4:] + ".svg") \
+                if src.startswith("own:") else os.path.join(folder, "icons", "outline", src + ".svg")
+            with open(where, encoding="utf-8") as h:
                 svg = h.read().replace("currentColor", "#000")
             for s in ICON_SIZES:
                 png = cairosvg.svg2png(bytestring=svg.encode(), output_width=s, output_height=s)

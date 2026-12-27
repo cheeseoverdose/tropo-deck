@@ -5,6 +5,8 @@
 // would put them, and what comes out is checked. With a folder's name it also keeps a picture of each screen there
 // (make -C host p4-shots)
 #include "p4/p4app.h"
+#include "dm32.h"
+#include "fake_dm32.h"
 #include "p4/jpgenc.h"
 #include "p4/sstv.h"
 #include "p4/tcache.h"
@@ -23,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
@@ -69,12 +72,26 @@ static void air(void)			// the radio's own task: what is waiting goes out, and n
 		sent_ms = (sim_ms + LINK.tx_air_ms) | 1u;
 }
 
+// The DM-32UV's cable has a task of its own on the radio: here it is stepped when it would have run
+extern int sim_usb, sim_usb_starts, sim_usb_stops;
+extern uint32_t sim_usb_plugs;
+extern bool sim_usb_on;
+void dm32_task_start(void) {}
+static void cable(void)
+{
+	static uint32_t next;
+	if ((int32_t)(sim_ms - next) >= 0)
+		next = sim_ms + dm32_step();
+	FK.ms += 12;
+}
+
 static void gps_second(void);
 static void run(int ms)			// the radio's loop, for that long
 {
 	for (uint32_t end = sim_ms + (uint32_t)ms; (int32_t)(end - sim_ms) > 0;) {
 		sim_ms += 12;
 		air();
+		cable();
 		struct timespec t0, t1;
 		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t0);
 		ui_loop();
@@ -1709,6 +1726,47 @@ static void any_news(void)
 	}
 }
 
+// With --shake-apps the apps are in it: the start screen, each app's tabs, and the DM-32UV's cable doing what cables do
+static bool apps_mode;
+static void any_app(void)
+{
+	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
+	switch (rnd(60)) {
+	case 0: case 1: apps_open(); break;
+	case 2: ui_app(&app_radio); break;
+	case 3: ui_app(&app_maps); break;
+	case 4: case 5: case 6: ui_app(&app_dm32); break;
+	case 7: ui_app(ui_app_complete()); break;
+	case 8: sim_usb = (int)rnd(3); break;
+	case 9: case 10: sim_usb = USB_SERIAL; FK.on = FK.tropo = true; break;
+	case 11: FK.on = rnd(3) != 0; break;
+	case 12: FK.tropo = rnd(4) != 0; break;
+	case 13: case 14: {
+		char t[80];
+		any_text(t, 68);
+		for (char *p = t; *p; p++)
+			if ((unsigned char)*p < 0x20 || (unsigned char)*p > 0x7E)
+				*p = '?';
+		fake_msg_in(who[rnd(4)], t[0] ? t : "x");
+		break;
+	}
+	case 15: fake_msg_end(2 + (int)rnd(4)); break;
+	case 16: fake_wpts((int)rnd(3) ? (int)rnd(40) : (int)rnd(501)); fake_courses((int)rnd(41)); break;
+	case 17: FK.has_nav = rnd(4) != 0; FK.has_pkt = rnd(4) != 0; FK.has_aprs = rnd(4) != 0; FK.nav_area = rnd(4) != 0; break;
+	case 18: FK.fix = FK.had_fix = rnd(3) != 0; FK.lat = (int32_t)rnd(1800000000) - 900000000; FK.lon = (int32_t)rnd(3600000000u)
+		 - 1800000000; FK.alt = rnd(4) ? (int16_t)((int)rnd(4000) - 300) : INT16_MIN; break;
+	case 19: FK.drop = (int)rnd(3); FK.garble = (int)rnd(2); FK.noise = (int)rnd(3); FK.stale = (int)rnd(2); break;
+	case 20: FK.busy = (int)rnd(4); FK.corrupt_request = (int)rnd(2); break;
+	case 21: FK.rf_sent += rnd(2); FK.rf_failed += rnd(2); FK.rf_busy += rnd(2); break;
+	case 22: FK.aprs_hz = rnd(2) ? 144575000u : 144390000u; FK.refuse_msg = rnd(4) == 0; FK.refuse_beacon = rnd(4) == 0; break;
+	case 23: snprintf(FK.state, sizeof(FK.state), "%s", rnd(2) ? "tx" : rnd(2) ? "rx" : "idle"); FK.battery = rnd(4) != 0;
+		 FK.bat_pct = (int)rnd(101); break;
+	case 24: snprintf(FK.channel, sizeof(FK.channel), "%s", rnd(2) ? "A long channel name" : ""); FK.tx_hz = rnd(2) ? FK.rx_hz :
+		 0; break;
+	default: break;
+	}
+}
+
 static void shake(unsigned seed, int steps)
 {
 	srand(seed);
@@ -1726,6 +1784,8 @@ static void shake(unsigned seed, int steps)
 			any_finger();
 		else
 			any_news();
+		if (apps_mode)
+			any_app();
 		sim_mic = mic;
 		sim_mic_pairs = 16000 * 2;
 		for (int i = (int)rnd(4); i > 0; i--)
@@ -1745,10 +1805,19 @@ static void shake(unsigned seed, int steps)
 		aprs_poll();
 	}
 	alarm(0);
+	if (apps_mode) {		// out of whatever app it ended in: the DM-32's lets go of the USB port, unless its switch
+		ui_app(ui_app_complete());	// says otherwise, and of the P4's own radio: at once, or half a minute after the cable is out
+		CHECK(!dm32_app_up() && dm32_app_linked() == sim_usb_on);
+		sim_usb = USB_NONE;
+		run(100);
+		sim_ms += 31000;
+		run(100);
+		CHECK(!radio_parked());
+	}
 	home();
 	CHECK(ui_top() == &scr_home);
-	printf("T-Display P4 shaken: %d steps from %u, %d failed; the slowest turn %.0f ms, on %s\n", steps, seed, bad,
-	       slowest, slow_on);
+	printf("T-Display P4 shaken%s: %d steps from %u, %d failed; the slowest turn %.0f ms, on %s\n",
+	       apps_mode ? ", apps and all" : "", steps, seed, bad, slowest, slow_on);
 }
 
 // ---- The sea floor, in a bare map -----------------------------------------------------------------------------------
@@ -2208,10 +2277,652 @@ static void test_map_card(void)
 	run(3000);			// (what was said about the card has gone)
 }
 
+// ---- The apps -----------------------------------------------------------------------------------------------------
+// The toolkit's own things to press: a tab, the Apps button at the left of an app's tabs, a sheet's rows, its yes
+enum { O_BACK = 10000, O_TAB, O_SHEET, O_SHEET_OUT, O_YES, O_NO, O_BANNER, O_TOAST, O_APPS };
+static void to_apps(void)
+{
+	if (ui_sheet_up())
+		ui_sheet_close();
+	apps_open();
+	run(2700);
+}
+
+static void test_apps(void)
+{
+	// the start screen: four apps, none of them up yet
+	apps_start();
+	run(100);
+	CHECK(ui_app_now() == &app_picker && ui_depth() == 1);
+	shot("a0_apps");
+	int x, y;
+	for (int i = 0; i < 4; i++)
+		CHECK(ui_find(1, i, &x, &y));
+	CHECK(!ui_find(O_TAB, -1, &x, &y) && !ui_find(O_APPS, -1, &x, &y));	// no tabs under it
+	// Tropo complete is what it was: its five tabs, no Apps button, Home on top
+	press(1, 3);
+	CHECK(ui_app_now() == ui_app_complete() && ui_top() == &scr_home && ui_tab_now() == TAB_HOME);
+	CHECK(ui_find(O_TAB, 4, &x, &y) && !ui_find(O_APPS, -1, &x, &y));
+	press(O_TAB, TAB_MAP);
+	CHECK(ui_top() == &scr_map);
+	// a tap on the bar at the very top does nothing; a finger held there comes back to the apps, from anywhere
+	tap(120, 28);
+	CHECK(ui_app_now() == ui_app_complete() && ui_top() == &scr_map);
+	int buzzes = sim_buzzes;
+	hold(120, 28, 700);
+	CHECK(ui_app_now() == &app_picker && sim_buzzes == buzzes + 1);
+	press(1, 3);
+	press(7, T_SET);
+	CHECK(ui_depth() == 2);
+	hold(400, 20, 700);
+	CHECK(ui_app_now() == &app_picker && ui_depth() == 1);
+	// ... and a finger that only passes over it scrolls as it always did
+	press(1, 3);
+	drag(270, 30, 270, 400, 200);
+	CHECK(ui_app_now() == ui_app_complete());
+	to_apps();
+	// a message that comes while the start screen is up: what it says, tapped, opens over it, and back is the start
+	// screen again
+	char me[TL_CALL_LEN], line[100];
+	app_mycall(me);
+	snprintf(line, sizeof(line), ":%-9s:At the start screen{71", me);
+	heard("ZL2TDK-7", line, -80, TL_L_SHARED);
+	run(300);
+	CHECK(ui_find(O_BANNER, -1, &x, &y));
+	press(O_BANNER, -1);
+	run(200);
+	CHECK(ui_app_now() == &app_picker && ui_depth() == 2);
+	shot("a0_apps_message_over");
+	press(O_BACK, -1);
+	CHECK(ui_depth() == 1 && ui_app_now() == &app_picker);
+	run(2700);
+
+	// ---- 433 radio: the radio inside, and nothing else ----
+	press(1, 0);
+	CHECK(ui_app_now() == &app_radio && ui_top() == &scr_radio_home);
+	shot("a1_radio");
+	CHECK(ui_find(O_APPS, 0, &x, &y) && x < 84 && ui_find(O_TAB, 2, &x, &y) && !ui_find(O_TAB, 3, &x, &y));
+	// its card is the radio's settings; its buttons send a position and start a message
+	press(8, -1);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Radio"));
+	press(O_BACK, -1);
+	press(9, -1);
+	CHECK(strstr(ui_toast_text(), "Position") || strstr(ui_toast_text(), "fix") || strstr(ui_toast_text(), "callsign"));
+	run(2700);
+	press(10, -1);
+	CHECK(ui_sheet_up() || ui_depth() == 2);
+	shot("a2_radio_new_message");
+	if (ui_sheet_up())
+		ui_sheet_close();
+	ui_pop_to(&scr_radio_home);
+	run(100);
+	// what goes with the radio is on it, what doesn't isn't: voice, CW and WSPR, no weather, no battery
+	CHECK(ui_find(7, T_VOICE, &x, &y) && ui_find(7, T_CW, &x, &y) && ui_find(7, T_WSPR, &x, &y) && ui_find(7, T_RADIO, &x, &y));
+	CHECK(!ui_find(7, T_WX, &x, &y) && !ui_find(7, T_KES, &x, &y) && !ui_find(7, T_BAT, &x, &y));
+	press(7, T_CW);
+	CHECK(ui_depth() == 2 && cw_on());
+	press(O_BACK, -1);
+	CHECK(!cw_on() && ui_top() == &scr_radio_home);
+	// its tabs are the same screens Tropo complete has
+	press(O_TAB, 1);
+	CHECK(ui_top() == &scr_msgs);
+	shot("a3_radio_messages");
+	press(O_TAB, 2);
+	CHECK(ui_top() == &scr_stas);
+	shot("a4_radio_stations");
+	// the stations on the map: this app has no map of its own, so it comes up over the list, with the way back
+	press(UI_ACT0, -1);
+	CHECK(ui_top() == &scr_map && ui_depth() == 2 && ui_find(15, -1, &x, &y));
+	shot("a5_radio_map_over");
+	press(15, -1);
+	CHECK(ui_top() == &scr_stas && ui_depth() == 1);
+	// back on the first tab from another, as in Tropo complete
+	press(O_TAB, 0);
+	CHECK(ui_top() == &scr_radio_home);
+	// the Apps button
+	press(O_APPS, 0);
+	CHECK(ui_app_now() == &app_picker);
+	run(2700);
+
+	// ---- GPS and maps ----
+	press(1, 2);
+	CHECK(ui_app_now() == &app_maps && ui_top() == &scr_gps_home);
+	shot("a6_maps_home");
+	CHECK(ui_find(7, T_CAM, &x, &y) && ui_find(7, T_PHOTOS, &x, &y) && ui_find(7, T_WX, &x, &y) && !ui_find(7, T_CW, &x, &y));
+	CHECK(!ui_find(7, T_VOICE, &x, &y) && !ui_find(7, T_RADIO, &x, &y) && !ui_find(9, -1, &x, &y));
+	int before = wpt_n();
+	press(11, -1);			// Mark here
+	CHECK(wpt_n() == before + 1);
+	run(2700);
+	press(12, -1);			// Open the map: this app's own tab
+	CHECK(ui_top() == &scr_map && ui_depth() == 1 && ui_tab_now() == 1 && !ui_find(15, -1, &x, &y));
+	shot("a7_maps_map");
+	press(O_TAB, 2);
+	CHECK(ui_top() == &scr_nav);
+	shot("a8_maps_nav");
+	press(O_TAB, 0);
+	press(1, -1);			// where it is: the map
+	CHECK(ui_top() == &scr_map && ui_tab_now() == 1);
+	press(O_TAB, 0);
+	reach(13, 0);			// its waypoints
+	CHECK(ui_depth() == 2 && strstr(ui_top()->title, "aypoint"));
+	// a waypoint on the map from its page goes to this app's Map tab
+	scr_map_wpt(1);
+	run(100);
+	CHECK(ui_top() == &scr_map && ui_depth() == 1 && ui_tab_now() == 1);
+	press(O_TAB, 0);
+	reach(13, 3);			// the map's layers: a sheet
+	CHECK(ui_sheet_up());
+	shot("a9_maps_layers");
+	ui_sheet_close();
+	run(100);
+	reach(13, 2);
+	CHECK(ui_depth() == 2);
+	press(O_BACK, -1);
+	to_apps();
+}
+
+// The DM-32UV on the USB socket
+static bool glass_has(uint16_t c, int y0, int y1)
+{
+	const uint16_t *fb = sim_glass();
+	for (int i = y0 * LCD_W; i < y1 * LCD_W; i++)
+		if (fb[i] == c)
+			return true;
+	return false;
+}
+
+static void test_dm32(void)
+{
+	int x, y;
+	dm_view_t v;
+	fake_reset();
+	sim_usb = USB_NONE;
+	S.radio_on = true;
+	sim_ma = -180;			// on its own battery
+	sim_pct = 71;
+	// until its app is opened the USB port isn't running at all
+	CHECK(!radio_parked() && !dm32_app_up() && !dm32_app_linked() && !sim_usb_on && sim_usb_starts == 0);
+	press(1, 1);
+	run(600);
+	CHECK(ui_app_now() == &app_dm32 && dm32_app_up() && !dm32_app_ready() && dm32_app_linked() && sim_usb_on);
+	// with nothing connected the P4's own radio stays on
+	CHECK(!radio_parked() && R.state != RADIO_OFF && S.radio_on);
+	// no cable: said, with why a cable may not be seen, under the switch at the top of the first page
+	dm32_view(&v);
+	CHECK(v.state == DM_NO_CABLE && FK.requests == 0);
+	shot("b0_dm32_no_cable_battery");
+	CHECK(glass_has(th.warn, UI_BODY_Y, 900));
+	CHECK(ui_find(6, -1, &x, &y) && y < 320);	// the switch for leaving the port on: first on the page
+	// ... and fed from outside it says what the socket needs, not that it has none
+	sim_ma = 300;
+	run(1200);
+	shot("b1_dm32_no_cable");
+	// something that isn't a cable
+	sim_usb = USB_OTHER;
+	run(1500);
+	dm32_view(&v);
+	CHECK(v.state == DM_NOT_SERIAL && !radio_parked());
+	shot("b2_dm32_not_a_cable");
+	// the cable, and the radio off: the cable is enough for the P4's own radio to be held off
+	sim_usb = USB_SERIAL;
+	FK.on = false;
+	run(3000);
+	dm32_view(&v);
+	CHECK(v.state == DM_NO_ANSWER && !dm32_app_ready() && radio_parked() && R.state == RADIO_OFF && S.radio_on);
+	shot("b3_dm32_no_answer");
+	// switched on: found
+	FK.on = true;
+	run(9000);
+	dm32_view(&v);
+	CHECK(v.state == DM_READY && dm32_app_ready() && v.radio.known && v.nav.known);
+	shot("b4_dm32_radio");
+	// sending, and receiving: the page follows
+	snprintf(FK.state, sizeof(FK.state), "tx");
+	run(3000);
+	shot("b5_dm32_tx");
+	snprintf(FK.state, sizeof(FK.state), "idle");
+	// its own radio's page: held off, which is how it starts, and why
+	reach(50, -1);
+	CHECK(ui_depth() == 2 && !ui_sheet_up() && radio_parked() && radio_guarded());
+	shot("b6_dm32_own_radio");
+	CHECK(!glass_has(th.warn, UI_BODY_Y, 400));
+	// the switch asks before it lets the radio listen: said no to, nothing changes
+	CHECK(press(1, -1) && ui_sheet_up() && radio_parked());
+	shot("b6a_dm32_own_radio_ask");
+	press(O_NO, -1);
+	run(300);
+	CHECK(!ui_sheet_up() && radio_parked() && R.state == RADIO_OFF);
+	// said yes to: it listens with this app up, and the page says it isn't protected
+	press(1, -1);
+	press(O_YES, -1);
+	run(1500);
+	CHECK(!ui_sheet_up() && !radio_parked() && !radio_guarded() && R.state != RADIO_OFF && dm32_app_up());
+	shot("b6b_dm32_own_radio_listening");
+	CHECK(glass_has(th.warn, UI_BODY_Y, 400));
+	press(O_BACK, -1);
+	run(300);
+	shot("b6c_dm32_listening");	// ... and so does the first page, and the bar at the top has the radio back
+	// it stays that way: out of the app and in again, and after the P4 is switched off and on
+	{
+		uint8_t kept[8] = { 0 };
+		CHECK(hw_kv_get("dm32", kept, 6) && kept[4] == 1);
+	}
+	press(O_APPS, -1);
+	run(300);
+	CHECK(!dm32_app_up() && !radio_parked());
+	press(1, 1);
+	run(600);
+	CHECK(dm32_app_up() && !radio_parked() && R.state != RADIO_OFF);
+	// turned off in Settings it is off its antenna all the same
+	S.radio_on = false;
+	run(1500);
+	CHECK(radio_guarded() && !radio_parked());
+	shot("b6d_dm32_own_radio_off");
+	S.radio_on = true;
+	run(1500);
+	CHECK(!radio_guarded());
+	// protected again: at once, with no question
+	reach(50, -1);
+	CHECK(press(1, -1) && !ui_sheet_up());
+	run(1500);
+	CHECK(radio_parked() && radio_guarded() && R.state == RADIO_OFF);
+	{
+		uint8_t kept[8] = { 0 };
+		CHECK(hw_kv_get("dm32", kept, 6) && kept[4] == 0);
+	}
+	// the cable comes out: held off for 30 s more, the page saying how long. Back within that, it never came on
+	sim_usb = USB_NONE;
+	run(3000);
+	CHECK(radio_parked() && radio_guarded() && R.state == RADIO_OFF);
+	shot("b6e_dm32_own_radio_holding");
+	run(20000);
+	sim_usb = USB_SERIAL;
+	run(20000);
+	CHECK(radio_parked());
+	// out for good: on again half a minute later, and not before
+	sim_usb = USB_NONE;
+	run(28000);
+	CHECK(radio_parked());
+	run(3500);
+	CHECK(!radio_parked() && R.state != RADIO_OFF);
+	shot("b6f_dm32_own_radio_none");
+	CHECK(!glass_has(th.warn, UI_BODY_Y, 400));
+	// with the protection off a cable changes nothing, and no hold follows it
+	press(1, -1);
+	press(O_YES, -1);
+	run(600);
+	sim_usb = USB_SERIAL;
+	run(4000);
+	CHECK(!radio_parked() && glass_has(th.warn, UI_BODY_Y, 400));
+	sim_usb = USB_NONE;
+	run(2000);
+	CHECK(!radio_parked());
+	press(1, -1);			// protected again, and the cable back in: found, and held off
+	run(300);
+	sim_usb = USB_SERIAL;
+	run(9000);
+	CHECK(radio_parked() && dm32_app_ready());
+	press(O_BACK, -1);
+	run(100);
+	reach(5, -1);			// the cable
+	CHECK(ui_depth() == 2);
+	shot("b7_dm32_cable");
+	press(O_BACK, -1);
+
+	// ---- its GPS ----
+	press(O_TAB, 2);
+	run(1500);
+	shot("b8_dm32_gps");
+	press(1, -1);			// on the map: over this app, with the way back, the radio's place marked and named
+	CHECK(ui_top() == &scr_map && ui_depth() == 2 && ui_find(15, -1, &x, &y));
+	run(600);
+	shot("b9_dm32_on_map");
+	press(15, -1);
+	CHECK(ui_depth() == 1 && ui_tab_now() == 2);
+	press(2, -1);			// go to it: the pointer
+	nav_view_t nv;
+	here(&nv);
+	CHECK(nv.target.kind != NAV_TARGET_NONE && !strcmp(nv.target.name, "DM-32") && nv.target.lat == FK.lat);
+	CHECK(ui_depth() == 2);
+	press(O_BACK, -1);
+	app_lock();
+	navigate_stop();
+	app_unlock();
+	// its waypoints: read when their page first comes up
+	int n0 = FK.seen[DL_NAV];
+	reach(3, -1);
+	run(1500);
+	CHECK(FK.seen[DL_NAV] > n0 && dm32_lists_state(NULL) == DML_READ);
+	shot("c0_dm32_waypoints");
+	press(1, 1);			// SUMMIT
+	CHECK(ui_sheet_up());
+	shot("c1_dm32_waypoint");
+	int before = wpt_n();
+	press(O_SHEET, 2);		// copied into the P4's own
+	CHECK(wpt_n() == before + 1 && strstr(ui_toast_text(), "Copied"));
+	run(2700);
+	nav_wpt_t w;
+	app_lock();
+	bool found = false;
+	for (uint16_t k = 1; k < 60 && !found; k++)
+		found = navigate_wpt_find(k, &w) && !strcmp(w.name, "SUMMIT") && w.lat == FK.wpt[1].lat && w.lon == FK.wpt[1].lon;
+	app_unlock();
+	CHECK(found);
+	press(1, 0);
+	press(O_SHEET, 0);		// on the map
+	CHECK(ui_top() == &scr_map && ui_depth() == 3);
+	run(300);
+	press(15, -1);
+	CHECK(ui_depth() == 2);
+	// hundreds of them: read again from its page, and the list scrolls to its end
+	fake_wpts(500);
+	fake_courses(40);
+	press(UI_ACT0, -1);
+	run(200);
+	shot("c2_dm32_waypoints_reading");
+	run(9000);
+	CHECK(dm32_lists_state(NULL) == DML_READ);
+	for (int i = 0; i < 12; i++)
+		drag(270, 900, 270, 200, 120);
+	run(4000);
+	shot("c3_dm32_waypoints_500");
+	press(O_BACK, -1);
+	reach(4, -1);			// its courses
+	run(300);
+	shot("c4_dm32_courses");
+	press(1, 2);			// the one of fifty waypoints
+	run(200);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "LOOP 2"));
+	shot("c5_dm32_course");
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	// a radio whose GPS has seen nothing yet
+	FK.fix = FK.had_fix = false;
+	run(2500);
+	shot("c6_dm32_no_fix");
+	press(1, -1);
+	CHECK(ui_depth() == 1 && strstr(ui_toast_text(), "no fix"));
+	run(2700);
+	FK.fix = FK.had_fix = true;
+
+	// ---- its messages ----
+	press(O_TAB, 1);
+	run(600);
+	shot("c7_dm32_messages_none");
+	// one comes while another page is up: said over it, the tab counts it, and a tap on what was said opens it
+	press(O_TAB, 3);
+	int buzzes = sim_buzzes;
+	fake_msg_in("ZL1ABC-9", "On the summit, back by 3");
+	run(6000);
+	CHECK(dm32_unread() == 1 && sim_buzzes > buzzes);
+	shot("c8_dm32_message_came");
+	press(O_BANNER, -1);
+	run(300);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "ZL1ABC-9") && dm32_unread() == 0);
+	run(3000);
+	CHECK(FK.msg[0].read == 1);	// the radio heard that it was read
+	// an answer, typed: it goes to the radio with the station's call, and is followed to its end
+	press(1, -1);
+	type("Copy that");
+	shot("c9_dm32_write");
+	type("\n");
+	run(4000);
+	CHECK(FK.nmsg == 2 && !strcmp(FK.msg[0].from, "ZL1ABC-9") && !strcasecmp(FK.msg[0].text, "copy that") && FK.last_opts == 1);
+	shot("d0_dm32_sending");
+	fake_msg_end(2);
+	run(3000);
+	shot("d1_dm32_delivered");
+	// without asking for an acknowledgement: the button at the bottom
+	press(3, -1);
+	run(2700);
+	press(1, -1);
+	type("ok");
+	type("\n");
+	run(4000);
+	CHECK(FK.nmsg == 3 && FK.last_opts == 0);
+	press(3, -1);
+	run(2700);
+	// one of them held: deleted, from the radio's list too
+	static dm_msg_t mm[DM_MSGS_MAX];
+	int n = dm32_msgs(mm, DM_MSGS_MAX);
+	CHECK(n == 3);
+	CHECK(ui_find(2, (int)mm[0].id, &x, &y));
+	hold(x, y, 700);
+	CHECK(ui_sheet_up());
+	press(O_YES, -1);
+	run(4000);
+	CHECK(dm32_msgs(mm, DM_MSGS_MAX) == 2 && FK.nmsg == 2);
+	press(O_BACK, -1);
+	shot("d2_dm32_messages");
+	// a new one to a station typed in
+	press(UI_ACT0, -1);
+	type("ZL2XYZ");
+	type("\n");
+	run(200);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "ZL2XYZ"));
+	press(1, -1);
+	type("hello");
+	type("\n");
+	run(4000);
+	CHECK(!strcmp(FK.msg[0].from, "ZL2XYZ"));
+	fake_msg_end(4);
+	run(3000);
+	shot("d3_dm32_not_delivered");
+	// the whole of it deleted from its page
+	press(UI_ACT0, -1);
+	CHECK(ui_sheet_up());
+	press(O_YES, -1);
+	run(5000);
+	CHECK(ui_depth() == 1 && FK.nmsg == 2);
+	for (int i = 0; i < FK.nmsg; i++)
+		CHECK(strcmp(FK.msg[i].from, "ZL2XYZ"));
+	// the radio won't take one: said in words
+	FK.refuse_msg = true;
+	press(1, 0);
+	press(1, -1);
+	type("no");
+	type("\n");
+	for (int i = 0; i < 14 && !ui_toast_text()[0]; i++)
+		run(300);
+	CHECK(strstr(ui_toast_text(), "callsign"));
+	shot("d4_dm32_not_taken");
+	FK.refuse_msg = false;
+	run(2700);
+	press(O_BACK, -1);
+
+	// ---- more: the beacon, the weather ----
+	press(O_TAB, 3);
+	shot("d5_dm32_more");
+	press(1, -1);
+	run(1500);
+	shot("d6_dm32_aprs");
+	press(1, -1);			// Send position now
+	run(1500);
+	CHECK(FK.beacons_asked == 1);
+	FK.rf_sent++;
+	snprintf(FK.last_info, sizeof(FK.last_info), "!3740.27S/17508.74E[Tropo");
+	run(3000);
+	dm32_view(&v);
+	CHECK(v.aprs.beacon == DMB_SENT);
+	shot("d7_dm32_beacon_sent");
+	// another country's frequency: nothing goes, and it can be put right from here
+	FK.aprs_hz = 144390000;
+	press(1, -1);
+	run(2500);
+	CHECK(FK.beacons_asked == 1);
+	shot("d8_dm32_aprs_wrong_frequency");
+	reach(2, -1);
+	CHECK(ui_sheet_up());
+	press(O_YES, -1);
+	run(3000);
+	CHECK(FK.aprs_hz == 144575000u);
+	run(2700);
+	press(O_BACK, -1);
+	// the weather: a Kestrel's reading goes down the cable once it is switched on, and each one after it
+	press(2, -1);
+	kestrel_set_on(true);
+	bl_kestrel_t k = { 0 };
+	k.have[KD_TEMP] = k.have[KD_RH] = k.have[KD_PRESS] = true;
+	k.v[KD_TEMP] = 1850;
+	k.v[KD_RH] = 6100;
+	k.v[KD_PRESS] = 10132;
+	kesc_state(KS_READY, "Connected");
+	kesc_reading(&k);
+	run(2000);
+	CHECK(FK.lines == 0);
+	shot("d9_dm32_weather_off");
+	press(2, -1);
+	run(2000);
+	CHECK(FK.lines == 1 && !strncmp(FK.last_line, "$WIMDA,", 7) && strstr(FK.last_line, ",18.50,C,"));
+	k.v[KD_TEMP] = 1910;
+	sim_ms += 2;
+	kesc_reading(&k);
+	run(2000);
+	CHECK(FK.lines == 2 && strstr(FK.last_line, ",19.10,C,"));
+	run(5000);
+	CHECK(FK.lines == 2);		// the same reading isn't sent twice
+	shot("e0_dm32_weather_on");
+	press(2, -1);
+	kestrel_set_on(false);
+	press(O_BACK, -1);
+
+	// ---- the cable pulled out, the radio switched off ----
+	press(O_TAB, 0);
+	sim_usb = USB_NONE;
+	run(1500);
+	dm32_view(&v);
+	CHECK(v.state == DM_NO_CABLE && !dm32_app_ready());
+	sim_usb = USB_SERIAL;
+	run(6000);
+	CHECK(dm32_app_ready() && dm32_msgs(mm, DM_MSGS_MAX) >= 2);
+	// a radio with no navigation, no packet, no APRS in its firmware: each page says so
+	FK.has_nav = FK.has_pkt = FK.has_aprs = false;
+	sim_usb = USB_NONE;
+	run(800);
+	sim_usb = USB_SERIAL;
+	run(9000);
+	press(O_TAB, 2);
+	run(1500);
+	shot("e1_dm32_no_navigation");
+	press(O_TAB, 1);
+	run(4500);
+	shot("e2_dm32_no_messages");
+	press(O_TAB, 3);
+	press(1, -1);
+	run(1500);
+	shot("e3_dm32_no_aprs");
+	press(O_BACK, -1);
+	FK.has_nav = FK.has_pkt = FK.has_aprs = true;
+
+	// ---- out of the app: the USB port is shut down, nothing more goes down the cable, and the P4's own radio is its
+	// own again, which it says ----
+	int stops = sim_usb_stops;
+	press(O_APPS, 0);
+	run(600);
+	CHECK(ui_app_now() == &app_picker && !dm32_app_up() && !dm32_app_linked() && !radio_parked() && R.state != RADIO_OFF);
+	CHECK(!sim_usb_on && sim_usb_stops == stops + 1 && !dm32_wanted());
+	shot("e4_apps_cable_in");
+	int quiet = FK.requests;
+	run(20000);
+	CHECK(FK.requests == quiet && !radio_parked());
+	// in again: the port starts, the radio is found again, and what was said before is still there
+	press(1, 1);
+	run(6000);
+	CHECK(sim_usb_on && dm32_app_ready() && radio_parked() && dm32_msgs(mm, DM_MSGS_MAX) >= 2);
+	// a finger held on the top bar leaves it too
+	hold(120, 28, 700);
+	CHECK(ui_app_now() == &app_picker && !radio_parked() && !sim_usb_on);
+
+	// ---- the USB port left on: the switch at the top of the first page ----
+	press(1, 1);
+	run(6000);
+	CHECK(dm32_app_ready() && ui_find(6, -1, &x, &y));
+	shot("e5_dm32_port_off_when_left");
+	press(6, -1);
+	run(300);
+	{
+		uint8_t kept[8] = { 0 };
+		CHECK(hw_kv_get("dm32", kept, 6) && kept[5] == 1);
+	}
+	shot("e6_dm32_port_left_on");
+	// out of the app: the port and the link go on, the P4's radio stays held off, and the bar at the top shows it
+	stops = sim_usb_stops;
+	press(O_APPS, 0);
+	run(600);
+	CHECK(ui_app_now() == &app_picker && !dm32_app_up() && dm32_app_linked() && sim_usb_on && sim_usb_stops == stops);
+	CHECK(dm32_wanted() && radio_parked() && R.state == RADIO_OFF);
+	quiet = FK.requests;
+	run(20000);
+	CHECK(FK.requests > quiet && dm32_app_ready());
+	shot("e7_apps_port_left_on");
+	// in the 433 radio's app: it says why its radio is off, and nothing is sent
+	press(1, 0);
+	run(600);
+	CHECK(ui_app_now() == &app_radio);
+	shot("e8_radio_held_off");
+	press(9, -1);			// Send position
+	run(300);
+	shot("e9_radio_held_off_send");
+	run(2700);
+	// a message comes to the DM-32UV: said over the app that is up, and a tap on that opens it in the DM-32's app
+	int buzz = sim_buzzes;
+	fake_msg_in("ZL3DEF-7", "Still at the hut?");
+	run(6000);
+	CHECK(dm32_unread() >= 1 && sim_buzzes == buzz + 1 && ui_app_now() == &app_radio);
+	shot("f0_radio_dm32_message");
+	tap(270, 150);
+	run(800);
+	CHECK(ui_app_now() == &app_dm32 && dm32_app_up() && ui_depth() == 2);
+	shot("f1_dm32_message_opened");
+	press(O_BACK, -1);
+	press(O_TAB, 0);
+	run(300);
+	// the cable comes out while another app is up: the hold, then the P4's radio is back, there too
+	press(O_APPS, 0);
+	run(300);
+	sim_usb = USB_NONE;
+	run(29000);
+	CHECK(radio_parked() && dm32_app_linked());
+	run(3000);
+	CHECK(!radio_parked() && R.state != RADIO_OFF && dm32_app_linked() && sim_usb_on);
+	shot("f2_apps_port_on_no_cable");
+	sim_usb = USB_SERIAL;		// and in again, with nobody in the DM-32's app: held off again
+	run(9000);
+	CHECK(radio_parked() && dm32_app_ready());
+	// switched off again, from its app: leaving shuts the port down
+	press(1, 1);
+	run(600);
+	press(6, -1);
+	run(300);
+	{
+		uint8_t kept[8] = { 0 };
+		CHECK(hw_kv_get("dm32", kept, 6) && kept[5] == 0);
+	}
+	press(O_APPS, 0);
+	run(600);
+	CHECK(!dm32_app_linked() && !sim_usb_on && !radio_parked() && !dm32_wanted());
+	// with the P4's radio switched off in its settings it stays off through all of it
+	S.radio_on = false;
+	radio_park(false);
+	press(1, 1);
+	run(300);
+	press(O_APPS, 0);
+	CHECK(!radio_parked() && !S.radio_on && R.state == RADIO_OFF);
+	S.radio_on = true;
+	radio_park(false);
+	sim_usb = USB_NONE;
+	sim_ma = -180;
+	run(2700);
+	ui_app(ui_app_complete());
+	run(100);
+}
+
 int main(int argc, char **argv)
 {
 	sim_ms_step = 1;		// time goes on while the code runs, as it does on the radio: a clock read twice isn't the same
-	bool wild = argc > 3 && !strcmp(argv[1], "--shake");
+	bool wild = argc > 3 && (!strcmp(argv[1], "--shake") || !strcmp(argv[1], "--shake-apps"));
+	apps_mode = wild && !strcmp(argv[1], "--shake-apps");
 	say = argc > 4;
 	dir = argc > 1 && !wild ? argv[1] : NULL;
 	if (!dir) {			// (the pictures are taken with the bigger map of tools/mappack in /tmp/sdtest)
@@ -2246,6 +2957,21 @@ int main(int argc, char **argv)
 	// from an even one a radio with all of the below behind it: a callsign, waypoints, courses, a compass
 	unsigned seed = wild ? (unsigned)strtoul(argv[2], NULL, 0) : 0;
 	if (wild && seed % 2) {
+		if (apps_mode) {
+			fake_reset();
+			// from every other one the USB port was left on when the P4 was last switched off: it is on again,
+			// with the DM-32's app not opened yet (what is kept: its version, then its switches, the last the port's)
+			const bool left = seed % 4 == 3;
+			const uint8_t was[6] = { 1, 0, 0, 0, 0, 1 };
+			if (left)
+				CHECK(hw_kv_set("dm32", was, sizeof(was)));
+			apps_start();
+			run(100);
+			CHECK(!dm32_app_up() && dm32_app_linked() == left && sim_usb_on == left);
+			sim_usb = USB_SERIAL;
+			run(3000);
+			CHECK(radio_parked() == left);	// (and with the DM-32 plugged in, the P4's radio is held off, app or no app)
+		}
 		shake(seed, atoi(argv[3]));
 		return bad != 0;
 	}
@@ -2273,8 +2999,15 @@ int main(int argc, char **argv)
 	test_sea_dark();
 	test_card();
 	test_map_card();
+	test_apps();
+	test_dm32();
 	printf("T-Display P4 screens: %d checks, %d failed\n", checks, bad);
-	if (wild)
+	if (wild) {
+		if (!apps_mode) {	// --shake is Tropo complete as it was before there were apps: no way to them
+			ui_app(ui_app_complete());
+			ui_apps_hook(NULL);
+		}
 		shake(seed, atoi(argv[3]));
+	}
 	return bad != 0;
 }
