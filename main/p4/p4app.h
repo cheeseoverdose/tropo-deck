@@ -35,13 +35,15 @@ typedef struct {
 	// ... and since version 3:
 	uint8_t turns;			// TURNS_*
 	uint8_t side;			// D_LEFT or D_RIGHT, the way it was last held sideways; 0: not yet
-	uint8_t kb_light;		// the keyboard's light: 0 as LilyGO's comes up .. (keyboard.h)
-	uint8_t spare;
+	uint8_t kb_light;		// LilyGO's keyboard: how bright its light is, 1 (off) to 11; 0: it hasn't been set
+	uint8_t kb_side;		// ... and D_LEFT or D_RIGHT, the way the P4 lies on it, once that has been felt; 0: not yet
 } p4_cfg_t;
 extern p4_cfg_t P4;
 void p4_load(void);
 void p4_save(void);
 void p4_poll(void);			// from the main loop: what each screen that closed has to turn off, new messages, the clock
+
+int kb_light_set(void);			// how bright LilyGO's keyboard is to be: 0 off .. 10
 
 // ---- Power (battery.c) --------------------------------------------------------------------------------------------
 void power_poll(void);			// what isn't wanted is turned off, and what is is turned on again

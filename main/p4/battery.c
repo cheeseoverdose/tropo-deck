@@ -16,6 +16,7 @@
 #include "navigate/nav_geo.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define BAT_MAH		1000		// LilyGO's own battery for it
@@ -27,6 +28,40 @@
 
 static bool low, saver;
 bool saver_on(void) { return saver; }
+
+// ---- How full it is -----------------------------------------------------------------------------------------------
+// A lithium cell by its voltage at rest
+static int by_volts(int mv)
+{
+	static const struct { int mv, pct; } t[] = { { 4170, 100 }, { 4060, 90 }, { 3980, 80 }, { 3910, 70 }, { 3850, 60 }, { 3800, 50 },
+						     { 3765, 40 }, { 3735, 30 }, { 3690, 20 }, { 3610, 10 }, { 3480, 4 }, { 3300, 0 } };
+	if (mv >= t[0].mv)
+		return 100;
+	for (unsigned i = 1; i < sizeof(t) / sizeof(t[0]); i++)
+		if (mv >= t[i].mv)
+			return t[i].pct + (mv - t[i].mv) * (t[i - 1].pct - t[i].pct) / (t[i - 1].mv - t[i].mv);
+	return 0;
+}
+
+// Out of what the gauge says, every three seconds (hw_p4.c): its voltage, the current into it (or out: below 0), how full
+// it takes it to be, and the size it was set for. It counts what goes in and out against that size. Set for the 1000 mAh
+// LilyGO puts in, its count is right; at the 3000 it comes with (after the battery has been off), the voltage is the better
+// guide. And so it is when the two are far apart: then this isn't the battery it was counting, but the cell in the keyboard
+// board, or the P4's own again after that one
+int battery_percent(int mv, int ma, int soc, int full)
+{
+	static int fine = -1;		// as it is smoothed: 64ths
+	static bool other;
+	const int rest = by_volts(mv - ma * 15 / 100);
+	const bool counts = soc >= 0 && soc <= 100 && full >= 800 && full <= 1200;
+	if (counts)
+		other = abs(soc - rest) > (other ? 10 : 25);
+	if (counts && !other)
+		fine = soc * 64;
+	else
+		fine = fine < 0 ? rest * 64 : fine + (rest * 64 - fine) / 8;	// a load comes and goes: not the figure with it
+	return (fine + 32) / 64;
+}
 int p4_sleep_s(void) { return saver && (!P4.sleep_s || P4.sleep_s > SAVER_SLEEP_S) ? SAVER_SLEEP_S : P4.sleep_s; }
 
 // What the battery gives, averaged: [0] with the screen off, [1] with it on. For how long that has been measured

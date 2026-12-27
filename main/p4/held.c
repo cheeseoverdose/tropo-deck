@@ -14,14 +14,15 @@ int held_feel(held_t *h, const float a[3], uint32_t ms)
 	if (!(all > 0.6f && all < 1.5f))
 		return h->way;			// knocked, or falling: this one says nothing
 	int to = h->way;
+	h->felt = 255;
 	if (along > FLAT * all) {
 		const float up = atan2f(a[1], a[0]) * 57.29578f;	// how far round to its left the screen's own up is from the real one
 		if (fabsf(up) < SURE)
-			to = D_UP;
+			to = h->felt = D_UP;
 		else if (fabsf(up - 90) < SURE)
-			to = D_RIGHT;		// its left edge is the highest: its top points to your right
+			to = h->felt = D_RIGHT;	// its left edge is the highest: its top points to your right
 		else if (fabsf(up + 90) < SURE)
-			to = D_LEFT;
+			to = h->felt = D_LEFT;
 	}
 	if (to == h->way) {
 		h->next = 255;

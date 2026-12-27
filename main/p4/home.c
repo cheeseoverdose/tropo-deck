@@ -12,6 +12,7 @@
 #include "../wspr_svc.h"
 #include "../cw.h"
 #include "../web.h"
+#include "../dm32.h"
 #include "navigate/nav_geo.h"
 #include "navigate/nav_nz.h"
 #include <math.h>
@@ -653,17 +654,25 @@ static void declination_poll(void)	// the variation the bearings use, once there
 	}
 }
 
-// Which way up the radio is held: the screens are drawn that way, unless it was asked for that they stay one way
+// Which way up the radio is held: the screens are drawn that way, unless it was asked for that they stay one way. On
+// LilyGO's keyboard it lies on its side over the keys, and is drawn so whatever it feels: its top to your right, as the board
+// is made, unless it is held clearly the other way for a second: then that is how it lies there, and it is kept
 static void held_poll(void)
 {
 	static held_t held;
-	static uint32_t seen;
+	static uint32_t seen, other_ms;
 	static bool sure;		// it has been felt since the screen came on
+	static int on_keys;		// the way it is drawn on the keyboard, 0: it isn't on
 	hw_motion_t m;
-	way_wanted = P4.turns != TURNS_UP && hw_motion_present() && !ui_asleep();
+	const bool kb = hw_kb_there();
+	way_wanted = (kb || P4.turns != TURNS_UP) && hw_motion_present() && !ui_asleep();
 	if (ui_asleep()) {
 		sure = false;
 		return;
+	}
+	if (kb != (on_keys != 0)) {
+		on_keys = !kb ? 0 : P4.kb_side == D_LEFT ? D_LEFT : D_RIGHT;
+		other_ms = 0;
 	}
 	if (way_wanted && hw_motion(&m) && m.ms != seen) {
 		seen = m.ms;
@@ -672,14 +681,53 @@ static void held_poll(void)
 		sure = true;
 		held_feel(&held, m.a, m.ms);
 	}
+	if (kb) {
+		if (!sure || held.felt != (on_keys == D_LEFT ? D_RIGHT : D_LEFT)) {
+			other_ms = 0;
+		} else if (!other_ms) {
+			other_ms = ms_mark(hw_ms());
+		} else if (hw_ms() - other_ms > 1000u) {
+			other_ms = 0;
+			on_keys = P4.kb_side = held.felt;
+			p4_save();
+		}
+		ui_held(on_keys);
+		return;
+	}
 	if (held.way != D_UP && held.way != P4.side) {
 		P4.side = held.way;	// (kept with the next thing that is saved: it isn't worth the flash by itself)
 	}
 	ui_held(P4.turns == TURNS_UP ? D_UP : P4.turns == TURNS_SIDE && held.way == D_UP ? (P4.side ? P4.side : D_RIGHT) : held.way);
 }
 
+// LilyGO's keyboard board: put on or pulled off, its light, and the small ones
+int kb_light_set(void) { return P4.kb_light ? P4.kb_light - 1 : 4; }
+static void kb_poll(void)
+{
+	static bool was, news;
+	static uint32_t news_ms;
+	const bool on = hw_kb_there();
+	if (on != was) {
+		was = on;
+		ui_toast(on ? "Keyboard on" : "Keyboard off");
+	}
+	if (!on)
+		return;
+	if (hw_ms() - news_ms > 250u) {
+		news_ms = hw_ms();
+		news = msg_unread() + dm32_unread() > 0;
+	}
+	// The keys are lit for half a minute after the last of them, or a touch. At night a glimmer: they are white
+	int l = ui_asleep() || ui_idle_ms() > 30000u ? 0 : kb_light_set();
+	l = th_night && l > 1 ? 1 : l;
+	hw_kb_light((uint8_t)(l == 1 ? 5 : l * l * 255 / 100));	// (the squares: each step looks as large as the last)
+	// red while it sends; yellow for a message that hasn't been read: with the screen off a blink every four seconds
+	hw_kb_lamps(R.state == RADIO_TX, news && (!ui_asleep() || hw_ms() % 4096u < 100u));
+}
+
 void p4_poll(void)
 {
+	kb_poll();
 	dm32_app_poll();
 	compass_poll();
 	held_poll();

@@ -35,7 +35,8 @@ void hw_flush(void) {}
 #endif
 uint8_t sim_light;
 void hw_backlight(uint8_t l) { sim_light = l; }
-void hw_kb_light(uint8_t l) { (void)l; }
+int sim_kb_light;
+void hw_kb_light(uint8_t l) { sim_kb_light = l; }
 void hw_rf_mode(int mode) { (void)mode; }
 int8_t hw_rf_drive_dbm(int8_t out_dbm) { return out_dbm; }
 int8_t hw_rf_min_dbm(void) { return -9; }

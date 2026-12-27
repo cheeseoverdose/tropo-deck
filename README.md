@@ -11,7 +11,7 @@ Ham radio and maps firmware for LilyGO's 70 cm radios, the third part of **Tropo
 | [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi) | A Raspberry Pi beside the DM-32UV, run from a phone, an iPad or a computer |
 | **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands, LINZ's aerial photos and a sea-floor map of the east Coromandel, navigation, APRS messages, voice memos, stations and weather |
 | **Tropo Beam** (this, another build) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`) |
-| **Tropo P4** (this, another build) | The LilyGO T-Display P4 (TFT screen, SX1262, 400-520 MHz): all of Tropo Deck on a 4-inch touch screen, with a camera whose photos go on the map and to other stations, a compass, a CW tone and an iambic keyer. It starts on a choice of apps: everything in one, or one each for the radio inside, for GPS and maps, and for a DM-32UV on its USB socket, the first of what Tropo Pi does with one (`docs/t-display-p4.md`) |
+| **Tropo P4** (this, another build) | The LilyGO T-Display P4 (TFT screen, SX1262, 400-520 MHz): all of Tropo Deck on a 4-inch touch screen, with a camera whose photos go on the map and to other stations, a compass, a CW tone and an iambic keyer. It starts on a choice of apps: everything in one, or one each for the radio inside, for GPS and maps, and for a DM-32UV on its USB socket, the first of what Tropo Pi does with one. Held sideways every screen turns, and with LilyGO's keyboard board on it all of them work from the keys (`docs/t-display-p4.md`) |
 
 All of them share one 70 cm channel. A short **speed header** opens every transmission and says how fast the
 sender's radio can go, and the receiving radio picks the speed for the next one. So each pair runs as fast as both
@@ -103,7 +103,7 @@ The radio link's, the modem's, the map reader's, the inbox's and the voice memos
 its buttons) and `make -C host p4-shots` (the T-Display P4's, worked with a finger). With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
 also checks the voice memos' files against them. One of the tests (`host/test_random.c`) gives everything that takes
 bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong ones by the thousand, another puts
-fingers at random all over the T-Display P4's screens (`p4-sim --shake`), and `make -C host san` runs all of them again under the compiler's checks for misused memory and undefined behavior.
+fingers and keys at random all over the T-Display P4's screens (`p4-sim --shake`, `--shake-keys`), and `make -C host san` runs all of them again under the compiler's checks for misused memory and undefined behavior.
 GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, twice,
 and the T-Beam's screens, then each board's firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
 and its parts with their SHA-256 sums. It also runs the map builder's own tests

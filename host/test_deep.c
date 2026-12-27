@@ -31,6 +31,8 @@ uint8_t p4_backlight_level(void) { return 8; }
 void app_tab_badges(int n[TAB_N]) { (void)n; }
 void app_status_bar(void) {}
 bool hw_touch_next(hw_touch_t *t) { (void)t; return false; }
+bool hw_key_next(hw_key_t *k) { (void)k; return false; }
+bool hw_kb_there(void) { return false; }
 
 int deep_card(const char *root);
 float deep_card_ground(float x, float y);

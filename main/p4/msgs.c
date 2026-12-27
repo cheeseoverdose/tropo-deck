@@ -120,11 +120,21 @@ static void sent(const char *t, void *c)
 	thread.content = 0;
 }
 
-static void write_one(void)
+static void write_one(const char *begun)
 {
 	char title[32];
 	snprintf(title, sizeof(title), "To %s", peer);
-	ui_edit_text(title, NULL, "", MSG_TEXT, ED_TEXT, "Send", sent, NULL);
+	ui_edit_text(title, NULL, begun, MSG_TEXT, ED_TEXT, "Send", sent, NULL);
+}
+static bool th_key(scr_t *s, const hw_key_t *k)	// typing begins an answer; the key with the microphone is for one that is said
+{
+	(void)s;
+	const char *t = ui_types(k);
+	if (t)
+		write_one(t);
+	else if (k->key == KB_REC && k->down)
+		scr_voice_to(peer);
+	return t || k->key == KB_REC;
 }
 
 // Those on the screen that didn't arrive, as they were drawn: the list moves when a message comes
@@ -302,7 +312,7 @@ static void th_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
 	switch (id) {
-	case TH_WRITE: write_one(); break;
+	case TH_WRITE: write_one(""); break;
 	case TH_VOICE: scr_voice_to(peer); break;
 	case TH_PHOTO: scr_photo_for(peer); break;
 	case TH_PIC:
@@ -375,15 +385,16 @@ void scr_thread_open(const char *p)
 	snprintf(peer, sizeof(peer), "%s", call);
 	msg_mark_read(peer);
 	thread = (scr_t){ .title = peer, .draw = th_draw, .tap = th_tap, .tick = th_tick, .show = th_show, .foot_h = FOOT,
-			  .foot = th_foot, .act = { IC_INFO } };
+			  .foot = th_foot, .key = th_key, .act = { IC_INFO } };
 	ui_push(&thread);
+	ui_mark(TH_WRITE, 0);
 	thread.scroll = 1e6f;
 }
 
 void scr_compose(const char *to)
 {
 	scr_thread_open(to);
-	write_one();
+	write_one("");
 }
 
 // ---- When one comes -----------------------------------------------------------------------------------------------

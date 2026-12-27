@@ -68,9 +68,7 @@ void hw_oled_flip(bool flip);		// turned 180 degrees
 uint16_t *hw_fb(void);
 void hw_flush(void);
 void hw_backlight(uint8_t level);	// 0 off .. 16 brightest
-#if !KD_TDP4
-void hw_kb_light(uint8_t level);	// keyboard backlight, 0 off .. 255
-#endif
+void hw_kb_light(uint8_t level);	// keyboard backlight, 0 off .. 255 (the T-Display P4's: LilyGO's keyboard board)
 #endif
 
 // Input: the next key, or K_NONE

@@ -152,6 +152,21 @@ static void v_tap(scr_t *s, int id, int arg)
 	}
 }
 
+// The key with the microphone, or the space bar, is the one to hold and talk
+static bool v_key(scr_t *s, const hw_key_t *k)
+{
+	voice_status_t st;
+	if (k->key != KB_REC && k->key != ' ')
+		return false;
+	voice_status(&st);
+	if (!k->again && k->down && (st.state == VS_PACK || st.state == VS_PLAY))
+		voice_cancel();
+	else if (!k->again)
+		v_press(s, V_TALK, 0, k->down);
+	ui_dirty();
+	return true;
+}
+
 static void v_tick(scr_t *s)
 {
 	static uint32_t t;
@@ -387,7 +402,7 @@ static void vt_tick(scr_t *s)
 
 static void voice_screens(void)
 {
-	vs = (scr_t){ .title = "Voice", .draw = v_draw, .tap = v_tap, .press = v_press, .tick = v_tick, .show = v_show,
+	vs = (scr_t){ .title = "Voice", .draw = v_draw, .tap = v_tap, .press = v_press, .tick = v_tick, .show = v_show, .key = v_key,
 		     .flags = SCR_PLAIN };
 	vmemos = (scr_t){ .title = "Memos", .draw = vm_draw, .tap = vm_tap, .hold = vm_hold, .tick = vm_tick, .show = v_show,
 			 .act = { IC_TRASH } };

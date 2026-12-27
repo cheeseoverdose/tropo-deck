@@ -293,7 +293,16 @@ static void cam_draw(scr_t *s)
 
 static void cam_ready(scr_t *s)		// sideways it has no bar of its own: the picture is as high as there is room for
 {
-	s->flags = SCR_PLAIN | SCR_NOTABS | (ui_wide() ? SCR_FULL : 0);
+	s->flags = SCR_PLAIN | SCR_NOTABS | SCR_ARROWS | (ui_wide() ? SCR_FULL : 0);
+}
+static bool cam_key(scr_t *s, const hw_key_t *k)	// the space bar, Enter unless something is marked, or the key with the microphone
+{
+	(void)s;
+	if (k->key != ' ' && k->key != KB_REC && (k->key != K_ENTER || ui_marked()))
+		return false;
+	if (k->down && !k->again)
+		shutter();
+	return true;
 }
 
 static void cam_tap(scr_t *s, int id, int arg)
@@ -396,7 +405,7 @@ void scr_camera_open(const char *to)
 	if (to)
 		snprintf(cam_title, sizeof(cam_title), "Photo for %s", to);
 	cam = (scr_t){ .title = to ? cam_title : "Camera", .ready = cam_ready, .draw = cam_draw, .tap = cam_tap, .tick = cam_tick, .show = cam_show,
-		       .close = cam_close, .button = cam_button, .flags = SCR_PLAIN | SCR_NOTABS };
+		       .close = cam_close, .button = cam_button, .key = cam_key, .flags = SCR_PLAIN | SCR_NOTABS | SCR_ARROWS };
 	ui_push(&cam);
 }
 
@@ -679,6 +688,24 @@ static bool one_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
 	return true;
 }
 
+// Left and right are the photos before and after it, Enter (or the space bar) makes it as big as the screen; up or down mark
+// what can be done with it
+static bool one_key(scr_t *s, const hw_key_t *k)
+{
+	const int c = k->key;
+	if (ui_marked() || !(c == K_LEFT || c == K_RIGHT || c == K_ENTER || c == ' '))
+		return false;
+	if (!k->down)
+		return true;
+	if (c == K_LEFT || c == K_RIGHT)
+		step(c == K_RIGHT ? 1 : -1);
+	else if (!k->again && s == &wide)
+		ui_pop();
+	else if (!k->again)
+		ui_push(&wide);
+	return true;
+}
+
 static void one_tick(scr_t *s)
 {
 	(void)s;
@@ -714,9 +741,9 @@ void scr_photo_open(const photo_id_t *id)
 	pic = *id;
 	one_named();
 	one = (scr_t){ .title = one_title, .draw = one_draw, .tap = one_tap, .touch = one_touch, .tick = one_tick,
-		       .close = one_close, .flags = SCR_PLAIN | SCR_NOTABS, .act = { IC_TURN, IC_TRASH } };
-	wide = (scr_t){ .title = "Photo", .draw = wide_draw, .touch = one_touch, .tick = one_tick,
-			.flags = SCR_PLAIN | SCR_FULL | SCR_NOTABS };
+		       .close = one_close, .key = one_key, .flags = SCR_PLAIN | SCR_NOTABS | SCR_ARROWS, .act = { IC_TURN, IC_TRASH } };
+	wide = (scr_t){ .title = "Photo", .draw = wide_draw, .touch = one_touch, .tick = one_tick, .key = one_key,
+			.flags = SCR_PLAIN | SCR_FULL | SCR_NOTABS | SCR_ARROWS };
 	ui_push(&one);
 }
 

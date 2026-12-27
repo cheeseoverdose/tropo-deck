@@ -2,27 +2,46 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 //
 // CW on the T-Display P4 (docs/cw.md): on while its screen is up. The key is on the screen, or a real one on the
-// expansion header: a hand key, or two paddles through the keyer. What is heard and what is sent sounds in the speaker
+// expansion header: a hand key, or two paddles through the keyer. With LilyGO's keyboard board on it is the space bar, or
+// the left and right arrows as paddles. What is heard and what is sent sounds in the speaker
 #include "p4app.h"
 #include "keyer.h"
 #include "../cw.h"
 #include "../companion.h"
 #include "../voice.h"
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
 static scr_t cws;
 static bool by_screen;
 static volatile bool t_key[2];		// fingers on the screen's key or paddles: dot (or the key), dash
+static volatile bool kb_keys;		// the page itself is up, with nothing over it: LilyGO's keyboard keys, and doesn't type
+static _Atomic uint8_t not_yet;		// contacts that were closed when CW began, or the keyboard's when the page came back: they
+					// count once they have been open. 1, 2: the header's; 4: the keyboard's
 
 // ---- The key, for the radio's task --------------------------------------------------------------------------------
+static int kb_contacts(void)		// the keyboard's dot (or hand key) and dash: 1, 2
+{
+	const int c = kb_keys ? hw_kb_contacts() : 0;
+	return P4.keyer == KEYER_STRAIGHT ? (c & KB_BAR ? 1 : 0) : (c & KB_DOT ? 1 : 0) | (c & KB_DASH ? 2 : 0);
+}
 bool hw_cw_key(void)
 {
 	static keyer_t k;
 	bool dot, dash;
 	hw_paddles(&dot, &dash);
-	dot |= t_key[0];
-	dash |= t_key[1];
+	int kb = kb_contacts();
+	const uint8_t wait = not_yet;
+	if (wait) {
+		const uint8_t open = (uint8_t)((dot ? 0 : 1) | (dash ? 0 : 2) | (kb ? 0 : 4));
+		atomic_fetch_and(&not_yet, (uint8_t)~open);
+		dot &= !(wait & 1);
+		dash &= !(wait & 2);
+		kb = wait & 4 ? 0 : kb;
+	}
+	dot |= t_key[0] || kb & 1;
+	dash |= t_key[1] || kb & 2;
 	if (P4.swap) {
 		bool t = dot;
 		dot = dash;
@@ -100,7 +119,8 @@ static void cw_draw(scr_t *s)
 	else
 		ui_button(C_TYPE, 0, UI_SIDE, y, UI_W, 76, IC_KEY, "Type something to send", B_MAIN, false);
 	y += 76 + 8;
-	d_text_c(&f24, UI_MID, y, cw_note()[0] ? cw_note() : P4.keyer == KEYER_STRAIGHT ?
+	d_text_c(&f24, UI_MID, y, cw_note()[0] ? cw_note() : hw_kb_there() ?
+		 P4.keyer == KEYER_STRAIGHT ? "The key, or the space bar" : "The paddles, or the arrows left and right" : P4.keyer == KEYER_STRAIGHT ?
 		 "The key, or one on IO25 of the header" :
 		 side ? "The paddles, or real ones on IO25, IO32" : "The paddles, or real ones on IO25 and IO32",
 		 cw_note()[0] ? th.warn : th.dim);
@@ -109,7 +129,7 @@ static void cw_draw(scr_t *s)
 	bool pads = P4.keyer != KEYER_STRAIGHT;
 	for (int i = 0; i < (pads ? 2 : 1); i++) {
 		int pw = pads ? (UI_W - 12) / 2 : UI_W, x = UI_SIDE + i * (pw + 12);
-		bool down = t_key[i];
+		bool down = t_key[i] || (kb_contacts() & (pads ? 1 << i : 1)) != 0;
 		d_round(x, y, pw, h, 28, down ? th.acc : th.card);
 		d_frame(x, y, pw, h, 28, 3, th_night ? th.fg : th.acc);
 		uint16_t c = down ? th.accfg : th_night ? th.fg : th.acc;
@@ -132,6 +152,18 @@ static void cw_press(scr_t *s, int id, int arg, bool down)
 		return;
 	t_key[arg & 1] = down;
 	ui_dirty();
+}
+
+static void typed(const char *t, void *c);
+static bool cw_key(scr_t *s, const hw_key_t *k)
+{
+	(void)s;
+	// (what those do they do in the radio's task, which looks at them every few milliseconds)
+	const bool ours = P4.keyer == KEYER_STRAIGHT ? k->key == ' ' : (k->key == K_LEFT || k->key == K_RIGHT) && !(k->mods & KB_SHIFT);
+	const char *t = ours ? NULL : ui_types(k);
+	if (t)			// anything else that is typed begins what is to be sent
+		ui_edit_text("Send in Morse", NULL, t, 120, ED_TEXT, "Send", typed, NULL);
+	return ours || t;
 }
 
 static void put(const char *key, const char *val)
@@ -236,7 +268,7 @@ static void cw_tick(scr_t *s)
 	static uint32_t t;
 	static uint32_t seq;
 	static int was;
-	int now = cw_carrier() | (R.state == RADIO_TX) << 1 | cw_sending() << 2;
+	int now = cw_carrier() | (R.state == RADIO_TX) << 1 | cw_sending() << 2 | kb_contacts() << 3;
 	if (cw_seq() != seq || now != was || hw_ms() - t > 500u) {
 		seq = cw_seq();
 		was = now;
@@ -263,8 +295,9 @@ void scr_cw_open(void)
 	if (voice_busy())
 		voice_cancel();
 	t_key[0] = t_key[1] = false;
+	atomic_store(&not_yet, 7);
 	hw_tone_set(P4.tone_hz, P4.tone_vol);
-	cws = (scr_t){ .title = "CW", .draw = cw_draw, .tap = cw_tap, .press = cw_press, .tick = cw_tick,
+	cws = (scr_t){ .title = "CW", .draw = cw_draw, .tap = cw_tap, .press = cw_press, .tick = cw_tick, .key = cw_key,
 		      .flags = SCR_PLAIN | SCR_AWAKE };
 	by_screen = true;
 	cw_mode(true, hw_ms());
@@ -280,6 +313,13 @@ void cw_poll(void)
 		up = true;
 	if (!up || ui_asleep())
 		t_key[0] = t_key[1] = false;
+	// the keyboard keys only while nothing is over the page that it could be typing in, and never with a key that was down before
+	const bool kb = ui_shown(&cws) && by_screen && !ui_asleep() && hw_kb_there();
+	if (kb && !kb_keys)
+		atomic_fetch_or(&not_yet, 4);
+	if (kb != kb_keys)
+		hw_kb_quick(kb);
+	kb_keys = kb;
 	if (by_screen && !up) {
 		by_screen = false;
 		cw_mode(false, hw_ms());

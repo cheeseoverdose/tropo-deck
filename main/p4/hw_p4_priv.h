@@ -59,6 +59,12 @@ void p4_touch_poll(void);		// from the input task
 void p4_touch_sleep(bool on);		// ... held in reset, or started again
 bool p4_touch_held(void);		// a finger was on the glass the last time
 bool p4_touch_asleep(void);
+// LilyGO's keyboard board (hw_p4_kb.c): looked for, before the radio starts; from the input task, every few milliseconds
+void p4_kb_init(void);
+void p4_kb_poll(void);
+bool p4_kb_quick(void);			// it is to be looked at more often than that
+bool p4_kb_on_header(void);		// it is on, or has just been pushed on: what is on the header is its own
+void p4_kb_report(char *t, size_t n, bool *ok);
 bool p4_cam_init(void);			// finds the camera's supply, and turns it off
 void p4_cam_report(char *t, size_t n, bool *ok);
 const char *p4_motion_name(void);

@@ -3,6 +3,7 @@
 // The T-Display P4's own hardware on a computer (main/p4/p4.h): fingers from a script, a compass that points where a
 // test says, and nothing that buzzes. hw_host.c has the rest
 #include "p4/p4.h"
+#include "p4/kbd.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,28 @@ bool hw_touch_next(hw_touch_t *t)
 }
 bool hw_touch_waiting(void) { return qt != qh && (int32_t)(q[qt % 4096].ms - sim_ms) <= 0; }
 bool sim_touch_left(void) { return qt != qh; }
+// LilyGO's keyboard board: on, and a key of it (its number, kbd.c) goes down or comes up. What that types is kbd.c's own work
+bool sim_kb;
+static kbd_t kb_keys;
+int sim_kb_lamps;
+bool sim_kb_quick;
+void sim_kb_on(bool on)
+{
+	sim_kb = on;
+	if (!on)
+		kbd_all_up(&kb_keys, sim_ms);
+}
+void sim_kb_key(int n, bool down)
+{
+	if (sim_kb)
+		kbd_event(&kb_keys, n, down, sim_ms);
+}
+void sim_kb_pass(void) { kbd_held(&kb_keys, sim_ms); }	// (as often as the simulator goes round)
+bool hw_kb_there(void) { return sim_kb; }
+bool hw_key_next(hw_key_t *k) { return kbd_next(&kb_keys, k); }
+int hw_kb_contacts(void) { return atomic_load(&kb_keys.contacts); }
+void hw_kb_quick(bool on) { sim_kb_quick = on; }
+void hw_kb_lamps(bool sending, bool news) { sim_kb_lamps = (sending ? 1 : 0) | (news ? 2 : 0); }
 int sim_button;
 int hw_button(void)
 {
@@ -344,7 +367,7 @@ bool hw_report(int i, const char **name, char *text, size_t n, bool *ok)
 		{ "Radio", "SX1262", true }, { "GPS", "L76K, 9600 baud", true }, { "Compass", "ICM-20948", true },
 		{ "Battery gauge", "BQ27220: 3.91 V, 67%", true }, { "Clock", "PCF8563", true }, { "Sound", "ES8311", true },
 		{ "Vibration", "AW86224", true }, { "Camera", "OV2710, off", true }, { "microSD card", "", true },
-		{ "Wi-Fi and Bluetooth", "ESP32-C6, not started yet", true },
+		{ "Wi-Fi and Bluetooth", "ESP32-C6, not started yet", true }, { "Keyboard", "", true },
 		{ "Chip and memory", "ESP32-P4 v1.3, 14 of 32 MB free", true } };
 	*name = r[i].name;
 	snprintf(text, n, "%s", r[i].text);
@@ -353,5 +376,7 @@ bool hw_report(int i, const char **name, char *text, size_t n, bool *ok)
 		*ok = hw_sd_ok();
 		card_text(text, n, false);
 	}
+	if (i == 13)
+		snprintf(text, n, "%s", sim_kb ? "TCA8418, LilyGO's keyboard board" : "Not on");
 	return true;
 }

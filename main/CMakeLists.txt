@@ -17,9 +17,9 @@ if(CONFIG_KD_BOARD_TBEAM1W)
     set(embed tbeam/settings.html companion.html)
     set(board_def KD_TBEAM1W=1)
 elseif(CONFIG_KD_BOARD_TDP4)
-    # The T-Display P4: the 540 x 1168 touch screen (p4/), a map moved with a finger, a keyboard on the screen, and what
-    # the T-Deck has: voice memos, the Kestrel, the phone app. And its camera, and the sea floor in 3D (p4/deep.c, the page
-    # p4/sea3d.c, and what draws the ground, p4/relief.c). Its apps (p4/launch.c): the complete one,
+    # The T-Display P4: the 540 x 1168 touch screen (p4/), a map moved with a finger, a keyboard on the screen or LilyGO's
+    # own (p4/kbd.c), and what the T-Deck has: voice memos, the Kestrel, the phone app. And its camera, and the sea floor in
+    # 3D (p4/deep.c, the page p4/sea3d.c, and what draws the ground, p4/relief.c). Its apps (p4/launch.c): the complete one,
     # and one each for the radio inside, for where you are, and for a DM-32UV on its USB socket (dm32.c, p4/dmscr.c)
     set(board p4/p4_main.c p4/hw_p4.c p4/hw_p4_lcd.c p4/hw_p4_touch.c p4/hw_p4_audio.c p4/hw_p4_motion.c p4/hw_p4_c6.c
               p4/hw_p4_cam.c p4/hw_p4_power.c p4/hw_p4_sd.c p4/sdcard.c
@@ -28,6 +28,7 @@ elseif(CONFIG_KD_BOARD_TDP4)
               p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c
               p4/launch.c p4/dmscr.c p4/hw_p4_usb.c dm32.c dm32_link.c
               p4/deep.c p4/sea3d.c p4/relief.c p4/rows.c p4/rows_p4.S p4/squares.c p4/sqpack.c p4/held.c
+              p4/kbd.c p4/hw_p4_kb.c
               tiles.c names.c kestrel.c kestrel_parse.c kestrel_nimble.c voice.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0 KD_TDP4=1)

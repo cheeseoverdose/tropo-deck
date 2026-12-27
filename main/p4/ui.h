@@ -41,6 +41,7 @@ enum {
 	SCR_NOTABS = 4,			// no tabs under it
 	SCR_AWAKE = 8,			// the screen doesn't go to sleep while it is up
 	SCR_STAYS = 16,			// it doesn't turn while it is up, however the radio is held (the compass being calibrated)
+	SCR_ARROWS = 32,		// the keyboard's arrows move what it shows: nothing on it is marked until they are asked to (ui_mark)
 };
 
 typedef struct scr scr_t;
@@ -59,6 +60,9 @@ struct scr {
 	void (*close)(scr_t *s);				// it is gone
 	bool (*back)(scr_t *s);					// true: dealt with, it stays
 	bool (*button)(scr_t *s);				// the side button. True: it had a use for it (else: sleep)
+	bool (*key)(scr_t *s, const hw_key_t *k);		// LilyGO's keyboard: a key went down or came up, with no sheet
+								// over it. True: it had a use for it (else what they always do, below);
+								// for one that is held and comes again it asks itself for what is to be drawn
 	uint8_t act[2];			// icons at the right of its title (0: none), tapped as UI_ACT0 and UI_ACT1
 	uint8_t flags;			// SCR_*
 	int foot_h;			// a strip kept at the bottom, over the tabs, that doesn't scroll: this tall,
@@ -114,7 +118,15 @@ void ui_held(int way);			// how the radio is held now (held.h): the screens are 
 bool ui_wide(void);			// ... sideways
 void ui_body(int *x, int *y, int *w, int *h);	// what the screen on top has for itself, between the bars
 int ui_low(void);			// ... and where that ends
-uint32_t ui_idle_ms(void);		// since the last touch
+uint32_t ui_idle_ms(void);		// since the last touch, or key
+
+// ---- With LilyGO's keyboard board on ------------------------------------------------------------------------------
+// Whatever a finger can press, keys can: the arrows mark one thing after another, and Enter (or the space bar) presses what
+// is marked, as a finger would. Left and right move a slider. Esc goes back, Tab and Shift Tab are the next tab and the one
+// before, F1 to F5 the tabs themselves, the key with the window the apps; Fn with an arrow turns a page, or goes to its ends
+bool ui_marked(void);			// something is, and shows
+void ui_mark(int id, int arg);		// that is, once the page has been drawn with it
+void ui_unmark(void);
 
 // ---- What a screen draws its body with ----------------------------------------------------------------------------
 // Each thing goes under the one before; the body scrolls when it is longer than the room for it
@@ -161,7 +173,7 @@ void ui_buttons(int id0, const char *const *labels, const uint8_t *icons, int n,
 void ui_fact(int x, int y, int w, const char *name, const char *value, uint16_t c);
 
 // A place a finger can press
-enum { Z_HOLD = 1, Z_RAW = 2, Z_SLIDE = 4, Z_REPEAT = 8 };
+enum { Z_HOLD = 1, Z_RAW = 2, Z_SLIDE = 4, Z_REPEAT = 8, Z_DEAD = 16 };	// Z_DEAD: it only keeps what is under it from being pressed
 void ui_zone(int id, int arg, int x, int y, int w, int h, int flags);
 bool ui_down(int id, int arg);		// a finger is on it now
 void ui_icon_button(int id, int x, int y, int size, int icon, bool lit);	// round, over the map
@@ -194,6 +206,9 @@ const char *ui_toast_text(void);	// what is being said over everything at the mo
 enum { ED_TEXT, ED_CALL, ED_NAME };	// any text; a callsign; a waypoint's name (capitals, figures, a few marks)
 void ui_edit_text(const char *title, const char *hint, const char *init, int max, int mode, const char *done,
 		  void (*cb)(const char *s, void *ctx), void *ctx);
+// A key that begins a text (a letter, a figure, a mark that may be in one), as that text: for a page where typing opens an
+// editor with it. NULL: another key
+const char *ui_types(const hw_key_t *k);
 // A whole number of 1 / 10^decimals: 432650 with 3 decimals is 432.650
 void ui_edit_num(const char *title, int32_t v, int32_t lo, int32_t hi, int32_t step, int decimals, const char *unit,
 		 void (*cb)(int32_t v, void *ctx), void *ctx);
@@ -201,10 +216,13 @@ void ui_edit_num(const char *title, int32_t v, int32_t lo, int32_t hi, int32_t s
 #ifndef ESP_PLATFORM
 // For the tests: the middle of the zone on the screen now with this id (arg -1: any)
 bool ui_find(int id, int arg, int *x, int *y);
-int ui_zones(int i, int *id, int *arg, int box[4]);	// ... one after another: x, y, width, height. How many there are
+int ui_zones(int i, int *id, int *arg, int box[4]);	// ... one after another: x, y, width, height. How many there are. One that does nothing is -1
 bool ui_scroll_to(int y);		// what is on top (a sheet, or the page) moved so far down, or to its end: false then
 int ui_scrolled(void);			// ... and how far it is
 bool ui_find_key(int c, int *x, int *y);	// ... of a key of the keyboard, when that is up
+bool ui_mark_at(int *id, int *arg, int box[4]);	// what is marked, and where
+bool ui_mark_slides(void);		// it is a slider
+void ui_try_key(int key, int mods);	// a key pressed and let go of at once, with nothing else going on meanwhile
 #endif
 
 // What the bars show (home.c)

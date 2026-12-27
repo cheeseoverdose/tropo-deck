@@ -22,7 +22,7 @@ FF = $(BIN)/fatfs/fatfs/src
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_dm32 $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_dm32 $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -56,6 +56,7 @@ test: all
 	$(BIN)/test_map_ui
 	$(BIN)/test_random
 	$(BIN)/test_p4
+	$(BIN)/test_kb
 	$(BIN)/test_dm32 $(NAVSIM)
 	$(BIN)/test_photo $(BIN)/photo-state.json
 	$(BIN)/test_deep
@@ -67,6 +68,8 @@ test: all
 	$(BIN)/p4-sim --shake-apps 1 3000
 	$(BIN)/p4-sim --shake-apps 2 3000
 	$(BIN)/p4-sim --shake-apps 3 3000
+	$(BIN)/p4-sim --shake-keys 1 3000
+	$(BIN)/p4-sim --shake-keys 2 3000
 	@if [ -n "$(CARD)" ]; then $(BIN)/test_card $(BIN)/cards; \
 	else echo "card: not run (it takes cmake, and ESP-IDF's FatFs: IDF_PATH or FATFS says where that is)"; fi
 	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json \
@@ -155,6 +158,11 @@ $(BIN)/test_dm32: test_dm32.c fake_dm32.c fake_dm32.h ../main/dm32.c ../main/dm3
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Wshadow -Wno-format-truncation -I../main test_dm32.c fake_dm32.c ../main/dm32.c ../main/dm32_link.c -o $@
 
+# LilyGO's keyboard board for the T-Display P4: what its keys are, and its two chips down their wires
+$(BIN)/test_kb: test_kb.c ../main/p4/kbd.c ../main/p4/kbd.h ../main/p4/p4.h ../main/hw.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -I../main -I../main/p4 -DKD_TDP4=1 test_kb.c ../main/p4/kbd.c -o $@
+
 $(BIN)/test_p4: test_p4.c $(addprefix ../main/p4/, compass.c compass.h wmm2025.inc keyer.c keyer.h qr.c qr.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main test_p4.c ../main/p4/compass.c ../main/p4/keyer.c ../main/p4/qr.c -lm -o $@
@@ -174,7 +182,7 @@ $(BIN)/test_card: test_card.c ../main/p4/sdcard.c ../main/p4/sdcard.h $(BIN)/fat
 
 # Its photos: packing, unpacking, what a file says, SSTV, and the store with the real link under it
 PHOTOSRC = $(addprefix ../main/p4/, photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c draw.c)
-$(BIN)/test_photo: test_photo.c p4_host.c fake_dm32.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(wildcard ../main/p4/*.h)
+$(BIN)/test_photo: test_photo.c p4_host.c ../main/p4/kbd.c fake_dm32.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lm -o $@
 
@@ -186,12 +194,13 @@ $(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ..
 
 # The T-Display P4's screens, worked with a finger (p4_sim_main.c): the same run checks them and, for p4-shots, keeps
 # a picture of each. With --shake, where the chances start and how many steps, it is fingers anywhere doing anything
-# while messages, positions and the GPS come and go; with --shake-apps the apps and a DM-32UV's cable are in it too
+# while messages, positions and the GPS come and go; with --shake-apps the apps and a DM-32UV's cable are in it too, and
+# with --shake-keys the keys of LilyGO's keyboard as well
 P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
 	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c \
-	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c) \
+	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c) \
 	../main/dm32.c ../main/dm32_link.c fake_dm32.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1
 

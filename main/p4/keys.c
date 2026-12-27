@@ -5,6 +5,7 @@
 // a number pad. A key is typed when the finger comes up, so it can be slid onto the right one first (the key under it
 // is shown above it), or as soon as another finger goes down, so two thumbs can be quick. A tap in the text puts the
 // cursor there. Held sideways the keyboard is as wide and lower, with the figures in a block of their own at its right.
+// With LilyGO's keyboard board on there is none on the screen, and all of the text is in view.
 #include "ui.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@ typedef struct { int16_t x, y, w; uint8_t c; } key_t_;
 // Where things are. Upright a row of keys is 88 tall and there are five; sideways there are four, clear of the camera's hole
 static struct {
 	int way;			// ... for this
+	bool real;			// the keys are LilyGO's: none on the screen, but for the one to finish with
 	int x, y, w, lines;		// the field: its text can be this many lines at once
 	int kx, kw, ky, kh;		// the keyboard: its keys are between these, from there on down, a row so tall
 } at = { .way = -1 };
@@ -40,10 +42,18 @@ static int first;			// the line of the text that is at the top of the field
 
 static bool places(void)		// true: they have changed
 {
-	if (at.way == d_way)
+	if (at.way == d_way && at.real == hw_kb_there())
 		return false;
 	at.way = d_way;
-	if (ui_wide()) {
+	at.real = hw_kb_there();
+	if (at.real) {
+		at.x = at.kx = ui_wide() ? UI_HOLE_END + 4 : 24;
+		at.w = at.kw = D_W - 2 * at.x;
+		at.y = UI_BODY_Y + (ui_wide() ? 8 : 20);
+		at.lines = 6;
+		at.kh = 80;
+		at.ky = D_H - at.kh - 16;
+	} else if (ui_wide()) {
 		at.x = at.kx = UI_HOLE_END + 4;
 		at.w = at.kw = D_W - 2 * at.x;
 		at.y = UI_BODY_Y + 4;
@@ -85,6 +95,10 @@ static void put_keys(void)
 	bool caps = mode != ED_TEXT || shift || lock;
 	places();
 	nkey = 0;
+	if (at.real) {
+		key(at.kx + at.kw - 240, at.ky + 4, 240, KEY_DONE);
+		return;
+	}
 	// the letters' own part of the keyboard: all of it, or sideways what the figures leave
 	const bool wide = ui_wide();
 	const int pad = wide ? 3 * 80 : 0, x0 = at.kx, x1 = at.kx + at.kw - (wide ? pad + 20 : 0), all = x1 - x0;
@@ -235,6 +249,75 @@ static void commit(int f)
 	ui_dirty();
 }
 
+// ---- Typed on LilyGO's keyboard ----
+static bool in_text(int c)		// the letters that the keyboard on the screen has: some others mean something else on the air
+{
+	return c >= ' ' && c <= '~' && !strchr("`{|}~", c);
+}
+static bool takes(int c)
+{
+	return in_text(c) && (mode == ED_TEXT || isalnum(c) || c == '-' || (mode == ED_NAME && (c == ' ' || c == '.')));
+}
+const char *ui_types(const hw_key_t *k)
+{
+	static char t[2];
+	if (!k->down || k->again || k->key == ' ' || k->mods & (KB_CTRL | KB_ALT) || !in_text(k->key))
+		return NULL;
+	t[0] = (char)k->key;
+	return t;
+}
+static void line_by(int by)		// the cursor a line up or down, to the letter that is nearest there
+{
+	const int n = (int)strlen(txt), line = py[cur] + by;
+	int best = by < 0 ? 0 : n, bd = 1 << 30;
+	for (int i = 0; i <= n; i++)
+		if (py[i] == line && abs(px[i] - px[cur]) < bd) {
+			bd = abs(px[i] - px[cur]);
+			best = i;
+		}
+	cur = best;
+}
+static bool ed_key(scr_t *s, const hw_key_t *k)
+{
+	(void)s;
+	const int n = (int)strlen(txt);
+	if (k->key == KB_ESC)
+		return false;			// (back, as ever)
+	if (!k->down)
+		return true;
+	switch (k->key) {
+	case K_ENTER:
+		if (!k->again)
+			finish();
+		return true;
+	case K_BKSP:
+		do {				// with Ctrl a word at a time
+			type(KEY_ERASE);
+		} while (k->mods & KB_CTRL && cur > 0 && txt[cur - 1] != ' ');
+		break;
+	case K_LEFT: cur -= cur > 0; break;
+	case K_RIGHT: cur += cur < n; break;
+	case K_UP: line_by(-1); break;
+	case K_DOWN: line_by(1); break;
+	case KB_HOME: cur = 0; break;
+	case KB_END: cur = n; break;
+	default:
+		if (k->key < ' ' || k->key > '~')
+			break;
+		if (!takes(k->key)) {
+			if (!k->again)
+				hw_buzz(30);
+			break;
+		}
+		sym = false;
+		type((uint8_t)(mode == ED_TEXT ? k->key : toupper(k->key)));
+		break;
+	}
+	put_keys();
+	ui_dirty();
+	return true;
+}
+
 static bool ed_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
 {
 	(void)s;
@@ -284,6 +367,11 @@ static void ed_tick(scr_t *s)
 {
 	(void)s;
 	uint32_t now = hw_ms();
+	if (at.real != hw_kb_there()) {		// put on, or pulled off, in the middle of it
+		memset(kf, 0, sizeof(kf));
+		put_keys();
+		ui_dirty();
+	}
 	for (int f = 0; f < HW_FINGERS; f++) {
 		if (!kf[f].on || kf[f].key < 0 || keys[kf[f].key].c != KEY_ERASE)
 			continue;
@@ -305,13 +393,15 @@ static void ed_tick(scr_t *s)
 static void ed_draw(scr_t *s)
 {
 	(void)s;
-	if (at.way != d_way)
+	if (at.way != d_way || at.real != hw_kb_there())
 		put_keys();
-	int lines = lay(at.w - 36), show = lines < 2 ? 1 : lines > at.lines ? at.lines : lines, n = (int)strlen(txt);
+	int lines = lay(at.w - 36), show = at.real && max > 40 ? 3 : 1, n = (int)strlen(txt);
+	show = lines > show ? lines : show;
+	show = show > at.lines ? at.lines : show;
 	const int edge = ui_wide() ? 8 : 14, fh = show * f34.line + 2 * edge;
 	// (sideways it holds two lines: those about the cursor)
 	first = py[cur] < first ? py[cur] : py[cur] >= first + show ? py[cur] - show + 1 : first;
-	first = first > lines - show ? lines - show : first;
+	first = lines <= show ? 0 : first > lines - show ? lines - show : first;
 	d_round(at.x, at.y, at.w, fh, 18, th.card);
 	d_frame(at.x, at.y, at.w, fh, 18, 3, th_night ? th.fg : th.acc);
 	for (int i = 0; i < n; i++) {
@@ -324,7 +414,15 @@ static void ed_draw(scr_t *s)
 	char b[24];
 	snprintf(b, sizeof(b), "%d / %d", n, max);
 	int y = at.y + fh + (ui_wide() ? 4 : 10);
-	if (!ui_wide()) {
+	if (at.real) {
+		// what it is for and how long it may be under it; what the keys do beside the one that is left on the screen
+		d_text_r(&f24, at.x + at.w - 8, y + 4, b, n >= max ? th.warn : th.dim);
+		if (hint[0])
+			d_wrap(&f24, at.x + 8, y + 4, at.w - 160, hint, th.dim, 3, false, true);
+		char say[64];
+		snprintf(say, sizeof(say), "Enter: %s" "   " T_DOT "   " "Esc: back", done_word);
+		d_text_fit(&f24, at.x + 8, at.ky + (at.kh - f24.line) / 2 + 4, at.w - 270, say, th.dim);
+	} else if (!ui_wide()) {
 		d_text_r(&f24, at.x + at.w - 8, y, b, n >= max ? th.warn : th.dim);
 		if (hint[0])
 			d_wrap(&f24, at.x + 8, y, at.w - 130, hint, th.dim, 5, false, true);
@@ -336,8 +434,10 @@ static void ed_draw(scr_t *s)
 		d_plate(&f24, at.x + at.w - 26 - d_textw(&f24, b), at.y + fh - 20, b, n >= max ? th.warn : th.dim, th.card);
 	}
 	// the keyboard
-	d_fill(0, at.ky, D_W, D_H - at.ky, th.panel);
-	d_fill(0, at.ky, D_W, 2, th.line);
+	if (!at.real) {
+		d_fill(0, at.ky, D_W, D_H - at.ky, th.panel);
+		d_fill(0, at.ky, D_W, 2, th.line);
+	}
 	for (int i = 0; i < nkey; i++) {
 		key_t_ *k = &keys[i];
 		bool down = false;
@@ -418,7 +518,7 @@ void ui_edit_text(const char *title, const char *h, const char *init, int mx, in
 	sym = lock = false;
 	shift = 0;
 	auto_shift();
-	ed = (scr_t){ .title = ttl, .draw = ed_draw, .touch = ed_touch, .tick = ed_tick, .show = ed_show,
+	ed = (scr_t){ .title = ttl, .draw = ed_draw, .touch = ed_touch, .tick = ed_tick, .show = ed_show, .key = ed_key,
 		      .flags = SCR_PLAIN | SCR_NOTABS };
 	ui_push(&ed);
 }
@@ -549,6 +649,33 @@ static void nu_tap(scr_t *s, int id, int arg)
 	}
 }
 
+static bool nu_key(scr_t *s, const hw_key_t *k)
+{
+	const int c = k->key;
+	if (c == KB_ESC || c == KB_TAB || (ui_marked() && (c == K_ENTER || (c >= K_UP && c <= K_RIGHT))))
+		return false;			// (Tab marks the keys on the screen one after another, as on any page)
+	if (!k->down || (c == K_ENTER && k->again))
+		return true;
+	if (c >= '0' && c <= '9')
+		nu_tap(s, NU_KEY, c - '0');
+	else if (c == '.' || c == ',') {
+		if (ndec)
+			nu_tap(s, NU_DOT, 0);
+	} else if (c == '-') {
+		if (nlo < 0)
+			nu_tap(s, NU_SIGN, 0);
+	} else if (c == K_BKSP)
+		nu_tap(s, NU_ERASE, 0);
+	else if (c == K_UP || c == K_RIGHT || c == '+' || c == '=')
+		nu_tap(s, NU_MORE, 0);
+	else if (c == K_DOWN || c == K_LEFT)
+		nu_tap(s, NU_LESS, 0);
+	else if (c == K_ENTER)
+		nu_tap(s, NU_DONE, 0);
+	ui_dirty();
+	return true;
+}
+
 static void nu_draw(scr_t *s)
 {
 	(void)s;
@@ -610,6 +737,6 @@ void ui_edit_num(const char *title, int32_t v, int32_t lo, int32_t hi, int32_t s
 	typed[0] = 0;
 	ncb = cb;
 	nctx = ctx;
-	nu = (scr_t){ .title = nttl, .draw = nu_draw, .tap = nu_tap, .flags = SCR_PLAIN | SCR_NOTABS };
+	nu = (scr_t){ .title = nttl, .draw = nu_draw, .tap = nu_tap, .key = nu_key, .flags = SCR_PLAIN | SCR_NOTABS | SCR_ARROWS };
 	ui_push(&nu);
 }

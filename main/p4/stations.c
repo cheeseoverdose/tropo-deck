@@ -227,12 +227,21 @@ static void st_tap(scr_t *s, int id, int arg)
 	}
 }
 
+static bool st_key(scr_t *s, const hw_key_t *k)	// (the key with the microphone)
+{
+	if (k->key != KB_REC)
+		return false;
+	if (k->down)
+		st_tap(s, ST_VOICE, 0);
+	return true;
+}
+
 void scr_station_open(const char *call)
 {
 	char c[TL_CALL_LEN];
 	snprintf(c, sizeof(c), "%s", call);
 	snprintf(who, sizeof(who), "%s", c);
-	page = (scr_t){ .title = who, .draw = st_draw, .tap = st_tap, .tick = slow_tick };
+	page = (scr_t){ .title = who, .draw = st_draw, .tap = st_tap, .tick = slow_tick, .key = st_key };
 	ui_push(&page);
 }
 

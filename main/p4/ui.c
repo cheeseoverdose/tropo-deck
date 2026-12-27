@@ -21,13 +21,17 @@ typedef struct {
 	int16_t x, y, w, h;
 	int16_t id;
 	int32_t arg;
-	uint8_t flags;
-	int32_t lo, hi;			// a slider's ends
+	uint8_t flags, part;		// P_*
+	int32_t lo, hi, v;		// a slider's ends, and where it is
 	int16_t sx, sw;			// ... and its track
 } zone_t;
 #define ZONES 192
 static zone_t zones[ZONES];
 static int nzone;
+// What is being drawn: the page (its left half, held sideways), the right half, the strip at its foot that stays, the bar
+// over it, the tabs, a sheet, or something else over the page
+enum { P_PAGE, P_RIGHT, P_FOOT, P_TITLE, P_TABS, P_SHEET, P_OVER };
+static uint8_t part_now;
 
 static scr_t *stack[12];
 static int depth;
@@ -76,7 +80,9 @@ typedef struct {
 	int x0, y0, x, y;
 	uint32_t t0, trep;
 } fing_t;
-static fing_t fing[HW_FINGERS];
+#define ENTER	HW_FINGERS		// the keyboard's Enter presses what is marked just as a finger does: it is one more of them
+#define FINGERS	(HW_FINGERS + 1)
+static fing_t fing[FINGERS];
 static int scroller = -1;		// the finger moving the body, or the sheet's list
 static float scroll0, vel;		// where it was when that finger went down; the speed it was let go with, pixels a ms
 static int scroll_y0;
@@ -120,7 +126,7 @@ static void drop_fingers(void);
 static void go_to_sleep(void)
 {
 	drop_fingers();			// one that rests on the glass lets go of what it held: the talk key, the map
-	for (int f = 0; f < HW_FINGERS; f++)
+	for (int f = 0; f < FINGERS; f++)
 		fing[f].on = false;
 	asleep = true;
 	dimmed = false;
@@ -155,7 +161,7 @@ void ui_dirty_from_task(void) { dirty_task = true; }
 
 static void drop_fingers(void)		// what is under them has changed: they press nothing until they lift
 {
-	for (int f = 0; f < HW_FINGERS; f++) {
+	for (int f = 0; f < FINGERS; f++) {
 		if (fing[f].own == OWN_ZONE_ && (fing[f].z.flags & Z_RAW) && fing[f].z.id >= 0 && depth && ui_top()->press)
 			ui_top()->press(ui_top(), fing[f].z.id, fing[f].z.arg, false);
 		fing[f].live = false;
@@ -178,7 +184,7 @@ void ui_held(int way) { held = way; }
 bool ui_wide(void) { return d_way != D_UP; }
 static bool finger_holds(void)		// one holds something down (to talk, to key) or moves something: it turns when that lifts
 {
-	for (int f = 0; f < HW_FINGERS; f++)
+	for (int f = 0; f < FINGERS; f++)
 		if (fing[f].on && (fing[f].own == OWN_RAW_ || (fing[f].own == OWN_ZONE_ && fing[f].z.flags & (Z_RAW | Z_SLIDE)) || scroller == f))
 			return true;
 	return false;
@@ -227,6 +233,7 @@ void ui_pane(int k)
 	if (d_way == D_UP)
 		return;
 	ui_body(&x, &y, &w, &h);
+	part_now = k == 1 ? P_RIGHT : P_PAGE;
 	d_shift(k < 0 ? 0 : pane_x(k) - UI_SIDE);
 	if (k < 0)
 		d_clip(x, y, w, h);
@@ -234,6 +241,9 @@ void ui_pane(int k)
 		d_clip(UI_SIDE - 12, y, UI_W + 24, h);
 }
 
+static void mark_new(void);
+static void mark_keep(int at);
+static void mark_back(int at);
 static void shown(void)
 {
 	nzone = 0;
@@ -252,9 +262,11 @@ void ui_push(scr_t *s)
 	if (depth >= (int)(sizeof(stack) / sizeof(stack[0])))
 		return;
 	drop_fingers();
+	mark_keep(depth - 1);
 	stack[depth++] = s;
 	s->scroll = 0;
 	s->content = 0;
+	mark_new();
 	shown();
 }
 
@@ -271,6 +283,7 @@ void ui_pop(void)
 		return;
 	drop_fingers();
 	pop_one();
+	mark_back(depth - 1);
 	shown();
 }
 
@@ -285,6 +298,7 @@ void ui_pop_to(scr_t *s)
 	drop_fingers();
 	while (depth - 1 > at)
 		pop_one();
+	mark_back(at);
 	shown();
 }
 
@@ -303,6 +317,7 @@ void ui_tab(int t)
 	stack[0] = app->tabs[t].root;
 	if (same)		// its tab again: back to the top of it
 		stack[0]->scroll = 0;
+	mark_new();
 	shown();
 }
 
@@ -355,6 +370,7 @@ void ui_start(scr_t *const r[TAB_N])
 	tab = -1;
 	memset(&sheet, 0, sizeof(sheet));
 	memset(fing, 0, sizeof(fing));
+	mark_new();
 	banner.on = false;
 	toast[0] = 0;
 	asleep = dimmed = false;
@@ -475,7 +491,7 @@ static zone_t *zone_add(int id, int arg, int x, int y, int w, int h, int flags)
 		return NULL;
 	zone_t *z = &zones[nzone++];
 	*z = (zone_t){ .x = (int16_t)(x + d_shifted()), .y = (int16_t)y, .w = (int16_t)(x1 - x), .h = (int16_t)(y1 - y), .id = (int16_t)id,
-		       .arg = arg, .flags = (uint8_t)flags };
+		       .arg = arg, .flags = (uint8_t)flags, .part = part_now };
 	return z;
 }
 
@@ -491,18 +507,19 @@ static const zone_t *zone_at(int x, int y)
 
 bool ui_down(int id, int arg)
 {
-	for (int f = 0; f < HW_FINGERS; f++)
+	for (int f = 0; f < FINGERS; f++)
 		if (fing[f].on && fing[f].own == OWN_ZONE_ && (fing[f].live || (fing[f].z.flags & (Z_RAW | Z_SLIDE))) &&
 		    fing[f].z.id == id && fing[f].z.arg == arg)
 			return true;
 	return false;
 }
 
+static void sheet_gone(void);
 static void sheet_pick(int i)
 {
 	void (*cb)(int, void *) = sheet.pick;
 	void *ctx = sheet.ctx;
-	sheet.kind = SH_NONE;
+	sheet_gone();
 	drop_fingers();
 	if (cb)
 		cb(i, ctx);
@@ -519,7 +536,7 @@ static void own_tap(int id, int arg)
 	case OWN_YES: {
 		void (*ok)(void *) = sheet.ok;
 		void *ctx = sheet.ctx;
-		sheet.kind = SH_NONE;
+		sheet_gone();
 		drop_fingers();
 		if (ok)
 			ok(ctx);
@@ -606,6 +623,7 @@ static bool on_body(int x, int y)	// on what scrolls, not on the bars round it
 	return sheet.kind || (x >= bx && x < bx + bw && y >= by && y < by + bh - ui_top()->foot_h);
 }
 
+static void mark_hide(void);
 static void finger_down(int f, int x, int y, uint32_t ms)
 {
 	fing_t *p = &fing[f];
@@ -615,6 +633,7 @@ static void finger_down(int f, int x, int y, uint32_t ms)
 	p->y0 = p->y = y;
 	p->t0 = ms;
 	p->z.id = -1;
+	mark_hide();
 	float was = fabsf(vel);
 	vel = 0;
 	if (was > 0.12f && on_body(x, y)) {	// a finger on a list that is going only stops it; one all but at rest is at rest
@@ -785,7 +804,7 @@ static void fingers(uint32_t now)
 				finger_up(f, t.x[f], t.y[f], t.ms);
 		}
 	}
-	for (int f = 0; f < HW_FINGERS; f++) {
+	for (int f = 0; f < FINGERS; f++) {
 		fing_t *p = &fing[f];
 		if (!p->on || !p->live || p->own != OWN_ZONE_ || p->z.id < 0)
 			continue;
@@ -1026,6 +1045,7 @@ void ui_slider(int id, const char *label, const char *value, int v, int lo, int 
 		if (z) {
 			z->lo = lo;
 			z->hi = hi;
+			z->v = v;
 			z->sx = (int16_t)(sx + d_shifted());
 			z->sw = (int16_t)sw;
 		}
@@ -1120,6 +1140,9 @@ void ui_banner(int icon, const char *title, const char *text, void (*cb)(void))
 static void sheet_up(int kind, const char *title, const char *note)
 {
 	drop_fingers();
+	if (!sheet.kind)
+		mark_keep(-1);
+	mark_new();
 	memset(&sheet, 0, sizeof(sheet));
 	sheet.kind = (uint8_t)kind;
 	snprintf(sheet.title, sizeof(sheet.title), "%s", title ? title : "");
@@ -1164,7 +1187,7 @@ const char *ui_toast_text(void) { return toast; }
 
 void ui_sheet_close(void)
 {
-	sheet.kind = SH_NONE;
+	sheet_gone();
 	drop_fingers();
 	dirty = true;
 }
@@ -1172,6 +1195,7 @@ void ui_sheet_close(void)
 static void draw_sheet(void)
 {
 	nzone = 0;			// nothing under it can be pressed
+	part_now = P_SHEET;
 	d_noclip();
 	d_tint(0, 0, D_W, D_H, 0, 17);
 	ui_zone(OWN_SHEET_OUT, 0, 0, 0, D_W, D_H, 0);
@@ -1277,6 +1301,7 @@ static void draw_sheet(void)
 
 static void draw_banner(void)
 {
+	part_now = P_OVER;
 	int w = LCD_W - 28, x = (D_W - w) / 2, y = UI_STATUS + 6, h = 112;
 	d_round_tint(x - 3, y, w + 6, h + 6, 26, 0, 9);
 	d_round(x, y, w, h, 24, ui_down(OWN_BANNER, 0) ? th.press : th.card);
@@ -1302,6 +1327,7 @@ static void draw_toast(int bottom)
 static void draw_tabs(void)
 {
 	int badge[TAB_N] = { 0 };
+	part_now = P_TABS;
 	if (app->badges)
 		app->badges(badge);
 	// upright they are along the foot of the screen; sideways they stay at the radio's own foot, one under the other,
@@ -1365,6 +1391,7 @@ static void draw_tabs(void)
 static void draw_title(scr_t *s)
 {
 	int from, y, w, h;
+	part_now = P_TITLE;
 	ui_body(&from, &y, &w, &h);
 	// (lower when it is held sideways, so what is pressed in it goes on up into the bar over it)
 	const int at = UI_STATUS + (d_way == D_UP ? 16 : 7), press = d_way == D_UP ? UI_STATUS : 0;
@@ -1388,6 +1415,469 @@ static void draw_title(scr_t *s)
 		right -= 8;
 	}
 	d_text_fit(&f34b, x, at, right - x - 8, s->title ? s->title : "", th.barfg);
+}
+
+// ---- With a keyboard on ---------------------------------------------------------------------------------------------
+// One of the zones is marked. It is kept by what it is (id, arg), not by where it was in the list of them: the page is
+// drawn anew at every change, and may have moved. A finger on the glass hides it; the next key shows it again
+static struct {
+	bool on;			// the last thing that was used was a key, not a finger: it shows
+	bool fresh;			// another page or sheet is up: the first thing on it, once it has been drawn
+	int id;				// -1: nothing
+	int32_t arg;
+	int x, y, w, h;			// where that was the last time
+	uint8_t part;
+} mark = { .id = -1 };
+static struct { int id; int32_t arg; } marks[sizeof(stack) / sizeof(stack[0]) + 1];	// what was marked on a page when another
+					// came over it; the last of them: on the one that has a sheet over it
+#define UNDER_SHEET ((int)(sizeof(stack) / sizeof(stack[0])))
+static struct { const scr_t *of; int id; int v; } slid;	// a slider that an arrow is moving, on that page
+static uint16_t woke_by;		// the key that woke the screen: that is all it does, until it has come up
+
+static void mark_new(void)
+{
+	mark.id = -1;
+	mark.fresh = true;
+}
+static void mark_keep(int at)
+{
+	at = at < 0 ? UNDER_SHEET : at;
+	marks[at].id = mark.id;
+	marks[at].arg = mark.arg;
+}
+static void mark_back(int at)
+{
+	at = at < 0 ? UNDER_SHEET : at;
+	mark.id = marks[at].id;
+	mark.arg = marks[at].arg;
+	mark.fresh = mark.id < 0;
+}
+static void sheet_gone(void)
+{
+	if (sheet.kind)
+		mark_back(-1);
+	sheet.kind = SH_NONE;
+}
+static void mark_hide(void)
+{
+	if (mark.on)
+		dirty = true;
+	mark.on = false;
+}
+bool ui_marked(void) { return mark.on && mark.id >= 0; }
+void ui_mark(int id, int arg)
+{
+	mark.id = id;
+	mark.arg = arg;
+	mark.fresh = false;
+	dirty = true;
+}
+void ui_unmark(void) { ui_mark(-1, 0); }
+
+static bool can_mark(const zone_t *z)
+{
+	return z->id != OWN_APPS_HOLD && z->id != OWN_NOTHING && z->id != OWN_SHEET_OUT && z->id != OWN_TOAST && !(z->flags & Z_DEAD);
+}
+static int zone_of(int id, int32_t arg)
+{
+	for (int i = nzone - 1; i >= 0 && id >= 0; i--)
+		if (zones[i].id == id && zones[i].arg == arg && can_mark(&zones[i]))
+			return i;
+	return -1;
+}
+static void mark_zone(int i)
+{
+	const zone_t *z = &zones[i];
+	mark.id = z->id;
+	mark.arg = z->arg;
+	mark.x = z->x;
+	mark.y = z->y;
+	mark.w = z->w;
+	mark.h = z->h;
+	mark.part = z->part;
+	mark.fresh = false;
+}
+static int first_in(int part)
+{
+	for (int i = 0; i < nzone; i++)
+		if (zones[i].part == part && can_mark(&zones[i]))
+			return i;
+	return -1;
+}
+// Where it begins: on a sheet the choice that is made now, or the answer that does no harm; on a page the first thing there is
+static int mark_first(void)
+{
+	if (sheet.kind == SH_MENU)
+		for (int i = 0; i < nzone; i++)
+			if (zones[i].id == OWN_SHEET && sheet.flags[zones[i].arg] & MI_ON)
+				return i;
+	if (sheet.kind == SH_CONFIRM && !sheet.warn)
+		return zone_of(OWN_YES, 0);
+	if (sheet.kind)
+		return first_in(P_SHEET);
+	int i = first_in(P_PAGE);
+	i = i >= 0 ? i : first_in(P_RIGHT);
+	return i >= 0 ? i : first_in(P_FOOT);
+}
+static bool arrows_own(void) { return !sheet.kind && ui_top()->flags & SCR_ARROWS; }
+static void mark_find(void)		// it has been drawn: where what is marked is now
+{
+	if (!mark.on)
+		return;
+	int i = zone_of(mark.id, mark.arg);
+	if (i < 0 && mark.id >= 0) {	// it is gone: what is nearest to where it was
+		long best = LONG_MAX;
+		for (int k = 0; k < nzone && !arrows_own(); k++) {
+			const zone_t *z = &zones[k];
+			const long dx = z->x + z->w / 2 - mark.x - mark.w / 2, dy = z->y + z->h / 2 - mark.y - mark.h / 2;
+			const long d = dx * dx + dy * dy + (z->part == mark.part ? 0 : 4000000L);
+			if (can_mark(z) && d < best) {
+				best = d;
+				i = k;
+			}
+		}
+		if (i < 0) {
+			mark.id = -1;
+			mark.fresh = !arrows_own();
+		}
+	}
+	if (i < 0 && mark.fresh && !arrows_own())
+		i = mark_first();
+	if (i >= 0)
+		mark_zone(i);
+}
+static void draw_mark(void)		// two lines round it, a dark one and a light one: it shows on anything
+{
+	const bool bar = mark.part == P_TABS || mark.part == P_TITLE;
+	const int least = mark.w < mark.h ? mark.w : mark.h, r = least / 2 < 22 ? least / 2 : 22;
+	d_frame(mark.x + 1, mark.y + 1, mark.w - 2, mark.h - 2, r, 4, bar ? th.barfg : th.fg);
+	if (least > 24)
+		d_frame(mark.x + 5, mark.y + 5, mark.w - 10, mark.h - 10, r > 6 ? r - 4 : 2, 2, bar ? th.bar : th.bg);
+}
+
+// The nearest zone that way from what is marked, in these parts of the screen (1 << P_*). beside: only what is level with it
+enum { TO_UP, TO_DOWN, TO_LEFT, TO_RIGHT };
+static int nearest(int to, int parts, bool beside)
+{
+	const bool lies = to >= TO_LEFT, back = to == TO_UP || to == TO_LEFT;
+	const int a0 = lies ? mark.x : mark.y, a1 = a0 + (lies ? mark.w : mark.h);	// along the way there
+	const int c0 = lies ? mark.y : mark.x, c1 = c0 + (lies ? mark.h : mark.w);	// ... and across it
+	int found = -1;
+	long best = LONG_MAX;
+	for (int i = 0; i < nzone; i++) {
+		const zone_t *z = &zones[i];
+		if (!(parts >> z->part & 1) || !can_mark(z) || (z->id == mark.id && z->arg == mark.arg))
+			continue;
+		const int b0 = lies ? z->x : z->y, b1 = b0 + (lies ? z->w : z->h), d0 = lies ? z->y : z->x, d1 = d0 + (lies ? z->h : z->w);
+		// it begins past the middle of this one, and its own middle is farther than this one's
+		if (back ? b1 > (a0 + a1) / 2 || b0 + b1 >= a0 + a1 : b0 < (a0 + a1) / 2 || b0 + b1 <= a0 + a1)
+			continue;
+		const int far = back ? a0 - b1 : b0 - a1, off = d0 >= c1 ? d0 - c1 + 1 : c0 >= d1 ? c0 - d1 + 1 : 0;
+		if (beside && off)
+			continue;
+		const long d = (far > 0 ? far : 0) * 6L + off * 18L + labs((long)d0 + d1 - c0 - c1) / 2;
+		if (d < best) {
+			best = d;
+			found = i;
+		}
+	}
+	return found;
+}
+static int end_of(int part, bool foot)	// the highest thing in that part of the screen, or the lowest: the first of a line of them
+{
+	int found = -1;
+	for (int i = 0; i < nzone; i++)
+		if (zones[i].part == part && can_mark(&zones[i]) &&
+		    (found < 0 || (foot ? zones[i].y > zones[found].y + 8 : zones[i].y < zones[found].y - 8)))
+			found = i;
+	return found;
+}
+
+// The page, or the sheet's list, moved: that far down, or as far as it goes. False: it was there already
+static bool page_to(float to)
+{
+	int room, content, x, y, w, h;
+	float *p = scroll_of(&room, &content);
+	if (!p)
+		return false;
+	const float was = *p;
+	*p = to;
+	scroll_clamp();
+	if (!sheet.kind && d_way != D_UP) {	// (held sideways only to where it may rest)
+		ui_body(&x, &y, &w, &h);
+		*p = book_rest(*p, h);
+	}
+	if (fabsf(*p - was) < 0.5f)
+		return false;
+	ui_redraw();
+	return true;
+}
+// ... on, or back, by as little as shows something more of it
+static bool page_on(int by)
+{
+	int room, content;
+	const float *p = scroll_of(&room, &content);
+	if (!p)
+		return false;
+	const float was = *p;
+	float to = was + (float)(by * (sheet.kind ? 94 : 130));
+	if (!sheet.kind && d_way != D_UP) {
+		int x, y, w, h;
+		ui_body(&x, &y, &w, &h);
+		to = by > 0 ? (float)book.most : 0;
+		for (int i = -1; i < ncuts; i++) {
+			const float r = i < 0 ? (float)book.next : (float)(cuts[i] - h);
+			if (r < (float)book.next || r > (float)book.most)
+				continue;
+			if (by > 0 ? r > was + 0.5f && r < to : r < was - 0.5f && r > to)
+				to = r;
+		}
+	}
+	return page_to(to);
+}
+
+static void mark_go(int to)
+{
+	const int page = 1 << P_PAGE | 1 << P_RIGHT, all = page | 1 << P_FOOT, bars = 1 << P_TITLE | 1 << P_OVER, tabs = 1 << P_TABS;
+	const bool lies = to >= TO_LEFT;
+	int bx, by, bw, bh;
+	float gone = 0;
+	ui_body(&bx, &by, &bw, &bh);
+	for (;;) {
+		const int p = mark.part;
+		int i = nearest(to, 1 << p, lies);
+		if (i < 0 && !sheet.kind && lies) {	// the other half, then the tabs, whichever side they are at; and back from there
+			i = nearest(to, p == P_TITLE ? tabs : all, false);
+			i = i < 0 && p != P_TABS ? nearest(to, tabs, false) : i;
+		} else if (i < 0 && !sheet.kind) {
+			if (to == TO_DOWN)
+				i = p == P_PAGE ? end_of(P_RIGHT, false) : 1 << p & bars ? nearest(to, all, false) : -1;
+			else
+				i = p == P_RIGHT ? end_of(P_PAGE, true) : p == P_FOOT || p == P_TABS ? nearest(to, page, false) : -1;
+		}
+		if (i >= 0) {
+			mark_zone(i);
+			return;
+		}
+		if (lies || (p == P_TABS && !sheet.kind) || (p == P_FOOT && to == TO_DOWN))
+			break;
+		// There is more of the page that way, or of the list: from where the mark is then. A stretch of it with nothing to
+		// press is there to be read: it goes by no faster than that
+		int room, content;
+		const float *at = scroll_of(&room, &content), was = at ? *at : 0;
+		const int id = mark.id, arg = mark.arg;
+		if (!page_on(to == TO_DOWN ? 1 : -1))
+			break;
+		gone += fabsf(*at - was);
+		if (mark.id != id || mark.arg != arg || gone > (float)bh * 0.6f)
+			return;			// (or it has gone off the screen, and the nearest thing there is now is marked)
+	}
+	if (lies || sheet.kind)
+		return;
+	// the end of the page: what is under it, or the bar over it
+	int i = nearest(to, to == TO_UP ? bars : mark.part != P_FOOT ? 1 << P_FOOT : 0, false);
+	if (i < 0 && to == TO_DOWN && d_way == D_UP)
+		i = nearest(to, tabs, false);
+	if (i >= 0)
+		mark_zone(i);
+}
+static void mark_along(int by)		// the next of them all, in the order they were drawn in
+{
+	int at = zone_of(mark.id, mark.arg);
+	if (at < 0)
+		at = by > 0 ? -1 : 0;
+	for (int k = 1; k <= nzone; k++) {
+		const int i = ((at + by * k) % nzone + nzone) % nzone;
+		if (can_mark(&zones[i])) {
+			mark_zone(i);
+			return;
+		}
+	}
+}
+static void mark_page(int by)		// a page on, or back; by 2: to its end
+{
+	int x, y, w, h;
+	ui_body(&x, &y, &w, &h);
+	page_to(abs(by) > 1 ? (float)by * 1e6f : (sheet.kind ? sheet.scroll : ui_top()->scroll) + (float)(by * h) * 0.9f);
+	int i = by < 0 ? mark_first() : end_of(sheet.kind ? P_SHEET : d_way == D_UP ? P_PAGE : P_RIGHT, true);
+	i = i >= 0 ? i : mark_first();
+	if (i >= 0)
+		mark_zone(i);
+}
+
+// Enter goes down on what is marked, and comes up again: a finger on the middle of it
+static void enter_down(void)
+{
+	const int i = zone_of(mark.id, mark.arg);
+	fing_t *p = &fing[ENTER];
+	if (i < 0)
+		return;
+	memset(p, 0, sizeof(*p));
+	p->on = p->live = true;
+	p->own = OWN_ZONE_;
+	p->z = zones[i];
+	p->x0 = p->x = p->z.x + p->z.w / 2;
+	p->y0 = p->y = p->z.y + p->z.h / 2;
+	p->t0 = hw_ms();
+	if (p->z.flags & Z_RAW && p->z.id < OWN_BACK && ui_top()->press)
+		ui_top()->press(ui_top(), p->z.id, p->z.arg, true);
+}
+static void enter_up(void)
+{
+	fing_t *p = &fing[ENTER];
+	if (!p->on)
+		return;
+	p->on = false;
+	p->own = OWN_NONE_;
+	if (p->z.id < 0 || p->z.flags & Z_SLIDE)
+		return;
+	if (p->z.flags & Z_RAW) {
+		if (p->z.id < OWN_BACK && ui_top()->press)
+			ui_top()->press(ui_top(), p->z.id, p->z.arg, false);
+		return;
+	}
+	const int i = zone_of(p->z.id, p->z.arg);
+	if (!p->live || p->rep || i < 0)
+		return;
+	const zone_t hit = zones[i];
+	tapped(&hit);
+}
+
+static void arrow(int to)
+{
+	scr_t *s = ui_top();
+	const int i = zone_of(mark.id, mark.arg);
+	if (!mark.on || i < 0) {	// the first one only shows it
+		mark.on = true;
+		const int k = i >= 0 ? i : mark_first();
+		if (k >= 0)
+			mark_zone(k);
+		else if (to == TO_DOWN || (to == TO_UP && s->scroll > 0))
+			page_on(to == TO_DOWN ? 1 : -1);	// (nothing to press: a page to read)
+		else if (first_in(P_TITLE) >= 0)
+			mark_zone(first_in(P_TITLE));
+		return;
+	}
+	const zone_t *z = &zones[i];
+	if (z->flags & Z_SLIDE && to >= TO_LEFT) {
+		const int step = z->hi - z->lo > 40 ? (z->hi - z->lo) / 20 : 1, v = z->v + (to == TO_LEFT ? -step : step);
+		slid.of = s;
+		slid.id = z->id;
+		slid.v = v < z->lo ? z->lo : v > z->hi ? z->hi : v;
+		if (s->slide)
+			s->slide(s, slid.id, slid.v, false);
+		return;
+	}
+	mark_go(to);
+}
+
+static void key(const hw_key_t *k)
+{
+	scr_t *s = ui_top();
+	if (asleep) {			// any of them wakes it
+		if (k->down && !k->again) {
+			woke_by = k->key;
+			ui_wake();
+		}
+		return;
+	}
+	if (woke_by && k->key == woke_by) {
+		if (!k->down)
+			woke_by = 0;
+		return;
+	}
+	if (k->down)
+		ui_wake();
+	if (k->down && arrows_own())
+		mark.on = true;		// (nothing is marked there unless the page has it so)
+	// (one that comes up is told to the page under a sheet too: it may have gone down before that was there)
+	const bool used = s->key && (!sheet.kind || !k->down) && s->key(s, k) && !sheet.kind;
+	dirty |= !used || !k->again;	// (a map that an arrow moves isn't held up by its bars being drawn again)
+	if (used)
+		return;
+	if (!k->down) {
+		if (k->key == K_ENTER || k->key == ' ')
+			enter_up();
+		else if ((k->key == K_LEFT || k->key == K_RIGHT) && slid.of) {
+			if (slid.of == s && s->slide)
+				s->slide(s, slid.id, slid.v, true);
+			slid.of = NULL;
+		}
+		return;
+	}
+	const bool tabs = !(s->flags & SCR_NOTABS);	// (where there are none for a finger there are none for a key)
+	const int by = k->mods & KB_SHIFT ? -1 : 1;
+	switch (k->key) {
+	case KB_ESC:
+		mark.on = true;
+		if (sheet.kind)
+			ui_sheet_close();
+		else if (arrows_own() && ui_marked())
+			ui_unmark();
+		else
+			go_back();
+		break;
+	case KB_TAB:
+		mark.on = true;
+		if (tabs && !sheet.kind)
+			ui_tab((tab + by + app->n) % app->n);
+		else
+			mark_along(by);
+		break;
+	case KB_APPS:
+		if (tabs && apps_hook) {
+			mark.on = true;
+			ui_sheet_close();
+			apps_hook();
+		}
+		break;
+	case K_UP: arrow(TO_UP); break;
+	case K_DOWN: arrow(TO_DOWN); break;
+	case K_LEFT: arrow(TO_LEFT); break;
+	case K_RIGHT: arrow(TO_RIGHT); break;
+	case KB_PGUP:
+	case KB_PGDN:
+		if (arrows_own())	// (there is one page of it)
+			break;
+		mark.on = true;
+		mark_page(k->key == KB_PGDN ? 1 : -1);
+		break;
+	case KB_HOME:
+	case KB_END:
+		if (arrows_own())
+			break;
+		mark.on = true;
+		mark_page(k->key == KB_END ? 2 : -2);
+		break;
+	case K_ENTER:
+	case ' ':
+		if (k->again)
+			break;
+		if (mark.on && zone_of(mark.id, mark.arg) >= 0) {
+			enter_down();
+			break;
+		}
+		mark.on = true;		// (what isn't seen to be marked isn't pressed: it is shown first)
+		if (zone_of(mark.id, mark.arg) < 0 && mark_first() >= 0)
+			mark_zone(mark_first());
+		break;
+	default:
+		if (k->key >= KB_F1 && k->key < KB_F1 + app->n && tabs) {
+			mark.on = true;
+			ui_sheet_close();
+			ui_tab(k->key - KB_F1);
+		}
+		break;
+	}
+}
+
+static void keys(void)
+{
+	hw_key_t k;
+	while (hw_key_next(&k))
+		key(&k);
+	if (mark.on && !hw_kb_there())
+		mark_hide();
 }
 
 // The bars over and beside the page, in each of the frames the glass is sent from: which state of them it has. A page that
@@ -1440,6 +1930,7 @@ static void draw_book(scr_t *s, int left, int top, int across, int low)
 	d_fill(left, top, across, h0, th.bg);
 	for (piece = 0; piece < 2; piece++) {
 		const int foot = top + (piece ? h1 : h0);
+		part_now = piece ? P_RIGHT : P_PAGE;
 		began = piece ? top + HEAD - end : top - by;
 		book.cut = piece ? top + HEAD : top - by + end;
 		const int from = piece && book.rests ? book.cut : top, to = !piece && book.cut < foot ? book.cut : foot;
@@ -1454,6 +1945,7 @@ static void draw_book(scr_t *s, int left, int top, int across, int low)
 	}
 	piece = 0;
 	if (s->foot_h) {			// at the foot of the right half, where the page ends
+		part_now = P_FOOT;
 		d_shift(pane_x(1) - UI_SIDE);
 		const int wide = left + across - pane_x(1) + 7;
 		d_clip(UI_SIDE - 7, low - s->foot_h, wide, s->foot_h);
@@ -1481,6 +1973,7 @@ static void redraw(bool all)
 	const uint16_t *const frame = hw_frame();
 	d_noclip();
 	nzone = 0;
+	part_now = P_PAGE;
 	int left, top, across, low;
 	ui_body(&left, &top, &across, &low);
 	low += top;
@@ -1524,6 +2017,7 @@ static void redraw(bool all)
 	}
 	d_noclip();
 	if (s->foot_h) {
+		part_now = P_FOOT;
 		d_fill(0, bottom, LCD_W, s->foot_h, th.panel);
 		d_fill(0, bottom, LCD_W, 2, th.line);
 		s->foot(s, bottom);
@@ -1549,6 +2043,9 @@ bars:
 	if (sheet.kind)
 		draw_sheet();
 	d_noclip();
+	mark_find();
+	if (mark.on && mark.id >= 0)
+		draw_mark();
 	hw_flush();
 }
 void ui_redraw(void) { redraw(true); }
@@ -1572,6 +2069,7 @@ bool ui_loop(void)
 	}
 	face();
 	fingers(now);
+	keys();
 	scr_t *s = ui_top();
 	if (s->tick)
 		s->tick(s);
@@ -1619,7 +2117,7 @@ bool ui_loop(void)
 int ui_zones(int i, int *id, int *arg, int box[4])
 {
 	if (i < nzone) {
-		*id = zones[i].id;
+		*id = zones[i].flags & Z_DEAD ? -1 : zones[i].id;
 		*arg = zones[i].arg;
 		box[0] = zones[i].x;
 		box[1] = zones[i].y;
@@ -1627,6 +2125,32 @@ int ui_zones(int i, int *id, int *arg, int box[4])
 		box[3] = zones[i].h;
 	}
 	return nzone;
+}
+bool ui_mark_at(int *id, int *arg, int box[4])
+{
+	*id = mark.id;
+	*arg = mark.arg;
+	box[0] = mark.x;
+	box[1] = mark.y;
+	box[2] = mark.w;
+	box[3] = mark.h;
+	return ui_marked();
+}
+bool ui_mark_slides(void)
+{
+	const int i = zone_of(mark.id, mark.arg);
+	return i >= 0 && zones[i].flags & Z_SLIDE;
+}
+void ui_try_key(int c, int mods)
+{
+	const uint32_t was = used_ms;
+	for (int down = 1; down >= 0; down--) {
+		const hw_key_t k = { .ms = hw_ms(), .key = (uint16_t)c, .mods = (uint8_t)mods, .down = down };
+		key(&k);
+		if (dirty)
+			ui_redraw();
+	}
+	used_ms = was;
 }
 bool ui_scroll_to(int y)
 {

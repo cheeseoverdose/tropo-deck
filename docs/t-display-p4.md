@@ -12,10 +12,10 @@ each other and to DM-32UVs.
 warning, every screen has been drawn and worked with a pretend finger, by script and then at random while messages,
 positions, photos and the GPS came and went (`make -C host test`, `make -C host p4-shots`), and the photos, slow scan
 TV, the compass, the keyer and the QR code pass tests of their own. The drivers of the radio, the camera, the screen,
-the touch panel, the motion sensors and the USB socket, and the code that finds the GPS, have been run against pretend
-chips. Everything
-that touches the board itself (the screen, touch, sound, the camera, the radio, Wi-Fi) is waiting for a real one, and so
-is every figure for the battery. **Settings > Hardware** lists each part and whether it answered: look there first.
+the touch panel, the motion sensors, the USB socket and LilyGO's keyboard, and the code that finds the GPS, have been run
+against pretend chips. Everything that touches the board itself (the screen, touch, sound, the camera, the radio, Wi-Fi) is
+waiting for a real one, and so is every figure for the battery. **Settings > Hardware** lists each part and whether it
+answered: look there first.
 
 ## Which one to get
 
@@ -27,7 +27,8 @@ LilyGO sells several boards under this name. This firmware is for the **T-Displa
 | Radio | **SX1262** | LR2021: another chip, which this firmware has no driver for |
 | Frequency | **400-520 MHz** | 830-945 MHz: another module and another inside antenna |
 
-LilyGO's keyboard add-on isn't used. The microSD card has the same map pack on it as the T-Deck's (`docs/maps.md`).
+LilyGO's keyboard board for it, the **T-Display-P4-Keyboard**, works with it too: **LilyGO's keyboard**, below. The microSD
+card has the same map pack on it as the T-Deck's (`docs/maps.md`).
 It can be any card up to 2 TB, formatted **exFAT**, which is how cards of 64 GB and up (SDXC) are sold, or **FAT32**,
 and it can go in or come out while the radio is on. **The card**, below, has the rest.
 
@@ -98,8 +99,9 @@ opens from Home. A swipe in from the left edge goes back, like the arrow at the 
   (**Settings**). The radio and the track carry on, and a message still beeps and buzzes; the GPS rests when nothing
   needs it (**The battery**, below).
 - **Night colors** (Settings): red lines on black, the map too.
-- **The battery switch** on the other side is the way to turn the radio off. There is no "off" on the screen: LilyGO
-  warns that this board can wake from deep sleep into its flashing mode.
+- **The battery switch** on the other side is the way to turn the radio off (on LilyGO's keyboard there is another:
+  **LilyGO's keyboard**, below). There is no "off" on the screen: LilyGO warns that this board can wake from deep sleep into
+  its flashing mode.
 - The camera looks out of a hole at the top of the TFT's glass. Nothing you need to read is drawn under it.
 
 ## Held sideways
@@ -111,12 +113,65 @@ camera's hole at the other end.
 - **A page is two halves beside each other, as in a book.** What goes on under the foot of the left one is at the head of
   the right one. Drag either of them; at rest neither has a line cut through. That is as much of a page at once as upright.
 - The map takes all of the screen there is beside the tabs, with what you picked at its left and the buttons at its right.
-- The keyboard is as wide as the screen, with the figures in a block of their own at its right.
+- The keyboard on the screen is as wide as that, with the figures in a block of their own at its right.
 - The pointer, the camera, a photo, CW and a voice memo's key have a layout of their own.
 - The compass, the pointer and the map's arrow go by what is up on the screen, whichever way that is.
 - It doesn't turn while a finger holds something, such as the key to talk, nor while the compass is being calibrated;
   lying flat it stays as it was.
 - **Settings > Screen > Turns**: with the radio, or always upright, or always sideways.
+
+## LilyGO's keyboard
+
+The **T-Display-P4-Keyboard** has 68 keys with a light behind them and a 21700 cell of its own. The P4 lies on it on its
+side. It is found when the radio starts and whenever it is pushed on, "Keyboard on" says so, and from then on every screen
+is drawn sideways and works from the keys as well as with a finger, in Tropo complete and in the apps. Switch both off
+before you push it on or pull it off all the same: the supplies are on the same pins.
+
+**When you aren't using it, slide the keyboard's own switch to OFF.** That is LilyGO's warning: left on, it runs its cell
+down until that shuts itself off, and only an outside charger for 21700 cells, one that can start a flat one, brings it back.
+
+| Key | Anywhere |
+|---|---|
+| Arrows | mark one thing after another, with a line round it; a page goes along when there is more of it. Left and right move a slider |
+| Enter, or the space bar | presses what is marked, as a finger would: held down, it is held |
+| Esc | back |
+| Tab, Shift + Tab | the next tab, the one before |
+| F1 to F5 | each of the tabs |
+| The key with a window | the start screen with the apps |
+| Fn + up, down, left, right | a page back or on, its beginning, its end |
+
+| Key | On a map |
+|---|---|
+| Arrows | move it, for as long as they are down |
+| Shift + arrows | go to its buttons (Esc: back to moving it). On the sea floor in 3D they turn and tilt it |
+| I and O, or + and - | closer and farther |
+| C, or the space bar | to where you are |
+| Enter | what is in the middle, or that spot, with what can be done there; in 3D how deep it is |
+| G, M | go to that; mark a waypoint there |
+| L, A | what the map shows; the next of the maps on the card |
+| N, V | in 3D: north to the top, and from straight above |
+
+- **Messages.** With a station's messages open, just type: the first letter begins the answer, Enter sends it, Esc leaves
+  it. The key with the microphone is for a voice memo to that station. Wherever something is typed there is no keyboard on
+  the screen while this one is on, and all of the text shows.
+- **Voice:** hold the space bar, or the key with the microphone, and talk. **The camera:** either of them takes the photo.
+  **Photos:** left and right are the one before and the one after.
+- **CW:** the space bar is the hand key; with paddles chosen, they are the left and right arrows. The keyboard's chip takes
+  up to 60 ms to be sure of a key, by its data sheet, which is most of a dot at 15 words a minute: the space bar will do for
+  slow Morse, the arrows, whose dots the keyer makes, for faster. **IO25 and IO32 key nothing while the keyboard is on:** on
+  its pins they belong to its other radios.
+- **Settings > Keyboard** (there while it is on): how bright its keys are, and all of the above under **What its keys do**.
+  They are lit for half a minute after the last key or touch, and hardly at all in the night colors. Its three small
+  lights: green, Caps Lock; red, the radio sends; yellow, a message you haven't read, blinking when the screen is off.
+- **Upside down?** The P4's top is to your right on it, by LilyGO's drawings. If yours lies the other way, hold it up so
+  that you could read it: after a second it turns round, and stays so. **Turns** in Settings has no say while it is on.
+- **Which battery.** By LilyGO's circuit diagrams the P4's own switch chooses: on, it runs on its own battery; off, on the
+  keyboard's cell, if the keyboard's switch is on. So with the keyboard on, **off is both switches off**. A charger on the
+  P4 charges the one that is chosen. Set **Battery** > **Size** to that one's for the time left. Neither gives the wide USB
+  socket its 5 V.
+- **The compass** has steel beside it now, the cell: calibrate it again with the keyboard on, and again without.
+- **Its other radios** (a CC1101, an nRF24L01 and an NFC chip on a small board of their own) are on the same wires as the
+  P4's radio. Nothing here uses them: they are kept asleep, so that they don't disturb it.
 
 ## The sea floor in 3D
 
@@ -304,10 +359,10 @@ run on the board: the cable's side has been run against Tropo's own navigation c
 port's side against a made-up port with each kind of cable in it (**How it is built**).
 
 **The USB socket only has power while the P4 is fed from outside**: through one of its USB-C sockets, by a charger,
-a power bank or LilyGO's battery pack. On its own battery alone the socket has no 5 V, the cable's chip is dead and
-the P4 sees nothing in it. The app's first page says so whenever no cable is found, and says outright that the socket
-has no power when the P4 can tell it is running on its battery. The wide socket and the USB-C socket beside it (not
-the Basic USB one) are the same port: use one or the other.
+a power bank or LilyGO's battery pack. On its own battery alone, or the keyboard's, the socket has no 5 V, the cable's
+chip is dead and the P4 sees nothing in it. The app's first page says so whenever no cable is found, and says outright
+that the socket has no power when the P4 can tell it is running on its battery. The wide socket and the USB-C socket
+beside it (not the Basic USB one) are the same port: use one or the other.
 
 **Leave the USB port on** is the switch at the very top of the app's first page:
 
@@ -379,8 +434,8 @@ distances, not by measurement). On 2 m there is far less to worry about. So:
 
 ## What isn't there
 
-Ethernet and the keyboard add-on aren't used. The camera takes photos, not video. A file that isn't a photo is picked
-in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be done with this radio chip.
+Ethernet isn't used, nor are the other radios on LilyGO's keyboard. The camera takes photos, not video. A file that isn't
+a photo is picked in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be done with this radio chip.
 
 ## How it is built
 
@@ -407,6 +462,13 @@ in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be do
   shape turned, straight into the frame (the panel can't turn it), and `ui.c` sets a page in two halves (`draw_book`): the
   page's own drawing is run three times, once to measure it and find where it may be cut (`ui_cut`), and once for each half.
   A page that lays itself out asks for a half with `ui_pane`.
+- LilyGO's keyboard: `kbd.c` is what its keys are, and its two chips down their two wires, which are worked by hand because
+  both of the P4's own I2C ports are taken. There is nothing of the P4 in it, so `host/test_kb.c` runs it on a computer
+  against a made-up board, bit by bit: pushed on and pulled off at any moment, keys faster than they are asked for, a wire
+  that is stuck. `hw_p4_kb.c` has its pins, its light and its other radios' sleep. `ui.c` marks what Enter would press, and
+  Enter is one finger more, so that whatever a finger does it does. A page with keys of its own takes them first
+  (`scr_t.key`). The tests go over every page they come to with the arrows, and check that everything a finger could press
+  can be come to; then keys are pressed at random (`p4-sim --shake-keys`), with the board pulled off and put on.
 - The apps: `launch.c` has the start screen and each app's tabs; `ui.c` draws whichever app's tabs are up, and
   `ui_go` takes a screen to its tab in an app that has one, or puts it over what is up in one that hasn't. Tropo
   complete's tabs and screens are unchanged: every picture `make -C host p4-shots` took of them before the apps is the

@@ -628,14 +628,26 @@ static void th_forget(void *c)
 	ui_pop();
 }
 
+static void write_one(const char *begun)
+{
+	char title[32];
+	snprintf(title, sizeof(title), "To %s", peer);
+	ui_edit_text(title, NULL, begun, DM_MSG_TEXT_MAX, ED_TEXT, "Send", th_sent, NULL);
+}
+static bool th_key(scr_t *s, const hw_key_t *k)	// (typing begins an answer)
+{
+	(void)s;
+	const char *t = ui_types(k);
+	if (t)
+		write_one(t);
+	return t != NULL;
+}
 static void th_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
 	(void)arg;
-	char title[32];
 	if (id == TH_WRITE) {
-		snprintf(title, sizeof(title), "To %s", peer);
-		ui_edit_text(title, NULL, "", DM_MSG_TEXT_MAX, ED_TEXT, "Send", th_sent, NULL);
+		write_one("");
 	} else if (id == TH_ACK) {
 		cfg.no_ack = !cfg.no_ack;
 		cfg_save();
@@ -1370,7 +1382,7 @@ static scr_t d_sum = { .title = "DM-32", .draw = sum_draw, .tap = sum_tap, .tick
 static scr_t d_msgs = { .title = "Messages", .draw = ml_draw, .tap = ml_tap, .tick = each_second, .show = ml_show,
 			.act = { IC_EDIT } };
 static scr_t d_thread = { .title = "", .draw = th_draw, .tap = th_tap, .hold = th_hold, .tick = th_tick, .show = th_show,
-			  .act = { IC_TRASH }, .foot_h = FOOT, .foot = th_foot };
+			  .key = th_key, .act = { IC_TRASH }, .foot_h = FOOT, .foot = th_foot };
 static scr_t d_gps = { .title = "The radio's GPS", .draw = gps_draw, .tap = gps_tap, .tick = each_second, .show = gps_show };
 static scr_t d_wpts = { .title = "Its waypoints", .draw = wl_draw, .tap = wl_tap, .tick = each_second,
 			.act = { IC_REFRESH } };

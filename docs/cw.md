@@ -40,7 +40,7 @@ T-Display P4's is for headphones), so a key goes on two wires:
 |---|---|
 | T-Beam 1W | **IO17 and GND**, the same pin as the IO17 button: pressing the button keys too |
 | T-Deck, T-Deck Plus | across the **trackball's press switch** (GPIO 0 and GND): pressing the trackball keys too |
-| T-Display P4 | **IO25 and GND** on the expansion header, for a hand key or the dot paddle; **IO32 and GND** for the dash paddle (`docs/t-display-p4.md`) |
+| T-Display P4 | **IO25 and GND** on the expansion header, for a hand key or the dot paddle; **IO32 and GND** for the dash paddle (`docs/t-display-p4.md`). On LilyGO's keyboard: its space bar, or its left and right arrows as paddles |
 
 For a key with a headphone plug, wire a 3.5 mm socket: tip to the pin, sleeve to GND. It is a straight key's contact:
 closed is key down. A paddle needs a keyer in front of it, except on the T-Display P4, which has an iambic one (mode A
@@ -58,7 +58,7 @@ bouncing contact keys once.
   plays it.
 - **T-Display P4:** Home > **CW**. The bottom of the screen is the key: one to hold down, or two paddles. **Hand key**
   chooses which, and what the header's pins are. The speaker sounds what is heard and what you send, at a pitch and a
-  loudness of your own (**More**). **Type something to send** opens the keyboard.
+  loudness of your own (**More**). **Type something to send** opens the keyboard; on LilyGO's you just type.
 - **T-Beam:** Menu > **CW**. IO17 is the key, BOOT steps the speed, holding BOOT leaves. The screen shows what is
   heard and what you keyed, and the LED lights with a carrier.
 

@@ -10,7 +10,8 @@
 //   I2C 1 (SDA 7, SCL 8): the expander 0x20, the touch panel 0x68, the battery gauge 0x55, the clock 0x51
 //   I2C 2 (SDA 20, SCL 21): the sound chip 0x18, the motor's 0x58, the motion sensor and compass, the camera 0x36 and
 //     its supplies 0x28
-//   SPI 2 (SCK 2, MOSI 3, MISO 4): the radio alone (CS 24, BUSY 6; its reset and DIO1 are on the expander)
+//   SPI 2 (SCK 2, MOSI 3, MISO 4): the radio (CS 24, BUSY 6; its reset and DIO1 are on the expander), and on LilyGO's
+//     keyboard board three more that are kept asleep (hw_p4_kb.c)
 //   SDMMC slot 0 (CLK 43, CMD 44, D0-3 39-42): the microSD card. Slot 1 (18, 19, 14-17): the ESP32-C6
 //   UART 1 (22, 23): the GPS, an L76K
 #include "hw_p4_priv.h"
@@ -145,21 +146,7 @@ void hw_radio_reset(bool released) { xl_set(XL_RADIO_RST_N, released); }
 // ---- The battery gauge: a BQ27220 ---------------------------------------------------------------------------------
 static i2c_master_dev_handle_t gauge;
 static volatile int bat_mv, bat_ma, bat_pct = -1, bat_full;
-static int bat_fine;			// bat_pct as it is smoothed: 64ths
-
-// How full a lithium cell is by its voltage at rest, for a gauge that was never told how big the battery is
-static int pct_of(int mv)
-{
-	static const struct { int mv, pct; } t[] = { { 4170, 100 }, { 4060, 90 }, { 3980, 80 }, { 3910, 70 }, { 3850, 60 },
-						    { 3800, 50 },
-						     { 3765, 40 }, { 3735, 30 }, { 3690, 20 }, { 3610, 10 }, { 3480, 4 }, { 3300, 0 } };
-	if (mv >= t[0].mv)
-		return 100;
-	for (unsigned i = 1; i < sizeof(t) / sizeof(t[0]); i++)
-		if (mv >= t[i].mv)
-			return t[i].pct + (mv - t[i].mv) * (t[i - 1].pct - t[i].pct) / (t[i - 1].mv - t[i].mv);
-	return 0;
-}
+extern int battery_percent(int mv, int ma, int soc, int full);	// battery.c: how full that makes it
 
 static int u16_at(uint8_t reg)
 {
@@ -175,15 +162,7 @@ static void battery_poll(void)
 	ma = (int16_t)ma;
 	bat_mv = mv;
 	bat_ma = ma;
-	// The chip counts what goes in and out against the size it was set for. Set for the 1000 mAh LilyGO puts in, its
-	// count is right; at the 3000 it comes with (after the battery has been off), its voltage is the better guide
-	if (soc >= 0 && soc <= 100 && bat_full >= 800 && bat_full <= 1200) {
-		bat_fine = soc * 64;
-	} else {
-		int p = pct_of(mv - ma * 15 / 100) * 64;
-		bat_fine = bat_pct < 0 ? p : bat_fine + (p - bat_fine) / 8;	// a load comes and goes: not the figure with it
-	}
-	bat_pct = (bat_fine + 32) / 64;
+	bat_pct = battery_percent(mv, ma, soc, bat_full);
 }
 int hw_battery_mv(void) { return bat_mv; }
 int hw_battery_pct(void) { return bat_pct; }
@@ -408,22 +387,30 @@ bool hw_rf_tx_ok(void) { return true; }
 
 void hw_paddles(bool *dot, bool *dash)
 {
-	*dot = gpio_get_level(PIN_DOT) == 0;
-	*dash = gpio_get_level(PIN_DASH) == 0;
+	// (on the keyboard board those two are wires of its other radios, not contacts: they would key the transmitter)
+	const bool none = p4_kb_on_header();
+	*dot = !none && gpio_get_level(PIN_DOT) == 0;
+	*dash = !none && gpio_get_level(PIN_DASH) == 0;
 }
 
 // ---- Fingers, the button, and what is looked at now and then ------------------------------------------------------
 static int button;			// written there, taken here: each in one go
 int hw_button(void) { return __atomic_exchange_n(&button, HW_BTN_NONE, __ATOMIC_RELAXED); }
-int hw_key(void) { return K_NONE; }	// no keys: fingers (hw_touch_next)
+int hw_key(void) { return K_NONE; }	// (the T-Deck's keyboard; this one's, when it is on, is hw_key_next)
 
 static void input_task(void *arg)
 {
 	(void)arg;
-	uint32_t down_ms = 0, motion_ms = 0, bat_at = 0, change_ms = 0, finger_ms = 0;
+	uint32_t down_ms = 0, motion_ms = 0, bat_at = 0, change_ms = 0, finger_ms = 0, touch_ms = 0;
 	bool held = false, was = false, settled = true;
 	for (;;) {
 		uint32_t now = hw_ms();
+		p4_kb_poll();
+		if (p4_kb_quick() && now - touch_ms < 8u) {	// (keyed in Morse on the keyboard: that alone, in between)
+			vTaskDelay(pdMS_TO_TICKS(3));
+			continue;
+		}
+		touch_ms = now;
 		p4_touch_poll();
 		if (p4_touch_held())
 			finger_ms = now;
@@ -459,7 +446,7 @@ static void input_task(void *arg)
 			__atomic_store_n(&button, HW_BTN_LONG, __ATOMIC_RELAXED);
 		}
 		// often while a finger moves; without one half as often, which nobody can feel; less still with the screen off
-		vTaskDelay(pdMS_TO_TICKS(p4_touch_asleep() ? 20 : now - finger_ms < 1000u ? 8 : 16));
+		vTaskDelay(pdMS_TO_TICKS(p4_kb_quick() ? 3 : p4_touch_asleep() ? 20 : now - finger_ms < 1000u ? 8 : 16));
 	}
 }
 
@@ -503,6 +490,7 @@ void hw_init(void)
 				.quadhd_io_num = -1, .max_transfer_sz = 512 };
 	if (spi_bus_initialize(hw_spi_host, &bus, SPI_DMA_CH_AUTO) != ESP_OK)
 		ESP_LOGE(TAG, "the radio's SPI didn't start");
+	p4_kb_init();
 	xTaskCreatePinnedToCore(input_task, "input", 4096, NULL, 8, NULL, 0);
 }
 
@@ -513,7 +501,7 @@ bool hw_report(int i, const char **name, char *t, size_t n, bool *ok)
 {
 	static const char *const names[HW_REPORT_N] = { "I/O expander", "Screen", "Touch", "Radio", "GPS", "Compass",
 						       "Battery gauge", "Clock", "Sound", "Vibration", "Camera", "microSD card",
-						       "Wi-Fi and Bluetooth", "Chip and memory" };
+						       "Wi-Fi and Bluetooth", "Keyboard", "Chip and memory" };
 	if (i < 0 || i >= HW_REPORT_N)
 		return false;
 	*name = names[i];
@@ -573,6 +561,7 @@ bool hw_report(int i, const char **name, char *t, size_t n, bool *ok)
 		snprintf(t, n, v[0] ? "ESP32-C6, version %s, %s" : "ESP32-C6, not started yet", v, hw_c6_state() == C6_ON ? "on" : "off");
 		break;
 	}
+	case 13: p4_kb_report(t, n, ok); break;
 	default: {
 		esp_chip_info_t c;
 		esp_chip_info(&c);

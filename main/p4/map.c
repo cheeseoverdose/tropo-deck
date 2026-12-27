@@ -925,7 +925,7 @@ static void panel(const nav_view_t *v)
 	int x = edge_left() - 2, w = LCD_W - 24, y = area.y + area.h - PANEL_H - 12;
 	d_round_tint(x - 2, y - 2, w + 4, PANEL_H + 6, 26, 0, 8);
 	d_round(x, y, w, PANEL_H, 24, th.card);
-	ui_zone(M_PANEL, 0, x, y, w, PANEL_H, 0);
+	ui_zone(M_PANEL, 0, x, y, w, PANEL_H, Z_DEAD);
 	d_disc(x + 34, y + 36, 11, color);
 	d_text_fit(&f34b, x + 58, y + 14, w - 130, name, th.fg);
 	d_icon(IC_CLOSE, 48, x + w - 64, y + 12, th.dim);
@@ -1641,6 +1641,7 @@ static void map_tap(scr_t *s, int id, int arg)
 			ui_toast("Waypoint %03u marked", n);
 			sel.kind = SEL_NONE;
 			over_ok = false;
+			ui_unmark();	// (the arrows move the map again)
 		} else {
 			ui_toast("Couldn't mark it");
 		}
@@ -1648,6 +1649,83 @@ static void map_tap(scr_t *s, int id, int arg)
 	}
 	default: break;
 	}
+}
+
+// ---- With LilyGO's keyboard on ----
+// For as long as they are down the arrows move the map; I and O (or + and -) zoom, C or the space bar puts you in the middle,
+// A is the next map there is on the card and L the sheet of them all. Enter picks what is in the middle, or that spot, and
+// marks what can be done with it; G goes there and M marks a waypoint. With Shift the arrows go to the buttons
+static uint8_t down_arrows;
+static uint32_t arrow_ms;
+static bool map_key(scr_t *s, const hw_key_t *k)
+{
+	const int c = k->key, bit = c == K_LEFT ? 1 : c == K_RIGHT ? 2 : c == K_UP ? 4 : c == K_DOWN ? 8 : 0;
+	if (bit && !k->down) {
+		down_arrows &= (uint8_t)~bit;
+		return false;
+	}
+	if (bit) {
+		if (ui_marked() || k->mods & KB_SHIFT)
+			return false;
+		if (!down_arrows)
+			arrow_ms = hw_ms();
+		down_arrows |= (uint8_t)bit;
+		vx = vy = 0;
+		zooming = false;
+		return true;
+	}
+	if (!k->down || (ui_marked() && (c == K_ENTER || c == ' ')))
+		return false;
+	switch (c) {
+	case 'i': case 'I': case '+': case '=': map_tap(s, M_IN, 0); return true;
+	case 'o': case 'O': case '-': map_tap(s, M_OUT, 0); return true;
+	case 'c': case 'C': case ' ': map_tap(s, M_ME, 0); return true;
+	case 'l': case 'L': map_layers_menu(); return true;
+	case 'a': case 'A':
+		if (map_toggle_layer())
+			ui_toast("%s", map_layer_name());
+		return true;
+	case K_ENTER:
+	case 'g': case 'G':
+	case 'm': case 'M':
+		if (k->again)
+			return true;
+		if (sel.kind == SEL_NONE) {
+			pick((float)MID_X, (float)MID_Y);
+			if (sel.kind == SEL_NONE) {
+				from_screen((float)MID_X, (float)MID_Y, &sel.lat, &sel.lon);
+				sel.kind = SEL_SPOT;
+				spot_name[0] = 0;
+			}
+			ui_redraw();		// (the card finds out where that is)
+		}
+		if (c == 'g' || c == 'G')
+			map_tap(s, M_GO, 0);
+		else if (c != K_ENTER && sel.kind == SEL_SPOT)
+			map_tap(s, M_MARK, 0);
+		else
+			ui_mark(sel.kind == SEL_STA ? M_MSG : sel.kind == SEL_PHOTO ? M_OPEN : M_GO, 0);
+		return true;
+	case KB_ESC:
+		if (sel.kind == SEL_NONE && !ui_marked())
+			return false;
+		ui_unmark();
+		sel.kind = SEL_NONE;
+		return true;
+	default: return false;
+	}
+}
+static void by_arrows(uint32_t now, uint32_t dt)
+{
+	if (!down_arrows)
+		return;
+	const float held = (float)(now - arrow_ms), v = 0.35f + (held > 700 ? 0.7f : held / 1000.0f);	// pixels a millisecond: gently at first
+	const double n = world_px();
+	cx += (double)((!!(down_arrows & 2) - !!(down_arrows & 1)) * v * (float)dt) / n;
+	cy += (double)((!!(down_arrows & 8) - !!(down_arrows & 4)) * v * (float)dt) / n;
+	follow = false;
+	clamp_view();
+	touched();
 }
 
 static void map_tick(scr_t *s)
@@ -1659,6 +1737,7 @@ static void map_tick(scr_t *s)
 	last_ms = now;
 	if (dt > 60)
 		dt = 60;
+	by_arrows(now, dt);
 	if (mode == F_TAP && now - down_ms > 480u) {	// a finger held: that spot
 		mode = F_HELD;
 		hw_buzz(20);
@@ -1729,6 +1808,7 @@ static void map_show(scr_t *s)
 	(void)s;
 	mode = F_NONE;
 	fg[0].on = fg[1].on = false;
+	down_arrows = 0;
 	over_ok = false;
 	last_ms = hw_ms();
 	if (photos_shown())
@@ -1830,9 +1910,18 @@ static void any_show(scr_t *s)
 	}
 }
 static bool any_back(scr_t *s) { return !deep_up && map_back(s); }
+static bool any_key(scr_t *s, const hw_key_t *k)
+{
+	if (!k->down) {			// (both are told: it may have gone down on the other)
+		map_key(s, k);
+		scr_sea3d.key(s, k);
+		return false;
+	}
+	return !deep_up ? map_key(s, k) : deep_ready() && scr_sea3d.key(s, k);
+}
 
 scr_t scr_map = { .title = "Map", .ready = any_ready, .draw = any_draw, .tap = any_tap, .touch = any_touch, .tick = any_tick,
-		  .show = any_show, .back = any_back, .flags = SCR_PLAIN | SCR_FULL };
+		  .show = any_show, .back = any_back, .key = any_key, .flags = SCR_PLAIN | SCR_FULL | SCR_ARROWS };
 
 static void look_at(int32_t lat, int32_t lon)
 {
@@ -1950,3 +2039,10 @@ bool map_ready(void) { return tiles_any(); }
 const char *map_info(void) { return tiles_layer_info(TILES_TOPO); }
 const char *map_aerial_info(void) { return tiles_layer_info(TILES_AERIAL); }
 const char *map_sea_info(void) { return tiles_layer_info(TILES_SEA); }
+#ifndef ESP_PLATFORM
+int map_middle(int32_t *lat, int32_t *lon)	// for the tests: where the middle of the flat map is, and how close it is (hundredths of a zoom)
+{
+	world_to_ll(cx, cy, lat, lon);
+	return (int)(zoom * 100.0f);
+}
+#endif

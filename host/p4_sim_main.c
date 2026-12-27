@@ -91,6 +91,9 @@ static void cable(void)
 	FK.ms += 12;
 }
 
+void sim_kb_on(bool on);
+void sim_kb_key(int n, bool down);
+void sim_kb_pass(void);
 static void gps_second(void);
 static void run(int ms)			// the radio's loop, for that long
 {
@@ -118,6 +121,7 @@ static void run(int ms)			// the radio's loop, for that long
 			;
 		while (photo_work())
 			;
+		sim_kb_pass();
 #ifdef DEEP_THREADS		// (the 3D map's reader and second core are threads then, and need a moment of the real clock)
 		usleep(ui_top() == &scr_map ? 500 : 0);
 #endif
@@ -393,7 +397,7 @@ static int gather(what_t *to, const char *name)
 			}
 			if (ui_top()->title && !strncmp(ui_top()->title, "Camera", 6) && id == 7)
 				id = 10000;	// (sideways its page has a way back of its own)
-			if (id > 10002 || id == 10001)	// (the tabs are the same everywhere, and what is under a sheet isn't pressed)
+			if (id < 0 || id > 10002 || id == 10001)	// (the tabs are the same everywhere, and what is under a sheet isn't pressed)
 				continue;
 			int k = 0;
 			while (k < n && (to[k].id != id || to[k].arg != arg))
@@ -459,6 +463,88 @@ static void turned(const char *name)
 		printf("  (%d upright)\n", n);
 }
 
+// ... and all of it can be come to with the arrows of LilyGO's keyboard, which has the radio on its side: from the first thing on the
+// page each of the four is tried, and from whatever that comes to, and so on. (Of a list of hundreds only down it)
+extern bool sim_kb;
+static int pages_keyed;
+static void keyed(const char *name)
+{
+	static what_t on[WHATS], met[WHATS + 1];
+	static int far[WHATS + 1];		// how far down the page was when that was come to
+	if (d_way != D_UP || ui_asleep() || deep_page())
+		return;
+	ui_held(D_RIGHT);
+	ui_redraw();
+	if (d_way == D_UP) {
+		ui_held(D_UP);
+		return;
+	}
+	sim_kb = true;
+	const uint32_t step = sim_ms_step;
+	sim_ms_step = 0;			// (all of it in no time)
+	const int at = ui_scrolled(), before = bad, mods = ui_top() == &scr_map || !strcmp(ui_top()->title, "CW") ? KB_SHIFT : 0;
+	const int n = gather(on, name);
+	int m = 0, id, arg, box[4];
+	ui_scroll_to(0);
+	ui_unmark();
+	ui_try_key(KB_HOME, 0);
+	if (!ui_mark_at(&id, &arg, box) && ui_top()->flags & SCR_NOTABS)	// (a page with keys of its own marks nothing by itself)
+		ui_try_key(KB_TAB, 0);
+	if (!ui_mark_at(&id, &arg, box))
+		ui_try_key(K_DOWN, mods);
+	if (!ui_mark_at(&id, &arg, box))	// (and one with nothing to press has its bar)
+		ui_try_key(K_UP, mods);
+	if (ui_mark_at(&id, &arg, box)) {
+		met[0] = (what_t){ id, arg };
+		far[0] = ui_scrolled();
+		m = 1;
+	}
+	for (int i = 0; i < m; i++)
+		for (int to = K_UP; to <= K_RIGHT; to++) {
+			if (n > 150 && to != K_DOWN)
+				continue;
+			ui_scroll_to(far[i]);
+			ui_mark(met[i].id, met[i].arg);
+			ui_redraw();
+			if (to >= K_LEFT && ui_mark_slides())
+				continue;		// (that would move it)
+			for (int again = 0, was = far[i]; again < 12; again++) {	// (where there is only text it goes by a piece at a time)
+				ui_try_key(to, mods);
+				if (ui_scrolled() == was || (ui_mark_at(&id, &arg, box) && (id != met[i].id || arg != met[i].arg)))
+					break;
+				was = ui_scrolled();
+			}
+			if (!ui_mark_at(&id, &arg, box))
+				continue;
+			int k = 0;
+			while (k < m && (met[k].id != id || met[k].arg != arg))
+				k++;
+			if (k == m && m < WHATS) {
+				met[m] = (what_t){ id, arg };
+				far[m++] = ui_scrolled();
+			}
+		}
+	for (int k = 0; k < n; k++) {
+		// Esc is the way back, on every page; the camera that rests is woken by any key; and a photo among messages is known by its
+		// place among those on the screen
+		bool same = on[k].id == 10000 || (n > 150 && on[k].id >= 9000) || (on[k].id == 6 && !strncmp(ui_top()->title, "Camera", 6));
+		for (int q = 0; q < m && ui_top()->foot_h && on[k].id == 6; q++)
+			same |= met[q].id == 6;
+		if (same)
+			met[m < WHATS ? m++ : m] = on[k];
+	}
+	bad += missing(on, n, met, m, true, name, "can't be come to with the arrows");
+	ui_unmark();
+	sim_kb = false;
+	sim_ms_step = step;
+	ui_held(D_UP);
+	ui_scroll_to(at);
+	checks++;
+	pages_keyed++;
+	if (bad != before && say)
+		printf("  (%d of %d)\n", m, n);
+}
+
 static void shot(const char *name)
 {
 	ui_dirty();
@@ -466,6 +552,7 @@ static void shot(const char *name)
 	if (!ui_asleep())
 		whole();
 	if (!dir) {
+		keyed(name);
 		turned(name);
 		return;
 	}
@@ -1693,8 +1780,38 @@ static void test_sstv(void)
 	home();
 }
 
+extern int battery_percent(int mv, int ma, int soc, int full);
+static int percent(int times, int mv, int ma, int soc, int full)	// after the gauge has been asked that often
+{
+	int p = 0;
+	while (times--)
+		p = battery_percent(mv, ma, soc, full);
+	return p;
+}
+
 static void test_battery(void)
 {
+	// how full it is. The gauge's own count is right for the battery it was set for: its figure, whatever the voltage does
+	CHECK(percent(1, 3910, -200, 66, 1000) == 66 && percent(1, 3780, -200, 65, 1000) == 65 && percent(1, 4150, 500, 82, 1000) == 82);
+	CHECK(percent(1, 3600, -700, 9, 1000) == 9 && percent(1, 4190, 20, 100, 1000) == 100);
+	// the keyboard board's cell is in use now, nearly full, and the P4's own was nearly empty when it was put on
+	CHECK(percent(1, 3690, -200, 18, 1000) == 18 && percent(60, 4100, -300, 17, 1000) > 90);
+	CHECK(percent(60, 3800, -300, 0, 1000) > 45 && percent(60, 3800, -300, 0, 1000) < 65);
+	// when the two come to the same it is counted again; and it doesn't go from one to the other and back at each load
+	CHECK(percent(1, 3690, -200, 18, 1000) == 18 && percent(1, 3800, -300, 40, 1000) == 40 && percent(1, 3910, -300, 55, 1000) == 55);
+	// a full one of its own put back after the keyboard's was run down: the gauge hasn't counted that one's charging
+	CHECK(percent(1, 4160, -100, 30, 1000) < 65 && percent(60, 4160, -100, 30, 1000) > 90);
+	CHECK(percent(1, 3750, -100, 38, 1000) == 38);
+	// at the size it comes with it is the voltage, smoothed; and without an answer from it too
+	CHECK(percent(60, 3850, 0, 5, 3000) == 60 && percent(1, 3700, -500, 5, 3000) > 50 && percent(60, 3850, 0, -1, 1000) == 60);
+	srand(5);
+	for (int i = 0; i < 20000; i++) {
+		int p = battery_percent(rand() % 5000, rand() % 4000 - 2000, rand() % 120 - 5, rand() % 3 ? 1000 : rand() % 4000);
+		if (p < 0 || p > 100) {
+			CHECK(p >= 0 && p <= 100);
+			break;
+		}
+	}
 	home();
 	run(60000);
 	reach(7, T_BAT);
@@ -2084,6 +2201,24 @@ static void any_app(void)
 	}
 }
 
+// With --shake-keys LilyGO's keyboard is on it as well, and a cat walks over that: any of its keys, those that do most the
+// oftenest, some left down; and it is taken off and put on
+static bool keys_mode;
+static void any_keys(void)
+{
+	static const uint8_t often[] = { 50, 50, 60, 60, 60, 59, 68, 64, 64, 11, 54, 55, 63, 53 };	// arrows, Enter, Esc, Tab, space, delete, Shift
+	if (rnd(hw_kb_there() ? 300 : 20) == 0)
+		sim_kb_on(!hw_kb_there());
+	for (int i = (int)rnd(7); i > 0; i--) {
+		const int n = rnd(3) ? often[rnd(sizeof(often))] : 1 + (int)rnd(68);
+		sim_kb_key(n, true);
+		run(rnd(9) ? (int)rnd(80) : (int)rnd(2500));
+		if (rnd(9))			// (else it is down until it is come to again)
+			sim_kb_key(n, false);
+		run((int)rnd(60));
+	}
+}
+
 static void shake(unsigned seed, int steps)
 {
 	srand(seed);
@@ -2103,6 +2238,8 @@ static void shake(unsigned seed, int steps)
 			any_news();
 		if (apps_mode)
 			any_app();
+		if (keys_mode)
+			any_keys();
 		sim_mic = mic;
 		sim_mic_pairs = 16000 * 2;
 		for (int i = (int)rnd(4); i > 0; i--)
@@ -2122,6 +2259,11 @@ static void shake(unsigned seed, int steps)
 		aprs_poll();
 	}
 	alarm(0);
+	if (keys_mode) {
+		sim_kb_on(false);
+		run(200);
+		CHECK(!hw_kb_contacts());
+	}
 	if (apps_mode) {		// out of whatever app it ended in: the DM-32's lets go of the USB port, unless its switch
 		ui_app(ui_app_complete());	// says otherwise, and of the P4's own radio: at once, or half a minute after the cable is out
 		CHECK(!dm32_app_up() && dm32_app_linked() == sim_usb_on);
@@ -2134,7 +2276,7 @@ static void shake(unsigned seed, int steps)
 	home();
 	CHECK(ui_top() == &scr_home);
 	printf("T-Display P4 shaken%s: %d steps from %u, %d failed; the slowest turn %.0f ms, on %s\n",
-	       apps_mode ? ", apps and all" : "", steps, seed, bad, slowest, slow_on);
+	       keys_mode ? ", keys, apps and all" : apps_mode ? ", apps and all" : "", steps, seed, bad, slowest, slow_on);
 }
 
 // ---- The sea floor, in a bare map -----------------------------------------------------------------------------------
@@ -2773,6 +2915,7 @@ static bool deep_rests(int ms)		// it is open, has all its squares and has come 
 		printf("(3D: state %d, moving %d, missing %d)\n", deep_state(), sea3d_moving(), sea3d_missing());
 	return still >= 8;
 }
+static void test_deep_keys(void);
 static void test_deep(void)
 {
 	static uint16_t was[LCD_W * LCD_H];
@@ -2878,6 +3021,7 @@ static void test_deep(void)
 	CHECK(strcmp(map_layer_name(), "Sea floor in 3D"));
 	press(M_DEEP_, -1);
 	CHECK(deep_rests(9000));
+	test_deep_keys();
 	// held on its side it is drawn that way, and the other screens upright
 	P4.calibrated = false;
 	sim_pitch = 0;
@@ -3446,11 +3590,696 @@ static void test_dm32(void)
 	run(100);
 }
 
+// ---- LilyGO's keyboard board --------------------------------------------------------------------------------------
+extern int sim_kb_light, sim_kb_lamps;
+extern bool sim_kb_quick;
+enum { N_SHIFT = 53, N_FN = 51, N_CTRL = 49 };
+static int key_no(int c, int *with)	// which of its keys types that, and with which other one held
+{
+	static const char *const plain = "qwertyuiop", *const home_ = "asdfghjkl", *const low = "zxcvbnm";
+	static const struct { char c; uint8_t n; } fn[] = { { '\'', 21 }, { '_', 22 }, { '-', 23 }, { '+', 24 }, { '=', 25 }, { ';', 28 }, { ':', 29 },
+		{ '"', 30 }, { '{', 35 }, { ',', 37 }, { '/', 39 }, { '?', 40 }, { '.', 46 } };
+	static const struct { uint16_t c; uint8_t n; } other[] = { { K_UP, 50 }, { K_DOWN, 60 }, { K_LEFT, 59 }, { K_RIGHT, 68 }, { K_ENTER, 64 },
+		{ KB_ESC, 11 }, { KB_TAB, 54 }, { K_BKSP, 63 }, { KB_APPS, 52 }, { KB_REC, 65 }, { ' ', 56 } };
+	const char *p;
+	*with = 0;
+	if (c >= '1' && c <= '8')
+		return 13 + c - '1';
+	if (c == '9' || c == '0')
+		return c == '9' ? 62 : 67;
+	if (c >= KB_F1 && c < KB_F1 + 10)
+		return 1 + c - KB_F1;
+	if (c == '!') {
+		*with = N_SHIFT;
+		return 13;
+	}
+	if (c >= 'A' && c <= 'Z') {
+		*with = N_SHIFT;
+		c += 32;
+	}
+	if (c && c < 128 && (p = strchr(plain, c)) != NULL)
+		return 21 + (int)(p - plain);
+	if (c && c < 128 && (p = strchr(home_, c)) != NULL)
+		return 32 + (int)(p - home_);
+	if (c && c < 128 && (p = strchr(low, c)) != NULL)
+		return 42 + (int)(p - low);
+	for (unsigned i = 0; i < sizeof(other) / sizeof(other[0]); i++)
+		if (other[i].c == c)
+			return other[i].n;
+	*with = N_FN;
+	for (unsigned i = 0; i < sizeof(fn) / sizeof(fn[0]); i++)
+		if (fn[i].c == c)
+			return fn[i].n;
+	printf("no key of the keyboard types %d\n", c);
+	bad++;
+	return 0;
+}
+static void key_down(int c, bool down) { int with; sim_kb_key(key_no(c, &with), down); run(30); }
+static void keep(int n, bool down) { sim_kb_key(n, down); run(24); }	// one of those that go with others
+static void hit(int c)
+{
+	int with;
+	const int n = key_no(c, &with);
+	if (with)
+		keep(with, true);
+	sim_kb_key(n, true);
+	run(48);
+	sim_kb_key(n, false);
+	run(36);
+	if (with)
+		keep(with, false);
+}
+static void typed(const char *s) { for (; *s; s++) hit((unsigned char)*s); }
+static bool marked(int id, int arg)
+{
+	int i, a, box[4];
+	const bool is = ui_mark_at(&i, &a, box);
+	if (is && i == id && (arg < 0 || a == arg))
+		return true;
+	printf("(marked: %s %d, %d)\n", is ? "" : "nothing,", i, a);
+	return false;
+}
+static bool none_marked(void) { int i, a, box[4]; return !ui_mark_at(&i, &a, box); }
+int map_middle(int32_t *lat, int32_t *lon);	// (map.c)
+static int map_lat(void) { int32_t la, lo; map_middle(&la, &lo); return la; }
+static int map_lon(void) { int32_t la, lo; map_middle(&la, &lo); return lo; }
+static int map_close(void) { int32_t la, lo; return map_middle(&la, &lo); }
+static int asked;
+static void yes(void *c) { (void)c; asked++; }
+static int wpt_total(void)
+{
+	nav_view_t v;
+	navigate_view(&v);
+	return (int)v.wpt_count;
+}
+static bool keyed_for(int ms, bool want)	// the radio's task looks at the key every few milliseconds: it is so all that time
+{
+	bool all = true;
+	for (int t = 0; t < ms; t += 4) {
+		sim_ms += 4;
+		all &= hw_cw_key() == want;
+	}
+	return all;
+}
+
+static void test_deep_keys(void)		// (from the 3D map's own test, which has it open)
+{
+	int x, y;
+	sim_kb_on(true);
+	run(200);
+	CHECK(d_way == D_RIGHT && deep_rests(9000) && none_marked());
+	// the arrows go over the ground: ahead, whichever way it faces, and to the right of that
+	hit('n');
+	run(800);
+	keep(N_SHIFT, true);
+	key_down(K_RIGHT, true);
+	run(600);
+	key_down(K_RIGHT, false);
+	keep(N_SHIFT, false);
+	CHECK(deep_rests(6000));
+	const rl_cam_t a = *sea3d_where();
+	CHECK(a.yaw > 0.3f && a.yaw < 1.6f);	// (with Shift it is turned: to face more to the right)
+	key_down(K_UP, true);
+	run(700);
+	CHECK(sea3d_moving());
+	key_down(K_UP, false);
+	CHECK(deep_rests(6000) && !sea3d_follows());
+	const rl_cam_t b = *sea3d_where();
+	float gone = hypotf(b.x - a.x, b.y - a.y), way = (b.x - a.x) * sinf(a.yaw) + (b.y - a.y) * cosf(a.yaw);
+	CHECK(gone > 0.1f * a.dist && way > 0.97f * gone && fabsf(b.yaw - a.yaw) < 0.02f);
+	key_down(K_RIGHT, true);
+	run(500);
+	key_down(K_RIGHT, false);
+	CHECK(deep_rests(6000));
+	const rl_cam_t c = *sea3d_where();
+	gone = hypotf(c.x - b.x, c.y - b.y);
+	way = (c.x - b.x) * cosf(b.yaw) - (c.y - b.y) * sinf(b.yaw);
+	CHECK(gone > 0.05f * b.dist && way > 0.97f * gone);
+	keep(N_SHIFT, true);			// tilted: farther ahead
+	key_down(K_DOWN, true);
+	run(900);
+	key_down(K_DOWN, false);
+	const float low = sea3d_where()->tilt;
+	key_down(K_UP, true);
+	run(500);
+	key_down(K_UP, false);
+	keep(N_SHIFT, false);
+	CHECK(sea3d_where()->tilt > low + 0.1f);
+	const float far = sea3d_where()->dist;
+	key_down('i', true);
+	run(600);
+	key_down('i', false);
+	const float near = sea3d_where()->dist;
+	CHECK(near < 0.8f * far);
+	key_down('o', true);
+	run(600);
+	key_down('o', false);
+	CHECK(sea3d_where()->dist > 1.2f * near && deep_rests(6000));
+	// north up, and from above; how deep it is in the middle; its sheet; and back to you
+	hit('n');
+	hit('v');
+	CHECK(deep_rests(6000) && (sea3d_where()->tilt < 0.1f || sea3d_where()->tilt > 0.9f));
+	CHECK(!ui_find(8, -1, &x, &y));	// (the button for a closer look at it is on its card)
+	hit(K_ENTER);
+	run(300);
+	CHECK(ui_find(8, -1, &x, &y));
+	shot("cb_deep_keys_depth");
+	hit(KB_ESC);
+	run(60);
+	CHECK(!ui_find(8, -1, &x, &y) && ui_top() == &scr_map);
+	key_down(K_LEFT, true);			// (held while the sheet comes up, let go of under it)
+	run(100);
+	hit('l');
+	CHECK(ui_sheet_up() && marked(10002, -1));
+	key_down(K_LEFT, false);
+	hit(KB_ESC);
+	CHECK(!ui_sheet_up() && deep_rests(6000));
+	hit(' ');
+	run(400);
+	CHECK(sea3d_follows() == sea3d_has_me());
+	// an arrow that is held while a flat map comes in its place, and let go of there, doesn't move it when it is back
+	key_down(K_LEFT, true);
+	run(200);
+	hit('l');
+	CHECK(ui_sheet_up());
+	press(10002, 0);			// (another map ...)
+	press(10002, 0);
+	run(300);
+	CHECK(deep_state() == DEEP_OFF);
+	key_down(K_LEFT, false);
+	int32_t la0, lo0, la1, lo1;
+	key_down(K_UP, true);
+	run(200);
+	press(M_DEEP_, -1);
+	run(6000);
+	CHECK(deep_state() == DEEP_ON && sea3d_moving());	// (it is still down: that one moves too)
+	key_down(K_UP, false);
+	CHECK(deep_rests(9000));
+	const rl_cam_t r = *sea3d_where();
+	run(500);
+	CHECK(!sea3d_moving() && hypotf(sea3d_where()->x - r.x, sea3d_where()->y - r.y) < 0.01f * r.dist);
+	hit('l');
+	press(10002, 0);
+	press(10002, 0);
+	run(300);
+	map_middle(&la0, &lo0);
+	run(500);
+	map_middle(&la1, &lo1);
+	CHECK(deep_state() == DEEP_OFF && la0 == la1 && lo0 == lo1);
+	press(M_DEEP_, -1);
+	CHECK(deep_rests(9000));
+	sim_kb_on(false);
+	run(900);
+	CHECK(deep_rests(6000));
+}
+
+static void test_keys(void)
+{
+	int x, y;
+	// put on while the start screen is up: the screens are drawn as it lies on the keys, whatever it feels, and the keys are lit
+	sim_pitch = 40;
+	sim_roll = 0;
+	to_apps();
+	run(1000);
+	const int way0 = d_way;
+	CHECK(!ui_wide() || P4.turns == TURNS_SIDE);
+	sim_kb_on(true);
+	run(60);
+	CHECK(d_way == D_RIGHT && !strcmp(ui_toast_text(), "Keyboard on") && sim_kb_light > 0 && none_marked());
+	shot("k0_keyboard_on");
+	// the first key only shows what is marked; the next ones move it; Enter opens it
+	hit(K_DOWN);
+	CHECK(marked(1, 0));
+	hit(K_DOWN);
+	CHECK(marked(1, 2));
+	hit(K_RIGHT);
+	CHECK(marked(1, 3));
+	shot("k1_apps_marked");
+	hit(K_ENTER);
+	CHECK(ui_app_now() == ui_app_complete() && ui_top() == &scr_home && marked(1, -1));
+	shot("k2_home_marked");
+	// a finger hides it, and the next key only shows it again
+	tap(D_W - 200, 30);
+	CHECK(none_marked());
+	hit(K_ENTER);
+	CHECK(marked(1, -1) && ui_top() == &scr_home);
+	// the tabs
+	hit(KB_F1 + 3);
+	CHECK(ui_top() == &scr_msgs && ui_tab_now() == TAB_MSG);
+	hit(KB_TAB);
+	CHECK(ui_top() == &scr_stas);
+	hit(KB_TAB);
+	CHECK(ui_top() == &scr_home);
+	keep(N_SHIFT, true);
+	hit(KB_TAB);
+	keep(N_SHIFT, false);
+	CHECK(ui_top() == &scr_stas);
+	hit(KB_F1 + 7);			// (there are five)
+	CHECK(ui_top() == &scr_stas);
+	hit(KB_APPS);
+	CHECK(ui_app_now() == &app_picker);
+	press(1, 3);
+
+	// ---- a message: the letters open an answer, Enter sends it ----
+	hit(KB_F1 + 3);
+	CHECK(marked(1, 0));
+	hit(K_ENTER);
+	CHECK(ui_depth() == 2 && marked(1, 0));		// (the messages with one station, and where an answer is written)
+	shot("k3_thread_marked");
+	int n = msg_count();
+	typed("Nearly there");
+	CHECK(ui_depth() == 3 && msg_count() == n);
+	CHECK(!ui_find_key('q', &x, &y) && ui_find_key('\n', &x, &y));	// (none of the keys on the screen but the last)
+	shot("k4_typed");
+	hit(K_ENTER);
+	CHECK(ui_depth() == 2 && msg_count() == n + 1 && !strcmp(msg_at(0)->text, "Nearly there"));
+	// all that an editor does: the cursor, capitals, marks, a word at a time; what may not be in a message isn't taken
+	hit(K_ENTER);
+	CHECK(ui_depth() == 3);
+	const int buzz = sim_buzzes;
+	typed("abcd{");
+	CHECK(sim_buzzes == buzz + 1);
+	hit(K_LEFT);
+	hit(K_LEFT);
+	typed("X");
+	keep(N_FN, true);
+	sim_kb_key(59, true);		// Fn and the left arrow: to its beginning
+	run(30);
+	sim_kb_key(59, false);
+	run(30);
+	keep(N_FN, false);
+	typed("Hi, ");
+	keep(N_FN, true);
+	sim_kb_key(68, true);
+	run(30);
+	sim_kb_key(68, false);
+	run(30);
+	keep(N_FN, false);
+	typed(" one two!?");
+	hit(K_BKSP);
+	keep(N_CTRL, true);
+	hit(K_BKSP);
+	keep(N_CTRL, false);
+	typed("3/4");
+	key_down(K_RIGHT, true);	// (held at the end of it: nowhere further)
+	run(900);
+	key_down(K_RIGHT, false);
+	hit(K_ENTER);
+	CHECK(!strcmp(msg_at(0)->text, "Hi, abXcd one 3/4"));
+	if (strcmp(msg_at(0)->text, "Hi, abXcd one 3/4"))
+		printf("(%s)\n", msg_at(0)->text);
+	// one that is held comes again, and Backspace takes all of it back; Esc leaves it unsent
+	n = msg_count();
+	key_down('z', true);
+	run(1500);
+	key_down('z', false);
+	CHECK(ui_depth() == 3);
+	key_down(K_BKSP, true);
+	run(4000);
+	key_down(K_BKSP, false);
+	hit(K_ENTER);			// (nothing: not sent)
+	CHECK(ui_depth() == 2 && msg_count() == n);
+	typed("no");
+	hit(KB_ESC);
+	CHECK(ui_depth() == 2 && msg_count() == n && marked(1, 0));
+	// the text goes over more lines than one: up and down
+	typed("Wide river crossing: water up to my waist, moving over now, wait");
+	hit(K_UP);
+	typed("Q");
+	hit(K_DOWN);
+	typed("W");
+	shot("k5_typed_long");
+	hit(K_ENTER);
+	CHECK(msg_count() == n + 1 && strchr(msg_at(0)->text, 'Q') && strrchr(msg_at(0)->text, 'W') > strchr(msg_at(0)->text, 'Q') + 40);
+	hit(KB_ESC);
+	CHECK(ui_top() == &scr_msgs && marked(1, -1));	// (what was marked there before still is)
+	hit(KB_ESC);
+	CHECK(ui_top() == &scr_home);
+
+	// ---- a callsign, a frequency, a slider, a switch ----
+	scr_radio_open();
+	run(60);
+	CHECK(marked(1, -1));
+	hit(K_DOWN);
+	CHECK(marked(2, 0));
+	hit(K_ENTER);
+	CHECK(ui_depth() == 3);
+	keep(N_CTRL, true);
+	hit(K_BKSP);
+	keep(N_CTRL, false);
+	typed("zl0 .t/st");		// (capitals by themselves; and only what is in one)
+	shot("k6_callsign");
+	hit(K_ENTER);
+	CHECK(!strcmp(S.call, "ZL0TST"));
+	S.freq_hz = 433100000u;
+	reach(4, -1);
+	if (ui_sheet_up())
+		press(10002, FREQ_SPOTS);
+	run(60);
+	typed("433.65");
+	shot("k7_frequency");
+	hit(K_ENTER);
+	CHECK(S.freq_hz == 433650000u);
+	S.freq_hz = 433100000u;
+	hit(KB_ESC);
+	scr_settings_open();
+	run(60);
+	CHECK(marked(1, 0));		// how bright the screen is
+	const int bright = S.brightness;
+	hit(K_LEFT);
+	CHECK(S.brightness == bright - 1);
+	key_down(K_RIGHT, true);
+	run(700);
+	key_down(K_RIGHT, false);
+	CHECK(S.brightness > bright && marked(1, 0));
+	S.brightness = (uint8_t)bright;
+	shot("k8_settings");
+	hit(K_DOWN);
+	hit(' ');			// the night's colours, on and off
+	CHECK(S.night && sim_kb_light > 0 && sim_kb_light < 20);
+	hit(' ');
+	CHECK(!S.night);
+	for (int i = 0; i < 12 && none_marked() + !ui_find(15, 0, &x, &y); i++)
+		hit(K_DOWN);
+	CHECK(ui_find(14, 0, &x, &y) && ui_find(15, 0, &x, &y));
+	ui_mark(14, 0);
+	run(24);
+	for (int i = 0; i < 6; i++)
+		hit(K_LEFT);
+	run(60);
+	CHECK(kb_light_set() == 0 && sim_kb_light == 0);
+	shot("k9_settings_keys");
+	for (int i = 0; i < 4; i++)
+		hit(K_RIGHT);
+	run(60);
+	CHECK(kb_light_set() == 4 && sim_kb_light > 20);
+	hit(K_DOWN);
+	CHECK(marked(15, 0));
+	hit(K_ENTER);
+	CHECK(ui_depth() == 3);
+	shot("l0_what_the_keys_do");
+	hit(K_DOWN);
+	CHECK(ui_scrolled() > 0 && none_marked());	// (nothing to press there: it goes on)
+	hit(KB_ESC);
+	hit(KB_ESC);
+	CHECK(ui_top() == &scr_home);
+
+	// ---- a sheet of choices, and a question ----
+	ui_go(&scr_map);
+	run(400);
+	CHECK(none_marked());
+	hit('l');
+	CHECK(ui_sheet_up() && marked(10002, -1));
+	shot("l1_sheet_marked");
+	hit(KB_ESC);
+	CHECK(!ui_sheet_up() && ui_top() == &scr_map && none_marked());
+	ui_confirm("Delete every message?", "Delete", true, yes, NULL);
+	run(24);
+	hit(K_DOWN);
+	CHECK(marked(10005, 0));	// (Cancel, for one that can't be undone)
+	hit(K_ENTER);
+	CHECK(!ui_sheet_up() && asked == 0);
+	ui_confirm("Send it again?", "Send", false, yes, NULL);
+	run(24);
+	CHECK(marked(10004, 0));
+	hit(K_ENTER);
+	CHECK(!ui_sheet_up() && asked == 1);
+
+	// ---- the map ----
+	hit('c');
+	run(300);
+	int la = map_lat(), lo = map_lon();
+	key_down(K_RIGHT, true);
+	run(600);
+	key_down(K_UP, true);
+	run(500);
+	key_down(K_RIGHT, false);
+	key_down(K_UP, false);
+	run(200);
+	CHECK(map_lon() > lo + 2000 && map_lat() > la + 1000);
+	la = map_lat(), lo = map_lon();
+	run(500);
+	CHECK(la == map_lat() && lo == map_lon());	// (let go of, it stops)
+	shot("l2_map_moved");
+	hit(K_ENTER);					// that spot: what can be done with it is marked
+	CHECK(marked(8, 0));
+	hit(K_RIGHT);
+	CHECK(marked(10, 0) && lo == map_lon());	// (the arrows go between those now)
+	shot("l3_map_spot");
+	const int wpts = wpt_total();
+	hit(K_ENTER);
+	run(1500);
+	CHECK(wpt_total() == wpts + 1);
+	CHECK(none_marked());
+	key_down(K_LEFT, true);				// one that is held while a sheet comes up doesn't go on for ever after it
+	run(200);
+	hit('l');
+	CHECK(ui_sheet_up());
+	key_down(K_LEFT, false);
+	hit(KB_ESC);
+	lo = map_lon();
+	run(400);
+	CHECK(lo == map_lon());
+	const int close_ = map_close();
+	hit('i');
+	run(500);
+	CHECK(map_close() > close_);
+	hit('o');
+	hit('-');
+	run(500);
+	CHECK(map_close() < close_);
+	keep(N_SHIFT, true);				// to its buttons
+	hit(K_RIGHT);
+	CHECK(!none_marked());
+	keep(N_SHIFT, false);
+	hit(KB_ESC);
+	CHECK(none_marked() && ui_top() == &scr_map);
+	hit(' ');
+	run(300);
+
+	// ---- Morse: the space bar is the key, and only on its own page ----
+	hit(KB_F1);
+	scr_cw_open();
+	run(60);
+	CHECK(cw_on() && sim_kb_quick && keyed_for(100, false));
+	key_down(' ', true);
+	CHECK(keyed_for(200, true));
+	shot("l4_cw_space");
+	key_down(' ', false);
+	CHECK(keyed_for(100, false));
+	typed("cq");					// typing begins a text, where the space bar is a space
+	CHECK(ui_depth() == 3 && !sim_kb_quick);
+	key_down(' ', true);
+	CHECK(keyed_for(200, false));
+	key_down(' ', false);
+	typed("zl0tst");
+	key_down(' ', true);				// ... and one that is still down when the page comes back doesn't key
+	hit(KB_ESC);
+	CHECK(ui_depth() == 2 && keyed_for(200, false));
+	key_down(' ', false);
+	CHECK(keyed_for(60, false));
+	key_down(' ', true);
+	CHECK(keyed_for(60, true));
+	key_down(' ', false);
+	P4.keyer = KEYER_IAMBIC_A;
+	key_down(K_LEFT, true);				// paddles: the arrows; dots as long as it is held
+	int marks = 0;
+	bool was = false;
+	for (int i = 0; i < 300; i++) {
+		sim_ms += 4;
+		const bool k = hw_cw_key();
+		marks += k && !was;
+		was = k;
+	}
+	CHECK(marks >= (int)(1200u / (2 * 1200u / CW.wpm)) - 1);
+	key_down(K_LEFT, false);
+	keyed_for(400, false);
+	keep(N_SHIFT, true);				// with Shift they go from button to button, and key nothing
+	key_down(K_RIGHT, true);
+	CHECK(keyed_for(200, false));
+	key_down(K_RIGHT, false);
+	keep(N_SHIFT, false);
+	P4.keyer = KEYER_STRAIGHT;
+	hit(KB_ESC);
+	CHECK(!cw_on() && !sim_kb_quick);
+	// a contact on the header that is closed already when CW begins (the wrong plug in it) doesn't put the radio on the air
+	sim_dot = true;
+	scr_cw_open();
+	run(60);
+	CHECK(keyed_for(300, false));
+	sim_dot = false;
+	CHECK(keyed_for(40, false));
+	sim_dot = true;
+	CHECK(keyed_for(40, true));
+	sim_dot = false;
+	keyed_for(20, false);
+	hit(KB_ESC);
+
+	// ---- a memo: the key with the microphone held ----
+	scr_voice_to("ZL2TDK-7");
+	run(60);
+	key_down(KB_REC, true);
+	voice_status_t st;
+	for (int i = 0; i < 5; i++)
+		voice_step();
+	voice_status(&st);
+	CHECK(st.state == VS_REC && st.talking);
+	shot("l5_voice_rec");
+	hit(KB_ESC);					// left in the middle: it isn't sent
+	run(60);
+	for (int i = 0; i < 60; i++)
+		voice_step();
+	voice_status(&st);
+	CHECK(st.state == VS_IDLE);
+	key_down(KB_REC, false);
+
+	// ---- a photo, and the photos before and after one ----
+	hit(KB_F1);
+	const int photos = photo_count();
+	scr_camera_open(NULL);
+	run(3000);
+	CHECK(none_marked());
+	hit(' ');
+	run(1500);
+	CHECK(photo_count() == photos + 1);
+	hit(K_ENTER);
+	run(1500);
+	CHECK(photo_count() == photos + 2);
+	hit(K_DOWN);
+	CHECK(!none_marked());
+	shot("l6_camera_marked");
+	hit(KB_ESC);
+	CHECK(none_marked() && ui_depth() == 2);
+	hit(KB_ESC);
+	photo_t p;
+	CHECK(photo_get(0, &p));
+	scr_photo_open(&p.id);
+	run(300);
+	char first[40];
+	snprintf(first, sizeof(first), "%s", ui_top()->title);
+	hit(K_RIGHT);
+	CHECK(strcmp(first, ui_top()->title));
+	hit(K_LEFT);
+	CHECK(!strcmp(first, ui_top()->title));
+	hit(K_ENTER);
+	CHECK(ui_depth() == 3);
+	hit(' ');
+	CHECK(ui_depth() == 2);
+	hit(K_DOWN);
+	CHECK(marked(1, 0));
+	shot("l7_photo_marked");
+	hit(KB_ESC);
+	hit(KB_ESC);
+	CHECK(ui_depth() == 1);
+
+	// ---- the small lights; and with the screen off any key brings it back, and does nothing else ----
+	heard("ZL2TDK-7", ":ZL0TST-7 :Are you there{77", -90, TL_L_SHARED);
+	run(400);
+	CHECK(sim_kb_lamps == 2);
+	R.state = RADIO_TX;
+	run(24);
+	CHECK(sim_kb_lamps == 3);
+	R.state = RADIO_IDLE;
+	run(24);
+	CHECK(sim_kb_lamps == 2);
+	const int sleeps_ = P4.sleep_s;
+	P4.sleep_s = 60;
+	ui_sleep_after(60);
+	run(31000);
+	CHECK(!ui_asleep() && sim_kb_light == 0);	// (the keys are dark before the screen is)
+	sim_kb_key(21, true);
+	run(30);
+	sim_kb_key(21, false);
+	run(30);
+	CHECK(sim_kb_light > 0);
+	run(61500);
+	CHECK(ui_asleep() && sim_kb_light == 0);
+	int blinks = 0, dark = 0;
+	for (int i = 0; i < 900; i++) {
+		run(12);
+		blinks += sim_kb_lamps == 2;
+		dark += sim_kb_lamps == 0;
+	}
+	CHECK(blinks > 4 && dark > 20 * blinks);
+	const scr_t *const before = ui_top();
+	key_down(KB_F1 + 1, true);
+	CHECK(!ui_asleep() && ui_top() == before);
+	key_down(KB_F1 + 1, false);
+	CHECK(ui_top() == before);
+	hit(KB_F1 + 3);
+	CHECK(ui_top() == &scr_msgs);
+	scr_thread_open("ZL2TDK-7");
+	run(400);
+	CHECK(sim_kb_lamps == 0);
+	P4.sleep_s = (uint16_t)sleeps_;
+	ui_sleep_after(p4_sleep_s());
+
+	// ---- pulled off in the middle of a word: the keys are on the screen again, and what was typed is still there ----
+	typed("Bac");
+	sim_kb_on(false);
+	run(400);
+	CHECK(!strcmp(ui_toast_text(), "Keyboard off") && d_way == way0 && ui_find_key('k', &x, &y));
+	type("k");
+	n = msg_count();
+	type("\n");
+	CHECK(msg_count() == n + 1 && !strcmp(msg_at(0)->text, "Back") && none_marked());
+	// put on with the P4 held the other way round: drawn for that once it is felt, and from then on from the start
+	run(300);
+	sim_kb_on(true);
+	run(100);
+	CHECK(d_way == D_RIGHT);
+	sim_pitch = 0;
+	sim_roll = -90;
+	run(1600);
+	const int other = d_way;
+	sim_roll = 90;
+	run(700);
+	CHECK(d_way == other);		// (not at once: it may only be on its way somewhere)
+	run(900);
+	CHECK(ui_wide() && d_way != other && ((other == D_LEFT) != (d_way == D_LEFT)));
+	sim_roll = other == D_LEFT ? -90 : 90;
+	run(1600);
+	CHECK(d_way == D_LEFT && P4.kb_side == D_LEFT);
+	// it lies flat, then upright: neither says anything about how it lies on the keys
+	sim_roll = 0;
+	run(1600);
+	CHECK(d_way == D_LEFT);
+	sim_pitch = 80;
+	run(1600);
+	CHECK(d_way == D_LEFT);
+	// and one that was held that way before it was put on is felt just the same
+	sim_kb_on(false);
+	P4.kb_side = 0;
+	sim_pitch = 0;
+	sim_roll = other == D_LEFT ? -90 : 90;
+	run(1600);
+	CHECK(P4.turns == TURNS_SIDE || d_way == D_LEFT);
+	sim_kb_on(true);
+	run(100);
+	CHECK(d_way == D_RIGHT);
+	run(1500);
+	CHECK(d_way == D_LEFT && P4.kb_side == D_LEFT);
+	sim_kb_on(false);
+	sim_roll = 0;
+	sim_pitch = 40;
+	run(1200);
+	CHECK(P4.turns == TURNS_SIDE ? ui_wide() : d_way == way0);
+	sim_kb_on(true);
+	run(100);
+	CHECK(d_way == D_LEFT);
+	P4.kb_side = 0;
+	sim_kb_on(false);
+	run(200);
+	ui_app(ui_app_complete());
+	run(60);
+}
+
 int main(int argc, char **argv)
 {
 	sim_ms_step = 1;		// time goes on while the code runs, as it does on the radio: a clock read twice isn't the same
-	bool wild = argc > 3 && (!strcmp(argv[1], "--shake") || !strcmp(argv[1], "--shake-apps"));
-	apps_mode = wild && !strcmp(argv[1], "--shake-apps");
+	bool wild = argc > 3 && !strncmp(argv[1], "--shake", 7);
+	keys_mode = wild && !strcmp(argv[1], "--shake-keys");
+	apps_mode = keys_mode || (wild && !strcmp(argv[1], "--shake-apps"));
 	say = argc > 4 || getenv("SAY");
 	dir = argc > 1 && !wild ? argv[1] : NULL;
 	if (!dir) {			// (the pictures are taken with the bigger map of tools/mappack in /tmp/sdtest)
@@ -3539,8 +4368,10 @@ int main(int argc, char **argv)
 	test_apps();
 	test_dm32();
 	test_deep();
+	test_keys();
 	CHECK(now_cut <= 2);		// (nothing but what somebody else wrote)
-	printf("T-Display P4 screens: %d checks, %d failed; %d of them turned, %d texts cut short by it\n", checks, bad, pages_turned, now_cut);
+	printf("T-Display P4 screens: %d checks, %d failed; %d of them turned, %d texts cut short by it; %d gone over with the arrows\n", checks, bad,
+	       pages_turned, now_cut, pages_keyed);
 	if (wild) {
 		if (!apps_mode) {	// --shake is Tropo complete as it was before there were apps: no way to them
 			ui_app(ui_app_complete());

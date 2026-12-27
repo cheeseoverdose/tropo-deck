@@ -28,6 +28,34 @@ bool hw_touch_waiting(void);		// ... whether one is
 enum { HW_BTN_NONE, HW_BTN_PRESS, HW_BTN_LONG };
 int hw_button(void);			// what was pressed since the last call
 
+// ---- LilyGO's keyboard board --------------------------------------------------------------------------------------
+// It goes on the header and the two sockets at the P4's right side, so the P4 lies on its side over the keys, its top to
+// your right. It can be put on and pulled off while the radio is on (kbd.h has what its keys are, hw_p4_kb.c its wires)
+enum {	// a key: what it types, or K_UP .. K_RIGHT, K_ENTER, K_BKSP (hw.h), or one of these
+	KB_TAB = 0x09, KB_ESC = 0x1B,
+	KB_F1 = 0x200,			// .. F11
+	KB_PGUP = 0x210, KB_PGDN, KB_HOME, KB_END,	// Fn and an arrow
+	KB_APPS,			// the one with a window on it
+	KB_REC,				// the one with a microphone on it
+};
+enum { KB_SHIFT = 1, KB_FN = 2, KB_CTRL = 4, KB_ALT = 8, KB_CAPS = 16 };
+typedef struct {
+	uint32_t ms;			// hw_ms() when it was read
+	uint16_t key;
+	uint8_t mods;			// KB_SHIFT ..: what was held with it (what it types has that in it already), and KB_CAPS
+	bool down;			// it went down; false: it came up
+	bool again;			// it is still down, and comes again
+} hw_key_t;
+bool hw_key_next(hw_key_t *k);		// the next thing a key did, in the order they came. False: none is waiting
+bool hw_kb_there(void);			// the board is on
+// (its light is hw_kb_light, hw.h: 0 off .. 255 as bright as LilyGO lets it be)
+void hw_kb_lamps(bool sending, bool news);	// its small red light, and the yellow one. The green one is Caps Lock's
+// For Morse, read by the radio's task: which of these are down now, whatever the screens make of them. It is looked at
+// more often while that is wanted
+enum { KB_BAR = 1, KB_DOT = 2, KB_DASH = 4 };	// the space bar, the left arrow, the right one
+int hw_kb_contacts(void);
+void hw_kb_quick(bool on);
+
 // ---- The screen ---------------------------------------------------------------------------------------------------
 uint16_t *hw_frame(void);		// before drawing a picture: the frame to draw it in, which is off the glass (hw_fb is it)
 bool hw_frame_keeps(void);		// what was last drawn in each frame is still in it when its turn comes again
@@ -141,7 +169,7 @@ void hw_c6_rest(void);			// ... and once all of NimBLE has: back into reset, if 
 const char *hw_c6_version(void);	// its firmware's version, "" until it has answered
 
 // ---- What was found at start-up, for the Hardware page ------------------------------------------------------------
-#define HW_REPORT_N 14
+#define HW_REPORT_N 15
 // Part i: its name, what is known of it, and whether it is all right. False: no such part
 bool hw_report(int i, const char **name, char *text, size_t n, bool *ok);
 

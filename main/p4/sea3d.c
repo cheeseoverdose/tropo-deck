@@ -1212,7 +1212,7 @@ static void draw_card(const info_t *t, int x, int y, int w, int h)
 {
 	d_round(x, y, w, h, 24, th.card);
 	d_frame(x, y, w, h, 24, 2, th.line);
-	ui_zone(M_PANEL, 0, x, y, w, h, 0);
+	ui_zone(M_PANEL, 0, x, y, w, h, Z_DEAD);
 	d_icon(IC_CLOSE, 48, x + w - 62, y + 12, th.dim);
 	int cy = y + 14;
 	if (t->title[0]) {
@@ -2003,6 +2003,79 @@ static void go_along(float dt)
 	}
 }
 
+// ---- With LilyGO's keyboard on ----
+// For as long as they are down the arrows move it, or with Shift turn and tilt it, and I and O (or + and -) bring it nearer and
+// farther. C, or the space bar, is the button that finds you, L the layers, N north up, V from above and back; Enter says how
+// deep it is in the middle
+enum { K_L = 1, K_R = 2, K_U = 4, K_D = 8, K_IN = 16, K_OUT = 32, K_TURN = 64 };
+static uint8_t down_keys;
+static bool map_key(scr_t *s, const hw_key_t *k)
+{
+	const int c = k->key;
+	const int bit = c == K_LEFT ? K_L : c == K_RIGHT ? K_R : c == K_UP ? K_U : c == K_DOWN ? K_D : c == 'i' || c == 'I' || c == '+' || c == '=' ? K_IN :
+			c == 'o' || c == 'O' || c == '-' ? K_OUT : 0;
+	if (bit) {
+		if (!k->down) {
+			down_keys &= (uint8_t)~bit;
+		} else {
+			down_keys |= (uint8_t)bit;
+			if (bit <= K_D)
+				down_keys = (uint8_t)(k->mods & KB_SHIFT ? down_keys | K_TURN : down_keys & ~K_TURN);
+		}
+		return true;
+	}
+	if (!k->down)
+		return false;
+	switch (c) {
+	case ' ':
+	case 'c': case 'C': map_tap(s, M_ME, 0); return true;
+	case 'l': case 'L': map_tap(s, M_LAYERS, 0); return true;
+	case 'n': case 'N': map_tap(s, M_NORTH, 0); return true;
+	case 'v': case 'V': map_tap(s, M_FLAT, 0); return true;
+	case K_ENTER:
+		aim();
+		tapped(A.cx, A.cy);
+		touched();
+		return true;
+	case KB_ESC:
+		if (!pick.on)
+			return false;
+		pick.on = false;
+		touched();
+		return true;
+	default: return false;
+	}
+}
+static void by_keys(float dt)
+{
+	static float pace;			// it starts gently
+	if (!down_keys) {
+		pace = 0;
+		return;
+	}
+	const bool first = pace <= 0;
+	pace = fminf(1, pace + dt * 3.5f);
+	const float go = (0.3f + 0.7f * pace) * dt;
+	const float x = (float)(!!(down_keys & K_R) - !!(down_keys & K_L)) * go, y = (float)(!!(down_keys & K_D) - !!(down_keys & K_U)) * go;
+	const int in = !!(down_keys & K_OUT) - !!(down_keys & K_IN);
+	if ((x != 0 || y != 0) && down_keys & K_TURN) {
+		sea3d_orbit(first, x * 300, y * 220);
+	} else if (x != 0 || y != 0) {	// what is in the middle goes the other way, as if a finger had it
+		run.how = RUN_NOT;
+		grip();
+		aim();
+		const spot_t at = anchor(A.cx, A.cy);
+		follow = seek = false;
+		place(&at, A.cx - x * 760, A.cy - y * 760);
+		limit();
+		touched();
+	}
+	if (in) {
+		aim();
+		sea3d_wheel(expf((float)in * go * 1.7f), M.x + (int)A.cx, M.y + (int)A.cy);
+	}
+}
+
 static void map_tick(scr_t *s)
 {
 	(void)s;
@@ -2054,6 +2127,7 @@ static void map_tick(scr_t *s)
 			run.how = RUN_NOT;
 		touched();
 	}
+	by_keys(dt);
 	if (me.on)
 		go_along(whole_dt);
 	float lift, side;
@@ -2084,6 +2158,7 @@ static void map_show(scr_t *s)
 	(void)s;
 	last_ms = hw_ms();
 	drawn_ok = false;
+	down_keys = 0;
 }
 
 // Nothing of a map that is gone is held on to: the track is given again with the next one, and what was picked was a name of it
@@ -2134,4 +2209,5 @@ void sea3d_prefer(uint32_t p)
 	drawn_ok = false;
 }
 
-scr_t scr_sea3d = { .title = "Sea floor in 3D", .ready = map_ready, .draw = map_draw, .tap = map_tap, .touch = map_touch, .tick = map_tick, .show = map_show, .flags = SCR_PLAIN | SCR_FULL };
+scr_t scr_sea3d = { .title = "Sea floor in 3D", .ready = map_ready, .draw = map_draw, .tap = map_tap, .touch = map_touch, .tick = map_tick, .show = map_show, .key = map_key,
+		    .flags = SCR_PLAIN | SCR_FULL | SCR_ARROWS };

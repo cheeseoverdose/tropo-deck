@@ -430,7 +430,7 @@ void card_poll(void)
 	was = i;
 }
 
-enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS };
+enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS, S_KEYS_LIGHT, S_KEYS };
 static const char *const turn_names[TURNS_N] = { "With the radio", "Stays upright", "Stays sideways" };
 static const uint16_t sleeps[6] = { 30, 60, 120, 300, 600, 0 };
 static const char *const sleep_names[6] = { "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes", "Never" };
@@ -455,6 +455,17 @@ static void set_draw(scr_t *s)
 	ui_card_end();
 	ui_note("The P4 BOOT button on the side turns the screen off and on. The radio and the track go on without it; "
 		"the GPS rests when nothing needs it.");
+
+	if (hw_kb_there()) {		// LilyGO's keyboard board is on
+		const int l = kb_light_set();
+		ui_head("Keyboard");
+		ui_card();
+		snprintf(b, sizeof(b), l ? "%d" : "Off", l);
+		ui_slider(S_KEYS_LIGHT, "Its light", b, l, 0, 10);
+		ui_row(S_KEYS, 0, &(row_t){ .icon = IC_KEY, .label = "What its keys do", .flags = R_NEXT });
+		ui_card_end();
+		ui_note("The keys are lit for half a minute after the last key or touch, and hardly at all in the night colors.");
+	}
 
 	ui_head("When a message comes");
 	ui_card();
@@ -525,11 +536,58 @@ void p4_sleep_menu(void)
 		6, pick_sleep, NULL);
 }
 
+// ---- What the keys of LilyGO's keyboard do ----
+static scr_t kbp;
+static void key_line(const char *keys, const char *what)
+{
+	const int x = UI_SIDE + 14, w = 150, y = ui_y();
+	const int h = d_wrap(&f24, 0, 0, UI_W - 28 - w, what, 0, 0, false, false);
+	d_text_fit(&f24, x, y, w - 10, keys, th_night ? th.fg : th.acc);
+	d_wrap(&f24, x + w, y, UI_W - 28 - w, what, th.fg, 0, false, true);
+	ui_space(h + 8);
+}
+static void kbp_draw(scr_t *s)
+{
+	(void)s;
+	ui_head("Anywhere");
+	key_line("Arrows", "Mark one thing after another. Left and right move a slider");
+	key_line("Enter", "Presses what is marked, held as a finger holds it. So does the space bar");
+	key_line("Esc", "Back");
+	key_line("Tab", "The next tab; with Shift the one before");
+	key_line("F1 to F5", "Each of the tabs");
+	key_line("Window", "The apps");
+	key_line("Fn + arrows", "A page on or back, or to the start or the end");
+	ui_head("On a map");
+	key_line("Arrows", "Move it. With Shift: to its buttons, and in 3D turn and tilt it");
+	key_line("I, O", "Nearer and farther. So do + and -");
+	key_line("C, space", "To where you are");
+	key_line("Enter", "What is in the middle, or how deep it is there in 3D");
+	key_line("G, M", "Go to that; mark a waypoint there");
+	key_line("L, A", "The maps there are; the next of them");
+	key_line("N, V", "In 3D: north up, and from straight above");
+	ui_head("Messages");
+	key_line("Any letter", "Begins an answer to the station whose messages are open. Enter sends it, Esc leaves it");
+	key_line("Microphone", "Says it instead: a voice memo");
+	ui_head("CW");
+	key_line("Space", "The hand key. Set to paddles, they are the arrows left and right");
+	key_line("Any letter", "Begins a text to send in Morse");
+	ui_head("Voice, camera and photos");
+	key_line("Space", "Hold it and talk; or take the photo. So does the key with the microphone");
+	key_line("Left, right", "The photos before and after this one");
+	ui_note("Its small lights: green for Caps Lock, red while the radio sends, yellow for a message you haven't read.");
+}
+static void kbp_open(void)
+{
+	kbp = (scr_t){ .title = "What the keys do", .draw = kbp_draw };
+	ui_push(&kbp);
+}
+
 static void set_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
 	(void)arg;
 	switch (id) {
+	case S_KEYS: kbp_open(); break;
 	case S_NIGHT:
 		S.night = !S.night;
 		d_theme(S.night);
@@ -567,6 +625,10 @@ static void set_slide(scr_t *s, int id, int v, bool done)
 		hw_backlight(p4_backlight_level());
 		if (done)
 			settings_save();
+	} else if (id == S_KEYS_LIGHT) {
+		P4.kb_light = (uint8_t)(v + 1);
+		if (done)
+			p4_save();
 	} else if (id == S_VOL) {
 		VOICE.volume = (uint8_t)v;
 		if (done) {

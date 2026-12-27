@@ -10,6 +10,7 @@
 
 typedef struct {
 	uint8_t way;			// D_UP, D_LEFT, D_RIGHT: how the screen is to be drawn
+	uint8_t felt;			// ... which of them the last reading was by itself, 255: it didn't say
 	uint8_t next;			// what it looks like becoming, 255: nothing else
 	uint32_t since;			// ... from when, ms
 } held_t;
