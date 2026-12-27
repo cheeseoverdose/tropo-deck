@@ -21,6 +21,15 @@ void dm_air_start(void);		// once, when the link is first turned on
 void dm_air_poll(void);			// behind every screen, while the link is on
 int dm_pics_new(void);			// pictures that have come and haven't been looked at
 
+void dm_dur_text(char *b, size_t n, uint32_t s);	// "2 h 05 min"
+
+// ---- dmdays.c: the radio's track by the day -------------------------------------------------------------------------
+void dm_days_start(const char *uid);	// once: with the number of the last radio there was
+void dm_days_poll(const char *uid);	// behind every screen: the number of the one that is on the cable now, "" for none
+void dm_days_row(int id);		// the row on the GPS page
+void dm_days_open(void);
+void dm_day_open(uint32_t day);
+
 // ---- dmkeep.c: the messages over a restart ------------------------------------------------------------------------
 void dm_keep_start(void);		// once, after dm32_init and before the cable's task: reads the ones kept
 void dm_keep_poll(void);		// behind every screen: has them written down when they have changed

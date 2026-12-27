@@ -26,7 +26,7 @@ elseif(CONFIG_KD_BOARD_TDP4)
               p4/draw.c p4/ui.c p4/keys.c p4/home.c p4/map.c p4/tcache.c p4/nav.c p4/compass.c p4/msgs.c p4/stations.c
               p4/settings.c p4/cwscr.c p4/keyer.c p4/apps.c p4/phone.c p4/qr.c p4/battery.c
               p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c
-              p4/launch.c p4/dmscr.c p4/dmair.c p4/dmkeep.c p4/tvrx.c p4/hw_p4_usb.c dm32.c dm32_tv.c dm32_say.c dm32_link.c
+              p4/launch.c p4/dmscr.c p4/dmair.c p4/dmkeep.c p4/dmtrk.c p4/dmdays.c p4/tvrx.c p4/hw_p4_usb.c dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_link.c
               p4/deep.c p4/sea3d.c p4/relief.c p4/rows.c p4/rows_p4.S p4/squares.c p4/sqpack.c p4/held.c
               p4/kbd.c p4/hw_p4_kb.c
               tiles.c names.c kestrel.c kestrel_parse.c kestrel_nimble.c voice.c)

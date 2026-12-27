@@ -5,6 +5,7 @@
 #define P4APP_H
 
 #include "../app.h"
+#include "../dm32.h"
 #include "photo.h"
 #include "ui.h"
 
@@ -105,6 +106,10 @@ void tv_show(int x, int y, const uint8_t *rgb, int w, int h, const void *key);
 void tv_show_done(void);
 void tv_text(char *b, size_t n, const photo_id_t *id, const char *me, int room);	// the line along its top: whose, and when it was taken
 void scr_map_photo(const photo_id_t *id);	// the map where it was taken, picked
+// A day of a DM-32UV's track over whatever map is up, all of it on the screen, until it is taken off there. p: from malloc, the
+// map's to free (NULL: it is taken off)
+void scr_map_day(dm_pt_t *p, int n, const char *whose, const char *name);
+const dm_pt_t *map_day(int *n);			// the one that is on it
 void scr_map_spot(int32_t lat, int32_t lon, const char *name);	// the map on a place that isn't this radio's, named
 // A sheet of the stations heard, and a callsign to type. now: the one it is now, or NULL. cb: the one chosen
 void scr_choose_station(const char *title, const char *now, void (*cb)(const char *call));

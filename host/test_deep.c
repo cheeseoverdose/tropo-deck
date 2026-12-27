@@ -4,6 +4,7 @@
 // The 3D sea floor's files on the card and the quick ways it draws, without its page (the P4 simulator has that): a square comes back as
 // it was packed, whatever is wrong with it; a card with parts of the map missing or damaged; positions there and back; and a small
 // picture made large in parts is the same as in one go.
+#include "dm32.h"
 #include "p4/relief.h"
 #include "p4/rows.h"
 #include "p4/sea3d.h"
@@ -33,6 +34,7 @@ void app_status_bar(void) {}
 bool hw_touch_next(hw_touch_t *t) { (void)t; return false; }
 bool hw_key_next(hw_key_t *k) { (void)k; return false; }
 bool hw_kb_there(void) { return false; }
+const dm_pt_t *map_day(int *n) { return *n = 0, NULL; }
 
 int deep_card(const char *root);
 float deep_card_ground(float x, float y);

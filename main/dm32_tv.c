@@ -385,6 +385,8 @@ void dm_tv_lost(void)
 	dm_changed();
 }
 
+bool dm_tv_busy(void) { return rx || tx.rgb; }
+
 bool dm_tv_step(uint32_t *wait)
 {
 	if (!found || none)

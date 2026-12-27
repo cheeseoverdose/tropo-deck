@@ -607,6 +607,47 @@ static void draw_track(void)
 	}
 }
 
+// A day of a DM-32UV's track (dmtrk.c), kept on whatever map is up until it is taken off: yellow on a dark edge, which shows on
+// paper, bush and sea alike, and isn't this radio's own line
+static dm_pt_t *day;			// the oldest first
+static int nday;
+static char day_whose[24], day_name[24];
+static void draw_day(void)
+{
+	for (int pass = 0; pass < 2; pass++) {
+		const uint16_t c = pass ? RGB(255, 214, 40) : RGB(40, 30, 10);
+		const float wide = pass ? 5 : 9, l = (float)area.x - 20, r = (float)(area.x + area.w) + 20, t = (float)area.y - 20, b = (float)D_H;
+		float px = 0, py = 0, x = 0, y = 0;
+		bool have = false;
+		for (int i = 0; i < nday; i++) {
+			to_screen(day[i].lat, day[i].lon, &x, &y);
+			if (have && !day[i].seg) {
+				const float dx = x - px, dy = y - py;
+				if (dx * dx + dy * dy < 9.0f && i < nday - 1 && !day[i + 1].seg)
+					continue;	// closer than the line is wide
+				if ((x > l || px > l) && (x < r || px < r) && (y > t || py > t) && (y < b || py < b)) {
+					d_line(px, py, x, y, wide, c);
+					if (on_map(x, y, 4))
+						d_disc(x, y, wide / 2, c);
+				}
+			}
+			px = x;
+			py = y;
+			have = true;
+		}
+	}
+	if (nday) {				// where it began, and where it ended
+		for (int k = 0; k < 2; k++) {
+			float x, y;
+			to_screen(day[k ? nday - 1 : 0].lat, day[k ? nday - 1 : 0].lon, &x, &y);
+			if (on_map(x, y, 12)) {
+				d_disc(x, y, 11, RGB(40, 30, 10));
+				d_disc(x, y, 8, k ? RGB(220, 40, 30) : RGB(40, 170, 70));
+			}
+		}
+	}
+}
+
 static void draw_waypoints(void)
 {
 	int shown = 0;
@@ -817,7 +858,7 @@ static void draw_credit(int x, int y)
 
 // ---- The card at the bottom: what is picked, or the middle when the map has been moved ----------------------------
 enum { M_LAYERS = 1, M_IN, M_OUT, M_ME, M_GUIDE, M_CLOSE, M_MSG, M_GO, M_MORE, M_MARK, M_PANEL, M_OPEN, M_SEND, M_SEA,
-       M_BACK, M_DEEP };
+       M_BACK, M_DEEP, M_DAY, M_DAY_OFF };
 #define PANEL_H 206
 
 // Is there anything to say in it? (What was picked may have gone meanwhile)
@@ -1505,6 +1546,7 @@ static void map_draw(scr_t *s)
 	if (!over_ok)
 		refresh_over(v.serial);
 	draw_track();
+	draw_day();
 	draw_target(&v);
 	if (!pins_ok || pins_serial != photo_serial())
 		refresh_pins();
@@ -1545,6 +1587,18 @@ static void map_draw(scr_t *s)
 		ui_icon_button(M_BACK, l, area.y + (guided ? 126 : 14), 82, IC_BACK, false);
 		note_x = l + 96;
 	}
+	int note_y = area.y;
+	if (nday) {				// whose line that is; a tap shows all of it again, the cross takes it off
+		const int most = layer_x(0) - 14 - note_x, want = (d_textw(&f28, day_name) > d_textw(&f24, day_whose) ? d_textw(&f28, day_name) :
+			  d_textw(&f24, day_whose)) + 20 + 76, w = want < most ? want : most, y = area.y + (guided ? 126 : 14);
+		d_round(note_x, y, w, 82, 22, ui_down(M_DAY, 0) || ui_down(M_DAY_OFF, 0) ? th.press : th.card);
+		d_text_fit(&f24, note_x + 20, y + 8, w - 20 - 72, day_whose, th.dim);
+		d_text_fit(&f28, note_x + 20, y + 40, w - 20 - 72, day_name, th.fg);
+		d_icon(IC_CLOSE, 32, note_x + w - 54, y + 25, th.dim);
+		ui_zone(M_DAY, 0, note_x, y, w - 72, 82, 0);
+		ui_zone(M_DAY_OFF, 0, note_x + w - 72, y, 72, 82, 0);
+		note_y += 96;
+	}
 	ui_icon_button(M_LAYERS, layer_x(0), layer_y(0), 82, IC_LAYERS, false);
 	const bool waves = tiles_has(TILES_SEA) && !sea_only();
 	if (waves)
@@ -1558,10 +1612,10 @@ static void map_draw(scr_t *s)
 	ui_icon_button(M_OUT, r, bottom - 82 * 2 - 14, 82, IC_MINUS, false);
 	ui_icon_button(M_IN, r, bottom - 82 * 3 - 28, 82, IC_PLUS, false);
 	if (!tiles_any())
-		d_plate(&f24, note_x, area.y + (guided ? 128 : 34), hw_sd_ok() ? "No map pack on the card" : "No microSD card: no map",
+		d_plate(&f24, note_x, note_y + (guided ? 128 : 34), hw_sd_ok() ? "No map pack on the card" : "No microSD card: no map",
 			th.fg, th.card);
 	else if (!fix && !guided)
-		d_plate(&f24, note_x, area.y + 34, "Waiting for a GPS fix", th.fg, th.card);
+		d_plate(&f24, note_x, note_y + 34, "Waiting for a GPS fix", th.fg, th.card);
 }
 
 static void go_to(void)
@@ -1588,6 +1642,56 @@ static void go_to(void)
 	sel.kind = SEL_NONE;
 	center_me();
 	over_ok = false;
+}
+
+static void day_fit(void)		// all of it on the screen, where there is nothing over the map
+{
+	double x0 = 2, x1 = -1, y0 = 2, y1 = -1;
+	for (int i = 0; i < nday; i++) {
+		double x, y;
+		ll_to_world(day[i].lat, day[i].lon, &x, &y);
+		x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
+		y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+	}
+	ui_body(&area.x, &area.y, &area.w, &area.h);
+	// (the card is at the foot of it, or sideways at its left; the buttons are at its right, and the day's name over it)
+	const bool wide = ui_wide();
+	const int l = wide ? edge_left() + LCD_W - 24 + 30 : area.x + 30, r = edge_right() - 30, t = area.y + 120,
+		  b = area.y + area.h - (wide ? 30 : PANEL_H + 26 + 100);
+	const double w = (r - l) / 256.0 / fmax(x1 - x0, 1e-9), h = (b - t) / 256.0 / fmax(y1 - y0, 1e-9);
+	const float z = (float)log2(w < h ? w : h);
+	zoom = z < ZMIN ? ZMIN : z > 16 ? 16 : z;
+	cx = (x0 + x1) / 2 - ((l + r) / 2 - MID_X) / world_px();
+	cy = (y0 + y1) / 2 - ((t + b) / 2 - MID_Y) / world_px();
+	follow = false;
+	vx = vy = 0;
+	zooming = false;
+	sel.kind = SEL_NONE;
+	ui_dirty();
+}
+
+void scr_map_day(dm_pt_t *p, int n, const char *whose, const char *name)
+{
+	free(day);
+	day = n > 0 ? p : NULL;
+	nday = day ? n : 0;
+	if (!day)
+		free(p);
+	snprintf(day_whose, sizeof(day_whose), "%s", whose ? whose : "");
+	snprintf(day_name, sizeof(day_name), "%s", name ? name : "");
+	if (day) {
+		flat = deep_app();
+		ui_go(&scr_map);
+		day_fit();
+	}
+	deep_show();				// (the 3D map has it too, when that is open)
+	ui_dirty();
+}
+
+const dm_pt_t *map_day(int *n)
+{
+	*n = nday;
+	return day;
 }
 
 static void map_tap(scr_t *s, int id, int arg)
@@ -1630,6 +1734,8 @@ static void map_tap(scr_t *s, int id, int arg)
 			scr_station_open(sel.call);
 		break;
 	case M_BACK: ui_pop(); break;
+	case M_DAY: day_fit(); break;
+	case M_DAY_OFF: scr_map_day(NULL, 0, NULL, NULL); break;
 	case M_MARK: {
 		char name[NAV_NAME_LEN + 1] = "";
 		if (sel.kind == SEL_SPOT)

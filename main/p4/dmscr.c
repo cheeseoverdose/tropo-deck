@@ -132,6 +132,7 @@ static void closed(void)
 
 // The P4 is switched on: the messages kept from before are read, and the port and the link start when they are left on
 static int unread_was;
+static char last_uid[26];
 void dm32_app_boot(void)
 {
 	const dm_hw_t hw = { .port = { .read = usb_read, .write = usb_write, .drop = usb_drop, .ms = hw_ms, .sleep = hw_delay_ms },
@@ -141,6 +142,9 @@ void dm32_app_boot(void)
 	dm_keep_start();
 	unread_was = dm32_unread();
 	dm_air_start();
+	if (!hw_kv_get("dm32id", last_uid, sizeof(last_uid)) || last_uid[sizeof(last_uid) - 1])
+		last_uid[0] = 0;
+	dm_days_start(last_uid);
 	cfg_load();
 	if (cfg.keep)
 		link_set(true);
@@ -177,7 +181,7 @@ static void when_text(char *b, int n, uint32_t utc)	// "Today 17:45", or "" when
 		fmt_when(b, n, utc + (uint32_t)(nav_nz_utc_q(utc) * 900));
 }
 
-static void dur_text(char *b, size_t n, uint32_t s)
+void dm_dur_text(char *b, size_t n, uint32_t s)
 {
 	if (s >= 3600)
 		snprintf(b, n, "%u h %02u min", (unsigned)(s / 3600u), (unsigned)(s / 60u % 60u));
@@ -733,7 +737,7 @@ static void th_tick(scr_t *s)
 }
 
 // ---- GPS: the radio's own ------------------------------------------------------------------------------------------
-enum { G_MAP = 1, G_GO, G_WPTS, G_COURSES, G_ROW };
+enum { G_MAP = 1, G_GO, G_WPTS, G_COURSES, G_DAYS, G_ROW };
 
 static void fix_card(void)
 {
@@ -765,7 +769,7 @@ static void fix_card(void)
 	if (fix && age < 10) {
 		snprintf(b, sizeof(b), "A fix now");
 	} else {
-		dur_text(c, sizeof(c), age);
+		dm_dur_text(c, sizeof(c), age);
 		snprintf(b, sizeof(b), "Its last fix: %s ago", c);
 	}
 	d_text_fit(&f24, tx, y + 130, tw, b, fix ? th.dim : th.warn);
@@ -785,8 +789,10 @@ static void gps_draw(scr_t *s)
 	(void)s;
 	char b[64], c[32];
 	const dm_nav_t *n = &V.nav;
-	if (!dm_trouble(false))
+	if (!dm_trouble(false)) {		// (what was copied from it before is here all the same)
+		dm_days_row(G_DAYS);
 		return;
+	}
 	if (!n->known) {
 		ui_space(20);
 		ui_para("Asking the radio where it is.");
@@ -809,17 +815,14 @@ static void gps_draw(scr_t *s)
 	ui_row(G_WPTS, 0, &(row_t){ .icon = IC_PIN, .label = "Its waypoints", .value = b, .flags = R_NEXT });
 	snprintf(b, sizeof(b), "%u", n->courses);
 	ui_row(G_COURSES, 0, &(row_t){ .icon = IC_ROUTE, .label = "Its courses", .value = b, .flags = R_NEXT });
-	snprintf(b, sizeof(b), "%u of %u points", (unsigned)n->points, (unsigned)n->capacity);
-	ui_row(G_ROW, 0, &(row_t){ .icon = IC_RECORD, .label = "Its track", .value = b,
-				   .sub = n->flags & DMN_RECORDING ? (n->flags & DMN_LOCK ? "Recording" : "Recording: waiting for "
-				   "a good fix") : "Not recording", .flags = R_STILL });
+	dm_days_row(G_DAYS);
 	ui_card_end();
 	ui_head("Its trip");
 	ui_card();
 	fmt_dist(b, sizeof(b), n->odo_m);
 	ui_row(G_ROW, 1, &(row_t){ .label = "Distance", .value = b, .flags = R_STILL });
-	dur_text(b, sizeof(b), n->moving_s);
-	dur_text(c, sizeof(c), n->stopped_s);
+	dm_dur_text(b, sizeof(b), n->moving_s);
+	dm_dur_text(c, sizeof(c), n->stopped_s);
 	ui_row(G_ROW, 2, &(row_t){ .label = "Moving", .value = b, .flags = R_STILL });
 	ui_row(G_ROW, 3, &(row_t){ .label = "Stopped", .value = c, .flags = R_STILL });
 	snprintf(b, sizeof(b), "%u km/h", n->max_kmh);
@@ -857,6 +860,7 @@ static void gps_tap(scr_t *s, int id, int arg)
 		break;
 	case G_WPTS: ui_push(&d_wpts); break;
 	case G_COURSES: ui_push(&d_courses); break;
+	case G_DAYS: dm_days_open(); break;
 	default: break;
 	}
 }
@@ -1095,7 +1099,6 @@ static void more_draw(scr_t *s)
 		{ IC_MESSAGE, "DMR data", "Messages and files on DMR" },
 		{ IC_ANTENNA, "70 cm link", "To other Tropo radios" },
 		{ IC_SATELLITE, "Satellites", "Passes, and tracking one" },
-		{ IC_TRIP, "The radio's track", "Copied by the day" },
 		{ IC_DOWNLOAD, "Firmware and codeplug", "Installing, backups, editing" },
 	};
 	ui_card();
@@ -1158,7 +1161,7 @@ static void ap_draw(scr_t *s)
 		snprintf(b, sizeof(b), "Off");
 	else if (a->next_s >= 0) {
 		char d[24];
-		dur_text(d, sizeof(d), (uint32_t)a->next_s);
+		dm_dur_text(d, sizeof(d), (uint32_t)a->next_s);
 		snprintf(b, sizeof(b), "Next in %s", d);
 	} else {
 		snprintf(b, sizeof(b), "On");
@@ -1228,7 +1231,7 @@ static void wx_draw(scr_t *s)
 				      (int)k.v[KD_PRESS] % 10);
 		if (!o)
 			snprintf(b, sizeof(b), "Nothing in it");
-		dur_text(c, sizeof(c), (hw_ms() - ms) / 1000u);
+		dm_dur_text(c, sizeof(c), (hw_ms() - ms) / 1000u);
 		char ago[48];
 		snprintf(ago, sizeof(ago), "%s ago", c);
 		ui_row(WX_ROW, 0, &(row_t){ .label = "Its reading", .sub = b, .value = ago, .flags = R_STILL });
@@ -1241,7 +1244,7 @@ static void wx_draw(scr_t *s)
 	ui_row(WX_ON, 0, &(row_t){ .icon = IC_HANDHELD, .label = "Send it to the DM-32",
 				   .flags = (uint16_t)(R_SWITCH | (cfg.wx ? R_ON : 0)) });
 	if (V.wx_sent) {
-		dur_text(c, sizeof(c), (hw_ms() - V.wx_ms) / 1000u);
+		dm_dur_text(c, sizeof(c), (hw_ms() - V.wx_ms) / 1000u);
 		snprintf(b, sizeof(b), "%u, the last %s ago", (unsigned)V.wx_sent, c);
 	} else {
 		snprintf(b, sizeof(b), "None yet");
@@ -1376,7 +1379,13 @@ void dm32_app_poll(void)
 {
 	static uint32_t note_seen, wx_ms, msgs_seen;
 	dm_air_poll();			// (these with the port off too: what the pages leave behind is let go of there,
-	dm_keep_poll();			// and what was read or deleted is written down)
+	dm_keep_poll();			// what was read or deleted is written down, and the track is where the card is)
+	const bool here = linked && V.state == DM_READY;
+	dm_days_poll(!here ? "" : V.uid[0] ? V.uid : "radio");
+	if (here && V.uid[0] && strcmp(V.uid, last_uid)) {	// (whose track is shown when there is no radio)
+		snprintf(last_uid, sizeof(last_uid), "%s", V.uid);
+		hw_kv_set("dm32id", last_uid, sizeof(last_uid));
+	}
 	if (!linked)
 		return;
 	protect();

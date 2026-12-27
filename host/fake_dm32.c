@@ -3,6 +3,7 @@
 // A DM-32UV running Tropo, as far as its programming cable goes (fake_dm32.h)
 #include "fake_dm32.h"
 #include "dm32_link.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -58,6 +59,131 @@ void fake_courses(int n)
 	}
 }
 
+void fake_point(int32_t lat, int32_t lon, int alt, uint32_t t, bool seg)
+{
+	if (FK.npt == FK_PTS)
+		fake_track_trim(1);
+	const int i = FK.npt++;
+	FK.pt[i].lat = lat;
+	FK.pt[i].lon = lon;
+	FK.pt[i].alt = (int16_t)alt;
+	FK.pt[i].t = t;
+	FK.pt[i].seg = seg;
+	FK.pt[i].dead = false;
+}
+
+void fake_walk(uint32_t t, int32_t lat, int32_t lon, int n)
+{
+	for (int i = 0; i < n; i++) {
+		const int up = i < n / 2 ? i : n - 1 - i;
+		const double a = 0.7 + 1.1 * sin(i * 0.021) + 0.5 * sin(i * 0.11);
+		lat += (int32_t)(1350 * cos(a));
+		lon += (int32_t)(1700 * sin(a));
+		fake_point(lat, lon, 20 + (int)(up * 1.1 + 8 * sin(i * 0.3)), t + 15u * (uint32_t)i, i == 0);
+	}
+}
+
+void fake_track_clear(void)
+{
+	FK.trk_seq += (uint32_t)(FK.npt / 255 + 1);
+	FK.npt = 0;
+}
+
+void fake_track_trim(int sectors)
+{
+	const int n = sectors * 255 < FK.npt ? sectors * 255 : FK.npt;
+	memmove(&FK.pt[0], &FK.pt[n], sizeof(FK.pt[0]) * (size_t)(FK.npt - n));
+	FK.npt -= n;
+	FK.trk_seq += (uint32_t)sectors;
+}
+
+static void forget_run(void)		// its housekeeping: one delete after another, some seconds each
+{
+	while (FK.nforget && !FK.forget_dead && (int32_t)(FK.ms - FK.forget_at) >= 0) {
+		for (int i = 0; i < FK.npt; i++)
+			if (FK.pt[i].t >= FK.forget[0].from && FK.pt[i].t < FK.forget[0].to)
+				FK.pt[i].dead = true;
+		memmove(&FK.forget[0], &FK.forget[1], sizeof(FK.forget[0]) * 3);
+		FK.nforget--;
+		FK.forgot++;
+		FK.forget_at = FK.ms + 3000;
+	}
+}
+
+static int track(const uint8_t *q, int len, uint8_t *p)	// debuglink_nav.c's, from core/navigate's navigate_track_after
+{
+	if (len != 8)
+		return p[0] = DL_BAD_ARG, 1;
+	const uint32_t seq = dl_u32(q + 1);
+	const uint16_t slot = dl_u16(q + 5);
+	const int most = q[7] ? q[7] : 255;
+	int i = 0, n = 0, at = 9;
+	bool oldest = true, more = false;
+	uint32_t end_seq = seq;
+	uint16_t end_slot = slot;
+	if (seq != 0xFFFFFFFFu && seq >= FK.trk_seq && slot < 255) {
+		const uint32_t k = (seq - FK.trk_seq) * 255u + slot;
+		if (k < (uint32_t)FK.npt) {
+			i = (int)k + 1;
+			oldest = false;
+		}
+	}
+	if (oldest)
+		end_seq = 0xFFFFFFFFu, end_slot = 0xFFFF;
+	bool hole = false;
+	for (; i < FK.npt; i++) {
+		if (FK.pt[i].dead) {
+			hole = true;
+		} else if (n == most || at + 15 > DL_REPLY_MAX) {
+			more = true;
+			break;
+		} else {
+			hole |= i > 0 && FK.pt[i - 1].dead;
+			dl_p32(p + at, (uint32_t)FK.pt[i].lat);
+			dl_p32(p + at + 4, (uint32_t)FK.pt[i].lon);
+			dl_p32(p + at + 8, FK.pt[i].t);
+			dl_p16(p + at + 12, (uint16_t)FK.pt[i].alt);
+			p[at + 14] = FK.pt[i].seg || hole;
+			hole = false;
+			at += 15;
+			n++;
+		}
+		end_seq = FK.trk_seq + (uint32_t)(i / 255);
+		end_slot = (uint16_t)(i % 255);
+	}
+	p[0] = DL_OK;
+	p[1] = (uint8_t)((oldest ? 1 : 0) | (more ? 2 : 0));
+	p[2] = (uint8_t)n;
+	dl_p32(p + 3, end_seq);
+	dl_p16(p + 7, end_slot);
+	return at;
+}
+
+static int forget(const uint8_t *q, int len, uint8_t *p)
+{
+	if (len != 9)
+		return p[0] = DL_BAD_ARG, 1;
+	const uint32_t a = dl_u32(q + 1), b = dl_u32(q + 5);
+	if (!strstr(FK.features, "NAV_FORGET"))
+		return p[0] = DL_BAD_ARG, 1;
+	if (a || b) {
+		if (b <= a)
+			return p[0] = DL_BAD_ARG, 1;
+		if (FK.forget_dead)
+			return p[0] = DL_UNAVAILABLE, 1;
+		if (FK.nforget == 4 || FK.forget_busy)
+			return p[0] = DL_BUSY, 1;
+		if (!FK.nforget)
+			FK.forget_at = FK.ms + 3000;
+		FK.forget[FK.nforget].from = a;
+		FK.forget[FK.nforget++].to = b;
+	}
+	p[0] = DL_OK;
+	p[1] = (uint8_t)FK.nforget;
+	dl_p16(p + 2, FK.forgot);
+	return 4;
+}
+
 void fake_reset(void)
 {
 	memset(&FK, 0, sizeof(FK));
@@ -87,14 +213,16 @@ void fake_reset(void)
 	FK.lat = -376712345;		// Hakarimata
 	FK.lon = 1751456789;
 	FK.alt = 374;
-	FK.time = 851773800u;		// 2026-12-27 08:30 NZDT
+	FK.time = 851628600u;		// 2026-12-27 08:30 NZDT
 	FK.kmh = 4;
 	FK.course = 62;
 	FK.hdop10 = 9;
 	FK.sats = 11;
 	FK.fix_age_ms = 400;
-	FK.points = 1234;
 	FK.capacity = 6885;
+	FK.trk_seq = 3;
+	fake_walk(851544000u, -376790000, 1751330000, 700);	// 2026-12-26, 09:00 NZDT
+	fake_walk(FK.time - 15u * 534u, FK.lat - 420000, FK.lon - 330000, 534);
 	FK.odo_m = 5230;
 	FK.moving_s = 4200;
 	FK.stopped_s = 660;
@@ -260,8 +388,11 @@ static int nav(const uint8_t *q, int len, uint8_t *p)
 		p[0] = DL_UNAVAILABLE;
 		return 1;
 	}
+	forget_run();
 	p[0] = DL_OK;
 	switch (q[0]) {
+	case 1: return track(q, len, p);
+	case 4: return forget(q, len, p);
 	case 0: {			// INFO: debuglink_nav.c's info()
 		if (len != 1)
 			break;
@@ -271,12 +402,12 @@ static int nav(const uint8_t *q, int len, uint8_t *p)
 				 (FK.kmh > 1 && FK.fix ? 16 : 0));
 		dl_p16(p + 3, (uint16_t)FK.nwpts);
 		p[5] = (uint8_t)FK.ncourses;
-		dl_p32(p + 6, FK.points);
+		dl_p32(p + 6, (uint32_t)FK.npt);
 		dl_p32(p + 10, FK.capacity);
-		dl_p32(p + 14, FK.points ? 3 : 0xFFFFFFFFu);
-		dl_p16(p + 18, (uint16_t)(FK.points ? 0 : 0xFFFF));
-		dl_p32(p + 20, FK.points ? 7 : 0xFFFFFFFFu);
-		dl_p16(p + 24, (uint16_t)(FK.points ? 200 : 0xFFFF));
+		dl_p32(p + 14, FK.npt ? FK.trk_seq : 0xFFFFFFFFu);
+		dl_p16(p + 18, (uint16_t)(FK.npt ? 0 : 0xFFFF));
+		dl_p32(p + 20, FK.npt ? FK.trk_seq + (uint32_t)((FK.npt - 1) / 255) : 0xFFFFFFFFu);
+		dl_p16(p + 24, (uint16_t)(FK.npt ? (FK.npt - 1) % 255 : 0xFFFF));
 		dl_p32(p + 26, (uint32_t)FK.lat);
 		dl_p32(p + 30, (uint32_t)FK.lon);
 		dl_p16(p + 34, (uint16_t)FK.alt);

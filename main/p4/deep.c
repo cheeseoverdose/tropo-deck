@@ -366,6 +366,7 @@ static void quick(int32_t lat, int32_t lon, float *x, float *y)
 }
 
 #define TRACK	4096			// points: the newest, as on the flat map
+#define GUESTS	20000
 static float *txy;
 static uint8_t *tstart;
 static int tn;
@@ -405,18 +406,30 @@ static void track(bool all)
 			return;
 		}
 	}
-	txy = big(TRACK * 2 * sizeof(*txy));
-	tstart = big(TRACK);
+	int nd;				// a day of a DM-32UV's that is on the map, before this radio's own: what is added goes after that
+	const dm_pt_t *d = map_day(&nd);
+	nd = nd < GUESTS ? nd : GUESTS;
+	float *xy = big((size_t)(nd + TRACK) * 2 * sizeof(*txy));
+	uint8_t *start = big((size_t)(nd + TRACK));
 	tn = 0;
-	if (txy && tstart) {
+	if (xy && start) {
+		txy = xy + 2 * nd;
+		tstart = start + nd;
 		app_lock();
 		navigate_track_each(TRACK, take, NULL);
 		track_ok = navigate_track_ends(&oldest, &track_at);
 		app_unlock();
-		sea3d_track(txy + 2 * (TRACK - tn), tstart + TRACK - tn, tn);
+		const int from = TRACK - tn;
+		for (int i = 0; i < nd; i++) {
+			quick(d[i].lat, d[i].lon, &xy[2 * (from + i)], &xy[2 * (from + i) + 1]);
+			start[from + i] = d[i].seg || !i;
+		}
+		if (tn && nd)
+			tstart[from] = 1;
+		sea3d_track(xy + 2 * from, start + from, nd + tn);
 	}
-	free(txy);
-	free(tstart);
+	free(xy);
+	free(start);
 }
 
 // There is something of the map at that place: it can be looked at, and a square with cells of 32 m or finer has it (the larger ones go on

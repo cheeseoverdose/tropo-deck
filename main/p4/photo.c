@@ -1407,12 +1407,26 @@ void photo_trim(void)
 	UNLOCK();
 }
 
-static bool (*also)(void);
-void photo_also(bool (*work)(void)) { also = work; }
+static bool (*also[4])(void);
+void photo_also(bool (*work)(void))
+{
+	for (int i = 0; i < 4; i++)
+		if (!also[i] || also[i] == work) {
+			also[i] = work;
+			break;
+		}
+}
+static bool others(void)
+{
+	for (int i = 0; i < 4 && also[i]; i++)
+		if (also[i]())
+			return true;
+	return false;
+}
 void photo_poke(void) { wake(); }
 
 bool photo_work(void)
 {
-	return save() || save_heard() || (also && also()) || make_turn() || make_view() || make_thumb() || make_tv() || make_packs() ||
+	return save() || save_heard() || others() || make_turn() || make_view() || make_thumb() || make_tv() || make_packs() ||
 	       scan() || look();
 }

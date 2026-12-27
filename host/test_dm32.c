@@ -19,6 +19,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <poll.h>
+#include <math.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -29,7 +30,7 @@ static int bad, checks;
 static uint32_t t_ms = 1000;
 static int cable = DMC_SERIAL, chunk = 4096, changes;
 static uint32_t line_at, frame_at;	// when the last line and the last frame went down the cable
-static uint32_t clock_s = 851774400u;
+static uint32_t clock_s = 851628600u;
 
 static void tick(uint32_t ms)
 {
@@ -244,7 +245,7 @@ static void test_find(void)
 	CHECK(V.radio.bat_pct == 82 && V.radio.bat_mv == 7900);
 	CHECK(V.nav.known && V.nav.built && (V.nav.flags & DMN_FIX) && (V.nav.flags & DMN_READY) && (V.nav.flags & DMN_RECORDING));
 	CHECK(V.nav.lat == -376712345 && V.nav.lon == 1751456789 && V.nav.alt_m == 374 && V.nav.sats == 11);
-	CHECK(V.nav.time == 851773800u && V.nav.kmh == 4 && V.nav.course == 62 && V.nav.hdop10 == 9 && V.nav.age_ms == 400);
+	CHECK(V.nav.time == 851628600u && V.nav.kmh == 4 && V.nav.course == 62 && V.nav.hdop10 == 9 && V.nav.age_ms == 400);
 	CHECK(V.nav.wpts == 2 && V.nav.courses == 1 && V.nav.points == 1234 && V.nav.capacity == 6885 && V.nav.zone_q == 52);
 	CHECK(V.nav.odo_m == 5230 && V.nav.moving_s == 4200 && V.nav.stopped_s == 660 && V.nav.max_kmh == 7);
 	CHECK(V.nav.alt_max == 374 && V.nav.alt_min == 18 && V.nav.ascent_m == 410 && V.nav.descent_m == 55 && V.nav.had_fix);
@@ -1279,6 +1280,36 @@ static void s_drop(void *c)
 static void s_sleep(uint32_t ms) { usleep(ms * 1000); }
 static int s_cable(char *chip, size_t n) { snprintf(chip, n, "pipe"); return DMC_SERIAL; }
 
+static dm_pt_t copy[70000];		// its track, copied
+static int ncopy;
+static uint32_t copy_seq, gone_id;
+static uint16_t copy_slot;
+static bool copy_got(const dm_pt_t *p, int n, uint32_t seq, uint16_t slot)
+{
+	static int no;
+	if (++no % 5 == 0)			// (now and then there is no room, and they come again)
+		return false;
+	for (int i = 0; i < n && ncopy < 70000; i++)
+		copy[ncopy++] = p[i];
+	copy_seq = seq;
+	copy_slot = slot;
+	return true;
+}
+static void copy_gone(uint32_t id) { gone_id = id; }
+static void steps(uint32_t ms) { for (uint32_t t0 = real_ms(); real_ms() - t0 < ms;) usleep(dm32_step() * 1000); look(); }
+static void copy_all(void)
+{
+	dm_trk_t t;
+	ncopy = 0;
+	dm32_trk_from(true, V.uid[0] ? V.uid : "radio", DM_NO_PLACE, 0);
+	for (int i = 0; i < 100; i++) {
+		steps(100);
+		dm32_trk(&t);
+		if (ncopy && !t.copying && copy_seq == V.nav.new_seq && copy_slot == V.nav.new_slot)
+			break;
+	}
+}
+
 static void test_navsim(const char *path)
 {
 	int to[2], from[2];
@@ -1349,6 +1380,34 @@ static void test_navsim(const char *path)
 		usleep(dm32_step() * 1000);
 	look();
 	CHECK(V.wx_sent == 1 && V.state == DM_READY && V.nav.read_ms != nav0 && V.misses == 0 && V.garbled == 0);
+	// its track, all of it, in order; a part of it deleted from it, which it does in its own housekeeping; and what is left
+	dm32_trk_to(copy_got, copy_gone);
+	copy_all();
+	bool order = true;
+	double way = 0;
+	for (int i = 1; i < ncopy; i++) {
+		order &= copy[i].t > copy[i - 1].t && copy[i].lat < -376000000 && copy[i].lon > 1750000000;
+		if (!copy[i].seg)
+			way += hypot((copy[i].lat - copy[i - 1].lat) * 0.01113195, (copy[i].lon - copy[i - 1].lon) * 0.01113195 * 0.7915);
+	}
+	printf("navSim: %d points of its track copied, %.0f m along them\n", ncopy, way);
+	CHECK(ncopy > 50 && (uint32_t)ncopy == V.nav.points && order && copy[0].seg);
+	CHECK(way > V.nav.odo_m * 0.7 && way < V.nav.odo_m * 1.2);
+	const int all = ncopy, a = all / 4, b = all / 2;
+	const uint32_t ta = copy[a].t, tb = copy[b].t;
+	dm32_trk_forget(7, V.uid[0] ? V.uid : "radio", ta, tb);
+	for (int i = 0; i < 150 && !gone_id; i++)
+		steps(100);
+	dm_trk_t t;
+	dm32_trk(&t);
+	CHECK(gone_id == 7 && t.forget == DMF_NONE);
+	copy_all();
+	bool any = false;
+	for (int i = 0; i < ncopy; i++)
+		any |= copy[i].t >= ta && copy[i].t < tb;
+	CHECK(!any && ncopy >= all - (b - a) && copy[a].t >= tb && copy[a].seg);
+	printf("navSim: %d of them deleted from it, %d left\n", b - a, ncopy);
+	dm32_trk_to(NULL, NULL);
 	close(sim_in);
 	close(sim_out);
 	kill(sim_pid, SIGTERM);

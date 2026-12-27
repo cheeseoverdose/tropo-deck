@@ -14,6 +14,7 @@
 #define FK_WPTS 500
 #define FK_COURSES 40
 #define FK_MSGS 8
+#define FK_PTS 56000
 
 typedef struct {
 	uint8_t state, read;
@@ -43,12 +44,21 @@ typedef struct {
 	uint16_t kmh, course, hdop10;
 	uint8_t sats;
 	uint32_t fix_age_ms;
-	uint32_t points, capacity, odo_m, moving_s, stopped_s, ascent_m, descent_m;
+	uint32_t capacity, odo_m, moving_s, stopped_s, ascent_m, descent_m;
 	uint16_t max_kmh;
 	int16_t alt_max, alt_min;
 	int nwpts, ncourses;
 	struct { uint16_t number; uint8_t symbol; int32_t lat, lon; int16_t alt; uint32_t time; char name[11]; } wpt[FK_WPTS];
 	struct { uint16_t number; char name[11]; uint8_t n; uint16_t wpt[60]; } crs[FK_COURSES];
+	// its track: point i is in the slot i % 255 of the sector trk_seq + i / 255 (Tropo's docs/spec/navigate.md 2.2)
+	struct { int32_t lat, lon; uint32_t t; int16_t alt; bool seg, dead; } pt[FK_PTS];
+	int npt;
+	uint32_t trk_seq;
+	struct { uint32_t from, to; } forget[4];	// deletes asked for that it hasn't got to
+	int nforget;
+	uint16_t forgot;		// ... and how many it has done since it started
+	uint32_t forget_at;		// the next is done then, by its clock
+	bool forget_dead, forget_busy;	// its storage takes no writes; as many wait as may
 	// ---- APRS ----
 	char call[12];
 	char block[16];
@@ -116,5 +126,10 @@ void fake_msg_in(const char *from, const char *text);	// a message heard for us
 void fake_msg_end(int state);		// ours that is being sent ends: 2 delivered, 4 not delivered, 5 refused
 void fake_wpts(int n);			// that many waypoints, numbered from 1
 void fake_courses(int n);
+void fake_point(int32_t lat, int32_t lon, int alt, uint32_t t, bool seg);	// one more of its track
+// A walk of n points from there, 15 m or so and 15 s from one to the next, up and down again
+void fake_walk(uint32_t t, int32_t lat, int32_t lon, int n);
+void fake_track_clear(void);
+void fake_track_trim(int sectors);	// the oldest go
 
 #endif

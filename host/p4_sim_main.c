@@ -11,6 +11,7 @@
 #include "p4/sstv.h"
 #include "p4/tcache.h"
 #include "p4/dmapp.h"
+#include "p4/dmtrk.h"
 #include "tv_tone.h"
 #include "p4/deep.h"
 #include "p4/sea3d.h"
@@ -2232,6 +2233,23 @@ static void any_app(void)
 				scr_dmtv_send(&p.id);
 		}
 		break;
+	case 37: case 38:			// it goes for a walk
+		fake_walk(FK.time += 1000 + rnd(200000), (int32_t)rnd(100000000) - 420000000, 1700000000 + (int32_t)rnd(80000000), 1 + (int)rnd(1500));
+		break;
+	case 39: if (rnd(3)) fake_track_trim(1 + (int)rnd(3)); else fake_track_clear(); break;
+	case 40: FK.forget_dead = rnd(4) == 0; FK.forget_busy = rnd(4) == 0; break;
+	case 41: case 42: case 43: {		// onto the pages of its track, or a day of it onto the map
+		trk_day_t d;
+		ui_app(&app_dm32);
+		FK.on = FK.tropo = FK.has_nav = FK.nav_area = true;
+		sim_usb = USB_SERIAL;
+		run(3000);
+		dm_days_open();
+		run(300);
+		if (rnd(2) && trk_day((int)rnd((unsigned)trk_days()), &d))
+			dm_day_open(d.day);
+		break;
+	}
 	case 60: case 61: case 62:		// the sea floor in 3D, wherever the radio is, however it is held, and with little memory at times
 		deep_look(rnd(5) ? "/tmp/p4-deep" : NULL);
 		P4.map_show |= MAPS_DEEP;
@@ -3074,6 +3092,40 @@ static void test_deep(void)
 	CHECK(strcmp(map_layer_name(), "Sea floor in 3D"));
 	press(M_DEEP_, -1);
 	CHECK(deep_rests(9000));
+	// a day of a DM-32's track (dmdays.c) is shown on the flat map, all of it; and is on the 3D one from there, until it is taken off
+	{
+		dm_pt_t *p = malloc(80 * sizeof(*p));
+		for (int i = 0; i < 80; i++) {
+			double a, b;
+			sea3d_from(-2600 + 10.0f * (float)i, -900 + 220 * sinf((float)i * 0.12f), &a, &b);
+			p[i] = (dm_pt_t){ (int32_t)(a * 1e7), (int32_t)(b * 1e7), 851000000u + 10u * (uint32_t)i, 2, i == 0 || i == 40 };
+		}
+		const rl_cam_t from = *sea3d_where();
+		sea3d_track(NULL, NULL, 0);
+		sea3d_follow(true);
+		CHECK(deep_rests(9000));
+		const int trail = s3_trail;
+		scr_map_day(p, 80, "The DM-32's track", "Sun 20 Dec");
+		run(600);
+		whole();
+		CHECK(strcmp(map_layer_name(), "Sea floor in 3D") && inked(RGB(255, 214, 40)) > 800);
+		shot("cd_dm32_day_flat");
+		press(M_DEEP_, -1);
+		CHECK(deep_rests(9000) && s3_trail > trail + 200);
+		shot("ce_deep_dm32_day");
+		press(1, -1);
+		press(10002, 0);
+		press(10002, 0);
+		run(600);
+		press(18, -1);
+		press(M_DEEP_, -1);
+		CHECK(deep_rests(9000));
+		sea3d_follow(true);
+		CHECK(deep_rests(9000) && s3_trail <= trail + 50);
+		sea3d_follow(false);
+		sea3d_cam(&from);
+		CHECK(deep_rests(9000));
+	}
 	test_deep_keys();
 	// held on its side it is drawn that way, and the other screens upright
 	P4.calibrated = false;
@@ -3401,6 +3453,124 @@ static void test_dm32_air(void)
 	FK.tv_air = NULL;
 }
 
+static bool kept(const char *name)	// it is on the card
+{
+	char b[200];
+	snprintf(b, sizeof(b), "%s/%s", hw_sd_root(), name);
+	return !access(b, F_OK);
+}
+
+// Its track by the day: copied, looked at, put on the map, written to a file, deleted
+static void test_dm32_days(void)
+{
+	int x, y, n;
+	trk_day_t d;
+	press(O_TAB, 3);
+	run(1500);
+	shot("p0_dm32_gps_days");
+	reach(5, -1);
+	run(4000);
+	CHECK(ui_depth() == 2 && trk_state() == TRKS_OPEN && trk_days() == 2 && kept("dm32/303132333435363738393a3b/20261227.trk"));
+	shot("p1_dm32_days");
+	// a day of it: its drawing, how far and how high; the one before it and back; on the map
+	CHECK(trk_day(0, &d));
+	press(1, (int)d.day);
+	run(700);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Sun 27 December") && d.n == 534);
+	shot("p2_dm32_day");
+	reach(3, -1);
+	run(700);
+	CHECK(!strcmp(ui_top()->title, "Sat 26 December"));
+	shot("p3_dm32_day_before");
+	reach(4, -1);
+	run(700);
+	CHECK(!strcmp(ui_top()->title, "Sun 27 December"));
+	press(1, -1);
+	run(900);
+	CHECK(ui_top() == &scr_map && map_day(&n) && n == 534);
+	whole();
+	const uint16_t line = RGB(255, 214, 40);
+	CHECK(inked(line) > 1500 && ui_find(17, -1, &x, &y) && ui_find(18, -1, &x, &y));
+	shot("p4_dm32_day_on_map");
+	press(3, -1);			// (moved out, and all of it again at a tap on its name)
+	run(600);
+	press(17, -1);
+	run(900);
+	whole();
+	CHECK(inked(line) > 1500);
+	press(18, -1);			// off the map
+	run(600);
+	whole();
+	CHECK(!map_day(&n) && inked(line) == 0 && !ui_find(17, -1, &x, &y));
+	press(15, -1);
+	CHECK(ui_depth() == 3);
+	// ... as a file
+	press(2, -1);
+	for (int i = 0; i < 20 && !ui_toast_text()[0]; i++)
+		run(100);
+	CHECK(strstr(ui_toast_text(), "dm32-2026-12-27.gpx is in inbox/") && kept("inbox/dm32-2026-12-27.gpx"));
+	shot("p5_dm32_day_gpx");
+	run(2700);
+	press(O_BACK, -1);
+	// more comes while the page is up: a long walk, another day
+	fake_walk(FK.time + 100000, FK.lat, FK.lon, 3000);
+	for (int i = 0; i < 200; i++) {
+		dm_trk_t t;
+		run(100);
+		dm32_trk(&t);
+		if (t.copying && t.left < 2300 && t.left > 1200)
+			break;
+	}
+	shot("p6_dm32_days_copying");
+	run(12000);
+	CHECK(trk_days() >= 3);
+	// some of them deleted together: picked, asked, gone from here, then from the radio
+	const int had = trk_days();
+	press(UI_ACT0, -1);
+	run(200);
+	CHECK(!strncmp(ui_top()->title, "Pick days", 9));
+	trk_day(0, &d);
+	press(1, (int)d.day);
+	trk_day(1, &d);
+	press(1, (int)d.day);
+	shot("p7_dm32_days_picked");
+	press(3, -1);
+	CHECK(ui_sheet_up());
+	shot("p8_dm32_days_delete");
+	press(O_YES, -1);
+	run(900);
+	CHECK(trk_days() == had - 2 && trk_undeleted() == 2);
+	shot("p9_dm32_days_deleted");
+	run(9000);
+	CHECK(trk_undeleted() == 0 && FK.forgot == 1);
+	// picking left without deleting any: by Cancel, by Back
+	press(UI_ACT0, -1);
+	press(4, -1);
+	CHECK(!strncmp(ui_top()->title, "Its track", 9));
+	press(UI_ACT0, -1);
+	press(O_BACK, -1);
+	CHECK(ui_depth() == 2 && !strncmp(ui_top()->title, "Its track", 9));
+	// one from its own page, with a radio whose firmware can't
+	char *f = strstr(FK.features, "NAV_FORGET,");
+	memmove(f, f + 11, strlen(f + 11) + 1);
+	sim_usb = USB_NONE;
+	run(1500);
+	shot("q6_dm32_days_radio_away");
+	sim_usb = USB_SERIAL;
+	run(9000);
+	trk_day(0, &d);
+	press(1, (int)d.day);
+	run(500);
+	press(UI_ACT0, -1);
+	CHECK(ui_sheet_up());
+	press(O_YES, -1);
+	run(3000);
+	CHECK(ui_depth() == 2 && trk_find(d.day) < 0 && trk_undeleted() == 1);
+	shot("q7_dm32_days_cant");
+	press(O_BACK, -1);
+	fake_track_clear();
+}
+
 static void test_dm32(void)
 {
 	int x, y;
@@ -3614,6 +3784,8 @@ static void test_dm32(void)
 	CHECK(ui_depth() == 1 && strstr(ui_toast_text(), "no fix"));
 	run(2700);
 	FK.fix = FK.had_fix = true;
+
+	test_dm32_days();
 
 	// ---- its messages ----
 	press(O_TAB, 1);
@@ -4669,13 +4841,13 @@ int main(int argc, char **argv)
 		sim_sd = "/tmp/p4-sdtest";
 		pack_make(sim_sd, -39.2, 175.57);
 	}
-	char old[120];			// what an earlier run left: messages, memos, files
+	char old[200];			// what an earlier run left: messages, memos, files
 	if (!again) {
 		remove("/tmp/tdeck_msgs.bin");
 		remove("/tmp/dm32msgs.bin");
 		remove("/tmp/dm32msgs.new");
 	}
-	snprintf(old, sizeof(old), "rm -rf %s/tdeck_msgs.bin %s/voice %s/inbox %s/photos", sim_sd, sim_sd, sim_sd, sim_sd);
+	snprintf(old, sizeof(old), "rm -rf %s/tdeck_msgs.bin %s/voice %s/inbox %s/photos %s/dm32 /tmp/dm32", sim_sd, sim_sd, sim_sd, sim_sd, sim_sd);
 	if (!again && system(old))
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();

@@ -178,6 +178,8 @@ void dm_say_lost(void)
 	dm_unlock();
 }
 
+bool dm_say_busy(void) { return tx.d != NULL; }
+
 bool dm_say_step(uint32_t *wait)
 {
 	if (!found)

@@ -384,12 +384,11 @@ a CH343) are known. Any other is named on the page, with its USB numbers, as not
 | **Radio** | The cable and the radio found on it; the radio's channel, frequency, mode and power, **RX** or **TX** as it happens, its battery. Then where each thing below stands |
 | **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. One that didn't get there goes again at a tap. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
 | **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**; **All photos**. See below |
-| **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; how full its track is; its trip computer |
+| **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; **Its track by the day**: see below; its trip computer |
 | **More** | **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
 
 **Still to come**, listed on More: mail, packet radio (and its voice memos), DMR data, the 70 cm link through the
-DM-32UV, satellites, the radio's track copied by the day and deleted from it, and installing firmware and the codeplug's
-backups and editor. Tropo Pi has all of these.
+DM-32UV, satellites, and installing firmware and the codeplug's backups and editor. Tropo Pi has all of these.
 
 Good to know:
 
@@ -433,6 +432,25 @@ in Morse after it. **It isn't live**: it goes out once you have let go, and what
 - With LilyGO's keyboard on, the space bar or the key with the microphone is the button. A press while it is on the air
   stops it, as PTT on the radio does.
 - Leave the page while you are talking and nothing is sent.
+
+### Its track by the day
+
+The DM-32UV logs a point of its track every 5 to 50 m while its GPS has a good fix, and writes over the oldest when its
+memory is full. The P4 copies it whenever the radio is on the cable, only what is new: all of a full one takes a couple of
+minutes, by the speed of the cable, and goes on in other apps while **Leave the USB port on** is on. **GPS > Its track by
+the day** has every day it went anywhere, by New Zealand's clock:
+
+- Each day has a drawing of its track, how far it went, from when to when, how much it climbed and how high it was. **On
+  the map** puts it on the P4's map as a yellow line, its start green and its end red, with all of it on the screen; it
+  stays there, in the other apps and on the sea floor in 3D as well, until you tap the cross beside its name.
+- **GPX file** writes the day, with the radio's waypoints near it, to `inbox/` on the card, where the phone app finds it
+  too; the row at the foot of the list writes every day in one file. A maps program on a computer or a phone opens it.
+- **Deleting a day** (the bin on its page, or on the list for several at once) takes it from the P4 and from the radio's
+  own track, which the radio does in its own time, a few seconds for each. With the radio away it waits until that radio
+  is on the cable again, and the page says so. What the radio logs later that day is a new track of it.
+- The days are in `dm32/` on the card, in a folder for each radio, and stay there when the radio's own track is cleared
+  or written over. Without a card they are kept in the P4's own memory, apart from the card's. With no radio on the cable
+  the last one's are shown.
 
 ### The P4's own radio, and a 5 W radio beside it
 
@@ -516,7 +534,9 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
   cable's one owner, as Tropo Pi's `pi/radio_link.py` is: it finds the radio, keeps asking it how it is, and does what
   the screens (`p4/dmscr.c`, `p4/dmair.c`) queue for it. `dm32_tv.c` and `dm32_say.c` are its pictures and voice, which go
   before everything else because the radio plays them as they come; `p4/tvrx.c` reads slow scan TV out of what the radio
-  measured, a little at a time; `p4/dmkeep.c` writes the messages down. `p4/hw_p4_usb.c` is the USB socket. `host/test_dm32.c` runs the first two
+  measured, a little at a time; `p4/dmkeep.c` writes the messages down. `dm32_trk.c` copies the radio's track when there
+  is nothing else to ask it, from the last place in its log that `p4/dmtrk.c` has, which keeps it in a file for each day;
+  `p4/dmdays.c` has its pages. `p4/hw_p4_usb.c` is the USB socket. `host/test_dm32.c` runs the first two
   against a radio made up in `host/fake_dm32.c`, with answers late, garbled, in pieces and missing, the cable pulled
   out and the radio switched off in the middle of everything; with `NAVSIM=` the path of Tropo's own
   `tests/host/navSim`, it also reads the radio's real navigation code through its real debug link. The made-up radio
@@ -525,6 +545,9 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
   clock that is wrong and with pieces missing; Tropo Pi's own reader, given the same signals, draws the same pictures to
   within 2 parts in 255; and what the P4 sends down the cable was put through the radio's own transmitter code and read
   back, in all eleven modes. `p4-sim --again` is the P4 switched on after `p4-sim`, with what that left in its memory.
+  `host/test_dmtrk.c` keeps a track with real files: walks, deletes, answers that don't come, the P4 switched off and the
+  card changed at any moment, hundreds of times over, each time against a plain list of what should be there; and with
+  `NAVSIM=` the radio's own navigation code gives its track, and deletes a part of it.
   `p4/hw_p4_usb.c` and Espressif's serial drivers, as they are, were run on a computer against a made-up USB host port:
   a CH340, a CP210x, an FT232, a PL2303 and a CH9102 as real ones describe themselves, each opened and set to 115200
   baud the way its chip is told, written to and read from, stuck, refusing, and pulled out at every moment of being

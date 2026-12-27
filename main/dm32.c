@@ -140,6 +140,7 @@ static void lost(int state)
 	unlock();
 	dm_tv_lost();
 	dm_say_lost();
+	dm_trk_lost();
 	features[0] = 0;
 	misses = 0;
 	radio_serial_known = false;
@@ -180,6 +181,8 @@ static int ask(uint8_t cmd, const uint8_t *req, int n, uint8_t *reply, int max, 
 	return st;
 }
 
+const dm_nav_t *dm_own_nav(void) { return &V.nav; }
+const char *dm_own_uid(void) { return V.uid[0] ? V.uid : "radio"; }
 int dm_ask(uint8_t cmd, const uint8_t *req, int n, uint8_t *reply, int max, int *got) { return ask(cmd, req, n, reply, max, got); }
 
 // ---- Something that goes to the radio a piece at a time (dm32_own.h) -----------------------------------------------
@@ -298,11 +301,19 @@ static void find(void)
 	kv(text, "release", release, sizeof(release));
 	char f[sizeof(features) - 2];
 	kv(text, "features", f, sizeof(f));
-	if (ask(DL_INFO_CHIP, NULL, 0, r, DL_REPLY_MAX, &got) == DL_OK && got >= 18)
+	const int chip = ask(DL_INFO_CHIP, NULL, 0, r, DL_REPLY_MAX, &got);
+	if (chip < 0 || chip == DL_BUSY) {	// (its number is what its track is kept under: not now isn't the same as having none)
+		next_ping = now_ms() + 300u;
+		return;
+	}
+	if (chip == DL_OK && got >= 18)
 		for (int i = 0; i < 12; i++)
 			snprintf(uid + 2 * i, 3, "%02x", r[6 + i]);
 	if (misses || !want)
 		return;
+	dm_tv_found();			// (before anybody else can see that it is there)
+	dm_say_found();
+	dm_trk_found();
 	lock();
 	snprintf(features, sizeof(features), ",%s,", f);
 	V.state = DM_READY;
@@ -314,8 +325,6 @@ static void find(void)
 	unlock();
 	next_view = next_bat = next_nav = next_pkt = next_aprs = now_ms();
 	msgs_due = true;
-	dm_tv_found();
-	dm_say_found();
 	changed();
 }
 
@@ -379,6 +388,10 @@ static void read_nav(void)
 		n.courses = r[4];
 		n.points = dl_u32(r + 5);
 		n.capacity = dl_u32(r + 9);
+		n.old_seq = dl_u32(r + 13);
+		n.old_slot = dl_u16(r + 17);
+		n.new_seq = dl_u32(r + 19);
+		n.new_slot = dl_u16(r + 23);
 		n.lat = (int32_t)dl_u32(r + 25);
 		n.lon = (int32_t)dl_u32(r + 29);
 		n.alt_m = (int16_t)dl_u16(r + 33);
@@ -1413,7 +1426,7 @@ uint32_t dm32_step(void)
 	} else if (due(next_bat)) {
 		next_bat = now_ms() + BATTERY_MS;
 		read_battery();
-	} else {
+	} else if (dm_tv_busy() || dm_say_busy() || !dm_trk_step(&wait)) {
 		return wait;
 	}
 	return soon;

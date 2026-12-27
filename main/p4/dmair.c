@@ -283,7 +283,7 @@ static void tx_tap(scr_t *s, int id, int arg)
 	if (id == X_MODE) {
 		static char sub[TV_MODES][40];
 		static const char *const says[TV_MODES] = { ": quick, and rough", "", ": used everywhere", "", ": used everywhere", "",
-							    ": the best on a weak signal", "", "", ": twice as sharp", ": the sharpest" };
+							    ": for a weak signal", "", "", ": twice as sharp", ": the sharpest" };
 		mitem_t it[TV_MODES];
 		for (int i = 0; i < TV_MODES; i++) {
 			snprintf(sub[i], sizeof(sub[i]), "%u min %02u s%s", (unsigned)(tv_modes[i].ms / 60000u),

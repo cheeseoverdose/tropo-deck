@@ -36,6 +36,7 @@ typedef struct {
 } dm_hw_t;
 
 #define DM_NONE16 0x7FFF
+#define DM_NO_PLACE 0xFFFFFFFFu
 // The radio's GPS and its navigation (the debug link's NAV INFO)
 enum { DMN_READY = 1, DMN_FIX = 2, DMN_RECORDING = 4, DMN_LOCK = 8, DMN_MOVING = 16 };
 typedef struct {
@@ -44,6 +45,8 @@ typedef struct {
 	uint8_t flags;			// DMN_*
 	uint16_t wpts, courses;
 	uint32_t points, capacity;	// of its track
+	uint32_t old_seq, new_seq;	// its oldest point's place in its log and its newest's (DM_NO_PLACE: it has none)
+	uint16_t old_slot, new_slot;
 	bool had_fix;			// a fix since it started, fresh or not
 	int32_t lat, lon;		// 1e-7 degree
 	int16_t alt_m;			// INT16_MIN: none
@@ -153,6 +156,32 @@ void dm32_lists_read(void);		// read them again
 int dm32_lists_state(uint32_t *serial);	// DML_*; serial moves each time they have been read
 int dm32_wpts(dm_wpt_t *out, int max);
 int dm32_courses(dm_course_t *out, int max);
+
+// ---- Its track, copied (dm32_trk.c); p4/dmtrk.c keeps it -----------------------------------------------------------
+typedef struct {
+	int32_t lat, lon;		// 1e-7 degree
+	uint32_t t;			// seconds since 2000-01-01 UTC
+	int16_t alt;			// INT16_MIN: none
+	uint8_t seg;			// nothing joins it to the point before
+} dm_pt_t;
+enum { DMF_NONE, DMF_ASKED, DMF_CANT, DMF_FAILED };	// days deleted here: none is left to delete from the radio, it is at
+							// it, its firmware can't, it didn't (and is asked again in a while)
+typedef struct {
+	bool on;			// whoever keeps it has said from where
+	bool copying;
+	uint32_t left;			// ... and about so many are still to come
+	uint32_t points;		// that have, since the radio was found
+	uint8_t forget;			// DMF_*
+} dm_trk_t;
+void dm32_trk(dm_trk_t *t);
+// got: points, oldest first, and the place of the last; done: a span has been deleted. Both from the cable's task. got
+// false: there is no room for them yet, and they come again
+void dm32_trk_to(bool (*got)(const dm_pt_t *p, int n, uint32_t seq, uint16_t slot), void (*done)(uint32_t id));
+// Copy what comes after this place (seq DM_NO_PLACE: all there is). It is off again each time a radio is found, and nothing
+// of it is asked of a radio with another number than this (uid; "radio" for one that doesn't say)
+void dm32_trk_from(bool on, const char *uid, uint32_t seq, uint16_t slot);
+// These seconds are to go from its track too, to not included. id 0: none
+void dm32_trk_forget(uint32_t id, const char *uid, uint32_t from, uint32_t to);
 
 // ---- APRS ---------------------------------------------------------------------------------------------------------
 void dm32_beacon(void);			// a position beacon now, as the radio's own Send position now

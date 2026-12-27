@@ -15,6 +15,8 @@ void dm_changed(void);			// something they show has
 uint32_t dm_ms(void);
 bool dm_due(uint32_t at);
 int dm_watched(void);			// DMW_*
+const dm_nav_t *dm_own_nav(void);	// its navigation as it was last read
+const char *dm_own_uid(void);		// its number, "radio" when it doesn't say
 
 // Something that goes to the radio a piece at a time, ahead of what goes out on the air: a picture's lines, a recording. The
 // radio keeps some 2 KB of it (its ring) and starts once that is full and it is told to go. Pictures and voice are alike in
@@ -36,10 +38,15 @@ int dm_stream_step(dm_stream_t *s, bool hold, void (*give)(uint32_t at, uint8_t 
 // when something will be soon
 bool dm_tv_step(uint32_t *wait);
 bool dm_say_step(uint32_t *wait);
+bool dm_trk_step(uint32_t *wait);	// (this one only while none of the above is at anything: its answers are long ones)
+bool dm_tv_busy(void);
+bool dm_say_busy(void);
 // The radio has been found; it has gone (or the cable, or nobody wants it any more)
 void dm_tv_found(void);
 void dm_tv_lost(void);
 void dm_say_found(void);
 void dm_say_lost(void);
+void dm_trk_found(void);
+void dm_trk_lost(void);
 
 #endif
