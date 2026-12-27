@@ -3,6 +3,7 @@
 // A DM-32UV running Tropo, as far as its programming cable goes (fake_dm32.h)
 #include "fake_dm32.h"
 #include "dm32_link.h"
+#include "p4/satcalc.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -191,11 +192,14 @@ void fake_reset(void)
 	FK.on = FK.tropo = FK.has_nav = FK.has_pkt = FK.has_aprs = FK.has_tv = FK.has_say = true;
 	FK.tv_rx = 3;
 	FK.say_out_s = 180;
+	FK.has_sats = FK.has_sat_track = true;
+	FK.sat_version = 7;
+	FK.sat_id = 40;
 	snprintf(FK.board, sizeof(FK.board), "DM-32UV");
 	snprintf(FK.git, sizeof(FK.git), "bde55720");
 	snprintf(FK.release, sizeof(FK.release), "v26.12");
 	snprintf(FK.features, sizeof(FK.features), "FM,SUBTONE,DMR,APRS,PACKET,NAVIGATE,NAV_FORGET,SSTV,HOST_VOICE,CPS_FAST,"
-		 "HOSTLINK,DEBUGLINK");
+		 "HOSTLINK,DEBUGLINK,SATELLITE_TLE,SATELLITE_HOST_TRACK");
 	FK.ms = 754321;
 	snprintf(FK.state, sizeof(FK.state), "idle");
 	snprintf(FK.mode, sizeof(FK.mode), "fm");
@@ -322,6 +326,258 @@ static int text_add(uint8_t *p, int at, const char *fmt, ...)
 	return at + (n < DL_REPLY_MAX - at ? n : DL_REPLY_MAX - at - 1);
 }
 
+// ---- Satellites ----------------------------------------------------------------------------------------------------
+#define EPOCH_2000 946684800.0
+static sat_look_t sat_sky;
+static int sat_status(void)		// 0 off, 1 it can't place it, 2 below the horizon, 3 above it
+{
+	if (!FK.sat_on)
+		return 0;
+	sat_rec_t r;
+	sat_place_t at;
+	if (!FK.fix || !FK.time || !sat_read(FK.sat[FK.sat_at].l1, FK.sat[FK.sat_at].l2, &r))
+		return 1;
+	sat_place(&at, FK.lat / 1e7, FK.lon / 1e7, FK.alt);
+	return !sat_look(&r, &at, FK.time + EPOCH_2000, &sat_sky) ? 1 : sat_sky.el >= 0 ? 3 : 2;
+}
+
+static void sat_end(void)
+{
+	if (FK.sat_on) {
+		FK.rx_hz = FK.sat_was_rx;
+		FK.tx_hz = FK.sat_was_tx;
+	}
+	FK.sat_on = false;
+}
+void fake_sat_back(void) { sat_end(); }
+
+static void sat_run(void)		// its screens' next turn, and its frequencies as they are now
+{
+	if (FK.sat_ask && FK.ms - FK.sat_ask_ms >= 60) {
+		const int a = FK.sat_ask;
+		FK.sat_ask = 0;
+		if (a == 1 && !FK.sat_stuck) {
+			sat_end();
+		} else if (a > 1 && !FK.sat_deaf && a - 2 < FK.nsat) {
+			if (!FK.sat_on) {
+				FK.sat_was_rx = FK.rx_hz;
+				FK.sat_was_tx = FK.tx_hz;
+			}
+			FK.sat_on = true;
+			FK.sat_at = a - 2;
+		}
+	}
+	if (FK.sat_on) {
+		const int st = sat_status();
+		FK.rx_hz = FK.sat[FK.sat_at].rx_hz;
+		FK.tx_hz = FK.sat[FK.sat_at].tx_hz;
+		if (st == 3) {			// (in the steps its synthesizer has)
+			FK.rx_hz = (uint32_t)(sat_doppler(FK.rx_hz, sat_sky.rate, false) / 10) * 10;
+			FK.tx_hz = (uint32_t)(sat_doppler(FK.tx_hz, sat_sky.rate, true) / 10) * 10;
+		}
+	}
+}
+
+void fake_sat(uint32_t norad, const char *name, const char *l1, const char *l2, uint32_t rx_hz, uint32_t tx_hz, int tone)
+{
+	int i = FK.nsat++;
+	while (i > 0 && FK.sat[i - 1].norad > norad) {
+		FK.sat[i] = FK.sat[i - 1];
+		i--;
+	}
+	memset(&FK.sat[i], 0, sizeof(FK.sat[i]));
+	sat_rec_t r;
+	FK.sat[i].norad = norad;
+	FK.sat[i].epoch = sat_read(l1, l2, &r) ? (uint32_t)r.epoch : 0;
+	FK.sat[i].rx_hz = rx_hz;
+	FK.sat[i].tx_hz = tx_hz;
+	FK.sat[i].tone = (uint16_t)tone;
+	snprintf(FK.sat[i].name, sizeof(FK.sat[i].name), "%s", name);
+	snprintf(FK.sat[i].l1, sizeof(FK.sat[i].l1), "%s", l1);
+	snprintf(FK.sat[i].l2, sizeof(FK.sat[i].l2), "%s", l2);
+}
+
+static uint32_t crc_of(const uint8_t *b, int n)
+{
+	uint32_t c = 0xFFFFFFFFu;
+	for (int i = 0; i < n; i++) {
+		c ^= b[i];
+		for (int k = 0; k < 8; k++)
+			c = c & 1 ? c >> 1 ^ 0xEDB88320u : c >> 1;
+	}
+	return ~c;
+}
+
+static bool sat_commit(void)		// all that came, if all of it is right
+{
+	if (FK.sat_have != FK.sat_len || FK.sat_freqs != FK.sat_count || crc_of(FK.sat_in, FK.sat_len) != FK.sat_crc)
+		return false;
+	int at = 0;
+	uint32_t before = 0;
+	static uint8_t was[sizeof(FK.sat)];
+	const int nwas = FK.nsat;
+	memcpy(was, FK.sat, sizeof(was));
+	FK.nsat = 0;
+	for (int i = 0; i < FK.sat_count; i++) {
+		char name[49] = "", l1[70] = "", l2[70] = "";
+		const uint8_t *b = FK.sat_in + at;
+		const int n = b[4];
+		const uint32_t id = dl_u32(b);
+		sat_rec_t r;
+		bool ok = at + 5 + n + 138 <= FK.sat_len && n >= 1 && n <= 48 && id > before && id < 100000;
+		if (ok) {
+			memcpy(name, b + 5, (size_t)n);
+			memcpy(l1, b + 5 + n, 69);
+			memcpy(l2, b + 5 + n + 69, 69);
+			ok = sat_read(l1, l2, &r) && r.norad == id;
+		}
+		int f = 0;
+		while (f < FK.sat_count && FK.sat_freq[f].norad != id)
+			f++;
+		if (!ok || f == FK.sat_count) {
+			memcpy(FK.sat, was, sizeof(was));
+			FK.nsat = nwas;
+			return false;
+		}
+		fake_sat(id, name, l1, l2, FK.sat_freq[f].rx_hz, FK.sat_freq[f].tx_hz, FK.sat_freq[f].tone);
+		before = id;
+		at += 5 + n + 138;
+	}
+	return at == FK.sat_len;
+}
+
+static int satellite(const uint8_t *q, int len, uint8_t *p)
+{
+	if (!FK.has_sats || !len) {
+		p[0] = FK.has_sats ? DL_BAD_ARG : DL_UNAVAILABLE;
+		return 1;
+	}
+	const bool ours = FK.sat_open && len >= 3 && dl_u16(q + 1) == FK.sat_id;
+	int n = 1;
+	switch (q[0]) {
+	case 0:
+		p[1] = (uint8_t)FK.sat_version;
+		dl_p16(p + 2, 10);
+		dl_p16(p + 4, (uint16_t)FK.nsat);
+		return 6;
+	case 1:
+		if (len != 3)
+			break;
+		p[1] = 0;
+		n = 2;
+		for (int i = dl_u16(q + 1); i < FK.nsat; i++, p[1]++, n += 8) {
+			dl_p32(p + n, FK.sat[i].norad);
+			dl_p32(p + n + 4, FK.sat[i].epoch);
+		}
+		return n;
+	case 9: {
+		if (len != 9)
+			break;
+		const int count = dl_u16(q + 1), bytes = dl_u16(q + 3);
+		if (!count || count > 10 || bytes < count * 144 || bytes > count * 191)
+			break;
+		FK.sat_open = true;
+		FK.sat_id++;
+		FK.sat_count = (uint16_t)count;
+		FK.sat_len = (uint16_t)bytes;
+		FK.sat_crc = dl_u32(q + 5);
+		FK.sat_have = FK.sat_freqs = 0;
+		dl_p16(p + 1, FK.sat_id);
+		return 3;
+	}
+	case 3:
+		if (len < 6)
+			break;
+		if (!ours) {
+			p[0] = DL_REFUSED;
+			return 1;
+		}
+		if (dl_u16(q + 3) != FK.sat_have || len - 5 > FK.sat_len - FK.sat_have)
+			break;
+		memcpy(FK.sat_in + FK.sat_have, q + 5, (size_t)(len - 5));
+		FK.sat_have = (uint16_t)(FK.sat_have + len - 5);
+		dl_p16(p + 1, FK.sat_have);
+		return 3;
+	case 10:
+	case 12: {
+		const bool one = q[0] == 10;
+		if (len < (one ? 4 : 20))
+			break;
+		const int total = q[3], from = one ? 0 : q[4], c = one ? total : q[5], at = one ? 4 : 6;
+		if (!ours || (one && FK.sat_freqs) || (!one && FK.sat_freqs == FK.sat_count)) {	// (all of them are there already)
+			p[0] = DL_REFUSED;
+			return 1;
+		}
+		if (total != FK.sat_count || !c || c > 4 || len != at + 14 * c || from != FK.sat_freqs || from + c > total)
+			break;
+		bool ok = true;
+		for (int i = 0; i < c; i++) {
+			const uint8_t *b = q + at + 14 * i;
+			FK.sat_freq[from + i].norad = dl_u32(b);
+			FK.sat_freq[from + i].rx_hz = dl_u32(b + 4);
+			FK.sat_freq[from + i].tx_hz = dl_u32(b + 8);
+			FK.sat_freq[from + i].tone = dl_u16(b + 12);
+			for (int k = 0; k < 2; k++) {
+				const uint32_t hz = k ? FK.sat_freq[from + i].tx_hz : FK.sat_freq[from + i].rx_hz;
+				ok = ok && ((hz >= 136000000u && hz <= 174000000u) || (hz >= 400000000u && hz <= 480000000u));
+			}
+		}
+		if (!ok)
+			break;
+		FK.sat_freqs = (uint16_t)(FK.sat_freqs + c);
+		return 1;
+	}
+	case 4:
+		if (len != 7)
+			break;
+		if (!ours || dl_u32(q + 3) != FK.sat_crc || FK.sat_refuse || !sat_commit()) {
+			FK.sat_refuse -= FK.sat_refuse > 0;
+			p[0] = DL_REFUSED;
+		} else {
+			FK.sat_open = false;
+		}
+		return 1;
+	case 5:
+		p[0] = ours ? DL_OK : DL_REFUSED;
+		FK.sat_open = FK.sat_open && !ours;
+		return 1;
+	case 11:
+		p[1] = (uint8_t)FK.nsat;
+		n = 2;
+		for (int i = 0; i < FK.nsat; i++) {
+			if (!FK.sat[i].rx_hz) {
+				p[1]--;
+				continue;
+			}
+			dl_p32(p + n, FK.sat[i].norad);
+			dl_p32(p + n + 4, FK.sat[i].rx_hz);
+			dl_p32(p + n + 8, FK.sat[i].tx_hz);
+			dl_p16(p + n + 12, FK.sat[i].tone);
+			n += 14;
+		}
+		return n;
+	case 0x40: {
+		if (!FK.has_sat_track || len != 6 || q[1] > 1)
+			break;
+		int i = 0;
+		while (q[1] && i < FK.nsat && FK.sat[i].norad != dl_u32(q + 2))
+			i++;
+		if (q[1] && i == FK.nsat)
+			p[0] = DL_UNAVAILABLE;
+		else if (q[1] && !FK.sat[i].rx_hz)
+			p[0] = DL_REFUSED;
+		if (p[0] == DL_OK) {
+			FK.sat_ask = q[1] ? 2 + i : 1;
+			FK.sat_ask_ms = FK.ms;
+		}
+		return 1;
+	}
+	default: break;
+	}
+	p[0] = DL_BAD_ARG;
+	return 1;
+}
+
 static int view(uint8_t section, uint8_t *p)
 {
 	static const char *const names[] = { "core", "channel", "dmr", "dmr_call", "dmr_stats", "hotspot", "link", "features",
@@ -335,6 +591,7 @@ static int view(uint8_t section, uint8_t *p)
 	at = text_add(p, at, "section=%s\n", section < 15 ? names[section] : "other");
 	switch (section) {
 	case 0:
+		sat_run();
 		at = text_add(p, at, "view=6\nstate=%s\ntx_deny=none\ndata_deny=none\npacket_deny=none\ncan_tx=1\n"
 			      "txlim=off\ntxlim.n=0\ntxlim.refused=0\ntxlim.last_hz=0\nmode=%s\nam=0\nbcast=0\nbcast_fault=0\n"
 			      "bcast_khz=0\nvfo=0\nvfo_index=0\nzone_index=1\nzone_pos=3\nzone_size=16\nzone_count=4\n",
@@ -344,6 +601,9 @@ static int view(uint8_t section, uint8_t *p)
 			      "480000000\ntemporary=0\ntemp=0x00\nsplit=0\nsplit_ok=0\nsquelch=3\nmonitor=0\ntone_ok=1\n"
 			      "rssi_dbm=%d\nnoise=12\nsql_close=0\ntx_elapsed_ms=0\ntot_s=180\n",
 			      FK.zone, FK.number, FK.channel, (unsigned)FK.rx_hz, (unsigned)FK.tx_hz, FK.power, FK.rssi);
+		if (FK.has_sats)
+			at = text_add(p, at, "satellite.tracking=%d\nsatellite.index=%d\nsatellite.status=%d\nsatellite.pass_valid=%d\n",
+				      FK.sat_on, FK.sat_on ? FK.sat_at : 0, sat_status(), FK.sat_on);
 		break;
 	case 7:
 		at = text_add(p, at, "scan.built=1\nscan=off\nvox_on=0\nvox.mic=0\nvox.level=0\nrx_save.hw=1\n");
@@ -955,6 +1215,7 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 	case DL_APRS: n = aprs(q, len, p); break;
 	case DL_SSTV: n = sstv(q, len, p); break;
 	case DL_VOICE: n = voice(q, len, p); break;
+	case DL_SATELLITE: n = satellite(q, len, p); break;
 	default:
 		p[0] = DL_UNKNOWN;
 		break;

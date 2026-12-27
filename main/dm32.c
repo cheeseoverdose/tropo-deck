@@ -141,6 +141,7 @@ static void lost(int state)
 	dm_tv_lost();
 	dm_say_lost();
 	dm_trk_lost();
+	dm_sat_lost();
 	features[0] = 0;
 	misses = 0;
 	radio_serial_known = false;
@@ -314,6 +315,7 @@ static void find(void)
 	dm_tv_found();			// (before anybody else can see that it is there)
 	dm_say_found();
 	dm_trk_found();
+	dm_sat_found();
 	lock();
 	snprintf(features, sizeof(features), ",%s,", f);
 	V.state = DM_READY;
@@ -349,12 +351,21 @@ static void read_radio(void)
 	r.tx_hz = kv_u32(t, "tx_hz");
 	r.rssi_dbm = (int16_t)kv_i32(t, "rssi_dbm", 0);
 	r.vfo = kv_u32(t, "vfo") != 0;
+	const bool sat = kv_u32(t, "satellite.tracking") != 0;
+	const int at = (int)kv_i32(t, "satellite.index", -1), up = (int)kv_u32(t, "satellite.status");
 	lock();
 	bool moved = memcmp(&V.radio, &r, sizeof(r)) != 0;
 	V.radio = r;
 	unlock();
 	if (moved)
 		changed();
+	dm_sat_view(sat, at, up);
+}
+
+void dm_view_read(void)
+{
+	next_view = now_ms() + VIEW_MS;
+	read_radio();
 }
 
 static void read_battery(void)
@@ -1352,7 +1363,7 @@ uint32_t dm32_step(void)
 	weather_step();
 	// what goes out on the air, or is heard on it, doesn't wait: it has the first turn at each step
 	uint32_t wait = 100;
-	if (dm_tv_step(&wait) || dm_say_step(&wait))
+	if (dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait))
 		return wait < 5 ? wait : 5;
 	const uint32_t soon = wait < 20 ? wait : 20;
 	lock();
@@ -1375,7 +1386,7 @@ uint32_t dm32_step(void)
 	int w = watch;
 	if (w != watched) {		// a page has come up: what it shows is asked for now, not when its slow turn comes
 		watched = w;
-		if (w == DMW_SUMMARY)
+		if (w == DMW_SUMMARY || w == DMW_SATS)
 			next_view = now_ms();
 		else if (w == DMW_GPS)
 			next_nav = now_ms();
@@ -1415,7 +1426,7 @@ uint32_t dm32_step(void)
 	} else if (reading.on) {
 		lists_step();
 	} else if (due(next_view)) {
-		next_view = now_ms() + (w == DMW_SUMMARY ? VIEW_MS : VIEW_SLOW_MS);
+		next_view = now_ms() + (w == DMW_SUMMARY || w == DMW_SATS || dm_sat_tracking() ? VIEW_MS : VIEW_SLOW_MS);
 		read_radio();
 	} else if (due(next_nav)) {
 		next_nav = now_ms() + (w == DMW_GPS ? NAV_MS : NAV_SLOW_MS);

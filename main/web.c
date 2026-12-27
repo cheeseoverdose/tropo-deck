@@ -13,6 +13,7 @@
 //   POST /api/app/cancel?id=        stops a send
 //   GET  /api/app/get?name=         a file that came, from inbox/
 //   POST /api/app/delete?name=      removes one
+//   POST /api/app/sats              elements of satellites' orbits (on a T-Display P4): the body is a file of them, or its text
 //   POST /api/app/time?ms=          the phone's clock, for a radio whose GPS hasn't given the time
 //   POST /api/wspr?every=&audio=&power=&drift=&loc=   the WSPR beacon's settings, any of them (docs/wspr.md)
 //   POST /api/wspr/once             one WSPR transmission in the next slot;  POST /api/wspr/stop  stops it
@@ -27,6 +28,7 @@
 #include "companion.h"
 #if KD_TDP4
 #include "p4/photo.h"
+#include "p4/sats.h"
 #endif
 #include "wspr_svc.h"
 #include "cw.h"
@@ -413,6 +415,45 @@ static esp_err_t h_photo_delete(httpd_req_t *r)
 	ui_dirty_from_task();
 	return web_send_json(r, "{\"ok\":true}");
 }
+
+// Elements of satellites' orbits: a file of them, or its text, as long as those come
+#define SATS_TEXT_MAX (3u << 20)
+static esp_err_t h_sats(httpd_req_t *r)
+{
+	web_hit();
+	if (!web_from_page(r))
+		return ESP_OK;
+	if (!r->content_len || r->content_len > SATS_TEXT_MAX)
+		return web_refuse(r, "400 Bad Request", r->content_len ? "That is more than the elements of every satellite there is" : "Nothing came");
+	const size_t piece = 4096;
+	char *b = malloc(piece);
+	sats_feed_t *f = b ? sats_feed() : NULL;
+	bool ok = f != NULL;
+	if (!ok) {
+		free(b);
+		return web_refuse(r, status_for(COMP_E_MEM), companion_err(COMP_E_MEM));
+	}
+	for (size_t left = r->content_len; left && ok;) {
+		const size_t n = left < piece ? left : piece;
+		ok = web_body(r, b, n);
+		if (ok)
+			sats_feed_add(f, b, n);
+		left -= n;
+	}
+	sats_fed_t got = { 0 };
+	sats_feed_end(f, ok ? &got : NULL);
+	free(b);
+	if (!ok)
+		return ESP_FAIL;
+	if (!got.sets)
+		return web_refuse(r, "400 Bad Request", got.ahead ? "These are dated after the radio's own date: is its time right?" : got.refused ?
+				  "The elements in that don't add up: was all of it copied?" :
+				  "There are no elements in that: they are two lines of 69 characters for each satellite");
+	char t[80];
+	snprintf(t, sizeof(t), "{\"ok\":true,\"sets\":%d,\"changed\":%d,\"left\":%d}", got.sets, got.changed, got.left);
+	ui_dirty_from_task();
+	return web_send_json(r, t);
+}
 #endif
 
 static esp_err_t h_time(httpd_req_t *r)
@@ -650,6 +691,7 @@ bool web_start(const char *password)
 			{ .uri = "/api/app/photos", .method = HTTP_GET, .handler = h_photos },
 			{ .uri = "/api/app/photo", .method = HTTP_GET, .handler = h_photo },
 			{ .uri = "/api/app/photo/delete", .method = HTTP_POST, .handler = h_photo_delete },
+			{ .uri = "/api/app/sats", .method = HTTP_POST, .handler = h_sats },
 #endif
 			{ .uri = "/*", .method = HTTP_GET, .handler = h_other },	// the last: whatever nothing above took
 		};

@@ -30,6 +30,12 @@ void dm_days_row(int id);		// the row on the GPS page
 void dm_days_open(void);
 void dm_day_open(uint32_t day);
 
+// ---- dmsat.c: the satellites ----------------------------------------------------------------------------------------
+void dm_sats_start(void);		// once
+void dm_sats_poll(void);		// behind every screen
+void dm_sats_row(int id);		// the row on the More page
+void dm_sats_open(void);
+
 // ---- dmkeep.c: the messages over a restart ------------------------------------------------------------------------
 void dm_keep_start(void);		// once, after dm32_init and before the cable's task: reads the ones kept
 void dm_keep_poll(void);		// behind every screen: has them written down when they have changed

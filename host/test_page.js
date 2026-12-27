@@ -283,6 +283,40 @@ const tick = () => new Promise((r) => setImmediate(r));
     check(els.pics.children.length === 40 && els.more.hidden, "and the rest when they are asked for");
   }
 
+  // ---- Satellites, on a radio that works out when they pass ------------------------------------------------------
+  delete state.photos;
+  delete state.sats;
+  await page.refresh();
+  await tick();
+  check(els.satcard.hidden, "a radio that knows no satellites has no card for them");
+  state.sats = { sets: 0, newest: 0 };
+  await page.refresh();
+  await tick();
+  check(!els.satcard.hidden && els.satnote.textContent.includes("no elements yet") && els.satsend.disabled, "one without elements says so");
+  state.sats = { sets: 95, newest: Math.floor(Date.now() / 1000) - 5 * 86400 };
+  await page.refresh();
+  await tick();
+  check(els.satnote.textContent.includes("95 satellites") && els.satnote.textContent.includes("5 days ago"), "how many it has, and how old they are");
+  els.sattext.value = "ISS\n1 25544U\n2 25544\n";
+  els.sattext.oninput();
+  check(!els.satsend.disabled, "with a text there is something to send");
+  sent.length = 0;
+  answer = () => ({ ok: true, sets: 1, changed: 1, left: 0 });
+  await els.satsend.click();
+  await tick();
+  check(sent.length === 1 && sent[0].path === "/api/app/sats" && sent[0].headers["X-Tropo"] === "1" && sent[0].body === "ISS\n1 25544U\n2 25544\n" &&
+    els.satsay.textContent.includes("1 satellite, 1 with newer") && els.sattext.value === "" && els.satsend.disabled, "it goes to the radio, which says what it had of it");
+  const kepsFile = { name: "daily-bulletin.txt", size: 20000 };
+  els.satfile.files = [kepsFile];
+  els.satfile.onchange();
+  sent.length = 0;
+  answer = () => ({ ok: false, error: "There are no elements in that" });
+  await els.satsend.click();
+  await tick();
+  check(sent.length === 1 && sent[0].body === kepsFile && els.satsay.textContent === "There are no elements in that" && els.satsay.className.includes("err") &&
+    els.satfile.files.length === 1 && !els.satsend.disabled, "a file goes as it is; what is wrong with it is said, and it can be sent again");
+  answer = () => ({ ok: true });
+
   console.log("page: " + checks + " checks, " + fails + " failed");
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log("  FAIL the page's script threw: " + e.stack); process.exit(1); });

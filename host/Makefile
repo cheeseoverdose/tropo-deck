@@ -22,7 +22,7 @@ FF = $(BIN)/fatfs/fatfs/src
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmtrk $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -58,8 +58,10 @@ test: all
 	$(BIN)/test_p4
 	$(BIN)/test_kb
 	$(BIN)/test_tvrx
-	$(BIN)/test_dm32 $(NAVSIM)
+	$(BIN)/test_dm32 $(NAVSIM) $(SATSIM)
 	rm -rf $(BIN)/dmtrk && $(BIN)/test_dmtrk $(BIN)/dmtrk
+	$(BIN)/test_sat
+	$(BIN)/test_sats $(BIN)/sats
 	$(BIN)/test_photo $(BIN)/photo-state.json
 	$(BIN)/test_deep
 	$(BIN)/p4-sim
@@ -156,16 +158,27 @@ tbeam-shots: $(BIN)/tbeam-sim
 	python3 ppm2png.py $(BIN)/tbeam-shots
 
 # The DM-32UV on its programming cable, against a radio made up here (fake_dm32.c). With NAVSIM=<Tropo's own
-# tests/host/navSim> it also reads the radio's real navigation behind its real debug link
-$(BIN)/test_dmtrk: test_dmtrk.c fake_dm32.c fake_dm32.h ../main/p4/dmtrk.c ../main/p4/dmtrk.h $(wildcard ../main/dm32*.c ../main/dm32*.h) ../main/p4/tvrx.c
+# tests/host/navSim> it also reads the radio's real navigation behind its real debug link; and with SATSIM=<sat_sim.c built,
+# which says how> after that it gives the radio's real store satellites
+DM32SRC = $(addprefix ../main/, dm32.c dm32_link.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c)
+FAKERADIO = fake_dm32.c $(addprefix ../main/p4/, tvrx.c satcalc.c)
+RADIOHDR = fake_dm32.h ../main/p4/satcalc.h ../main/p4/tvrx.h $(wildcard ../main/dm32*.h)
+$(BIN)/test_dmtrk: test_dmtrk.c ../main/p4/dmtrk.c ../main/p4/dmtrk.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_dmtrk.c fake_dm32.c ../main/p4/dmtrk.c ../main/dm32.c ../main/dm32_trk.c \
-	  ../main/dm32_tv.c ../main/dm32_say.c ../main/dm32_link.c ../main/p4/tvrx.c ../components/tnb/navigate/nav_nz.c \
-	  ../components/tnb/navigate/nav_geo.c -lm -o $@
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_dmtrk.c ../main/p4/dmtrk.c $(FAKERADIO) $(DM32SRC) \
+	  ../components/tnb/navigate/nav_nz.c ../components/tnb/navigate/nav_geo.c -lm -o $@
 
-$(BIN)/test_dm32: test_dm32.c tv_tone.h fake_dm32.c fake_dm32.h ../main/dm32.c ../main/dm32.h ../main/dm32_link.c ../main/dm32_link.h ../main/dm32_tv.c ../main/dm32_say.c ../main/dm32_trk.c ../main/dm32_own.h ../main/p4/tvrx.c ../main/p4/tvrx.h
+$(BIN)/test_dm32: test_dm32.c tv_tone.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
-	$(CC) $(CFLAGS) -Wshadow -Wno-format-truncation -I../main -I../main/p4 test_dm32.c fake_dm32.c ../main/dm32.c ../main/dm32_tv.c ../main/dm32_say.c ../main/dm32_trk.c ../main/p4/tvrx.c ../main/dm32_link.c -lm -o $@
+	$(CC) $(CFLAGS) -Wshadow -Wno-format-truncation -I../main -I../main/p4 test_dm32.c $(FAKERADIO) $(DM32SRC) -lm -o $@
+
+# The satellites: their sums against two references, and what the P4 keeps of them
+$(BIN)/test_sat: test_sat.c sat_ref.inc ../main/p4/satcalc.c ../main/p4/satcalc.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Wshadow -I../main/p4 test_sat.c ../main/p4/satcalc.c -lm -o $@
+$(BIN)/test_sats: test_sats.c $(addprefix ../main/p4/, sats.c sats.h satlist.inc satcalc.c satcalc.h)
+	@mkdir -p $(BIN)
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_sats.c ../main/p4/sats.c ../main/p4/satcalc.c -lm -o $@
 
 # Slow scan TV as a DM-32UV hears it, read in color
 $(BIN)/test_tvrx: test_tvrx.c tv_tone.h ../main/p4/tvrx.c ../main/p4/tvrx.h
@@ -196,7 +209,7 @@ $(BIN)/test_card: test_card.c ../main/p4/sdcard.c ../main/p4/sdcard.h $(BIN)/fat
 
 # Its photos: packing, unpacking, what a file says, SSTV, and the store with the real link under it
 PHOTOSRC = $(addprefix ../main/p4/, photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c draw.c)
-$(BIN)/test_photo: test_photo.c p4_host.c ../main/p4/kbd.c fake_dm32.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(wildcard ../main/p4/*.h)
+$(BIN)/test_photo: test_photo.c p4_host.c ../main/p4/kbd.c fake_dm32.c ../main/p4/satcalc.c ../main/p4/sats.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lm -o $@
 
@@ -213,9 +226,9 @@ $(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ..
 P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
-	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c tvrx.c \
+	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c sats.c satcalc.c tvrx.c \
 	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c) \
-	../main/dm32.c ../main/dm32_tv.c ../main/dm32_say.c ../main/dm32_trk.c ../main/dm32_link.c fake_dm32.c ../components/tjpgd/tjpgd.c
+	$(DM32SRC) fake_dm32.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1
 
 $(BIN)/p4-sim: p4_sim_main.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h quad_jpeg.h fake_dm32.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)

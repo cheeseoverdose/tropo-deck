@@ -101,6 +101,23 @@ typedef struct {
 	uint8_t say_got[420000];
 	uint32_t say_total, say_wr, say_rd, say_ms, say_silent;
 	bool say_host, say_go, say_narrow;
+	// ---- satellites (Tropo's core/satellite/store.c, and what its screens do when they are asked) ----
+	bool has_sats, has_sat_track;
+	int sat_version;
+	struct { uint32_t norad, epoch, rx_hz, tx_hz; uint16_t tone; char name[49], l1[70], l2[70]; } sat[10];	// by their numbers
+	int nsat;
+	bool sat_on;			// it follows one: this one of them
+	int sat_at;
+	bool sat_deaf;			// it scans: a start is taken, and nothing comes of it
+	bool sat_stuck;			// ... and a stop
+	uint8_t sat_in[1910];		// what is being put in their place
+	uint16_t sat_id, sat_len, sat_have, sat_count, sat_freqs;
+	uint32_t sat_crc;
+	bool sat_open;
+	struct { uint32_t norad, rx_hz, tx_hz; uint16_t tone; } sat_freq[10];
+	int sat_refuse;			// so many commits come to nothing: its flash
+	int sat_ask;			// what its screens were asked and haven't got to: 0 nothing, 1 a stop, 2 and up a start of the ask - 2nd
+	uint32_t sat_ask_ms, sat_was_rx, sat_was_tx;
 	// ---- what came down the cable ----
 	int requests, lines;
 	char last_line[160];
@@ -121,6 +138,8 @@ int fake_take(uint8_t *b, int max);	// what the radio has answered since: up to 
 void fake_drop(void);			// ... thrown away unread
 int fake_waiting(void);
 void fake_tv_ptt(void);			// PTT is pressed on it while it sends something of ours
+void fake_sat(uint32_t norad, const char *name, const char *l1, const char *l2, uint32_t rx_hz, uint32_t tx_hz, int tone);	// one more in it
+void fake_sat_back(void);		// Back is pressed on it: it stops following
 // The radio's own doings
 void fake_msg_in(const char *from, const char *text);	// a message heard for us
 void fake_msg_end(int state);		// ours that is being sent ends: 2 delivered, 4 not delivered, 5 refused

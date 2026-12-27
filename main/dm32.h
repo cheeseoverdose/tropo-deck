@@ -7,8 +7,8 @@
 // it on the radio, the tests call it themselves.
 //
 // The radio and its channel, its GPS and what its navigation holds, its APRS (the beacon and the text messages), the
-// weather sentences a Kestrel's readings go down the cable as; pictures by slow scan TV both ways (dm32_tv.c), and
-// recordings sent on FM (dm32_say.c).
+// weather sentences a Kestrel's readings go down the cable as; pictures by slow scan TV both ways (dm32_tv.c),
+// recordings sent on FM (dm32_say.c), its track copied (dm32_trk.c), and its satellites (dm32_sat.c).
 #ifndef DM32_H
 #define DM32_H
 
@@ -126,7 +126,7 @@ uint32_t dm32_step(void);
 void dm32_view(dm_view_t *v);
 bool dm32_has(const char *feature);	// the radio's firmware says it has it (VERSION's features)
 // What a screen is showing, so that is asked for more often: a page's number, 0 none
-enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY };
+enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY, DMW_SATS };
 void dm32_watch(int what);
 
 // ---- Weather ------------------------------------------------------------------------------------------------------
@@ -288,5 +288,47 @@ void dm32_say_seen(void);
 // Speech at 8 kHz as the radio wants it: its rate, its band, a little compressed so that it carries, as loud as the channel
 // lets it be. NULL: no memory. *bytes: how long that is
 uint8_t *dm32_say_pack(const int16_t *pcm, uint32_t n, bool narrow, uint32_t *bytes);
+
+// ---- Satellites: the ones it holds, and having it follow one (dm32_sat.c) ------------------------------------------
+#define DM_SATS_MAX	10
+#define DM_SAT_NAME	48		// letters of a name, at the most
+typedef struct {
+	uint32_t norad;			// its catalog number
+	uint32_t epoch;			// what time its elements are for: seconds since 1970
+	uint32_t rx_hz, tx_hz;		// 0: the radio has no frequencies for it
+	uint16_t tone;			// tenths of a hertz; 0 none
+} dm_sat_t;
+enum { DMSAT_OFF, DMSAT_NOWHERE, DMSAT_BELOW, DMSAT_VISIBLE };	// the radio's own word: it can't place it (no fix), it isn't up, it is
+enum { DMSA_NONE, DMSA_STARTING, DMSA_STARTED, DMSA_STOPPING, DMSA_STOPPED, DMSA_FAILED };
+enum { DMSL_NONE, DMSL_GOING, DMSL_DONE, DMSL_FAILED };
+typedef struct {
+	bool said;			// the radio has said what its firmware can:
+	bool built, can;		// ... it tracks satellites; and can be told to from here
+	bool known;			// what it holds has been read
+	uint8_t n, most;
+	dm_sat_t sat[DM_SATS_MAX];	// in its own order
+	uint32_t serial;		// moves when that is something else
+	bool tracking;
+	uint32_t norad;			// ... this one; 0: one that isn't in the list that was read
+	uint8_t status;			// DMSAT_*
+	uint8_t ask;			// DMSA_*: how the last start or stop went
+	uint32_t ask_norad, ask_serial;
+	bool ask_self;			// nobody tapped it: the P4 asked by itself
+	char why[112];
+	uint8_t load;			// DMSL_*: how giving it others goes, or went
+	uint8_t pct;
+	char load_why[112];
+} dm_sats_t;
+void dm32_sats(dm_sats_t *s);
+void dm32_sat_track(uint32_t norad, bool self);
+void dm32_sat_stop(bool self);
+typedef struct {
+	uint32_t norad, epoch, rx_hz, tx_hz;
+	uint16_t tone;
+	char name[DM_SAT_NAME + 1], l1[70], l2[70];
+} dm_sat_rec_t;
+// These and no others are what it holds from then on. False: it is at that already, or these can't be
+bool dm32_sat_load(const dm_sat_rec_t *r, int n);
+void dm32_sat_seen(void);		// how the last one ended has been read
 
 #endif

@@ -145,6 +145,7 @@ void dm32_app_boot(void)
 	if (!hw_kv_get("dm32id", last_uid, sizeof(last_uid)) || last_uid[sizeof(last_uid) - 1])
 		last_uid[0] = 0;
 	dm_days_start(last_uid);
+	dm_sats_start();
 	cfg_load();
 	if (cfg.keep)
 		link_set(true);
@@ -1074,13 +1075,14 @@ static void co_show(scr_t *s)
 }
 
 // ---- More: the rest, each a page of its own ------------------------------------------------------------------------
-enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY };
+enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY, MO_SATS };
 
 static void more_draw(scr_t *s)
 {
 	(void)s;
 	ui_head("Tools");
 	ui_card();
+	dm_sats_row(MO_SATS);
 	ui_row(MO_SAY, 0, &(row_t){ .icon = IC_MIC, .label = "Voice on FM", .flags = R_NEXT });
 	ui_row(MO_APRS, 0, &(row_t){ .icon = IC_SEND, .label = "APRS beacon",
 				     .value = V.state == DM_READY && V.aprs.built ? V.aprs.call : "", .flags = R_NEXT });
@@ -1098,7 +1100,6 @@ static void more_draw(scr_t *s)
 		{ IC_STATIONS, "Packet radio", "Mailboxes, chat, voice memos" },
 		{ IC_MESSAGE, "DMR data", "Messages and files on DMR" },
 		{ IC_ANTENNA, "70 cm link", "To other Tropo radios" },
-		{ IC_SATELLITE, "Satellites", "Passes, and tracking one" },
 		{ IC_DOWNLOAD, "Firmware and codeplug", "Installing, backups, editing" },
 	};
 	ui_card();
@@ -1114,6 +1115,7 @@ static void more_tap(scr_t *s, int id, int arg)
 	(void)s;
 	(void)arg;
 	switch (id) {
+	case MO_SATS: dm_sats_open(); break;
 	case MO_SAY: dm_say_open(); break;
 	case MO_APRS: ui_push(&d_aprs); break;
 	case MO_WX: ui_push(&d_wx); break;
@@ -1382,6 +1384,7 @@ void dm32_app_poll(void)
 	dm_keep_poll();			// what was read or deleted is written down, and the track is where the card is)
 	const bool here = linked && V.state == DM_READY;
 	dm_days_poll(!here ? "" : V.uid[0] ? V.uid : "radio");
+	dm_sats_poll();
 	if (here && V.uid[0] && strcmp(V.uid, last_uid)) {	// (whose track is shown when there is no radio)
 		snprintf(last_uid, sizeof(last_uid), "%s", V.uid);
 		hw_kv_set("dm32id", last_uid, sizeof(last_uid));

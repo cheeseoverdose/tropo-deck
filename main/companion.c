@@ -6,6 +6,7 @@
 #include "companion.h"
 #if KD_TDP4
 #include "p4/photo.h"
+#include "p4/sats.h"
 #endif
 #include "app.h"
 #include "wspr_svc.h"
@@ -589,6 +590,9 @@ size_t companion_json(char *buf, size_t max)
 
 #if KD_TDP4
 	jb_fmt(&j, ",\"photos\":%d", photo_count());
+	sats_state_t sats;
+	sats_state(&sats);
+	jb_fmt(&j, ",\"sats\":{\"sets\":%d,\"newest\":%lu}", sats.sets, (unsigned long)sats.newest);
 #endif
 	// the files that came: the card is read outside the lock
 	bool card = hw_sd_ok();

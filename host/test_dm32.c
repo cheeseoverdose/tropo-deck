@@ -7,8 +7,9 @@
 // weather, pictures (slow scan TV) and voice both sent and, for pictures, heard; and the cable pulled out or the radio
 // switched off in the middle of each.
 //
-//   test_dm32 [navSim]   navSim: Tropo's own tests/host/navSim, the radio's real navigation behind its real debug
-//                        link, on a pipe: the same client reads it, when its path is given
+//   test_dm32 [navSim [satSim]]   navSim: Tropo's own tests/host/navSim, the radio's real navigation behind its real debug
+//                        link, on a pipe: the same client reads it, when its path is given. satSim: its real store of
+//                        satellites behind its real command, the same way (sat_sim.c, which says how it is built)
 #include "dm32.h"
 #include "fake_dm32.h"
 #include "tv_tone.h"
@@ -1310,12 +1311,12 @@ static void copy_all(void)
 	}
 }
 
-static void test_navsim(const char *path)
+static bool sim_start(const char *path)
 {
 	int to[2], from[2];
 	if (pipe(to) || pipe(from)) {
 		bad++;
-		return;
+		return false;
 	}
 	sim_pid = fork();
 	if (sim_pid == 0) {
@@ -1334,6 +1335,20 @@ static void test_navsim(const char *path)
 		       .cable = s_cable };
 	dm32_init(&hw);
 	dm32_want(true);
+	return true;
+}
+
+static void sim_stop(void)
+{
+	close(sim_in);
+	close(sim_out);
+	waitpid(sim_pid, NULL, 0);
+}
+
+static void test_navsim(const char *path)
+{
+	if (!sim_start(path))
+		return;
 	dm32_watch(DMW_GPS);
 	for (uint32_t t0 = real_ms(); real_ms() - t0 < 4000;) {
 		usleep(dm32_step() * 1000);
@@ -1408,10 +1423,8 @@ static void test_navsim(const char *path)
 	CHECK(!any && ncopy >= all - (b - a) && copy[a].t >= tb && copy[a].seg);
 	printf("navSim: %d of them deleted from it, %d left\n", b - a, ncopy);
 	dm32_trk_to(NULL, NULL);
-	close(sim_in);
-	close(sim_out);
 	kill(sim_pid, SIGTERM);
-	waitpid(sim_pid, NULL, 0);
+	sim_stop();
 }
 
 // The messages over a restart of this side: as a file's bytes, and back
@@ -1557,6 +1570,344 @@ static void test_kept(void)
 	CHECK(dm32_msgs(M, DM_MSGS_MAX) == DM_MSGS_MAX - 8 && FK.nmsg == 0);
 }
 
+// ---- Its satellites -----------------------------------------------------------------------------------------------
+static dm_sats_t Q;
+static void sats(void) { look(); dm32_sats(&Q); }
+
+// A set of elements that can be: an orbit like the space station's, with this catalog number
+static void elements(dm_sat_rec_t *r, uint32_t norad, const char *name, uint32_t rx, uint32_t tx, int tone)
+{
+	memset(r, 0, sizeof(*r));
+	r->norad = norad;
+	r->rx_hz = rx;
+	r->tx_hz = tx;
+	r->tone = (uint16_t)tone;
+	r->epoch = 1797854400u;			// 2026-12-21 12:00 UTC
+	snprintf(r->name, sizeof(r->name), "%s", name);
+	snprintf(r->l1, sizeof(r->l1), "1 %05uU 98067A   26355.50000000  .00001000  00000-0  10000-3 0  999", (unsigned)norad % 100000u);
+	snprintf(r->l2, sizeof(r->l2), "2 %05u  51.6400 %03u.0000 0005000  10.0000  20.0000 15.5000000012345", (unsigned)norad % 100000u,
+		 (unsigned)norad % 360u);
+	for (int k = 0; k < 2; k++) {
+		char *l = k ? r->l2 : r->l1;
+		int sum = 0;
+		for (int i = 0; i < 68; i++)
+			sum += l[i] >= '0' && l[i] <= '9' ? l[i] - '0' : l[i] == '-';
+		l[68] = (char)('0' + sum % 10);
+		l[69] = 0;
+	}
+}
+
+static void put_in(const dm_sat_rec_t *r) { fake_sat(r->norad, r->name, r->l1, r->l2, r->rx_hz, r->tx_hz, r->tone); }
+static bool holds(const dm_sat_rec_t *r, int n)	// these and no others, as they were sent
+{
+	if (FK.nsat != n)
+		return false;
+	int same = 0;
+	for (int i = 0; i < n; i++)
+		for (int k = 0; k < n; k++)
+			same += FK.sat[k].norad == r[i].norad && FK.sat[k].epoch == r[i].epoch && FK.sat[k].rx_hz == r[i].rx_hz &&
+				FK.sat[k].tx_hz == r[i].tx_hz && FK.sat[k].tone == r[i].tone && !strcmp(FK.sat[k].name, r[i].name) &&
+				!strcmp(FK.sat[k].l1, r[i].l1) && !strcmp(FK.sat[k].l2, r[i].l2);
+	return same == n;
+}
+
+static void test_sats(void)
+{
+	static dm_sat_rec_t R[11];
+	static const char *const names[11] = { "ISS", "SO-50", "AO-91", "AO-123", "PO-101", "RS95S", "CAS-3H", "TEVEL2-1", "SONATE-2",
+					       "A name as long as the radio has any room for, 48", "one more" };
+	static const uint32_t ids[11] = { 25544, 27607, 43017, 61781, 43678, 67291, 40908, 63217, 59112, 7, 99999 };
+	for (int i = 0; i < 11; i++)
+		elements(&R[i], ids[i], names[i], 437800000u - 25000u * (uint32_t)i, 145990000u - 5000u * (uint32_t)i, i % 3 ? 670 : 0);
+	// a radio that has none, and one with three; one with elements alone
+	fresh();
+	sats();
+	CHECK(Q.built && Q.can && Q.known && Q.n == 0 && Q.most == 10 && !Q.tracking);
+	put_in(&R[0]);
+	put_in(&R[1]);
+	put_in(&R[2]);
+	FK.sat[2].rx_hz = 0;
+	cable = DMC_NONE;
+	run(1000);
+	sats();
+	CHECK(!Q.known && !Q.built && Q.n == 0);
+	cable = DMC_SERIAL;
+	run(3000);
+	sats();
+	CHECK(Q.known && Q.n == 3 && Q.sat[0].norad == 25544 && Q.sat[0].rx_hz == 437800000u && Q.sat[0].tx_hz == 145990000u && Q.sat[0].tone == 0);
+	CHECK(Q.sat[1].norad == 27607 && Q.sat[1].tone == 670 && Q.sat[1].epoch == R[1].epoch && Q.sat[2].rx_hz == 0);
+	// it is told to follow one, and does; and to stop, and has its channel back
+	const uint32_t rx = FK.rx_hz, tx = FK.tx_hz;
+	dm32_sat_track(27607, false);
+	sats();
+	CHECK(Q.ask == DMSA_STARTING && Q.ask_norad == 27607);
+	run(2000);
+	sats();
+	CHECK(Q.ask == DMSA_STARTED && Q.tracking && Q.norad == 27607 && Q.status >= DMSAT_BELOW && !Q.why[0]);
+	CHECK(FK.sat_on && FK.sat[FK.sat_at].norad == 27607 && V.radio.rx_hz / 1000000u == 437 && V.radio.rx_hz != rx);
+	int views = FK.seen[DL_GET_VIEW];
+	run(10000);
+	CHECK(FK.seen[DL_GET_VIEW] - views >= 5);	// its view is looked at more often while it does
+	dm32_sat_track(25544, false);		// another in its place
+	run(2000);
+	sats();
+	CHECK(Q.ask == DMSA_STARTED && Q.norad == 25544);
+	dm32_sat_stop(false);
+	run(2000);
+	sats();
+	CHECK(Q.ask == DMSA_STOPPED && !Q.tracking && Q.norad == 0 && FK.rx_hz == rx && FK.tx_hz == tx && !FK.sat_on);
+	// one that is picked on the radio itself is seen too, and one that was put in since: its list is read again, once
+	dm_sat_rec_t late;
+	elements(&late, 70000, "NEW", 436500000, 145900000, 0);
+	put_in(&late);
+	FK.sat_on = true;
+	FK.sat_at = 3;
+	FK.sat_was_rx = rx;
+	FK.sat_was_tx = tx;
+	int lists = FK.seen[DL_SATELLITE];
+	run(12000);
+	sats();
+	CHECK(Q.tracking && Q.norad == 70000 && Q.n == 4);
+	run(12000);
+	CHECK(FK.seen[DL_SATELLITE] - lists == 3);
+	fake_sat_back();
+	run(4000);
+	sats();
+	CHECK(!Q.tracking);
+	// it says no, or takes it and nothing comes of it: why is said
+	dm32_sat_track(43678, false);
+	run(2000);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && strstr(Q.why, "isn't in the radio"));
+	dm32_sat_track(43017, false);
+	run(2000);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && strstr(Q.why, "no frequencies"));
+	FK.sat_deaf = true;
+	dm32_sat_track(25544, true);
+	run(4000);
+	sats();
+	CHECK(Q.ask == DMSA_STARTING && Q.ask_self);
+	run(4000);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && strstr(Q.why, "scans") && !Q.tracking);
+	FK.sat_deaf = false;
+	dm32_sat_track(25544, false);
+	run(2000);
+	FK.sat_stuck = true;
+	dm32_sat_stop(false);
+	run(8000);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && strstr(Q.why, "Back") && Q.tracking);
+	FK.sat_stuck = false;
+	// none of it while it follows one, and once it is stopped all of them: these and no others
+	CHECK(dm32_sat_load(R, 10));
+	run(1000);
+	sats();
+	CHECK(Q.load == DMSL_FAILED && strstr(Q.load_why, "following") && FK.nsat == 4);
+	dm32_sat_stop(false);
+	run(2000);
+	CHECK(!dm32_sat_load(R, 0) && !dm32_sat_load(R, 11));
+	CHECK(dm32_sat_load(R, 10) && !dm32_sat_load(R, 10));
+	sats();
+	CHECK(Q.load == DMSL_GOING);
+	dm32_sat_track(25544, false);		// (nothing else of the kind meanwhile)
+	run(60);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && strstr(Q.why, "being given"));
+	uint32_t t0 = t_ms;
+	while (Q.load == DMSL_GOING && t_ms - t0 < 20000) {
+		run(20);
+		sats();
+	}
+	CHECK(Q.load == DMSL_DONE && Q.pct == 100 && holds(R, 10) && Q.n == 10 && Q.sat[0].norad == 7 && Q.sat[9].norad == 67291);
+	CHECK(t_ms - t0 < 4000);
+	dm32_sat_seen();
+	sats();
+	CHECK(Q.load == DMSL_NONE);
+	// one alone, and in a firmware that takes them the older way
+	CHECK(dm32_sat_load(R + 3, 1));
+	run(3000);
+	sats();
+	CHECK(Q.load == DMSL_DONE && holds(R + 3, 1));
+	FK.sat_version = 5;
+	CHECK(dm32_sat_load(R, 4));
+	run(3000);
+	sats();
+	CHECK(Q.load == DMSL_DONE && holds(R, 4));
+	CHECK(dm32_sat_load(R, 5));
+	run(3000);
+	sats();
+	CHECK(Q.load == DMSL_FAILED && strstr(Q.load_why, "update Tropo") && holds(R, 4));
+	FK.sat_version = 7;
+	// answers lost and late, busy, garbled: it gets there all the same, or says that it didn't, and never a part of them
+	srand(5);
+	int done = 0, failed_ = 0;
+	for (int k = 0; k < 400; k++) {
+		const int n = 1 + rand() % 10, from = rand() % (11 - n), had = FK.nsat;
+		static uint8_t before[sizeof(FK.sat)];
+		memcpy(before, FK.sat, sizeof(before));
+		CHECK(dm32_sat_load(R + from, n));
+		sats();
+		for (t0 = t_ms; Q.load == DMSL_GOING && t_ms - t0 < 60000;) {
+			run(20 + (uint32_t)rand() % 60);
+			if (rand() % 20 == 0)
+				FK.drop = 1 + rand() % 2;
+			if (rand() % 30 == 0)
+				FK.garble = 1;
+			if (rand() % 40 == 0)
+				FK.stale = 1;
+			if (rand() % 60 == 0)
+				FK.busy = 1 + rand() % 3;
+			if (rand() % 60 == 0)
+				FK.corrupt_request = 1;
+			if (rand() % 90 == 0)
+				FK.sat_refuse = 1 + rand() % 3;
+			sats();
+		}
+		FK.drop = FK.garble = FK.stale = FK.busy = FK.corrupt_request = FK.sat_refuse = 0;
+		if (Q.load == DMSL_DONE) {
+			CHECK(holds(R + from, n));
+			done++;
+		} else {
+			CHECK(Q.load == DMSL_FAILED && Q.load_why[0]);
+			CHECK(holds(R + from, n) || (FK.nsat == had && !memcmp(before, FK.sat, sizeof(before))));
+			failed_++;
+		}
+		run(8000);
+		sats();
+		CHECK(V.state == DM_READY);
+	}
+	CHECK(done > 250 && failed_ > 0);
+	// the cable out in the middle of it: what it has is what it had, and that is said
+	CHECK(dm32_sat_load(R, 3));
+	run(3000);
+	CHECK(dm32_sat_load(R, 10));
+	run(200);
+	cable = DMC_NONE;
+	run(500);
+	sats();
+	CHECK(Q.load == DMSL_FAILED && strstr(Q.load_why, "stopped answering") && holds(R, 3) && !dm32_sat_load(R, 10));
+	cable = DMC_SERIAL;
+	run(3000);
+	CHECK(dm32_sat_load(R, 10));
+	run(4000);
+	sats();
+	CHECK(Q.load == DMSL_DONE && holds(R, 10));
+	// ... and of a start
+	dm32_sat_track(25544, false);
+	run(100);
+	cable = DMC_NONE;
+	run(1000);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && !Q.tracking);
+	cable = DMC_SERIAL;
+	run(13000);
+	sats();
+	CHECK(Q.tracking && Q.norad == 25544);		// (it did start: that is seen once it answers again)
+	dm32_sat_stop(true);
+	run(2000);
+	// something else of ours on the air
+	CHECK(dm32_say_send(calloc(1, 3000), 3000));
+	run(500);
+	dm32_sat_track(25544, false);
+	run(100);
+	CHECK(dm32_sat_load(R, 2));
+	run(1000);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && strstr(Q.why, "voice") && Q.load == DMSL_FAILED && strstr(Q.load_why, "voice") && holds(R, 10));
+	// firmware without satellites, and one that can't be told to
+	fresh();
+	FK.has_sats = false;
+	snprintf(FK.features, sizeof(FK.features), "FM,APRS");
+	cable = DMC_NONE;
+	run(500);
+	cable = DMC_SERIAL;
+	lists = FK.seen[DL_SATELLITE];
+	run(20000);
+	sats();
+	CHECK(!Q.built && !Q.can && !Q.known && FK.seen[DL_SATELLITE] == lists);
+	dm32_sat_track(25544, false);
+	run(300);
+	CHECK(dm32_sat_load(R, 2));
+	run(1000);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && strstr(Q.why, "no satellite tracking") && Q.load == DMSL_FAILED && Q.load_why[0]);
+	fresh();
+	put_in(&R[0]);
+	FK.has_sat_track = false;
+	snprintf(FK.features, sizeof(FK.features), "FM,APRS,SATELLITE_TLE");
+	cable = DMC_NONE;
+	run(500);
+	cable = DMC_SERIAL;
+	run(3000);
+	dm32_sat_track(25544, false);
+	run(500);
+	sats();
+	CHECK(Q.built && !Q.can && Q.known && Q.n == 1 && Q.ask == DMSA_FAILED && strstr(Q.why, "can't be told"));
+	CHECK(dm32_sat_load(R, 2));
+	run(3000);
+	sats();
+	CHECK(Q.load == DMSL_DONE && holds(R, 2));
+}
+
+// ... and the radio's real store of them behind its real command (sat_sim.c), when that is given
+static void test_satsim(const char *path)
+{
+	static dm_sat_rec_t R[10];
+	for (int i = 0; i < 10; i++)
+		elements(&R[i], 90001u - 7u * (uint32_t)i, i ? "TEVEL2-4" : "Forty-eight letters are the most a name can have",
+			 i & 1 ? 145960000u : 437800000u, i & 1 ? 435250000u : 145990000u, i % 3 ? 670 : 0);
+	if (!sim_start(path))
+		return;
+	steps(1500);
+	sats();
+	CHECK(V.state == DM_READY && Q.built && Q.can && Q.known && Q.most == 10 && Q.n == 0);
+	for (int k = 0; k < 4; k++) {
+		static const int many[4] = { 10, 5, 4, 1 };
+		const int n = many[k];
+		CHECK(dm32_sat_load(R, n));
+		sats();
+		const uint32_t t0 = real_ms();
+		while (Q.load == DMSL_GOING && real_ms() - t0 < 9000) {
+			steps(10);
+			sats();
+		}
+		printf("satSim: %d of them loaded in %u ms%s%s\n", n, (unsigned)(real_ms() - t0), Q.load_why[0] ? ": " : "", Q.load_why);
+		CHECK(Q.load == DMSL_DONE && Q.n == n);
+		int same = 0;
+		for (int i = 0; i < n; i++)
+			for (int j = 0; j < Q.n; j++)
+				same += Q.sat[j].norad == R[i].norad && Q.sat[j].epoch == R[i].epoch && Q.sat[j].rx_hz == R[i].rx_hz &&
+					Q.sat[j].tx_hz == R[i].tx_hz && Q.sat[j].tone == R[i].tone;
+		CHECK(same == n);
+	}
+	// one that it can't have: a frequency outside its bands. It says no, and has what it had
+	dm_sat_rec_t odd = R[1];
+	odd.tx_hz = 29400000;
+	CHECK(dm32_sat_load(&odd, 1));
+	for (const uint32_t t0 = real_ms(); real_ms() - t0 < 4000;) {
+		steps(50);
+		sats();
+		if (Q.load != DMSL_GOING)
+			break;
+	}
+	CHECK(Q.load == DMSL_FAILED && Q.n == 1 && Q.sat[0].norad == R[0].norad);
+	dm32_sat_track(R[0].norad, false);
+	steps(1500);
+	sats();
+	CHECK(Q.ask == DMSA_STARTED && Q.tracking && Q.norad == R[0].norad);
+	dm32_sat_stop(false);
+	steps(1500);
+	sats();
+	CHECK(Q.ask == DMSA_STOPPED && !Q.tracking);
+	dm32_sat_track(12345, false);
+	steps(500);
+	sats();
+	CHECK(Q.ask == DMSA_FAILED && Q.why[0]);
+	sim_stop();
+}
+
 int main(int argc, char **argv)
 {
 	test_link();
@@ -1567,12 +1918,15 @@ int main(int argc, char **argv)
 	test_aprs();
 	test_tv();
 	test_say();
+	test_sats();
 	test_bad_cable();
 	free(track);
 	if (argc > 1)
 		test_navsim(argv[1]);
 	else
 		printf("dm32: Tropo's own navSim wasn't given: not run against it\n");
+	if (argc > 2)
+		test_satsim(argv[2]);
 	printf("dm32: %d checks, %d failed\n", checks, bad);
 	return bad != 0;
 }

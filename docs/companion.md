@@ -69,6 +69,13 @@ newest first, 24 at a time. Tap one to see it whole, with when and where it was 
 file, place and all, on the phone, and **Delete** takes it off the radio. Taking photos and sending them to stations is
 done on the radio's own screen (`docs/t-display-p4.md`); one that is on the phone goes with **Send a file**.
 
+## Satellites (T-Display P4)
+
+The **Satellites** card gives a P4 the elements of their orbits, which it needs to say when they pass
+(`docs/t-display-p4.md`, **Satellites**): choose AMSAT's file of them, or paste its text, and **Give them to the radio**. It
+says how many the radio has and how old the newest are. The phone can't fetch them while it is on the radio's Wi-Fi: save
+`www.amsat.org/tle/daily-bulletin.txt` before you join it.
+
 ## CW and WSPR
 
 The same page has a **CW** card (turn CW mode on, hear it as a tone, see it decoded, key text: `docs/cw.md`) and a

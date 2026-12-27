@@ -12,6 +12,7 @@
 #include "p4/tcache.h"
 #include "p4/dmapp.h"
 #include "p4/dmtrk.h"
+#include "p4/sats.h"
 #include "tv_tone.h"
 #include "p4/deep.h"
 #include "p4/sea3d.h"
@@ -256,13 +257,21 @@ static bool press_(int line, int id, int arg)	// the thing with this number, whe
 	return true;
 }
 
+static void rest(void)			// a list that is going comes to rest: a finger on one that hasn't only stops it
+{
+	for (int i = 0, at = -1; i < 20 && ui_scrolled() != at; i++) {
+		at = ui_scrolled();
+		run(i ? 200 : 1300);
+	}
+}
+
 // Tapped after scrolling down to it
 static bool reach(int id, int arg)
 {
 	int x, y;
 	for (int i = 0; i < 12 && (!ui_find(id, arg, &x, &y) || y > ui_low() - 30); i++)
 		drag_at(270, 900, 270, 560, 260);
-	run(1300);			// it has come to rest: a finger on a list that is going only stops it
+	rest();
 	return press(id, arg);
 }
 
@@ -502,7 +511,7 @@ static void keyed(const char *name)
 		ui_try_key(KB_TAB, 0);
 	if (!ui_mark_at(&id, &arg, box))
 		ui_try_key(K_DOWN, mods);
-	if (!ui_mark_at(&id, &arg, box))	// (and one with nothing to press has its bar)
+	for (int i = 0; i < 4 && !ui_mark_at(&id, &arg, box); i++)	// (and one with nothing to press has its bar: once it is at its top again)
 		ui_try_key(K_UP, mods);
 	if (ui_mark_at(&id, &arg, box)) {
 		met[0] = (what_t){ id, arg };
@@ -3571,6 +3580,340 @@ static void test_dm32_days(void)
 	fake_track_clear();
 }
 
+// ---- Satellites: made up, on orbits like theirs, so that each passes when it is wanted to ----------------------------
+static void two_lines(char l1[80], char l2[80], uint32_t norad, double day, double incl, double node, double ma, double motion)
+{
+	snprintf(l1, 80, "1 %05uU 98067A   26%012.8f  .00001000  00000-0  10000-3 0  999", (unsigned)norad, day);
+	snprintf(l2, 80, "2 %05u %8.4f %8.4f 0005000   0.0000 %8.4f %11.8f12345", (unsigned)norad, incl, node, ma, motion);
+	for (int k = 0; k < 2; k++) {
+		char *l = k ? l2 : l1;
+		int sum = 0;
+		for (int i = 0; i < 68; i++)
+			sum += l[i] >= '0' && l[i] <= '9' ? l[i] - '0' : l[i] == '-';
+		l[68] = (char)('0' + sum % 10);
+		l[69] = 0;
+	}
+}
+
+// ... one that is this high at its top, so many seconds from now
+static void passing(char l1[80], char l2[80], uint32_t norad, double incl, double motion, double in_s, float high)
+{
+	const double day = floor((sats_now() - 1767225600.0) / 86400.0) + 0.5, t = sats_now() + in_s;	// (elements of the noon before)
+	sat_place_t at;
+	double best = 1e9, node = 0, ma = 0;
+	sat_place(&at, FK.lat / 1e7, FK.lon / 1e7, 300);
+	for (double step = 4, n0 = 0, m0 = 0, wide = 360; step > 0.01; n0 = node - step, m0 = ma - step, wide = 2 * step, step /= 4)
+		for (double n = n0; n < n0 + wide; n += step)
+			for (double m = m0; m < m0 + wide; m += step) {
+				sat_rec_t r;
+				sat_look_t l;
+				two_lines(l1, l2, norad, day, incl, fmod(n + 720, 360), fmod(m + 720, 360), motion);
+				if (!sat_read(l1, l2, &r) || !sat_look(&r, &at, t, &l))
+					continue;
+				const double off = fabs((double)(l.el - high)) + 20 * fabs((double)l.rate);
+				if (off < best)
+					best = off, node = n, ma = m;
+			}
+	two_lines(l1, l2, norad, day, incl, fmod(node + 720, 360), fmod(ma + 720, 360), motion);
+}
+
+static void clock_on(int s)		// later, for everybody
+{
+	gps_says(true, sky.lat, sky.lon, t_now() + s, sky.alt, sky.knots);
+	gps_poll();
+	navigate_poll(hw_ms());
+	FK.time = app_time();
+	run(2500);
+}
+
+static void sats_ready(void)		// the passes that are looked at have been worked out
+{
+	for (int i = 0; i < 100 && (i < 3 || sats_waiting()); i++)
+		run(100);
+	run(1200);
+}
+
+static void go_to_sat(int sat)		// its page, from the list, wherever it is in that
+{
+	ui_scroll_to(0);
+	run(300);
+	reach(10, sat);
+	run(300);
+}
+
+static void test_dm32_sats(void)
+{
+	static char t[20000], l1[80], l2[80];
+	int x, y, n = 0;
+	dm_sats_t q;
+	sat_pass_t p;
+	const uint32_t was_time = FK.time;
+	const uint8_t was_night = S.night;
+	press(O_TAB, 4);
+	run(200);
+	shot("r0_dm32_more");
+	// none yet: what they are for is said, and how to put them in
+	press(6, -1);
+	run(1500);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Satellites") && ui_find(15, -1, &x, &y));
+	shot("r1_dm32_sats_none");
+	press(15, -1);
+	run(300);
+	shot("r2_dm32_elements_none");
+	press(O_BACK, -1);
+	// a file of them on the card, as AMSAT's comes: read at once when it is asked for
+	static const struct { const char *name; uint32_t norad; double incl, motion, in_s; float high; } o[] = {
+		{ "SO-50", 27607, 64.55, 14.76, 900, 52 }, { "ISS", 25544, 51.64, 15.5, 5200, 71 }, { "AO-91", 43017, 97.7, 14.8, 9000, 33 },
+		{ "AO-123", 61781, 97.4, 15.2, 12800, 84 }, { "PO-101", 43678, 97.9, 14.9, 20000, 24 }, { "RS95S", 67291, 97.5, 15.1, 26000, 61 },
+		{ "CAS-3H", 40908, 97.5, 15.1, 31000, 47 }, { "TEVEL2-1", 63217, 97.4, 15.2, 34000, 40 }, { "RS-44", 44909, 82.5, 12.8, 15000, 66 },
+		{ "FO-29", 24278, 98.6, 13.53, 22000, 44 }, { "AO-07", 7530, 101.99, 12.536, 28000, 37 }, { "JO-97", 43803, 97.6, 15.0, 36000, 55 },
+		{ "SONATE-2", 59112, 97.5, 15.1, 40000, 29 }, { "XW-4", 54816, 42.0, 15.6, 8000, 45 },
+	};
+	n += sprintf(t, "SB KEPS @ AMSAT $ORB26354.N\r\n2Line Orbital Elements 26354.AMSAT\r\n\r\n");
+	for (size_t i = 0; i < sizeof(o) / sizeof(o[0]); i++) {
+		passing(l1, l2, o[i].norad, o[i].incl, o[i].motion, o[i].in_s, o[i].high);
+		n += sprintf(t + n, "%s\r\n%s\r\n%s\r\n", o[i].name, l1, l2);
+	}
+	two_lines(l1, l2, 40931, floor((sats_now() - 1767225600.0) / 86400.0), 6.0, 100, 100, 14.77);
+	n += sprintf(t + n, "IO-86\r\n%s\r\n%s\r\n", l1, l2);
+	two_lines(l1, l2, 43700, floor((sats_now() - 1767225600.0) / 86400.0), 0.02, 100, 100, 1.0027);
+	n += sprintf(t + n, "QO-100\r\n%s\r\n%s\r\n/EX\r\n", l1, l2);
+	char path[200];
+	snprintf(path, sizeof(path), "%s/sat", hw_sd_root());
+	mkdir(path, 0777);
+	snprintf(path, sizeof(path), "%s/sat/daily-bulletin.txt", hw_sd_root());
+	FILE *f = fopen(path, "wb");
+	CHECK(f && fwrite(t, 1, (size_t)n, f) == (size_t)n);
+	fclose(f);
+	press(15, -1);
+	run(600);
+	sats_state_t st;
+	sats_state(&st);
+	CHECK(st.sets == 16 && st.card == SATS_CARD_READ && st.fed.changed == 16);
+	shot("r3_dm32_elements");
+	reach(3, -1);
+	CHECK(ui_sheet_up());
+	shot("r4_dm32_lowest_pass");
+	press(O_SHEET, 2);
+	press(O_BACK, -1);
+	sats_ready();
+	CHECK(sats_next(sats_of(27607), &p) == SN_PASS && fabs(p.tca - sats_now() - 900) < 60 && fabsf(p.top - 52) < 10);
+	shot("r5_dm32_sats");
+	CHECK(ui_find(10, sats_of(27607), &x, &y));
+	int yi;
+	CHECK(!ui_find(10, sats_of(25544), &x, &yi) || yi > y);		// (the first to come is the first in the list)
+	for (int i = 0; i < 2; i++) {
+		press(5 - 3 * i, -1);		// all of them; the linear ones
+		sats_ready();
+		shot(i ? "r7_dm32_sats_linear" : "r6_dm32_sats_all");
+	}
+	press(1, -1);
+	sats_ready();
+	// one of them: its pass across the sky, what it has on the air, what Doppler does, the passes of two days
+	go_to_sat(sats_of(27607));
+	sats_ready();
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "SO-50"));
+	shot("r8_dm32_so50");
+	drag_at(270, 1000, 270, 300, 500);
+	run(1500);
+	shot("r9_dm32_so50_2");
+	drag_at(270, 1000, 270, 250, 500);
+	run(1500);
+	shot("ra_dm32_so50_3");
+	reach(4, 2);				// another of its passes is shown
+	run(400);
+	shot("rb_dm32_so50_other_pass");
+	// off the ten and on it again
+	reach(3, 0);
+	run(200);
+	CHECK(strstr(ui_toast_text(), "off the radio's ten"));
+	press(3, 0);
+	run(200);
+	CHECK(strstr(ui_toast_text(), "Added"));
+	run(2700);
+	// frequencies of your own for it, and back to the list's
+	reach(5, -1);
+	run(200);
+	CHECK(ui_depth() == 4);
+	shot("rc_dm32_own_frequencies");
+	press(3, -1);
+	run(200);
+	press(1, 7);
+	press(1, 4);
+	press(2, -1);
+	press(1, 4);
+	shot("rd_dm32_own_tone");
+	press(O_BACK, -1);
+	run(200);
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	// the ten: none of them in the radio; loaded, all of them are
+	press(12, -1);
+	run(400);
+	CHECK(ui_depth() == 3 && FK.nsat == 0);
+	shot("re_dm32_ten");
+	reach(1, -1);
+	CHECK(ui_sheet_up());
+	shot("rf_dm32_ten_load");
+	press(O_YES, -1);
+	dm32_sats(&q);
+	CHECK(q.load == DMSL_GOING);
+	shot("rg_dm32_ten_going");
+	run(3000);
+	dm32_sats(&q);
+	CHECK(q.load == DMSL_DONE && FK.nsat == 7 && q.n == 7);
+	drag_at(270, 400, 270, 900, 300);
+	run(1000);
+	shot("rh_dm32_ten_loaded");
+	press(O_BACK, -1);
+	// the radio is told to follow one, before it is up; and to stop
+	const uint32_t rx = FK.rx_hz, tx = FK.tx_hz;
+	go_to_sat(sats_of(27607));
+	run(1200);
+	reach(1, -1);
+	run(3000);
+	dm32_sats(&q);
+	CHECK(q.tracking && q.norad == 27607 && q.status == DMSAT_BELOW && FK.sat_on && FK.rx_hz == 436795000 && FK.tx_hz == 145850000);
+	run(3000);
+	shot("ri_dm32_following_below");
+	clock_on(900);				// ... until it is at its top
+	run(2500);
+	dm32_sats(&q);
+	CHECK(q.status == DMSAT_VISIBLE);
+	for (int i = 0; i < 4; i++)
+		drag_at(270, 400, 270, 1000, 200);
+	run(1500);
+	shot("rj_dm32_following_up");
+	reach(2, -1);
+	run(3000);
+	dm32_sats(&q);
+	CHECK(!q.tracking && q.ask == DMSA_STOPPED && FK.rx_hz == rx && FK.tx_hz == tx);
+	press(O_BACK, -1);
+	// by itself: asked first. The one that is up is gone to at once, and its owner's Stop is the end of that pass
+	press(11, -1);
+	CHECK(ui_sheet_up());
+	shot("rk_dm32_by_itself");
+	press(O_YES, -1);
+	for (int i = 0; i < 80; i++) {
+		run(100);
+		dm32_sats(&q);
+		if (q.tracking)
+			break;
+	}
+	run(200);
+	CHECK(q.tracking && q.norad == 27607 && q.ask_self && ui_find(O_BANNER, -1, &x, &y));
+	shot("rl_dm32_by_itself_went");
+	run(4000);
+	shot("rm_dm32_sats_following");
+	ui_scroll_to(0);
+	run(200);
+	press(14, -1);
+	run(6000);
+	dm32_sats(&q);
+	CHECK(!q.tracking && FK.rx_hz == rx);
+	shot("rn_dm32_pass_stopped");
+	clock_on(700);				// it has set. The next is the space station's: gone to as it rises, and left as it sets
+	run(3000);
+	dm32_sats(&q);
+	CHECK(!q.tracking);
+	const int iss = sats_of(25544);
+	CHECK(sats_next(iss, &p) == SN_PASS && p.aos > sats_now());
+	press(O_APPS, 0);			// (from another app as well, with the port left on)
+	run(500);
+	press(1, 1);
+	run(500);
+	press(6, -1);
+	run(200);
+	press(O_APPS, 0);
+	run(500);
+	press(1, 0);
+	run(500);
+	CHECK(!dm32_app_up() && dm32_app_linked());
+	clock_on((int)(p.aos - sats_now()) - 20);
+	dm32_sats(&q);
+	CHECK(!q.tracking);
+	for (int i = 0; i < 40 && !q.tracking; i++) {
+		FK.time = app_time();
+		run(1000);
+		dm32_sats(&q);
+	}
+	CHECK(q.tracking && q.norad == 25544 && sats_now() >= p.aos && sats_now() < p.aos + 20 && ui_find(O_BANNER, -1, &x, &y));
+	shot("ro_dm32_iss_is_up");
+	press(O_BANNER, -1);
+	run(1500);
+	CHECK(dm32_app_up() && !strcmp(ui_top()->title, "Satellites"));
+	shot("rp_dm32_iss_from_banner");
+	clock_on((int)(p.los - sats_now()) + 5);
+	for (int i = 0; i < 30 && q.tracking; i++) {
+		FK.time = app_time();
+		run(1000);
+		dm32_sats(&q);
+	}
+	CHECK(!q.tracking && FK.rx_hz == rx && FK.tx_hz == tx && sats_now() > p.los);
+	// one that is picked on the radio itself shows here too, and Back on the radio ends it
+	press(11, -1);				// (not by itself any more)
+	run(300);
+	FK.sat_ask = 2 + 1;
+	FK.sat_ask_ms = FK.ms;
+	run(6000);
+	dm32_sats(&q);
+	CHECK(q.tracking);
+	fake_sat_back();
+	run(6000);
+	dm32_sats(&q);
+	CHECK(!q.tracking);
+	// it says no: why is there to read
+	FK.sat_deaf = true;
+	sats_ready();
+	go_to_sat(sats_of(43017));
+	run(1000);
+	reach(1, -1);
+	run(9000);
+	shot("rq_dm32_not_followed");
+	FK.sat_deaf = false;
+	press(O_BACK, -1);
+	// in red, for the night
+	S.night = 1;
+	d_theme(true);
+	go_to_sat(sats_of(61781));
+	sats_ready();
+	shot("rr_dm32_ao123_night");
+	S.night = was_night;
+	d_theme(was_night);
+	press(O_BACK, -1);
+	// one that never comes this far south, one that stands still, one that isn't in the list
+	ui_scroll_to(0);
+	run(200);
+	press(5, -1);
+	sats_ready();
+	for (int i = 0; i < 80 && (!ui_find(10, sats_of(54816), &x, &y) || y > ui_low() - 30); i++) {
+		drag_at(270, 1000, 270, 300, 160);
+		run(400);
+	}
+	run(1500);
+	shot("rs_dm32_sats_all_end");
+	press(10, sats_of(54816));
+	run(1500);
+	CHECK(!strcmp(ui_top()->title, "XW-4"));
+	shot("rs_dm32_elements_only");
+	press(O_BACK, -1);
+	ui_scroll_to(0);
+	run(200);
+	press(1, -1);
+	sats_ready();
+	reach(10, sats_named("IO-86"));
+	run(1500);
+	shot("rt_dm32_no_pass");
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	CHECK(ui_depth() == 1);
+	press(O_TAB, 0);
+	press(6, -1);				// the port as it was: off once the app is left
+	press(O_TAB, 4);
+	FK.time = was_time;
+	FK.nsat = 0;
+}
+
 static void test_dm32(void)
 {
 	int x, y;
@@ -3795,7 +4138,9 @@ static void test_dm32(void)
 	press(O_TAB, 4);
 	int buzzes = sim_buzzes;
 	fake_msg_in("ZL1ABC-9", "On the summit, back by 3");
-	run(6000);
+	for (int i = 0; i < 60 && !dm32_unread(); i++)	// (what is said of it goes again after some seconds)
+		run(100);
+	run(600);
 	CHECK(dm32_unread() == 1 && sim_buzzes > buzzes);
 	shot("c8_dm32_message_came");
 	press(O_BANNER, -1);
@@ -3928,6 +4273,7 @@ static void test_dm32(void)
 	kestrel_set_on(false);
 	press(O_BACK, -1);
 	test_dm32_air();
+	test_dm32_sats();
 
 	// ---- the cable pulled out, the radio switched off ----
 	press(O_TAB, 0);
@@ -4847,7 +5193,7 @@ int main(int argc, char **argv)
 		remove("/tmp/dm32msgs.bin");
 		remove("/tmp/dm32msgs.new");
 	}
-	snprintf(old, sizeof(old), "rm -rf %s/tdeck_msgs.bin %s/voice %s/inbox %s/photos %s/dm32 /tmp/dm32", sim_sd, sim_sd, sim_sd, sim_sd, sim_sd);
+	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new", sim_sd);
 	if (!again && system(old))
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();

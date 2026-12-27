@@ -385,10 +385,10 @@ a CH343) are known. Any other is named on the page, with its USB numbers, as not
 | **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. One that didn't get there goes again at a tap. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
 | **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**; **All photos**. See below |
 | **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; **Its track by the day**: see below; its trip computer |
-| **More** | **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
+| **More** | **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
 
 **Still to come**, listed on More: mail, packet radio (and its voice memos), DMR data, the 70 cm link through the
-DM-32UV, satellites, and installing firmware and the codeplug's backups and editor. Tropo Pi has all of these.
+DM-32UV, and installing firmware and the codeplug's backups and editor. Tropo Pi has all of these.
 
 Good to know:
 
@@ -451,6 +451,43 @@ the day** has every day it went anywhere, by New Zealand's clock:
 - The days are in `dm32/` on the card, in a folder for each radio, and stay there when the radio's own track is cleared
   or written over. Without a card they are kept in the P4's own memory, apart from the card's. With no radio on the cable
   the last one's are shown.
+
+### Satellites
+
+**More > Satellites** is Tropo Pi's page of the amateur satellites: the 70 or so it lists, with what each has on the air,
+when they pass over where you are, and the DM-32UV told to follow one. All of it but following works with no radio on the
+cable, and none of it sends anything: the PTT stays yours.
+
+- **Elements first.** When a satellite passes is worked out from the elements of its orbit, which are good for a week or
+  two. AMSAT publishes them every day at `www.amsat.org/tle/daily-bulletin.txt`; the P4 has no internet of its own, so they
+  come in one of two ways. **From the card**: save that page as a file into a folder named `sat` on the card (`.txt`, `.tle`
+  or `.kep`; a file from CelesTrak does as well), and the P4 reads it when the card goes in. **From your phone**: save it
+  there, or copy its text, while the phone has the internet; then open the P4's own page on it (**Phone app**) and hand it
+  over under **Satellites**. They are kept in the P4's own memory, card or no card, a newer set takes an older one's place
+  and never the other way, and the page says how old they are.
+- **The list** has the next pass of each in the coming day, the soonest first: when, from where, how high and where it is
+  at its top. **FM**, **Linear**, **Packet**, **Pictures** and **All** choose which. It is for where the P4's GPS says you are,
+  or the DM-32UV's, or the last place it knew. Passes that top out under 10° don't count, or whatever you make that under
+  **Elements**.
+- **One of them**: the pass drawn across the sky as on a map, north up, the horizon its rim, with the satellite on it while
+  it is up; what it has on the air, with the tone, the notes AMSAT has, and the frequencies to use this moment; what
+  Doppler does to them from its rise to its set; its passes in the next two days, each drawn at a tap; whether it is in
+  sunlight. **Your own frequencies** takes others for one whose have changed.
+- **The radio's ten.** The DM-32UV holds up to ten, with their elements and frequencies. Add one from its page, and **Load
+  into the radio** gives it all of the ten, in place of what it held: it takes them whole or not at all, and the P4 reads
+  them back. Only FM and packet modes with both frequencies on the radio's 2 m and 70 cm can go, with elements under 30
+  days old; the list says what keeps one out.
+- **Tune the radio to it.** The radio goes to its frequencies with the tone set, shows it on its own screen, and corrects
+  both for Doppler through the pass from its own GPS and clock, as when you pick a pass on its Tools > Satellite. The page
+  shows where Doppler has it. **Stop following**, or Back on the radio, puts its channel back. One picked on the radio
+  itself shows here too.
+- **Tune by itself** has the radio go to each of its ten as it rises, and back to the channel it was on when it sets: the
+  higher one when two are up. It says so over whatever is on the screen. It goes on in other apps while **Leave the USB
+  port on** is on, waits for the radio's GPS fix, and leaves alone a pass you stopped.
+
+Which satellites are working changes from day to day, and Tropo Pi's list of what operators heard needs the internet:
+`status.amsat.org` has it. Frequencies and tones are AMSAT's as they were on the day the page shows. Satellites in high
+orbits aren't worked out.
 
 ### The P4's own radio, and a 5 W radio beside it
 
@@ -548,6 +585,15 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
   `host/test_dmtrk.c` keeps a track with real files: walks, deletes, answers that don't come, the P4 switched off and the
   card changed at any moment, hundreds of times over, each time against a plain list of what should be there; and with
   `NAVSIM=` the radio's own navigation code gives its track, and deletes a part of it.
+- Its satellites: `p4/satcalc.c` is Tropo Pi's sums in C (SGP4), `p4/sats.c` keeps the elements and works the passes out a
+  piece at a time in the task that writes the photos, `p4/satlist.inc` is Tropo Pi's list (`tools/satlist.py` makes it),
+  `dm32_sat.c` is the radio's side and `p4/dmsat.c` the pages. `host/test_sat.c` checks the sums against two references that
+  aren't from here: positions to a thousandth of a millimeter against the model's own C++ code, and 186 passes over three
+  places against Skyfield, each rise and set to a third of a second. Passes are looked for with an orbit that is about right,
+  in numbers the P4 has the hardware for, and made exact with the model: none was missed among two thousand of made-up
+  orbits, each looked at every ten seconds. `host/test_sats.c` keeps them with real files. The
+  loading was run against the radio's own store and command, built from Tropo's source (`host/sat_sim.c` says how; `make
+  test SATSIM=`), and, with answers lost and late, against the made-up radio 400 times.
   `p4/hw_p4_usb.c` and Espressif's serial drivers, as they are, were run on a computer against a made-up USB host port:
   a CH340, a CP210x, an FT232, a PL2303 and a CH9102 as real ones describe themselves, each opened and set to 115200
   baud the way its chip is told, written to and read from, stuck, refusing, and pulled out at every moment of being

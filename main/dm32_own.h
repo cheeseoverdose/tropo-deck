@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
-// What the files of the DM-32UV's one owner share (dm32.c, dm32_tv.c, dm32_say.c): only the cable's own task calls these.
+// What the files of the DM-32UV's one owner share (dm32.c and the dm32_*.c beside it): only the cable's own task calls these.
 // Each of them does one thing with the radio at a step, if it has something due, and leaves the rest to the others
 #ifndef DM32_OWN_H
 #define DM32_OWN_H
@@ -17,6 +17,7 @@ bool dm_due(uint32_t at);
 int dm_watched(void);			// DMW_*
 const dm_nav_t *dm_own_nav(void);	// its navigation as it was last read
 const char *dm_own_uid(void);		// its number, "radio" when it doesn't say
+void dm_view_read(void);		// its view (GET_VIEW's core), now: what follows a satellite hears of it (dm_sat_view)
 
 // Something that goes to the radio a piece at a time, ahead of what goes out on the air: a picture's lines, a recording. The
 // radio keeps some 2 KB of it (its ring) and starts once that is full and it is told to go. Pictures and voice are alike in
@@ -39,8 +40,11 @@ int dm_stream_step(dm_stream_t *s, bool hold, void (*give)(uint32_t at, uint8_t 
 bool dm_tv_step(uint32_t *wait);
 bool dm_say_step(uint32_t *wait);
 bool dm_trk_step(uint32_t *wait);	// (this one only while none of the above is at anything: its answers are long ones)
+bool dm_sat_step(uint32_t *wait);
 bool dm_tv_busy(void);
 bool dm_say_busy(void);
+void dm_sat_view(bool on, int index, int status);	// what its view says it follows
+bool dm_sat_tracking(void);		// it follows one, or is about to: its view is read more often
 // The radio has been found; it has gone (or the cable, or nobody wants it any more)
 void dm_tv_found(void);
 void dm_tv_lost(void);
@@ -48,5 +52,7 @@ void dm_say_found(void);
 void dm_say_lost(void);
 void dm_trk_found(void);
 void dm_trk_lost(void);
+void dm_sat_found(void);
+void dm_sat_lost(void);
 
 #endif

@@ -120,6 +120,14 @@ a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600
     <button id="more" class="small" hidden>Older ones</button>
   </div>
 
+  <div class="card" id="satcard" hidden><h2>Satellites</h2>
+    <p class="note" id="satnote"></p>
+    <input type="file" id="satfile">
+    <textarea id="sattext" rows="3" placeholder="Or paste its text here" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <button id="satsend" disabled>Give them to the radio</button>
+    <p class="say" id="satsay"></p>
+  </div>
+
   <div class="card" id="cwcard" hidden><h2>CW</h2>
     <p class="note" id="cwnote"></p>
     <div class="acts"><button id="cw-on">Turn CW mode on</button><button id="cw-sound" class="small">Sound</button></div>
@@ -418,6 +426,39 @@ function showPhoto(p) {
 }
 $("more").onclick = () => loadPhotos(pics.length);
 
+// The elements of the satellites' orbits, for a radio that works out when they pass: AMSAT's file of them, or its text
+let satBusy = false;
+function drawSats() {
+  const s = st.sats;
+  $("satcard").hidden = s === undefined;
+  if (s === undefined) return;
+  const h = Math.max(0, Date.now() / 3600000 - s.newest / 3600);
+  $("satnote").textContent = (s.sets ? "The radio has the elements of " + s.sets + " satellites, the newest from " +
+    (h < 48 ? Math.round(h) + " hours" : Math.round(h / 24) + " days") + " ago. They are good for a week or two. " :
+    "The radio has no elements yet, and can't say when a satellite passes without them. ") +
+    "AMSAT's are at www.amsat.org/tle/daily-bulletin.txt: save that page as a file, or copy its text, while this phone has the internet.";
+  $("satsend").disabled = satBusy || !($("satfile").files[0] || $("sattext").value.trim());
+}
+$("satfile").onchange = () => { say("satsay", ""); if (st) drawSats(); };
+$("sattext").oninput = () => { say("satsay", ""); if (st) drawSats(); };
+$("satsend").onclick = async () => {
+  const f = $("satfile").files[0], text = $("sattext").value;
+  satBusy = true;
+  $("satsend").disabled = true;
+  say("satsay", "Handing them to the radio…");
+  try {
+    const j = await post("/api/app/sats", f || text);
+    $("satfile").value = "";
+    $("sattext").value = "";
+    say("satsay", "The radio has them: " + j.sets + (j.sets === 1 ? " satellite, " : " satellites, ") + (j.changed ? j.changed + " with newer elements." :
+      "none newer than what it had."), "ok");
+  } catch (e) {
+    say("satsay", e.message, "err");
+  }
+  satBusy = false;
+  refresh();
+};
+
 function draw() {
   $("title").textContent = st.app + (st.call ? " · " + st.call : "");
   document.title = st.app;
@@ -438,6 +479,7 @@ function draw() {
   drawText();
   $("photocard").hidden = st.photos === undefined;
   if (st.photos !== undefined && st.photos !== picsTotal) loadPhotos(0);
+  drawSats();
   if (typeof drawMore === "function") drawMore();
 }
 
