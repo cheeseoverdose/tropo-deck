@@ -1407,10 +1407,11 @@ void photo_trim(void)
 	UNLOCK();
 }
 
-static bool (*also[4])(void);
+#define ALSO 8
+static bool (*also[ALSO])(void);
 void photo_also(bool (*work)(void))
 {
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < ALSO; i++)
 		if (!also[i] || also[i] == work) {
 			also[i] = work;
 			break;
@@ -1418,7 +1419,7 @@ void photo_also(bool (*work)(void))
 }
 static bool others(void)
 {
-	for (int i = 0; i < 4 && also[i]; i++)
+	for (int i = 0; i < ALSO && also[i]; i++)
 		if (also[i]())
 			return true;
 	return false;

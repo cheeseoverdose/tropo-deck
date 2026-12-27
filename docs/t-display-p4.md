@@ -385,10 +385,10 @@ a CH343) are known. Any other is named on the page, with its USB numbers, as not
 | **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. One that didn't get there goes again at a tap. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
 | **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**; **All photos**. See below |
 | **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; **Its track by the day**: see below; its trip computer |
-| **More** | **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
+| **More** | **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
 
-**Still to come**, listed on More: mail, packet radio (and its voice memos), DMR data, the 70 cm link through the
-DM-32UV, and installing firmware and the codeplug's backups and editor. Tropo Pi has all of these.
+**Still to come**, listed on More: mail, DMR data, the 70 cm link through the DM-32UV, and installing firmware and the
+codeplug's backups and editor. Tropo Pi has all of these.
 
 Good to know:
 
@@ -451,6 +451,57 @@ the day** has every day it went anywhere, by New Zealand's clock:
 - The days are in `dm32/` on the card, in a folder for each radio, and stay there when the radio's own track is cleared
   or written over. Without a card they are kept in the P4's own memory, apart from the card's. With no radio on the cable
   the last one's are shown.
+
+### Packet radio
+
+**More > Packet radio**, with its switch on, makes the DM-32UV a 1200 baud modem on the FM channel it is on: it hands the
+P4 every packet it hears and sends the P4's, while its own APRS goes on as before. Leave **Tools > APRS > KISS on USB**
+off on the radio. The page says what the channel can do: sending takes FM simplex in the amateur band, on a channel the
+radio may transmit on; on a repeater's it only hears. It is off each time the P4 is switched on, and ends within 30
+seconds when the cable comes out or the USB port goes off.
+
+- **Terminal.** **Connect** to a BBS, a node or another station (`ZL2BBS-1`; out of reach, `ZL2BBS-1 via ZL2DIG`), then
+  write and send; **Enter** alone is an empty line, which is *more* on most BBSs. Not connected, what you write goes to
+  everyone listening, and what others say that way shows here too. Somebody can connect to you as well: it is said over
+  whatever is up. Its letters are all of one width, 41 across the screen and 80 with the P4 on its side, which is what
+  BBSs write for. The three dots have **Disconnect**, **Save it as a text file** (in `inbox/`) and **Clear it**. With
+  LilyGO's keyboard on, typing begins a line.
+- **Mailbox.** Your own little BBS: stations connect to your callsign with number 1, see what is for them (`L`), read it
+  (`R 3`), leave a message for you or somebody else (`S ZL3KEA`) and say bye (`B`). What is left for you is said over
+  whatever is up and counted on More; you can answer, or leave one for a station to collect. Up to 60 messages, kept in
+  the P4's own memory over a restart.
+- **Stations heard.** Everyone on the channel: when, how often, direct or through which digipeater. One that sends APRS has
+  its place and how far that is, what it is, how it moves, its height, what it says and its weather; repeaters and events
+  that are sent as objects have lines of their own, and so has what an iGate passes on from the internet. For APRS put the
+  radio on 144.575 MHz (432.575 on 70 cm). **Message** writes to a station through the radio's own APRS, **Connect** is the
+  terminal, and **On the map** and **Go to** do that.
+- **On the map** they are with the P4's own stations, each with a picture of what it is and an edge that says how it was
+  heard: green direct, blue through a digipeater, purple from the internet. An arrow is the way it moves, and a dashed
+  line where the one you tapped has been. Pale: nothing for half an hour. **Stations heard** under the map's layers shows
+  and hides them.
+- **Monitor** is each packet as it went by, yours in color.
+- **Setup**: the numbers after your callsign for the terminal and the mailbox, where what you say to everyone goes and
+  through which digipeaters, and an identification beacon (off unless you set one).
+
+Connected mode is AX.25 2.2 (modulo 8, 128 bytes a packet, two of them out at a time, which fits the radio's queue), the
+same as Tropo Pi's, so it works with it and with FBB, BPQ and JNOS BBSs and nodes. Every packet carries your callsign: the
+radio sends no others. Use a packet channel of the band plan for it, not the APRS one.
+
+### Voice memos as packets
+
+**More > Voice memos.** Hold the button and talk, up to 30 seconds, and let go: the P4 packs it with Codec2 and the DM-32UV
+sends it in packets, for another P4 or a Tropo Pi with packet on to put together and play. It is in Tropo Pi's own format, so
+either hears the other. **Say your callsign in it.** Packet comes on for it by itself, and goes off again after.
+
+- **To** a station or to anyone. The station it is for asks for the pieces it missed, twice at the most; anyone else has
+  silence in their place. **Sound** is Clear (Codec2 at 1300 bits a second: 10 s of it is about 20 s on the air) or Short
+  (700: about half that, and harder to follow).
+- One that comes while packet is on is said over whatever is up. Tap it to hear it; hold it to send it on or delete it. How
+  much of it is missing is beside it. The newest 16, heard and sent, are kept in the P4's own memory.
+- Codec2 is open, nothing is hidden, and each memo begins with a line of plain text that says what it is and where its format
+  is written down. No memo is on the air for more than two and a half minutes, the pieces asked for again among them.
+
+This isn't **Voice on FM**, which any FM radio hears as it is.
 
 ### Satellites
 
@@ -585,6 +636,12 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
   `host/test_dmtrk.c` keeps a track with real files: walks, deletes, answers that don't come, the P4 switched off and the
   card changed at any moment, hundreds of times over, each time against a plain list of what should be there; and with
   `NAVSIM=` the radio's own navigation code gives its track, and deletes a part of it.
+- Its packet radio: `p4/pkt.c` is the protocol, Tropo Pi's `packet.py` in C, which knows neither the radio nor the screens;
+  `dm32_pkt.c` moves the frames, `p4/dmpkt.c` has the pages and the mailbox's file, and `p4/dmheard.c` the stations.
+  `host/test_pkt.c` has two of the engines talk to each other, and use each other's mailbox, over a channel that loses up
+  to 30 of 100 frames and repeats some. The same was done with Tropo Pi's own engine at either end, and 60,000 made-up
+  frames, good and bad, read alike by both. Voice memos are `p4/pkmemo.c` and `p4/dmmemo.c`; `host/test_pkmemo.c` sends 400
+  of them over such a channel, and they too were sent to Tropo Pi's own code and back.
 - Its satellites: `p4/satcalc.c` is Tropo Pi's sums in C (SGP4), `p4/sats.c` keeps the elements and works the passes out a
   piece at a time in the task that writes the photos, `p4/satlist.inc` is Tropo Pi's list (`tools/satlist.py` makes it),
   `dm32_sat.c` is the radio's side and `p4/dmsat.c` the pages. `host/test_sat.c` checks the sums against two references that
@@ -614,7 +671,8 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
 - `battery.c` decides what is off, and `hw_p4_power.c` is the net under the savings that could stop the board: the first
   few times each is noted in flash before it is done and crossed off after.
 - The program runs from PSRAM, so saving a track point doesn't stop the screen or the radio.
-- `tools/p4assets/make_assets.py` makes the letters and icons (Atkinson Hyperlegible Next, OFL-1.1; Tabler Icons, MIT).
+- `tools/p4assets/make_assets.py` makes the letters and icons (Atkinson Hyperlegible Next and Mono, OFL-1.1; Tabler Icons,
+  MIT).
 
 ```
 idf.py -B build-tdp4 -D IDF_TARGET=esp32p4 -D SDKCONFIG=build-tdp4/sdkconfig \

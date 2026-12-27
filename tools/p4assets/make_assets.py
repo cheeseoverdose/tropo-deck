@@ -6,12 +6,13 @@
 Only needed to change them: what it writes is in the repository. It takes the typeface and the icons from their npm
 packages, unpacked anywhere:
 
-    npm pack @fontsource/atkinson-hyperlegible-next@5.3.1 @tabler/icons@3.61.0
-    python3 tools/p4assets/make_assets.py --fonts <fontsource folder> --icons <tabler folder>
+    npm pack @fontsource/atkinson-hyperlegible-next@5.3.1 @fontsource/atkinson-hyperlegible-mono@6.0.0 @tabler/icons@3.61.0
+    python3 tools/p4assets/make_assets.py --fonts <its folder> --mono <its folder> --icons <tabler folder>
     (pip install fonttools brotli freetype-py cairosvg pillow)
 
 The typeface is Atkinson Hyperlegible Next, drawn by the Braille Institute so that characters that look alike in
-other faces (0 and O, 1, I and l, 8 and B) don't: callsigns are nothing but such pairs. SIL Open Font License 1.1.
+other faces (0 and O, 1, I and l, 8 and B) don't: callsigns are nothing but such pairs. Its sister with letters of one
+width, Atkinson Hyperlegible Mono, is for the packet radio terminal. Both: SIL Open Font License 1.1.
 The icons are Tabler's, MIT.
 
 A glyph is 4 bits a pixel of coverage, two pixels a byte (the left one in the high half), each row padded to a byte.
@@ -31,7 +32,9 @@ ASCII = list(range(0x20, 0x7F))
 LATIN = list(range(0xA0, 0x100))
 FIGURES = [ord(c) for c in " +-.:0123456789"] + [0xB0, 0x2212]
 
-# name, pixels, weight, characters: "all" (ASCII, Latin-1 and the extras), "ascii" (and the degree sign), "figures"
+# name, pixels, weight, characters: "all" (ASCII, Latin-1 and the extras), "ascii" (and the degree sign), "figures"; and
+# "mono": from the typeface with letters of one width. At 19 pixels they are 12 wide: 80 of them across the screen held
+# sideways, 41 upright
 FONTS = [
     ("f24", 24, 500, "all"),
     ("f28", 28, 500, "all"),
@@ -40,6 +43,7 @@ FONTS = [
     ("f44b", 44, 700, "ascii"),
     ("f72b", 72, 700, "ascii"),
     ("f128b", 128, 700, "figures"),
+    ("f19m", 19, 500, "all", "mono"),
 ]
 
 ICONS = [
@@ -67,6 +71,9 @@ ICONS = [
     # the apps, and the DM-32UV on the USB socket. own: drawn here (tools/p4assets/own), not one of Tabler's
     ("apps", "layout-grid"), ("usb", "usb"), ("handheld", "own:handheld"), ("mail", "mail"), ("download", "download"),
     ("list", "list-details"),
+    # packet radio, and what the stations that APRS tells of are
+    ("terminal", "terminal-2"), ("plug", "plug-connected"), ("car", "car"), ("boat", "sailboat"), ("bike", "bike"),
+    ("plane", "plane"), ("truck", "truck"),
 ]
 ICON_SIZES = (32, 48, 64)
 
@@ -100,12 +107,12 @@ def crop(rows):
     return x0, ys[0], [r[x0:x1] for r in rows[ys[0]:ys[-1] + 1]]
 
 
-def load_face(folder, weight):
+def load_face(folder, weight, face="next"):
     from fontTools.ttLib import TTFont
     import freetype
     faces = []
     for subset in ("latin", "latin-ext"):
-        p = os.path.join(folder, "files", f"atkinson-hyperlegible-next-{subset}-{weight}-normal.woff2")
+        p = os.path.join(folder, "files", f"atkinson-hyperlegible-{face}-{subset}-{weight}-normal.woff2")
         t = TTFont(p)
         t.flavor = None
         b = io.BytesIO()
@@ -135,16 +142,18 @@ def put_bar(letter, plain, barred):
     return [adv, left - a, barred[2], out]
 
 
-def make_fonts(folder, path):
+def make_fonts(folder, mono, path):
     import freetype
     with open(path, "w", encoding="ascii", newline="\n") as f:
         f.write("// SPDX-License-Identifier: OFL-1.1\n"
                 "// Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors\n"
                 "// (https://github.com/googlefonts/atkinson-hyperlegible-next)\n"
+                "// f19m: Copyright 2020-2024 The Atkinson Hyperlegible Mono Project Authors\n"
+                "// (https://github.com/googlefonts/atkinson-hyperlegible-next-mono)\n"
                 "// Made by tools/p4assets/make_assets.py: don't edit\n")
         total = 0
-        for name, px, weight, which in FONTS:
-            faces = load_face(folder, weight)
+        for name, px, weight, which, *face in FONTS:
+            faces = load_face(mono if face else folder, weight, *face)
             for fc in faces:
                 fc.set_pixel_sizes(0, px)
             slots = [0] * 256
@@ -246,11 +255,12 @@ def make_icons(folder, path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fonts", required=True)
+    ap.add_argument("--mono", required=True)
     ap.add_argument("--icons", required=True)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "..", "main", "p4", "assets"))
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    make_fonts(a.fonts, os.path.join(a.out, "fonts.inc"))
+    make_fonts(a.fonts, a.mono, os.path.join(a.out, "fonts.inc"))
     make_icons(a.icons, os.path.join(a.out, "icons.inc"))
 
 

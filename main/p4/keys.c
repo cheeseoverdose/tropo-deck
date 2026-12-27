@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TXT	160
+#define TXT	1000		// letters, at the most
 
 // ---- Text ---------------------------------------------------------------------------------------------------------
 enum { KEY_SHIFT = 1, KEY_ERASE, KEY_SYM, KEY_DONE, KEY_SPACE = ' ' };	// the rest are their characters

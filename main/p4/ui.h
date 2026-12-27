@@ -42,6 +42,7 @@ enum {
 	SCR_AWAKE = 8,			// the screen doesn't go to sleep while it is up
 	SCR_STAYS = 16,			// it doesn't turn while it is up, however the radio is held (the compass being calibrated)
 	SCR_ARROWS = 32,		// the keyboard's arrows move what it shows: nothing on it is marked until they are asked to (ui_mark)
+	SCR_WIDE = 64,			// held sideways it is one column across the screen, not two beside each other: for long lines
 };
 
 typedef struct scr scr_t;

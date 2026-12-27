@@ -480,7 +480,7 @@ static void refresh_pins(void)
 }
 
 // ---- What is picked -----------------------------------------------------------------------------------------------
-enum { SEL_NONE, SEL_STA, SEL_WPT, SEL_SPOT, SEL_PHOTO };
+enum { SEL_NONE, SEL_STA, SEL_WPT, SEL_SPOT, SEL_PHOTO, SEL_HEARD };
 static struct { uint8_t kind; char call[TL_CALL_LEN]; uint16_t num; int32_t lat, lon; photo_id_t photo; } sel;
 static char spot_name[NAV_NAME_LEN + 1];	// what a spot shown from elsewhere is called (scr_map_spot); "" one held here
 
@@ -705,6 +705,57 @@ static void draw_stations(void)
 	}
 }
 
+// The stations a DM-32UV on the cable hears by packet: what each is, on a plate whose edge says how it was heard, green for direct,
+// blue for one through a digipeater, purple for one from the internet. There are none until packet is turned on in the DM-32's app
+static EXT_BSS dm_mark_t hm[DM_MARKS_MAX];
+static int nhm;
+#define C_HEARD RGB(20, 120, 60)
+static void draw_heard(void)
+{
+	static const uint16_t how[3] = { C_HEARD, RGB(30, 100, 220), RGB(140, 60, 190) };
+	nhm = dm_heard_marks(hm, DM_MARKS_MAX);
+	if (sel.kind == SEL_HEARD) {		// where the one that is picked has been
+		int32_t way[32][2];
+		const int n = dm_heard_way(sel.call, sel.num, way, 32);
+		float px = 0, py = 0;
+		for (int i = 0; i < n; i++) {
+			float x, y;
+			to_screen(way[i][0], way[i][1], &x, &y);
+			if (i && (on_map(x, y, 40) || on_map(px, py, 40)))
+				d_dash(px, py, x, y, 5, 12, 8, C_HEARD);
+			if (on_map(x, y, 8))
+				d_disc(x, y, 5, C_HEARD);
+			px = x;
+			py = y;
+		}
+	}
+	for (int i = 0; i < nhm; i++) {
+		const dm_mark_t *m = &hm[i];
+		float x, y;
+		to_screen(m->lat, m->lon, &x, &y);
+		if (!on_map(x, y, 160))
+			continue;
+		const bool on = sel.kind == SEL_HEARD && sel.num == m->kind && !strcmp(sel.call, m->call);
+		const uint16_t edge = m->old ? d_mix(RGB(255, 255, 255), how[m->how < 3 ? m->how : 0], 14) : how[m->how < 3 ? m->how : 0];
+		const float r = on ? 25 : 21;
+		if (m->course != DM_NO_COURSE) {	// it moves, that way
+			const float a = (float)m->course * 0.01745329f, s = sinf(a), c = cosf(a);
+			d_tri(x + s * (r + 13), y - c * (r + 13), x + s * (r - 3) + c * 11, y - c * (r - 3) + s * 11, x + s * (r - 3) - c * 11, y - c * (r - 3) - s * 11, edge);
+		}
+		d_disc(x, y, r, edge);
+		d_disc(x, y, r - 4, RGB(255, 255, 255));
+		d_icon(m->icon, 32, (int)x - 16, (int)y - 16, m->old ? RGB(140, 146, 144) : RGB(20, 26, 24));
+		d_plate(&f24, (int)(x + r) + 6, (int)y, m->call, on ? RGB(255, 255, 255) : m->old ? RGB(110, 116, 114) : RGB(20, 20, 20), on ? edge : RGB(232, 246, 238));
+	}
+}
+static const dm_mark_t *heard_at(const char *call, int kind)
+{
+	for (int i = 0; i < nhm; i++)
+		if (hm[i].kind == kind && !strcmp(hm[i].call, call))
+			return &hm[i];
+	return NULL;
+}
+
 // A photo is a small copy of itself over the place, with a point down to it. The newest are on top, and of a great many
 // only they are pictures: the rest are dots
 #define PIN_W 72
@@ -876,6 +927,9 @@ static bool card_up(const nav_view_t *v)
 			there |= wpts[i].num == sel.num;
 	} else if (sel.kind == SEL_PHOTO) {
 		there = photo_find(&sel.photo) >= 0;
+	} else if (sel.kind == SEL_HEARD) {
+		nhm = dm_heard_marks(hm, DM_MARKS_MAX);
+		there = heard_at(sel.call, sel.num) != NULL;
 	} else {
 		there = sel.kind == SEL_SPOT;
 	}
@@ -923,6 +977,20 @@ static void panel(const nav_view_t *v)
 		fmt_grid(more, sizeof(more), sel.lat, sel.lon);
 		lab[n] = "Go to"; ids[n++] = M_GO;
 		lab[n] = "More"; ids[n++] = M_MORE;
+	} else if (sel.kind == SEL_HEARD) {
+		const dm_mark_t *m = heard_at(sel.call, sel.num);
+		if (!m || !dm_heard_lines(sel.call, sel.num, v, line, sizeof(line), more, sizeof(more)))
+			return;
+		sel.lat = m->lat;
+		sel.lon = m->lon;
+		snprintf(name, sizeof(name), "%s", m->call);
+		if (!m->kind) {
+			lab[n] = "Message";
+			ids[n++] = M_MSG;
+		}
+		lab[n] = "Go to"; ids[n++] = M_GO;
+		lab[n] = "More"; ids[n++] = M_MORE;
+		color = C_HEARD;
 	} else if (sel.kind == SEL_PHOTO) {
 		photo_t p;
 		if (!photo_get(photo_find(&sel.photo), &p))
@@ -1115,6 +1183,18 @@ static void pick(float x, float y)
 		}
 		app_unlock();
 	}
+	if (P4.map_show & MAPS_STATIONS)
+		for (int i = 0; i < nhm; i++) {
+			float px, py;
+			to_screen(hm[i].lat, hm[i].lon, &px, &py);
+			float d = (px - x) * (px - x) + (py - y) * (py - y);
+			if (d < best) {
+				best = d;
+				kind = SEL_HEARD;
+				num = hm[i].kind;
+				snprintf(call, sizeof(call), "%s", hm[i].call);
+			}
+		}
 	// a waypoint or a station under the point of a photo is nearer to the finger than the photo's middle
 	if (photo >= 0 && best > 20 * 20) {
 		kind = SEL_PHOTO;
@@ -1553,8 +1633,10 @@ static void map_draw(scr_t *s)
 	draw_photos();
 	if (P4.map_show & MAPS_WAYPOINTS)
 		draw_waypoints();
-	if (P4.map_show & MAPS_STATIONS)
+	if (P4.map_show & MAPS_STATIONS) {
+		draw_heard();
 		draw_stations();
+	}
 	draw_me(&v);
 	if (sel.kind == SEL_SPOT) {
 		float x, y;
@@ -1625,6 +1707,8 @@ static void go_to(void)
 		snprintf(name, sizeof(name), "PHOTO");
 	else if (sel.kind == SEL_SPOT && spot_name[0])
 		snprintf(name, sizeof(name), "%s", spot_name);
+	else if (sel.kind == SEL_HEARD)
+		snprintf(name, sizeof(name), "%s", sel.call);
 	app_lock();
 	if (sel.kind == SEL_WPT) {
 		navigate_goto_wpt(sel.num);
@@ -1644,15 +1728,8 @@ static void go_to(void)
 	over_ok = false;
 }
 
-static void day_fit(void)		// all of it on the screen, where there is nothing over the map
+static void fit(double x0, double x1, double y0, double y1)	// all of that on the screen, where there is nothing over the map
 {
-	double x0 = 2, x1 = -1, y0 = 2, y1 = -1;
-	for (int i = 0; i < nday; i++) {
-		double x, y;
-		ll_to_world(day[i].lat, day[i].lon, &x, &y);
-		x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
-		y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
-	}
 	ui_body(&area.x, &area.y, &area.w, &area.h);
 	// (the card is at the foot of it, or sideways at its left; the buttons are at its right, and the day's name over it)
 	const bool wide = ui_wide();
@@ -1668,6 +1745,17 @@ static void day_fit(void)		// all of it on the screen, where there is nothing ov
 	zooming = false;
 	sel.kind = SEL_NONE;
 	ui_dirty();
+}
+static void day_fit(void)
+{
+	double x0 = 2, x1 = -1, y0 = 2, y1 = -1;
+	for (int i = 0; i < nday; i++) {
+		double x, y;
+		ll_to_world(day[i].lat, day[i].lon, &x, &y);
+		x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
+		y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+	}
+	fit(x0, x1, y0, y1);
 }
 
 void scr_map_day(dm_pt_t *p, int n, const char *whose, const char *name)
@@ -1723,13 +1811,20 @@ static void map_tap(scr_t *s, int id, int arg)
 		sel.kind = SEL_NONE;
 		touched();
 		break;
-	case M_MSG: scr_compose(sel.call); break;
+	case M_MSG:
+		if (sel.kind == SEL_HEARD)
+			dm_thread_open(sel.call);	// (by the radio that heard it)
+		else
+			scr_compose(sel.call);
+		break;
 	case M_OPEN: scr_photo_open(&sel.photo); break;
 	case M_SEND: scr_photo_send(&sel.photo, NULL); break;
 	case M_GO: go_to(); break;
 	case M_MORE:
 		if (sel.kind == SEL_WPT)
 			scr_wpt_open(sel.num);
+		else if (sel.kind == SEL_HEARD)
+			dm_heard_page(sel.call, sel.num);
 		else
 			scr_station_open(sel.call);
 		break;
@@ -1810,7 +1905,7 @@ static bool map_key(scr_t *s, const hw_key_t *k)
 		else if (c != K_ENTER && sel.kind == SEL_SPOT)
 			map_tap(s, M_MARK, 0);
 		else
-			ui_mark(sel.kind == SEL_STA ? M_MSG : sel.kind == SEL_PHOTO ? M_OPEN : M_GO, 0);
+			ui_mark(sel.kind == SEL_STA || (sel.kind == SEL_HEARD && !sel.num) ? M_MSG : sel.kind == SEL_PHOTO ? M_OPEN : M_GO, 0);
 		return true;
 	case KB_ESC:
 		if (sel.kind == SEL_NONE && !ui_marked())
@@ -2061,6 +2156,42 @@ void scr_map_station(const char *call)
 	look_at(lat, lon);
 	sel.kind = SEL_STA;
 	snprintf(sel.call, sizeof(sel.call), "%s", call);
+}
+
+void scr_map_heard(const char *call, int kind)
+{
+	nhm = dm_heard_marks(hm, DM_MARKS_MAX);
+	const dm_mark_t *m = call ? heard_at(call, kind) : NULL;
+	if (call ? !m : !nhm) {
+		ui_toast(call ? "%s hasn't said where it is" : "None of them has said where it is", call);
+		return;
+	}
+	P4.map_show |= MAPS_STATIONS;
+	flat = deep_app();
+	if (m) {
+		const int32_t lat = m->lat, lon = m->lon;
+		char c[sizeof(m->call)];
+		memcpy(c, call == m->call ? m->call : call, strlen(call) + 1);
+		ui_go(&scr_map);
+		look_at(lat, lon);
+		sel.kind = SEL_HEARD;
+		sel.num = (uint16_t)kind;
+		snprintf(sel.call, sizeof(sel.call), "%s", c);
+		return;
+	}
+	double x0 = 2, x1 = -1, y0 = 2, y1 = -1;	// all of them, and you among them
+	nav_view_t v;
+	const bool me = here(&v);
+	for (int i = -1; i < nhm; i++) {
+		double x, y;
+		if (i < 0 && !me)
+			continue;
+		ll_to_world(i < 0 ? v.pos.lat : hm[i].lat, i < 0 ? v.pos.lon : hm[i].lon, &x, &y);
+		x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
+		y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+	}
+	ui_go(&scr_map);
+	fit(x0, x1, y0, y1);
 }
 
 void scr_map_wpt(uint16_t number)

@@ -19,6 +19,7 @@ FONT(f34b, F34B);
 FONT(f44b, F44B);
 FONT(f72b, F72B);
 FONT(f128b, F128B);
+FONT(f19m, F19M);
 
 theme_t th;
 bool th_night;

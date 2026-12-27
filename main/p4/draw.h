@@ -40,6 +40,7 @@ typedef struct {
 } font_t;
 // The names are the letters' size in pixels: 24 is about 1.9 mm of letter on this screen. b: bold. f128b: figures only
 extern const font_t f24, f28, f34, f34b, f44b, f72b, f128b;
+extern const font_t f19m;	// its letters are all 12 wide: for what is laid out in columns
 
 typedef struct {
 	uint16_t bg, fg, dim, acc, accfg, bar, barfg, bardim, warn, ok, line, panel, card, press;

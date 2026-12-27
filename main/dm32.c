@@ -18,6 +18,7 @@
 #define NAV_MS		1000u
 #define NAV_SLOW_MS	10000u
 #define PKT_MS		1000u
+#define PKT_KEEP_MS	2000u		// (packet mode is on: it stays so for 30 s after each)
 #define PKT_SLOW_MS	4000u
 #define APRS_MS		15000u
 #define APRS_SLOW_MS	60000u
@@ -26,7 +27,7 @@
 
 enum { NAV_INFO, NAV_TRACK, NAV_WPTS, NAV_COURSES };
 enum { PKT_POLL, PKT_READ, PKT_PUT, PKT_SEND, PKT_MSGS, PKT_MSG_SEND, PKT_MSG_READ, PKT_MSG_DEL };
-enum { PKF_ON = 1, PKF_KISS = 2, PKF_SENDING = 16, PKF_MSG_PENDING = 32, PKF_CAN_SEND = 64 };
+enum { PKF_ON = 1, PKF_KISS = 2, PKF_RX = 4, PKF_NARROW = 8, PKF_SENDING = 16, PKF_MSG_PENDING = 32, PKF_CAN_SEND = 64 };
 enum { APRS_SEND_NOW = 1, APRS_SET = 5 };
 enum { SEC_CORE = 0, SEC_FEATURES = 7, SEC_APRS = 13, SEC_APRS_SET = 14 };
 
@@ -103,6 +104,7 @@ void dm_changed(void) { changed(); }
 uint32_t dm_ms(void) { return now_ms(); }
 bool dm_due(uint32_t at) { return due(at); }
 int dm_watched(void) { return watch; }
+void dm_pkt_soon(void) { next_pkt = now_ms(); }
 
 static void note(const char *text)
 {
@@ -142,6 +144,7 @@ static void lost(int state)
 	dm_say_lost();
 	dm_trk_lost();
 	dm_sat_lost();
+	dm_pkt_lost();
 	features[0] = 0;
 	misses = 0;
 	radio_serial_known = false;
@@ -316,6 +319,7 @@ static void find(void)
 	dm_say_found();
 	dm_trk_found();
 	dm_sat_found();
+	dm_pkt_found();
 	lock();
 	snprintf(features, sizeof(features), ",%s,", f);
 	V.state = DM_READY;
@@ -857,7 +861,7 @@ static void read_msgs(void)
 
 static void poll_pkt(void)
 {
-	uint8_t q[2] = { PKT_POLL, 2 }, r[64];	// 2: the status alone, packet mode neither started nor ended
+	uint8_t q[2] = { PKT_POLL, dm_pkt_ask() }, r[64];
 	int got = 0, st = ask(DL_PKT, q, 2, r, sizeof(r), &got);
 	if (st < 0)
 		return;
@@ -870,8 +874,16 @@ static void poll_pkt(void)
 		p.kiss = (r[1] & PKF_KISS) != 0;
 		p.msg_pending = (r[1] & PKF_MSG_PENDING) != 0;
 		p.can_send = (r[1] & PKF_CAN_SEND) != 0;
+		p.hears = (r[1] & PKF_RX) != 0;
+		p.narrow = (r[1] & PKF_NARROW) != 0;
+		p.sending = (r[1] & PKF_SENDING) != 0;
 		p.rx_hz = dl_u32(r + 2);
 		p.tx_hz = dl_u32(r + 6);
+		p.queued = r[12];
+		p.heard = dl_u32(r + 14);
+		p.sent = dl_u32(r + 18);
+		p.dropped = dl_u32(r + 22);
+		p.lost = dl_u32(r + 26);
 		uint32_t serial = dl_u32(r + 30);
 		int c = r[34];
 		if (c > got - 35)
@@ -889,6 +901,7 @@ static void poll_pkt(void)
 	for (int i = 0; i < nmsgs; i++)
 		sending |= msgs[i].state == DMM_SENDING && !msgs[i].on_radio;
 	unlock();
+	dm_pkt_polled(p.on);
 	if (sending)			// one of ours is with the radio and not yet seen in its list: looked for
 		msgs_due = true;
 	if (moved)
@@ -1363,7 +1376,7 @@ uint32_t dm32_step(void)
 	weather_step();
 	// what goes out on the air, or is heard on it, doesn't wait: it has the first turn at each step
 	uint32_t wait = 100;
-	if (dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait))
+	if (dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait) || dm_pkt_step(&wait))
 		return wait < 5 ? wait : 5;
 	const uint32_t soon = wait < 20 ? wait : 20;
 	lock();
@@ -1392,7 +1405,7 @@ uint32_t dm32_step(void)
 			next_nav = now_ms();
 		else if (w == DMW_APRS)
 			next_aprs = now_ms();
-		else if (w == DMW_MSGS)
+		else if (w == DMW_MSGS || w == DMW_PKT)
 			next_pkt = now_ms();
 	}
 	bool watched_msgs = w == DMW_MSGS;
@@ -1417,7 +1430,7 @@ uint32_t dm32_step(void)
 		for (int i = 0; i < nmsgs; i++)
 			waiting |= msgs[i].state == DMM_QUEUED || msgs[i].state == DMM_SENDING;
 		unlock();
-		next_pkt = now_ms() + (watched_msgs || waiting ? PKT_MS : PKT_SLOW_MS);
+		next_pkt = now_ms() + (watched_msgs || w == DMW_PKT || waiting ? PKT_MS : dm_pkt_busy() ? PKT_KEEP_MS : PKT_SLOW_MS);
 		poll_pkt();
 	} else if (msgs_due) {
 		read_msgs();

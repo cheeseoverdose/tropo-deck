@@ -145,6 +145,7 @@ int voice_delete_all(void);			// returns how many went
 // A Codec2 file this radio can play: its header, a mode that is built in, whole frames, no longer than a memo may be.
 // *mode: VOICE_M_*; *frames: how many
 bool voice_c2_check(const uint8_t *file, uint32_t len, int *mode, uint32_t *frames);
+void voice_c2_head(uint8_t *file, int mode);	// a file's first VOICE_HEAD bytes
 // The mode for n samples (8 kHz) to a station: quality is VOICE_Q_*; fits the most bytes a file to it may hold now;
 // air(bytes, ctx) the least time that many bytes are on the air to it. The best that goes out in two and a half
 // times the time it took to say (or in 20 s, if that is more), the smallest when none does; a mode asked for by

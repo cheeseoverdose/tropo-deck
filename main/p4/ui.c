@@ -182,6 +182,9 @@ int ui_title_h = 84, ui_col_w = LCD_W - 2 * UI_SIDE;
 #define COL_WIDE 476			// beside an app's tabs, and clear of the camera's hole
 void ui_held(int way) { held = way; }
 bool ui_wide(void) { return d_way != D_UP; }
+// The page on top is drawn in two halves, as a book: held sideways, and it neither lays itself out nor is as wide as the screen
+static bool booked(void) { return d_way != D_UP && !(ui_top()->flags & (SCR_PLAIN | SCR_WIDE)); }
+#define COLS_GAP 14			// between the two of them, beside an app's tabs
 static bool finger_holds(void)		// one holds something down (to talk, to key) or moves something: it turns when that lifts
 {
 	for (int f = 0; f < FINGERS; f++)
@@ -193,7 +196,7 @@ static void face(void)
 {
 	const int f = depth ? ui_top()->flags : 0, way = f & SCR_STAYS || finger_holds() ? d_way : held;
 	ui_title_h = way == D_UP ? 84 : TITLE_WIDE;
-	ui_col_w = way == D_UP || f & SCR_NOTABS ? LCD_W - 2 * UI_SIDE : COL_WIDE;
+	ui_col_w = way == D_UP || f & SCR_NOTABS ? LCD_W - 2 * UI_SIDE : f & SCR_WIDE ? 2 * COL_WIDE + COLS_GAP : COL_WIDE;
 	if (way == d_way)
 		return;
 	d_turn(way);
@@ -222,7 +225,7 @@ static int pane_x(int k)
 	int x, y, w, h;
 	ui_body(&x, &y, &w, &h);
 	const bool tabs = !(ui_top()->flags & SCR_NOTABS);
-	const int gap = tabs ? 14 : 24, spare = w - (tabs ? UI_HOLE_END : 0) - 2 * UI_W - gap;
+	const int gap = tabs ? COLS_GAP : 24, spare = w - (tabs ? UI_HOLE_END : 0) - 2 * (tabs ? COL_WIDE : UI_W) - gap;
 	// with no tabs it is in the middle of the screen, which is clear of the hole at either end; beside them it is nearer to the hole
 	x += !tabs ? spare / 2 : d_way == D_RIGHT ? spare * 6 / 7 : UI_HOLE_END + spare / 7;
 	return x + k * (UI_W + gap);
@@ -422,7 +425,7 @@ void ui_cut(int y)
 void ui_keep(void) { glued = true; }
 static bool at_cut(int y0, int y1)	// it is cut between these two, and at rest: what ends and begins there looks like it
 {
-	return d_way != D_UP && piece >= 0 && book.rests && book.cut > y0 && book.cut < y1;
+	return booked() && piece >= 0 && book.rests && book.cut > y0 && book.cut < y1;
 }
 static int cut_upto(int at)		// the last place at or over that. 0: none
 {
@@ -576,7 +579,7 @@ static float *scroll_of(int *room, int *content)
 	scr_t *s = ui_top();
 	if (s->flags & SCR_PLAIN)
 		return NULL;
-	if (d_way == D_UP) {
+	if (!booked()) {
 		*room = ui_low() - s->foot_h - (s->flags & SCR_FULL ? UI_STATUS : UI_BODY_Y);
 		*content = s->content;
 	} else {
@@ -1608,7 +1611,7 @@ static bool page_to(float to)
 	const float was = *p;
 	*p = to;
 	scroll_clamp();
-	if (!sheet.kind && d_way != D_UP) {	// (held sideways only to where it may rest)
+	if (!sheet.kind && booked()) {		// (held sideways only to where it may rest)
 		ui_body(&x, &y, &w, &h);
 		*p = book_rest(*p, h);
 	}
@@ -1626,7 +1629,7 @@ static bool page_on(int by)
 		return false;
 	const float was = *p;
 	float to = was + (float)(by * (sheet.kind ? 94 : 130));
-	if (!sheet.kind && d_way != D_UP) {
+	if (!sheet.kind && booked()) {
 		int x, y, w, h;
 		ui_body(&x, &y, &w, &h);
 		to = by > 0 ? (float)book.most : 0;
@@ -1704,7 +1707,7 @@ static void mark_page(int by)		// a page on, or back; by 2: to its end
 	int x, y, w, h;
 	ui_body(&x, &y, &w, &h);
 	page_to(abs(by) > 1 ? (float)by * 1e6f : (sheet.kind ? sheet.scroll : ui_top()->scroll) + (float)(by * h) * 0.9f);
-	int i = by < 0 ? mark_first() : end_of(sheet.kind ? P_SHEET : d_way == D_UP ? P_PAGE : P_RIGHT, true);
+	int i = by < 0 ? mark_first() : end_of(sheet.kind ? P_SHEET : booked() ? P_RIGHT : P_PAGE, true);
 	i = i >= 0 ? i : mark_first();
 	if (i >= 0)
 		mark_zone(i);
@@ -1984,10 +1987,12 @@ static void redraw(bool all)
 	low += top;
 	int bottom = low - s->foot_h;
 	bool plain = (s->flags & SCR_PLAIN) != 0;
-	if (!plain && d_way != D_UP) {
+	if (booked()) {
 		draw_book(s, left, top, across, low);
 		goto bars;
 	}
+	const bool wide = !plain && d_way != D_UP;	// (one column of it, that starts where the first of two would)
+	const int from = wide ? pane_x(0) - UI_SIDE : 0;
 	if (!plain && s->scroll > 0 && !s->content) {	// opened part way down: how long it is has to be known first
 		d_clip(0, 0, 0, 0);
 		cur_y = 0;
@@ -1999,6 +2004,10 @@ static void redraw(bool all)
 	d_clip(left, top, across, bottom - top);
 	if (!plain || !(s->flags & SCR_FULL))
 		d_fill(left, top, across, bottom - top, th.bg);
+	if (wide) {
+		d_shift(from);
+		d_clip(UI_SIDE - 7, top, UI_W + 14, bottom - top);
+	}
 	if (!plain && s->scroll > 0 && s->content > 0 && s->scroll > (float)(s->content - (bottom - top)))
 		s->scroll = s->content > bottom - top ? (float)(s->content - (bottom - top)) : 0;
 	cur_y = began = top - (plain ? 0 : (int)s->scroll);
@@ -2013,7 +2022,7 @@ static void redraw(bool all)
 		int room = bottom - top;
 		if (s->content > room && (scroller >= 0 || vel != 0)) {
 			int bh = room * room / s->content, by = top + (int)(s->scroll * (float)(room - bh) / (float)(s->content - room));
-			d_round(LCD_W - 10, by, 5, bh, 2, th.dim);
+			d_round(wide ? from + UI_SIDE + UI_W + 4 : LCD_W - 10, by, 5, bh, 2, th.dim);
 		}
 		if (s->scroll > 0 && s->content - room < (int)s->scroll) {	// it got shorter
 			s->scroll = s->content > room ? (float)(s->content - room) : 0;
@@ -2023,9 +2032,11 @@ static void redraw(bool all)
 	d_noclip();
 	if (s->foot_h) {
 		part_now = P_FOOT;
-		d_fill(0, bottom, LCD_W, s->foot_h, th.panel);
-		d_fill(0, bottom, LCD_W, 2, th.line);
+		d_fill(wide ? left : 0, bottom, wide ? across : LCD_W, s->foot_h, th.panel);
+		d_fill(wide ? left : 0, bottom, wide ? across : LCD_W, 2, th.line);
+		d_shift(from);
 		s->foot(s, bottom);
+		d_shift(0);
 	}
 bars:
 	if (all || banner.on || toast[0] || sheet.kind || s->foot_h || !(s->flags & SCR_FULL))
@@ -2090,7 +2101,7 @@ bool ui_loop(void)
 			vel = 0;
 		dirty = true;
 	}
-	if (d_way != D_UP && scroller < 0 && vel == 0 && book.of == s && !(s->flags & SCR_PLAIN) && !sheet.kind) {
+	if (booked() && scroller < 0 && vel == 0 && book.of == s && !sheet.kind) {
 		// let go: it goes on to the nearest place where nothing is cut through
 		int x, y, w, h;
 		ui_body(&x, &y, &w, &h);

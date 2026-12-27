@@ -295,7 +295,7 @@ uint32_t voice_file_bytes(int mode, uint32_t n)
 	return VOICE_HEAD + (n + vm->samples - 1u) / vm->samples * vm->bytes;
 }
 
-static void file_head(uint8_t *file, int mode)
+void voice_c2_head(uint8_t *file, int mode)
 {
 	memcpy(file, magic, 3);
 	file[3] = CODEC2_VERSION_MAJOR;
@@ -341,7 +341,7 @@ uint32_t voice_encode(int mode, const int16_t *pcm, uint32_t n, uint8_t *file, u
 		return 0;
 	uint32_t frames = (n + vm->samples - 1u) / vm->samples;
 	short fr[FRAME_MAX];
-	file_head(file, mode);
+	voice_c2_head(file, mode);
 	for (uint32_t f = 0; f < frames; f++) {
 		frame_of(pcm, n, f, vm->samples, fr);
 		codec2_encode(c, file + VOICE_HEAD + f * vm->bytes, fr);
@@ -916,7 +916,7 @@ static void pack_begin(void)
 		say(true, "%s", fail);
 		return;
 	}
-	file_head(work_file, V.mode);
+	voice_c2_head(work_file, V.mode);
 	app_lock();
 	V.frames = (V.pcm_n + voice_modes[V.mode].samples - 1u) / voice_modes[V.mode].samples;
 	V.frame = 0;

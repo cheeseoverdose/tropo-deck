@@ -41,10 +41,15 @@ bool dm_tv_step(uint32_t *wait);
 bool dm_say_step(uint32_t *wait);
 bool dm_trk_step(uint32_t *wait);	// (this one only while none of the above is at anything: its answers are long ones)
 bool dm_sat_step(uint32_t *wait);
+bool dm_pkt_step(uint32_t *wait);
 bool dm_tv_busy(void);
 bool dm_say_busy(void);
 void dm_sat_view(bool on, int index, int status);	// what its view says it follows
 bool dm_sat_tracking(void);		// it follows one, or is about to: its view is read more often
+uint8_t dm_pkt_ask(void);		// what the packet side is asked with its next POLL,
+void dm_pkt_polled(bool on);		// ... and what it said to that
+bool dm_pkt_busy(void);			// packet mode is on, or to be: it has to be asked to keep it so
+void dm_pkt_soon(void);			// its next POLL is due now (dm32.c)
 // The radio has been found; it has gone (or the cable, or nobody wants it any more)
 void dm_tv_found(void);
 void dm_tv_lost(void);
@@ -54,5 +59,7 @@ void dm_trk_found(void);
 void dm_trk_lost(void);
 void dm_sat_found(void);
 void dm_sat_lost(void);
+void dm_pkt_found(void);
+void dm_pkt_lost(void);
 
 #endif

@@ -27,6 +27,7 @@
 #include "voice.h"
 #include "wspr_svc.h"
 #include "aprs/ax25.h"
+#include "p4/pkmemo.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -269,9 +270,15 @@ static void rest(void)			// a list that is going comes to rest: a finger on one 
 static bool reach(int id, int arg)
 {
 	int x, y;
-	for (int i = 0; i < 12 && (!ui_find(id, arg, &x, &y) || y > ui_low() - 30); i++)
-		drag_at(270, 900, 270, 560, 260);
-	rest();
+	for (int k = 0; k < 2; k++) {
+		for (int i = 0; i < 12 && (!ui_find(id, arg, &x, &y) || y > ui_low() - 30); i++)
+			drag_at(270, 900, 270, 560, 260);
+		rest();
+		if (ui_find(id, arg, &x, &y))
+			break;
+		ui_scroll_to(0);		// (it may be farther up)
+		run(300);
+	}
 	return press(id, arg);
 }
 
@@ -3914,6 +3921,385 @@ static void test_dm32_sats(void)
 	FK.nsat = 0;
 }
 
+// ---- Packet radio: with a station at the other end that runs the same engine, over the made-up radio's channel ----------
+static pk_t far_;
+static pb_t far_box;
+static struct { int n; uint8_t b[PK_FRAME_MAX]; } far_q[40];
+static int far_n;
+static bool far_send(void *c, const uint8_t *f, int n)
+{
+	(void)c;
+	CHECK(far_n < 40);
+	far_q[far_n].n = n;
+	memcpy(far_q[far_n++].b, f, (size_t)n);
+	return true;
+}
+static uint32_t far_ms(void *c) { (void)c; return sim_ms; }
+static uint32_t far_rnd(void *c) { (void)c; return 7; }
+static uint32_t far_utc(void *c) { (void)c; return app_time(); }
+static void far_when(void *c, char *b, size_t n, uint32_t utc) { (void)c; (void)utc; snprintf(b, n, "21/12 09:40"); }
+static void far_line(void *c, int kind, const char *peer, const char *t, int n, bool more, bool open) { (void)c; (void)kind; (void)peer; (void)t; (void)n; (void)more; (void)open; }
+static void far_frame(void *c, bool ours, const pk_frame_t *f, const uint8_t *raw, int n) { (void)c; (void)ours; (void)f; (void)raw; (void)n; }
+static void far_none(void *c, const pk_frame_t *f) { (void)c; (void)f; }
+static void far_moved(void *c) { (void)c; }
+static pm_t far_memo;			// ... which has voice memos as well
+static int far_memos, far_lose;		// how many it has put together; and one of its frames is lost: the so manieth
+static pm_heard_t far_got;
+static void far_memo_heard(void *c, const pm_heard_t *h) { (void)c; far_memos++; far_got = *h; }
+static void far_hears(const uint8_t *f, int n)
+{
+	pk_frame_t fr;
+	if (!pk_decode(f, n, &fr) || !pk_is_ui(&fr) || !pm_is(fr.info, fr.len))
+		pk_receive(&far_, f, n);
+	else if (!far_lose || --far_lose)
+		pm_receive(&far_memo, &fr);
+}
+static void both(int ms)		// the P4 and that station, for so long
+{
+	for (int t = 0; t < ms; t += 100) {
+		run(100);
+		fake_pkt_time();
+		pk_tick(&far_);
+		pm_tick(&far_memo);
+		if (far_n && t % 400 == 0) {
+			pm_gone(&far_memo, far_q[0].b, far_q[0].n, NULL);
+			fake_pkt_hear(far_q[0].b, far_q[0].n);
+			memmove(&far_q[0], &far_q[1], sizeof(far_q[0]) * (size_t)--far_n);
+		}
+	}
+}
+static void on_channel(const char *src, const char *dst, const char *via, const char *text)	// a packet somebody else sends
+{
+	pk_frame_t f = { .command = true, .control = PK_UI, .pid = AX25_PID_NONE, .info = (const uint8_t *)text, .len = (uint16_t)strlen(text) };
+	uint8_t b[PK_FRAME_MAX];
+	char way[64];
+	ax25_addr_parse(src, strlen(src), &f.src);
+	ax25_addr_parse(dst, strlen(dst), &f.dst);
+	snprintf(way, sizeof(way), "%.*s", (int)strcspn(via, "*"), via);
+	CHECK(pk_path(way, f.digi, &f.ndigi));
+	for (int i = 0; i < f.ndigi; i++)
+		f.digi[i].h = strchr(via, '*') != NULL;
+	fake_pkt_hear(b, pk_encode(&f, b, sizeof(b)));
+	run(700);
+}
+static void placed(char out[120], const char *form, double north, double east)	// ... with where that is, so many km from the P4
+{
+	const double la = fabs(sky.lat) - north / 111.2, lo = sky.lon + east / (111.2 * cos(sky.lat * 0.01745));
+	char a[16], b[16];
+	snprintf(a, sizeof(a), "%02d%05.2fS", (int)la, (la - (int)la) * 60);
+	snprintf(b, sizeof(b), "%03d%05.2fE", (int)lo, (lo - (int)lo) * 60);
+	snprintf(out, 120, form, a, b);
+}
+static void press_key_done(void)	// the editor's last key
+{
+	int x, y;
+	CHECK(ui_find_key('\n', &x, &y));
+	tap(x, y);
+}
+static void type_line(const char *t)	// into the terminal
+{
+	press(1, -1);
+	run(200);
+	type(t);
+	press_key_done();
+	run(200);
+}
+
+static void test_dm32_packet(void)
+{
+	static const pk_io_t io = { .send = far_send, .ms = far_ms, .rnd = far_rnd, .utc = far_utc, .when = far_when, .line = far_line, .frame = far_frame,
+				    .heard = far_none, .ui = far_none, .moved = far_moved };
+	static const pm_io_t memos = { .send = far_send, .ms = far_ms, .heard = far_memo_heard, .moved = far_moved };
+	const uint32_t rx = FK.rx_hz, tx = FK.tx_hz;
+	int x, y;
+	pm_init(&far_memo, &memos, 77);
+	pm_call(&far_memo, "ZL2BBS");
+	pk_init(&far_, &io, &far_box);
+	pk_call(&far_, "ZL2BBS");
+	pk_power(&far_, true);
+	FK.pkt_air = far_hears;
+	press(O_TAB, 4);
+	run(200);
+	press(7, -1);
+	run(1500);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Packet radio") && !FK.pkt_on);
+	shot("s0_dm32_packet_off");
+	// on: on a repeater's channel it only hears; on one of its own it sends as well
+	press(1, 0);
+	run(2500);
+	CHECK(FK.pkt_on);
+	shot("s1_dm32_packet_repeater");
+	FK.rx_hz = FK.tx_hz = 144650000;
+	run(3500);
+	shot("s2_dm32_packet_on");
+	// the stations on it
+	press(3, -1);
+	run(500);
+	shot("s3_dm32_heard_none");
+	char t[8][120];
+	placed(t[0], "!%s/%s#PHG5360 Digipeater on the hill", 3.1, -2.2);
+	placed(t[1], "!%s/%s>088/036Off to the coast", -2.6, 0.4);
+	placed(t[2], "!%s/%s>085/036Off to the coast", -2.4, 1.8);
+	placed(t[3], "=%s/%s[214/003/A=000459On foot", 1.2, 2.9);
+	placed(t[4], "!%s/%s_220/004g010t065h55b10132", -4.4, -1.6);
+	placed(t[5], ";ZL0RPT   *211930z%s/%sr146.900MHz T067 -060", 5.0, 1.1);
+	placed(t[6], "}ZL0NET-9>APRS,TCPIP,ZL0GTE-10*:!%s/%sbThrough the internet", 0.4, -3.8);
+	on_channel("ZL2DIG-3", "APRS", "", t[0]);
+	on_channel("ZL2TDK-9", "APRS", "", t[1]);
+	run(3000);
+	on_channel("ZL2TDK-9", "APRS", "", t[2]);
+	on_channel("ZL3DEF-7", "APRS", "ZL2DIG-3*,WIDE2-1", t[3]);
+	on_channel("ZL0WXR", "APRS", "ZL2DIG-3*", t[4]);
+	on_channel("ZL2DIG-3", "APRS", "", t[5]);
+	on_channel("ZL0GTE-10", "APRS", "", t[6]);
+	on_channel("ZL2TDK-7", "APRS", "", ">Listening on 146.5");
+	on_channel("ZL1ABC-9", "CQ", "", "Evening all. Anyone going up on Sunday?");
+	run(2500);
+	CHECK(dm_heard_count(&x) == 9 && x == 6);
+	shot("s4_dm32_heard");
+	reach(1, 7);				// (they stand as they were heard, the last one first)
+	run(400);
+	shot("s5_dm32_heard_one");
+	CHECK(ui_depth() == 4);
+	press(5, -1);
+	run(2500);
+	CHECK(ui_top() == &scr_map);
+	shot("s6_dm32_heard_map_one");
+	CHECK(ui_find(O_BACK, -1, &x, &y) || ui_find(15, -1, &x, &y));
+	tap(x, y);
+	run(300);
+	press(O_BACK, -1);
+	run(300);
+	press(UI_ACT0, -1);
+	run(2500);
+	shot("s7_dm32_heard_map");
+	CHECK(ui_find(15, -1, &x, &y));
+	tap(x, y);
+	run(300);
+	press(O_BACK, -1);
+	run(300);
+	// the terminal: said to everyone; then to a mailbox, and what is in it
+	press(2, -1);
+	run(500);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Terminal"));
+	shot("s8_dm32_terminal");
+	type_line("I am, at eight");
+	both(4000);
+	pb_add(&far_box, app_time(), "ZL2BBS", "ZL1TST", "Sunday", "Up the track from the north end at eight.\nBring water: there is none at the top, and the last of the tank at the hut has gone.", 126);
+	pb_add(&far_box, app_time(), "ZL3DEF", "ZL1TST-7", "Map", "The new one is on the card I left with ZL2TDK", 45);
+	press(2, -1);
+	run(300);
+	type("ZL2BBS-1");
+	shot("s9_dm32_connect");
+	press_key_done();
+	both(9000);
+	CHECK(far_.link[1].state == PK_UP);
+	shot("sa_dm32_connected");
+	type_line("L");
+	both(7000);
+	type_line("R 1");
+	both(12000);
+	CHECK(far_box.m[0].read);
+	shot("sb_dm32_mailbox_read");
+	press(UI_ACT0, -1);
+	run(300);
+	shot("sc_dm32_terminal_menu");
+	press(O_SHEET, 1);			// as a text file
+	run(1500);
+	CHECK(strstr(ui_toast_text(), "is in inbox/ on the card"));
+	run(3500);
+	press(UI_ACT0, -1);
+	run(300);
+	press(O_SHEET, 0);			// disconnected
+	both(6000);
+	CHECK(far_.link[1].state == PK_OFF);
+	press(O_BACK, -1);
+	// somebody in ours, while another page is up
+	CHECK(!pk_connect(&far_, "ZL1TST-1", ""));
+	both(12000);
+	CHECK(far_.link[0].state == PK_UP);
+	CHECK(!pk_say(&far_, "S ZL1TST"));
+	both(7000);
+	CHECK(!pk_say(&far_, "Sunday"));
+	both(7000);
+	CHECK(!pk_say(&far_, "Make it nine. The road is closed until then.") && !pk_say(&far_, "/ex"));
+	for (int i = 0; i < 90 && !dm_pkt_new(); i++)
+		both(100);
+	run(500);
+	CHECK(dm_pkt_new() == 1 && ui_find(O_BANNER, -1, &x, &y));
+	shot("sd_dm32_mailbox_banner");
+	press(O_BANNER, -1);
+	run(500);
+	CHECK(!strcmp(ui_top()->title, "Mailbox"));
+	shot("se_dm32_mailbox");
+	press(1, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Message") && dm_pkt_new() == 0);
+	shot("sf_dm32_mailbox_message");
+	press(3, -1);
+	run(300);
+	press_key_done();			// (its subject as it is)
+	run(300);
+	type("Nine it is");
+	press_key_done();
+	run(500);
+	CHECK(strstr(ui_toast_text(), "It waits in the mailbox for ZL2BBS"));
+	press(O_BACK, -1);
+	run(300);
+	CHECK(!pk_say(&far_, "L"));
+	both(8000);
+	CHECK(!pk_say(&far_, "B"));
+	both(9000);
+	CHECK(far_.link[0].state == PK_OFF);
+	press(O_BACK, -1);
+	run(2500);
+	// each packet as it went by, and the setup
+	reach(4, -1);
+	run(500);
+	shot("sg_dm32_monitor");
+	press(O_BACK, -1);
+	reach(6, -1);
+	run(400);
+	shot("sh_dm32_packet_setup");
+	press(1, -1);
+	run(300);
+	CHECK(ui_sheet_up());
+	press(O_SHEET, 1);			// (the mailbox's number: not that one)
+	run(300);
+	CHECK(strstr(ui_toast_text(), "The mailbox has that number"));
+	reach(4, -1);
+	run(300);
+	type("CQ ZL2DIG-3");
+	press_key_done();
+	run(300);
+	press(O_BACK, -1);
+	run(300);
+	// the radio is told at once when it is turned off
+	ui_scroll_to(0);
+	run(200);
+	press(1, 0);
+	run(700);
+	CHECK(!FK.pkt_on);
+	run(3000);
+	press(O_BACK, -1);
+	FK.rx_hz = rx;
+	FK.tx_hz = tx;
+	FK.pkt_air = NULL;
+}
+
+// ---- Voice memos as packets: one said here, a piece of it asked for again, and one that comes ---------------------------
+static void say_into(int id, int ms, const char *shot_)	// that button is held for so long, with somebody talking
+{
+	static int16_t mic[16000 * 8 * 2];
+	voice_status_t st;
+	int x, y;
+	babble(mic, 16000 * 8, 16000, 2);
+	sim_mic = mic;
+	sim_mic_pairs = 16000 * 8;
+	CHECK(ui_find(id, -1, &x, &y));
+	finger(0, true, (float)x, (float)y, 0);
+	run(30);
+	for (int i = 0; i < 1000; i++) {
+		voice_step();
+		voice_status(&st);
+		if ((int)st.rec_ms >= ms)
+			break;
+	}
+	run(120);
+	voice_status(&st);
+	CHECK(st.state == VS_REC);
+	shot(shot_);
+	finger(0, false, (float)x, (float)y, 0);
+	run(30);
+	while (voice_step())
+		;
+	run(100);
+}
+
+static void test_dm32_memo(void)
+{
+	const uint32_t rx = FK.rx_hz, tx = FK.tx_hz;
+	int x, y;
+	pk_drop(&far_, "");
+	FK.pkt_air = far_hears;
+	FK.rx_hz = FK.tx_hz = 144650000;
+	far_memos = 0;
+	run(5000);
+	reach(8, -1);
+	run(500);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Voice memos"));
+	shot("t0_dm32_memos_none");
+	press(1, -1);
+	press(O_SHEET, 1);
+	run(200);
+	type("ZL2BBS");
+	press_key_done();
+	run(300);
+	far_lose = 3;
+	say_into(4, 5200, "t1_dm32_memo_talking");
+	both(3000);
+	CHECK(FK.pkt_on && dm32_pkt_wanted());	// (it came on for this)
+	shot("t2_dm32_memo_sending");
+	for (int i = 0; i < 600 && !far_memos; i++)
+		both(100);
+	CHECK(far_memos == 1 && far_got.to_us && !far_got.missing_ms && !far_got.damaged && far_got.ms > 4000 && !strcmp(far_got.from, "ZL1TST-7"));
+	run(300);
+	shot("t3_dm32_memo_again");
+	both(24000);
+	shot("t4_dm32_memo_sent");
+	CHECK(!dm32_pkt_wanted() && !FK.pkt_on);
+	press(O_BACK, -1);
+	// one that comes, with packet on and another page up
+	reach(7, -1);
+	press(1, 0);
+	run(2500);
+	static uint8_t bits[PM_BYTES];
+	for (int i = 0; i < 7 * 200; i++)	// (somebody's voice, for all this knows)
+		bits[i] = (uint8_t)(i * 37 + i / 7);
+	CHECK(!pm_send(&far_memo, "ZL1TST-7", "", PM_CLEAR, bits, 7 * 200));
+	far_lose = 0;
+	for (int i = 0; i < 300 && !dm_memo_new(); i++)
+		both(100);
+	run(500);
+	CHECK(dm_memo_new() == 1 && ui_find(O_BANNER, -1, &x, &y));
+	shot("t5_dm32_memo_banner");
+	press(O_BANNER, -1);
+	run(500);
+	CHECK(!strcmp(ui_top()->title, "Voice memos"));
+	shot("t6_dm32_memos");
+	press(3, 2);				// played
+	for (int i = 0; i < 40; i++)
+		voice_step();
+	run(200);
+	voice_status_t st;
+	voice_status(&st);
+	CHECK(st.state == VS_PLAY && dm_memo_new() == 0);
+	shot("t7_dm32_memo_plays");
+	press(3, 2);				// and stopped
+	while (voice_step())
+		;
+	run(300);
+	CHECK(ui_find(3, 1, &x, &y));
+	hold(x, y, 700);
+	run(300);
+	CHECK(ui_sheet_up());
+	shot("t8_dm32_memo_hold");
+	press(O_SHEET, 1);			// the one said here goes
+	run(1500);
+	CHECK(!ui_find(3, 1, &x, &y) && ui_find(3, 2, &x, &y));
+	press(O_BACK, -1);
+	ui_scroll_to(0);
+	run(300);
+	press(1, 0);
+	run(700);
+	CHECK(!FK.pkt_on);
+	run(2500);
+	press(O_BACK, -1);
+	FK.rx_hz = rx;
+	FK.tx_hz = tx;
+	FK.pkt_air = NULL;
+}
+
 static void test_dm32(void)
 {
 	int x, y;
@@ -4274,6 +4660,8 @@ static void test_dm32(void)
 	press(O_BACK, -1);
 	test_dm32_air();
 	test_dm32_sats();
+	test_dm32_packet();
+	test_dm32_memo();
 
 	// ---- the cable pulled out, the radio switched off ----
 	press(O_TAB, 0);
@@ -4476,6 +4864,23 @@ static void test_again(void)
 	run(4000);
 	CHECK(dm32_msgs(mm, DM_MSGS_MAX) == n + 1 && mm[0].state == DMM_DELIVERED);
 	shot("q4_again_delivered");
+	press(O_BACK, -1);
+	// the mailbox is as it was left
+	press(O_TAB, 4);
+	press(7, -1);
+	run(400);
+	CHECK(!strcmp(ui_top()->title, "Packet radio") && !dm32_pkt_wanted());
+	press(5, -1);
+	run(400);
+	CHECK(dm_pkt_new() == 0 && ui_find(1, 1, &x, &y) && ui_find(1, 2, &x, &y));
+	shot("q4_again_mailbox");
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	reach(8, -1);
+	run(400);
+	CHECK(!strcmp(ui_top()->title, "Voice memos") && dm_memo_new() == 0 && ui_find(3, 2, &x, &y));
+	press(O_TAB, 1);
+	press(1, 0);
 	press(O_BACK, -1);
 	// and it can't be written down: said on the page, and tried again
 	CHECK(!mkdir("/tmp/dm32msgs.new", 0700));
@@ -5192,6 +5597,13 @@ int main(int argc, char **argv)
 		remove("/tmp/tdeck_msgs.bin");
 		remove("/tmp/dm32msgs.bin");
 		remove("/tmp/dm32msgs.new");
+		remove("/tmp/dm32box.bin");
+		remove("/tmp/dm32box.new");
+		for (int i = 0; i < 16; i++) {
+			char m[40];
+			snprintf(m, sizeof(m), "/tmp/dm32m%02d.bin", i);
+			remove(m);
+		}
 	}
 	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new", sim_sd);
 	if (!again && system(old))

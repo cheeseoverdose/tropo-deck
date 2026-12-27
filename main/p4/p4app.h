@@ -110,6 +110,23 @@ void scr_map_photo(const photo_id_t *id);	// the map where it was taken, picked
 // map's to free (NULL: it is taken off)
 void scr_map_day(dm_pt_t *p, int n, const char *whose, const char *name);
 const dm_pt_t *map_day(int *n);			// the one that is on it
+// The stations a DM-32UV on the cable hears by packet, for the map (dmheard.c): with the P4's own on it
+enum { DMH_DIRECT, DMH_DIGI, DMH_NET };	// heard with nothing in between, through a digipeater, from the internet by an iGate
+#define DM_NO_COURSE 0xFFFF
+typedef struct {
+	char call[10];			// or an object's name
+	uint8_t kind, icon, how;
+	bool old;			// nothing from it for half an hour
+	uint16_t course;		// it moves, that way; DM_NO_COURSE
+	int32_t lat, lon;
+} dm_mark_t;
+#define DM_MARKS_MAX 120
+int dm_heard_marks(dm_mark_t *m, int max);
+int dm_heard_way(const char *call, int kind, int32_t (*at)[2], int max);	// where it has been
+bool dm_heard_lines(const char *call, int kind, const nav_view_t *v, char *line, size_t n, char *more, size_t m);	// what the map says of it
+void dm_heard_page(const char *call, int kind);
+void dm_thread_open(const char *call);		// the messages with a station, by the DM-32UV
+void scr_map_heard(const char *call, int kind);	// the map on one of them, picked; NULL: on all of them
 void scr_map_spot(int32_t lat, int32_t lon, const char *name);	// the map on a place that isn't this radio's, named
 // A sheet of the stations heard, and a callsign to type. now: the one it is now, or NULL. cb: the one chosen
 void scr_choose_station(const char *title, const char *now, void (*cb)(const char *call));

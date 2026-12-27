@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define FILE_NAME "dm32msgs"
 #define SETTLE_MS 1000u
 #define AGAIN_MS 60000u			// it couldn't be written: tried again after this
 static bool started, moved;
@@ -19,13 +20,13 @@ static volatile uint32_t again_ms;
 static uint32_t wrote_sum;		// what is in the file now
 static uint32_t seen, moved_ms;
 
-static bool names(char *is, char *was, size_t n)
+static bool names(const char *name, char *is, char *was, size_t n)
 {
 	const char *r = hw_flash_root();
 	if (!r)
 		return false;
-	snprintf(is, n, "%s/dm32msgs.new", r);
-	snprintf(was, n, "%s/dm32msgs.bin", r);
+	snprintf(is, n, "%s/%s.new", r, name);
+	snprintf(was, n, "%s/%s.bin", r, name);
 	return true;
 }
 
@@ -37,10 +38,10 @@ static uint32_t sum(const uint8_t *b, int n)
 	return h;
 }
 
-static bool write_down(const uint8_t *b, int n)
+bool dm_keep_write(const char *name, const uint8_t *b, int n)
 {
 	char now[64], old[64];
-	if (!names(now, old, sizeof(now)))
+	if (!names(name, now, old, sizeof(now)))
 		return false;
 	FILE *f = fopen(now, "wb");
 	if (!f)
@@ -65,7 +66,7 @@ static bool work(void)
 	const uint32_t s = n ? sum(b, n) : 0;
 	if (n && s == wrote_sum) {
 		failed = false;
-	} else if (n && write_down(b, n)) {
+	} else if (n && dm_keep_write(FILE_NAME, b, n)) {
 		wrote_sum = s;
 		failed = false;
 	} else {
@@ -76,14 +77,31 @@ static bool work(void)
 	return true;
 }
 
-static bool take(const char *path)
+static uint8_t *whole(const char *path, int max, int *n)
 {
 	FILE *f = fopen(path, "rb");
-	uint8_t *b = f ? malloc(DM_KEEP_MAX + 1) : NULL;
-	const int n = b ? (int)fread(b, 1, DM_KEEP_MAX + 1, f) : 0;
-	const bool ok = n > 0 && n <= DM_KEEP_MAX && dm32_msgs_kept(b, n);
+	uint8_t *b = f ? malloc((size_t)max + 1) : NULL;
+	*n = b ? (int)fread(b, 1, (size_t)max + 1, f) : 0;
 	if (f)
 		fclose(f);
+	if (*n < 1 || *n > max) {
+		free(b);
+		b = NULL;
+	}
+	return b;
+}
+
+uint8_t *dm_keep_read(const char *name, bool older, int max, int *n)
+{
+	char now[64], old[64];
+	return names(name, now, old, sizeof(now)) ? whole(older ? old : now, max, n) : NULL;
+}
+
+static bool take(const char *path)
+{
+	int n = 0;
+	uint8_t *b = whole(path, DM_KEEP_MAX, &n);
+	const bool ok = b && dm32_msgs_kept(b, n);
 	free(b);
 	return ok;
 }
@@ -94,7 +112,7 @@ void dm_keep_start(void)
 	if (started)
 		return;
 	started = true;
-	if (names(now, old, sizeof(now)) && !take(now))
+	if (names(FILE_NAME, now, old, sizeof(now)) && !take(now))
 		take(old);
 	seen = dm32_msgs_serial();
 	photo_also(work);

@@ -740,8 +740,90 @@ static int nav(const uint8_t *q, int len, uint8_t *p)
 	return 1;
 }
 
+// Packet mode, as core/aprs has it: a ring of 512 bytes for what is heard, two of ours at most waiting for the air, eight at
+// once and then one every 2 s, and 30 s from the last POLL that asked for it
+static uint8_t heard_ring[512];
+static int heard_n;
+static uint8_t air_f[2][328];
+static int air_n[2], tokens = 8;
+static uint32_t air_at, token_ms;
+static void pkt_off(void)
+{
+	FK.pkt_on = false;
+	heard_n = 0;
+	FK.pkt_dropped += (uint32_t)FK.npkt_air;
+	FK.npkt_air = 0;
+}
+void fake_pkt_time(void)
+{
+	if (FK.pkt_on && (FK.ms - FK.pkt_ask_ms > 30000u || FK.pkt_kiss))
+		pkt_off();
+	while (tokens < 8 && FK.ms - token_ms >= 2000u) {
+		tokens++;
+		token_ms += 2000u;
+	}
+	if (tokens == 8)
+		token_ms = FK.ms;
+	while (FK.npkt_air && (int32_t)(FK.ms - air_at) >= 0) {
+		if (FK.pkt_no) {
+			FK.pkt_dropped++;
+		} else {
+			FK.pkt_sent++;
+			if (FK.pkt_air)
+				FK.pkt_air(air_f[0], air_n[0]);
+		}
+		memcpy(air_f[0], air_f[1], sizeof(air_f[0]));
+		air_n[0] = air_n[1];
+		FK.npkt_air--;
+		air_at = FK.ms + 250u + (uint32_t)air_n[0] * 20u / 3u;
+	}
+}
+void fake_pkt_hear(const uint8_t *f, int n)
+{
+	fake_pkt_time();
+	if (!FK.pkt_on || FK.pkt_deaf)
+		return;
+	if (heard_n + 2 + n > (int)sizeof(heard_ring)) {
+		FK.pkt_lost++;
+		return;
+	}
+	dl_p16(heard_ring + heard_n, (uint16_t)n);
+	memcpy(heard_ring + heard_n + 2, f, (size_t)n);
+	heard_n += 2 + n;
+	FK.pkt_heard++;
+}
+static int pkt_send(int n)		// a frame that was put: what SEND says to it
+{
+	int at = 0, addrs = 0;
+	if (!FK.pkt_on)
+		return 1;
+	do
+		at += 7, addrs++;
+	while (at < n && !(stage[at - 1] & 1) && addrs < 10);
+	if (n > (int)sizeof(stage) || at >= n || addrs < 2 || !(stage[at - 1] & 1))
+		return 2;
+	if (!FK.call[0])
+		return 4;
+	for (int i = 0; i < 6; i++) {
+		const size_t k = strcspn(FK.call, "-");
+		if (stage[7 + i] != (uint8_t)((i < (int)k ? FK.call[i] : ' ') << 1))
+			return 3;
+	}
+	if (FK.pkt_no || FK.pkt_deaf || FK.rx_hz != FK.tx_hz)
+		return 5;
+	if (FK.npkt_air == 2 || !tokens)
+		return 6;
+	tokens--;
+	if (!FK.npkt_air)
+		air_at = FK.ms + 250u + (uint32_t)n * 20u / 3u;
+	memcpy(air_f[FK.npkt_air], stage, (size_t)n);
+	air_n[FK.npkt_air++] = n;
+	return 0;
+}
+
 static int pkt(const uint8_t *q, int len, uint8_t *p)
 {
+	fake_pkt_time();
 	if (!FK.has_pkt || len < 1) {
 		p[0] = (uint8_t)(FK.has_pkt ? DL_BAD_ARG : DL_UNAVAILABLE);
 		return 1;
@@ -752,27 +834,44 @@ static int pkt(const uint8_t *q, int len, uint8_t *p)
 		if (len != 2 || q[1] > 2)
 			break;
 		int k = (int)strlen(FK.call);
+		const bool can = FK.tx_hz == FK.rx_hz && !FK.pkt_no && !FK.pkt_deaf;
+		if (q[1] == 0) {
+			FK.pkt_ends++;
+			pkt_off();
+		} else if (q[1] == 1 && !FK.pkt_kiss) {
+			FK.pkt_on = true;
+			FK.pkt_ask_ms = FK.ms;
+		}
 		p[1] = 1;
-		p[2] = (uint8_t)(4 | (FK.msg_pending ? 32 : 0) | 64);
+		p[2] = (uint8_t)((FK.pkt_on ? 1 : 0) | (FK.pkt_kiss ? 2 : 0) | (FK.pkt_deaf ? 0 : 4) | (FK.npkt_air ? 16 : 0) |
+				 (FK.msg_pending ? 32 : 0) | (can ? 64 : 0));
 		dl_p32(p + 3, FK.rx_hz);
-		dl_p32(p + 7, FK.tx_hz == FK.rx_hz ? FK.tx_hz : 0);
-		dl_p16(p + 11, 0);
-		p[13] = 0;
-		p[14] = 8;
-		dl_p32(p + 15, 17);
-		dl_p32(p + 19, 4);
-		dl_p32(p + 23, 0);
-		dl_p32(p + 27, 0);
+		dl_p32(p + 7, can ? FK.tx_hz : 0);
+		dl_p16(p + 11, (uint16_t)heard_n);
+		p[13] = (uint8_t)FK.npkt_air;
+		p[14] = (uint8_t)tokens;
+		dl_p32(p + 15, FK.pkt_heard);
+		dl_p32(p + 19, FK.pkt_sent);
+		dl_p32(p + 23, FK.pkt_dropped);
+		dl_p32(p + 27, FK.pkt_lost);
 		dl_p32(p + 31, FK.msg_serial);
 		p[35] = (uint8_t)k;
 		memcpy(p + 36, FK.call, (size_t)k);
 		return 36 + k;
 	}
-	case 1:				// READ: no frames heard
+	case 1: {			// READ
 		if (len != 1)
 			break;
+		int at = 0;
 		p[1] = 0;
-		return 2;
+		while (at < heard_n) {
+			p[1]++;
+			at += 2 + dl_u16(heard_ring + at);
+		}
+		memcpy(p + 2, heard_ring, (size_t)heard_n);
+		heard_n = 0;
+		return 2 + at;
+	}
 	case 2: {			// PUT
 		if (len < 3)
 			break;
@@ -782,8 +881,10 @@ static int pkt(const uint8_t *q, int len, uint8_t *p)
 		memcpy(stage + at, q + 3, (size_t)n);
 		return 1;
 	}
-	case 3:				// SEND: packet mode is off
-		p[1] = 1;
+	case 3:				// SEND
+		if (len != 3)
+			break;
+		p[1] = (uint8_t)pkt_send(dl_u16(q + 1));
 		return 2;
 	case 4: {			// MSGS
 		if (len != 1)

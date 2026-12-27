@@ -118,6 +118,14 @@ typedef struct {
 	int sat_refuse;			// so many commits come to nothing: its flash
 	int sat_ask;			// what its screens were asked and haven't got to: 0 nothing, 1 a stop, 2 and up a start of the ask - 2nd
 	uint32_t sat_ask_ms, sat_was_rx, sat_was_tx;
+	// ---- packet mode: a modem on the channel it is on ----
+	bool pkt_on, pkt_kiss, pkt_deaf;	// kiss: its host port is KISS's, and packet mode can't be on; deaf: the channel isn't FM
+	const char *pkt_no;		// the channel can't take ours: why (whatever it is), or NULL
+	uint32_t pkt_ask_ms;
+	int npkt_air;			// ours that wait for the air, two at most
+	uint32_t pkt_heard, pkt_sent, pkt_dropped, pkt_lost;
+	int pkt_ends;			// how many times it was told to stop
+	void (*pkt_air)(const uint8_t *f, int n);	// each of ours as it goes out
 	// ---- what came down the cable ----
 	int requests, lines;
 	char last_line[160];
@@ -141,6 +149,8 @@ void fake_tv_ptt(void);			// PTT is pressed on it while it sends something of ou
 void fake_sat(uint32_t norad, const char *name, const char *l1, const char *l2, uint32_t rx_hz, uint32_t tx_hz, int tone);	// one more in it
 void fake_sat_back(void);		// Back is pressed on it: it stops following
 // The radio's own doings
+void fake_pkt_hear(const uint8_t *f, int n);	// a packet frame on its channel, without its check sum
+void fake_pkt_time(void);		// packet mode's own time goes by (each request does it too)
 void fake_msg_in(const char *from, const char *text);	// a message heard for us
 void fake_msg_end(int state);		// ours that is being sent ends: 2 delivered, 4 not delivered, 5 refused
 void fake_wpts(int n);			// that many waypoints, numbered from 1

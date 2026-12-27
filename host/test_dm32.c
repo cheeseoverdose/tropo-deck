@@ -1851,6 +1851,207 @@ static void test_sats(void)
 	CHECK(Q.load == DMSL_DONE && holds(R, 2));
 }
 
+// ---- Packet radio: the frames both ways -------------------------------------------------------------------------------
+static uint8_t pk_f[40][DM_PKT_FRAME], pk_out[40][DM_PKT_FRAME];
+static int pk_n[40], pk_got, pk_onair, pk_air_n[40], pk_took, pk_refused, pk_overs, pk_ticks;
+static char pk_why[128], pk_over[64];
+static void pk_hear(const uint8_t *f, int n)
+{
+	CHECK(pk_got < 40);
+	memcpy(pk_f[pk_got], f, (size_t)n);
+	pk_n[pk_got++] = n;
+}
+static void pk_gone(const uint8_t *f, int n, int whose, const char *why)
+{
+	(void)f;
+	(void)n;
+	CHECK(whose == DMK_TALK || whose == DMK_MEMO);
+	if (why)
+		pk_refused++, snprintf(pk_why, sizeof(pk_why), "%s", why);
+	else
+		pk_took++;
+}
+static void pk_all_over(const char *why) { pk_overs++; snprintf(pk_over, sizeof(pk_over), "%s", why); }
+static void pk_tick_(void) { pk_ticks++; }
+static void pk_air(const uint8_t *f, int n)
+{
+	if (pk_onair < 40) {
+		memcpy(pk_out[pk_onair], f, (size_t)n);
+		pk_air_n[pk_onair] = n;
+	}
+	pk_onair++;
+}
+static int pk_frame(uint8_t *b, const char *to, const char *from, int text)	// a UI frame with that much text
+{
+	int at = 0;
+	for (int k = 0; k < 2; k++) {
+		const char *c = k ? from : to;
+		for (int i = 0; i < 6; i++)
+			b[at++] = (uint8_t)((i < (int)strlen(c) ? c[i] : ' ') << 1);
+		b[at++] = (uint8_t)(0x60 | (k ? 1 : 0x80));
+	}
+	b[at++] = 0x03;
+	b[at++] = 0xF0;
+	for (int i = 0; i < text; i++)
+		b[at++] = (uint8_t)(i * 7 + text);
+	return at;
+}
+static bool pk_put(const char *from, int text, int whose)
+{
+	uint8_t b[DM_PKT_FRAME + 8];
+	return dm32_pkt_send(b, pk_frame(b, "CQ", from, text), whose);
+}
+
+static void test_packet(void)
+{
+	static const dm_pkt_io_t io = { .got = pk_hear, .gone = pk_gone, .over = pk_all_over, .tick = pk_tick_ };
+	uint8_t b[DM_PKT_FRAME];
+	dm32_pkt_io(&io);
+	fresh();
+	FK.pkt_air = pk_air;
+	snprintf(FK.call, sizeof(FK.call), "ZL1TST-7");
+	// it is off until it is wanted, and what is heard meanwhile isn't asked for
+	run(5000);
+	look();
+	CHECK(V.pkt.known && V.pkt.built && !V.pkt.on && !V.pkt.can_send && !FK.pkt_on && pk_ticks > 20 && !dm32_pkt_wanted());
+	FK.rx_hz = FK.tx_hz = 144650000;	// (it was on a repeater's channel, which can't take packets)
+	run(5000);
+	look();
+	CHECK(V.pkt.can_send && V.pkt.tx_hz == 144650000);
+	fake_pkt_hear(b, pk_frame(b, "APRS", "ZL2TDK", 30));
+	run(3000);
+	CHECK(pk_got == 0 && FK.pkt_ends == 0);
+	dm32_pkt_on(true);
+	run(300);			// (at once, not when its slow turn comes)
+	look();
+	CHECK(V.pkt.on && FK.pkt_on && V.pkt.hears && dm32_pkt_wanted());
+	// it stays on for as long as it is wanted
+	run(120000);
+	CHECK(FK.pkt_on && pk_overs == 0);
+	// heard: whole, in order, soon; and as many at once as the radio had room for
+	for (int i = 0; i < 6; i++)
+		fake_pkt_hear(b, pk_frame(b, "APRS", "ZL2TDK", 10 + i * 13));
+	run(400);
+	CHECK(pk_got == 6);
+	for (int i = 0; i < 6; i++)
+		CHECK(pk_n[i] == pk_frame(b, "APRS", "ZL2TDK", 10 + i * 13) && !memcmp(pk_f[i], b, (size_t)pk_n[i]));
+	for (int i = 0; i < 3; i++)
+		fake_pkt_hear(b, pk_frame(b, "APRS", "ZL2TDK", 230));
+	run(400);
+	look();
+	CHECK(pk_got == 8 && FK.pkt_lost == 1);
+	run(2500);
+	look();
+	CHECK(V.pkt.heard == 8 && V.pkt.lost == 1);
+	// sent: each whole, in the order they were given, however slowly the radio lets them go
+	for (int i = 0; i < 20; i++)
+		CHECK(pk_put("ZL1TST", i == 3 ? 312 : i * 13, i & 1 ? DMK_MEMO : DMK_TALK));
+	CHECK(dm32_pkt_waiting() == 20);
+	run(1500);
+	look();
+	CHECK(pk_took >= 2 && pk_took <= 6 && FK.npkt_air && dm32_pkt_waiting() == 20 - pk_took);
+	run(1500);
+	look();
+	CHECK(V.pkt.sending && V.pkt.queued >= 1);
+	run(60000);
+	CHECK(pk_took == 20 && pk_onair == 20 && pk_refused == 0 && dm32_pkt_waiting() == 0);
+	for (int i = 0; i < 20; i++)
+		CHECK(pk_air_n[i] == pk_frame(b, "CQ", "ZL1TST", i == 3 ? 312 : i * 13) && !memcmp(pk_out[i], b, (size_t)pk_air_n[i]));
+	// one the radio won't have doesn't keep the rest from going; and it says why
+	pk_put("ZL9XYZ", 5, DMK_TALK);
+	pk_put("ZL1TST", 6, DMK_TALK);
+	run(3000);
+	CHECK(pk_refused == 1 && strstr(pk_why, "callsign") && pk_took == 21);
+	FK.pkt_no = "receive only";
+	pk_put("ZL1TST", 7, DMK_MEMO);
+	run(3000);
+	look();
+	CHECK(pk_refused == 2 && strstr(pk_why, "this channel can't send") && !V.pkt.can_send && V.pkt.on);
+	FK.pkt_no = NULL;
+	// those of one are called off, and the others go
+	run(20000);
+	pk_onair = 0;
+	for (int i = 0; i < 12; i++)
+		pk_put("ZL1TST", 20 + i, i & 1 ? DMK_MEMO : DMK_TALK);
+	dm32_pkt_drop(DMK_MEMO);
+	CHECK(dm32_pkt_waiting() == 6);
+	run(30000);
+	CHECK(pk_onair == 6 && pk_out[5][16] == 30);
+	// more than there is room for isn't taken
+	int took = 0;
+	while (pk_put("ZL1TST", 1, DMK_TALK))
+		took++;
+	CHECK(took == 96 && dm32_pkt_waiting() == 96);
+	// turned off: the radio is told so at once, and what waited doesn't go
+	pk_overs = 0;
+	dm32_pkt_on(false);
+	CHECK(pk_overs == 1 && !strcmp(pk_over, "packet was turned off") && dm32_pkt_waiting() == 0);
+	run(300);
+	look();
+	CHECK(!FK.pkt_on && FK.pkt_ends == 1 && !V.pkt.on);
+	run(60000);
+	CHECK(FK.pkt_ends == 1 && pk_overs == 1);
+	// one that another computer has on isn't ended from here
+	FK.pkt_on = true;
+	FK.pkt_ask_ms = FK.ms;
+	run(12000);
+	look();
+	CHECK(V.pkt.on && FK.pkt_on && FK.pkt_ends == 1);
+	FK.pkt_on = false;
+	run(5000);
+	// answers that don't come, or come wrong: nothing is lost, and nothing comes twice but what was asked for twice
+	dm32_pkt_on(true);
+	run(1000);
+	pk_got = pk_took = pk_onair = pk_refused = 0;
+	for (int i = 0; i < 12; i++) {
+		pk_put("ZL1TST", 100 + i, DMK_TALK);
+		if (i % 3 == 0)
+			FK.drop = 1;
+		else if (i % 3 == 1)
+			FK.garble = 1;
+		else
+			FK.busy = 1;
+		fake_pkt_hear(b, pk_frame(b, "APRS", "ZL2TDK", 60 + i));
+		run(5000);
+	}
+	run(20000);
+	CHECK(pk_took == 12 && pk_refused == 0 && pk_onair >= 12 && pk_onair <= 16);
+	CHECK(pk_got >= 6);			// (what an answer that was lost had in it is gone: the radio has let go of it)
+	// the KISS setting holds its port: it says so
+	FK.pkt_kiss = true;
+	run(3000);
+	look();
+	CHECK(V.pkt.kiss && !V.pkt.on && !strcmp(pk_over, "packet mode ended on the radio"));
+	FK.pkt_kiss = false;
+	run(3000);
+	look();
+	CHECK(V.pkt.on);
+	// the radio is switched off
+	pk_put("ZL1TST", 9, DMK_TALK);
+	FK.on = false;
+	pk_overs = 0;
+	run(9000);
+	look();
+	CHECK(V.state != DM_READY && pk_overs == 1 && !strcmp(pk_over, "the radio stopped answering on the cable") && dm32_pkt_waiting() == 0);
+	FK.on = true;
+	FK.pkt_on = false;
+	run(12000);
+	look();
+	CHECK(V.state == DM_READY && V.pkt.on && FK.pkt_on);	// (and back on by itself)
+	// messages by APRS go as they always do beside it
+	CHECK(dm32_msg_send("ZL2TDK-9", "Back by six", true, false));
+	pk_onair = 0;
+	for (int i = 0; i < 4; i++)
+		pk_put("ZL1TST", 200, DMK_TALK);
+	run(8000);
+	look();
+	CHECK(FK.nmsg && !strcmp(FK.msg[0].text, "Back by six") && pk_onair == 4 && pk_air_n[3] == 216);
+	dm32_pkt_on(false);
+	run(1000);
+	static const dm_pkt_io_t none;
+	dm32_pkt_io(&none);
+}
+
 // ... and the radio's real store of them behind its real command (sat_sim.c), when that is given
 static void test_satsim(const char *path)
 {
@@ -1919,6 +2120,7 @@ int main(int argc, char **argv)
 	test_tv();
 	test_say();
 	test_sats();
+	test_packet();
 	test_bad_cable();
 	free(track);
 	if (argc > 1)

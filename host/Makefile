@@ -22,7 +22,7 @@ FF = $(BIN)/fatfs/fatfs/src
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -62,6 +62,8 @@ test: all
 	rm -rf $(BIN)/dmtrk && $(BIN)/test_dmtrk $(BIN)/dmtrk
 	$(BIN)/test_sat
 	$(BIN)/test_sats $(BIN)/sats
+	$(BIN)/test_pkt
+	$(BIN)/test_pkmemo
 	$(BIN)/test_photo $(BIN)/photo-state.json
 	$(BIN)/test_deep
 	$(BIN)/p4-sim
@@ -160,7 +162,7 @@ tbeam-shots: $(BIN)/tbeam-sim
 # The DM-32UV on its programming cable, against a radio made up here (fake_dm32.c). With NAVSIM=<Tropo's own
 # tests/host/navSim> it also reads the radio's real navigation behind its real debug link; and with SATSIM=<sat_sim.c built,
 # which says how> after that it gives the radio's real store satellites
-DM32SRC = $(addprefix ../main/, dm32.c dm32_link.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c)
+DM32SRC = $(addprefix ../main/, dm32.c dm32_link.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c)
 FAKERADIO = fake_dm32.c $(addprefix ../main/p4/, tvrx.c satcalc.c)
 RADIOHDR = fake_dm32.h ../main/p4/satcalc.h ../main/p4/tvrx.h $(wildcard ../main/dm32*.h)
 $(BIN)/test_dmtrk: test_dmtrk.c ../main/p4/dmtrk.c ../main/p4/dmtrk.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
@@ -176,6 +178,12 @@ $(BIN)/test_dm32: test_dm32.c tv_tone.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 $(BIN)/test_sat: test_sat.c sat_ref.inc ../main/p4/satcalc.c ../main/p4/satcalc.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Wshadow -I../main/p4 test_sat.c ../main/p4/satcalc.c -lm -o $@
+$(BIN)/test_pkt: test_pkt.c ../main/p4/pkt.c ../main/p4/pkt.h ../components/tnb/aprs/ax25.c
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Werror -Wshadow -Wno-format-truncation -I../main/p4 -I../components/tnb test_pkt.c ../main/p4/pkt.c ../components/tnb/aprs/ax25.c -o $@
+$(BIN)/test_pkmemo: test_pkmemo.c $(addprefix ../main/p4/, pkmemo.c pkmemo.h pkt.c pkt.h) ../components/tnb/aprs/ax25.c $(BIN)/libcodec2.a
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Werror -Wshadow -I../main/p4 -I../components/tnb -I../components/codec2/include test_pkmemo.c ../main/p4/pkmemo.c ../main/p4/pkt.c ../components/tnb/aprs/ax25.c $(BIN)/libcodec2.a -lm -o $@
 $(BIN)/test_sats: test_sats.c $(addprefix ../main/p4/, sats.c sats.h satlist.inc satcalc.c satcalc.h)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_sats.c ../main/p4/sats.c ../main/p4/satcalc.c -lm -o $@
@@ -226,7 +234,7 @@ $(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ..
 P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
-	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c sats.c satcalc.c tvrx.c \
+	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c pkt.c pkmemo.c sats.c satcalc.c tvrx.c \
 	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c) \
 	$(DM32SRC) fake_dm32.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1

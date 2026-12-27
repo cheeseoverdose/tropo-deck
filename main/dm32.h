@@ -8,7 +8,8 @@
 //
 // The radio and its channel, its GPS and what its navigation holds, its APRS (the beacon and the text messages), the
 // weather sentences a Kestrel's readings go down the cable as; pictures by slow scan TV both ways (dm32_tv.c),
-// recordings sent on FM (dm32_say.c), its track copied (dm32_trk.c), and its satellites (dm32_sat.c).
+// recordings sent on FM (dm32_say.c), its track copied (dm32_trk.c), its satellites (dm32_sat.c), and packet radio with it
+// as the modem (dm32_pkt.c).
 #ifndef DM32_H
 #define DM32_H
 
@@ -96,8 +97,12 @@ typedef struct {
 // What the packet side says (PKT POLL): the messages' own state
 typedef struct {
 	bool known, built;
-	bool on, can_send, msg_pending, kiss;
+	bool on, can_send, msg_pending, kiss;	// packet mode; the channel takes our frames; one of our messages is under way; its
+						// host port is KISS's, and packet mode can't be on
+	bool hears, narrow, sending;		// it listens for packets on this channel; which is 12.5 kHz; ours are on the air now
+	uint8_t queued;
 	uint32_t rx_hz, tx_hz;
+	uint32_t heard, sent, dropped, lost;	// frames since the radio was switched on: dropped are ours it couldn't send
 	char call[12];
 } dm_pkt_t;
 
@@ -126,7 +131,7 @@ uint32_t dm32_step(void);
 void dm32_view(dm_view_t *v);
 bool dm32_has(const char *feature);	// the radio's firmware says it has it (VERSION's features)
 // What a screen is showing, so that is asked for more often: a page's number, 0 none
-enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY, DMW_SATS };
+enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY, DMW_SATS, DMW_PKT };
 void dm32_watch(int what);
 
 // ---- Weather ------------------------------------------------------------------------------------------------------
@@ -288,6 +293,23 @@ void dm32_say_seen(void);
 // Speech at 8 kHz as the radio wants it: its rate, its band, a little compressed so that it carries, as loud as the channel
 // lets it be. NULL: no memory. *bytes: how long that is
 uint8_t *dm32_say_pack(const int16_t *pcm, uint32_t n, bool narrow, uint32_t *bytes);
+
+// ---- Packet radio: the radio as a modem, on the FM channel it is on (dm32_pkt.c); p4/dmpkt.c has what is said by it --------
+#define DM_PKT_FRAME	328		// a frame at the most, without its check sum
+enum { DMK_TALK, DMK_MEMO, DMK_MAIL };	// whose one of ours is
+typedef struct {			// called from the cable's task, without the lock:
+	void (*got)(const uint8_t *f, int n);		// one that the radio has heard
+	void (*gone)(const uint8_t *f, int n, int whose, const char *why);	// it has taken one of ours, or (why) won't
+	void (*over)(const char *why);			// what was waiting won't go: packet mode is off, or the radio has gone
+	void (*tick)(void);				// at every step, with a radio on the cable
+} dm_pkt_io_t;
+void dm32_pkt_io(const dm_pkt_io_t *io);	// before the first step
+void dm32_pkt_on(bool on);
+bool dm32_pkt_wanted(void);
+// With the lock held: one to send, in its turn. False: too many are waiting
+bool dm32_pkt_send(const uint8_t *f, int n, int whose);
+void dm32_pkt_drop(int whose);		// ... and those of one that are still waiting don't go
+int dm32_pkt_waiting(void);
 
 // ---- Satellites: the ones it holds, and having it follow one (dm32_sat.c) ------------------------------------------
 #define DM_SATS_MAX	10
