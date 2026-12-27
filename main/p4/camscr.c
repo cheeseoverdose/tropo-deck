@@ -3,6 +3,7 @@
 //
 // The camera and its photos on the T-Display P4: taking one, all of them, one of them, and sending it to a station
 #include "p4app.h"
+#include "deep.h"
 #include "tcache.h"
 #include "../companion.h"
 #include "../cw.h"
@@ -901,6 +902,14 @@ void scr_photo_for(const char *to)
 }
 
 // ---- Behind every screen ---------------------------------------------------------------------------------------------
+// The map's tiles and the 3D sea floor make room for the camera: they are read again when they are looked at. False: in a moment
+static bool make_room(void)
+{
+	tc_trim();
+	deep_close();
+	return deep_state() != DEEP_ON && deep_state() != DEEP_OPENING;
+}
+
 void photos_poll(void)
 {
 	static bool on;
@@ -910,12 +919,10 @@ void photos_poll(void)
 		on = false;
 		off_ms = hw_ms();
 	}
-	if (want != on && (!want || hw_ms() - off_ms > 300u)) {
+	if (want != on && (!want || hw_ms() - off_ms > 300u) && (!want || hw_cam_room() || make_room())) {
 		on = want;
 		if (!want)
 			off_ms = hw_ms();
-		else if (!hw_cam_room())
-			tc_trim();	// the map's tiles make room: they are read again when it is looked at
 		hw_cam(want);
 	}
 }

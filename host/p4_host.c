@@ -22,6 +22,7 @@ bool hw_touch_next(hw_touch_t *t)
 	*t = q[qt++ % 4096];
 	return true;
 }
+bool hw_touch_waiting(void) { return qt != qh && (int32_t)(q[qt % 4096].ms - sim_ms) <= 0; }
 bool sim_touch_left(void) { return qt != qh; }
 int sim_button;
 int hw_button(void)
@@ -32,22 +33,26 @@ int hw_button(void)
 }
 
 // ---- The screen ---------------------------------------------------------------------------------------------------
-// Two frames, one on the glass while the other is drawn, as on the radio. There the next one to be drawn has an older
-// picture in it; here it has stripes, so anything a screen forgets to draw shows
-static uint16_t frames[2][LCD_W * LCD_H];
-static int back;
+// Three frames, as on the radio: one on the glass, one that is next, and one to draw in. There the one to be drawn in has
+// an older picture in it; here it has stripes (but for sim_keep), so anything a screen forgets to draw shows
+static uint16_t frames[3][LCD_W * LCD_H];
+static int back, front = 1;
 int sim_frames;
 uint16_t sim_stripes = 0xF81F;
+bool sim_keep;				// as on the radio: each of its three frames keeps what was drawn in it
 bool sim_screen_on = true;
 uint16_t *hw_fb(void) { return frames[back]; }
 uint16_t *hw_frame(void) { return hw_fb(); }
-const uint16_t *sim_glass(void) { return frames[!back]; }
+bool hw_frame_keeps(void) { return sim_keep; }
+const uint16_t *sim_glass(void) { return frames[front]; }
 void hw_flush(void)
 {
 	sim_frames++;
-	back = !back;
-	for (int i = 0; i < LCD_W * LCD_H; i++)
-		frames[back][i] = (uint16_t)(sim_stripes + (i >> 3) * 0x0841);
+	front = back;
+	back = (back + 1) % 3;
+	if (!sim_keep)
+		for (int i = 0; i < LCD_W * LCD_H; i++)
+			frames[back][i] = (uint16_t)(sim_stripes + (i >> 3) * 0x0841);
 }
 void hw_screen_on(bool on) { sim_screen_on = on; }
 

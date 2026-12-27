@@ -39,31 +39,85 @@ void d_theme(bool night)
 				.press = RGB(206, 226, 212) };
 }
 
-// ---- The clip box -------------------------------------------------------------------------------------------------
-static int cx0, cy0, cx1 = LCD_W, cy1 = LCD_H;
+// ---- How it is held, and the clip box -----------------------------------------------------------------------------
+// The panel sends its rows as they are in the frame, so a turned picture is drawn turned: a shape's corners are turned first
+// and it is drawn where they are then; only letters and icons are gone through dot by dot, by steps that are turned
+int d_way, d_w = LCD_W, d_h = LCD_H;
+static int stepx = 1, stepy = LCD_W, first;	// from one dot to the one right of it, and under it; where dot 0, 0 is
+static int lx0, ly0, lx1 = LCD_W, ly1 = LCD_H;	// the box, as you see it
+static int cx0, cy0, cx1 = LCD_W, cy1 = LCD_H;	// ... and as it lies in the frame
+
+static inline void turn_box(int *x, int *y, int *w, int *h)
+{
+	if (d_way == D_UP)
+		return;
+	const int a = *x, b = *y, c = *w, d = *h;
+	*x = d_way == D_LEFT ? LCD_W - b - d : b;
+	*y = d_way == D_LEFT ? a : LCD_H - a - c;
+	*w = d;
+	*h = c;
+}
+static inline void turn_at(float *x, float *y)
+{
+	if (d_way == D_UP)
+		return;
+	const float a = *x, b = *y;
+	*x = d_way == D_LEFT ? (float)LCD_W - b : b;
+	*y = d_way == D_LEFT ? a : (float)LCD_H - a;
+}
+void d_from_glass(int *x, int *y)
+{
+	if (d_way == D_UP)
+		return;
+	const int a = *x, b = *y;
+	*x = d_way == D_LEFT ? b : LCD_H - 1 - b;
+	*y = d_way == D_LEFT ? LCD_W - 1 - a : a;
+}
+uint16_t *d_lies(int x, int y, int w, int h, int *along, int *down)
+{
+	turn_box(&x, &y, &w, &h);
+	*along = w;
+	*down = h;
+	return hw_fb() + y * LCD_W + x;
+}
 
 void d_clip(int x, int y, int w, int h)
 {
-	cx0 = x < 0 ? 0 : x;
-	cy0 = y < 0 ? 0 : y;
-	cx1 = x + w > LCD_W ? LCD_W : x + w;
-	cy1 = y + h > LCD_H ? LCD_H : y + h;
+	lx0 = x < 0 ? 0 : x;
+	ly0 = y < 0 ? 0 : y;
+	lx1 = x + w > d_w ? d_w : x + w;
+	ly1 = y + h > d_h ? d_h : y + h;
+	int a = lx0, b = ly0, c = lx1 - lx0, d = ly1 - ly0;
+	turn_box(&a, &b, &c, &d);
+	cx0 = a;
+	cy0 = b;
+	cx1 = a + c;
+	cy1 = b + d;
 }
 
-void d_noclip(void)
-{
-	cx0 = cy0 = 0;
-	cx1 = LCD_W;
-	cy1 = LCD_H;
-}
+void d_noclip(void) { d_clip(0, 0, d_w, d_h); }
 
 void d_clip_get(int *x, int *y, int *w, int *h)
 {
-	*x = cx0;
-	*y = cy0;
-	*w = cx1 - cx0;
-	*h = cy1 - cy0;
+	*x = lx0;
+	*y = ly0;
+	*w = lx1 - lx0;
+	*h = ly1 - ly0;
 }
+
+void d_turn(int way)
+{
+	d_way = way;
+	d_w = way == D_UP ? LCD_W : LCD_H;
+	d_h = way == D_UP ? LCD_H : LCD_W;
+	stepx = way == D_UP ? 1 : way == D_LEFT ? LCD_W : -LCD_W;
+	stepy = way == D_UP ? LCD_W : way == D_LEFT ? -1 : 1;
+	first = way == D_UP ? 0 : way == D_LEFT ? LCD_W - 1 : (LCD_H - 1) * LCD_W;
+	d_noclip();
+}
+
+static inline int under(float v) { const int i = (int)v; return i - ((float)i > v); }
+static inline int over(float v) { const int i = (int)v; return i + ((float)i < v); }
 
 // ---- Pixels -------------------------------------------------------------------------------------------------------
 // The three colors of a pixel mixed in one multiplication: green moved up out of the way of red and blue
@@ -108,7 +162,7 @@ static inline void dot(uint16_t *fb, int x, int y, uint16_t c, float cov)
 	*p = cov >= 0.98f ? c : mix(*p, c, (uint32_t)(cov * 32.0f + 0.5f));
 }
 
-void d_fill(int x, int y, int w, int h, uint16_t c)
+static void fill(int x, int y, int w, int h, uint16_t c)
 {
 	int x1 = x + w, y1 = y + h;
 	if (x < cx0)
@@ -126,7 +180,7 @@ void d_fill(int x, int y, int w, int h, uint16_t c)
 		span(fb + y * LCD_W + x, x1 - x, c);
 }
 
-void d_tint(int x, int y, int w, int h, uint16_t c, int a)
+static void tint(int x, int y, int w, int h, uint16_t c, int a)
 {
 	int x1 = x + w, y1 = y + h;
 	if (x < cx0)
@@ -147,6 +201,7 @@ void d_tint(int x, int y, int w, int h, uint16_t c, int a)
 
 void d_redden(int x, int y, int w, int h, int what)
 {
+	turn_box(&x, &y, &w, &h);
 	static uint16_t red[3][64];	// for each brightness
 	if (!red[RED_PAPER][0])
 		for (int i = 0; i < 64; i++) {
@@ -163,6 +218,17 @@ void d_redden(int x, int y, int w, int h, int what)
 			p[i] = to[l > 63 ? 63 : l];
 		}
 	}
+}
+
+void d_fill(int x, int y, int w, int h, uint16_t c)
+{
+	turn_box(&x, &y, &w, &h);
+	fill(x, y, w, h, c);
+}
+void d_tint(int x, int y, int w, int h, uint16_t c, int a)
+{
+	turn_box(&x, &y, &w, &h);
+	tint(x, y, w, h, c, a);
 }
 
 // ---- Round corners ------------------------------------------------------------------------------------------------
@@ -183,14 +249,15 @@ static void round_box(int x, int y, int w, int h, int r, uint16_t c, int a)
 {
 	if (w <= 0 || h <= 0)
 		return;
+	turn_box(&x, &y, &w, &h);
 	if (r > w / 2)
 		r = w / 2;
 	if (r > h / 2)
 		r = h / 2;
 	if (a >= 32) {
-		d_fill(x, y + r, w, h - 2 * r, c);
+		fill(x, y + r, w, h - 2 * r, c);
 	} else {
-		d_tint(x, y + r, w, h - 2 * r, c, a);
+		tint(x, y + r, w, h - 2 * r, c, a);
 	}
 	uint16_t *fb = hw_fb();
 	float k = (float)a / 32.0f;
@@ -211,11 +278,11 @@ static void round_box(int x, int y, int w, int h, int r, uint16_t c, int a)
 			dot(fb, x + w - 1 - i, y + h - 1 - j, c, cov);
 		}
 		if (a >= 32) {
-			d_fill(x + in, y + j, w - 2 * in, 1, c);
-			d_fill(x + in, y + h - 1 - j, w - 2 * in, 1, c);
+			fill(x + in, y + j, w - 2 * in, 1, c);
+			fill(x + in, y + h - 1 - j, w - 2 * in, 1, c);
 		} else {
-			d_tint(x + in, y + j, w - 2 * in, 1, c, a);
-			d_tint(x + in, y + h - 1 - j, w - 2 * in, 1, c, a);
+			tint(x + in, y + j, w - 2 * in, 1, c, a);
+			tint(x + in, y + h - 1 - j, w - 2 * in, 1, c, a);
 		}
 	}
 }
@@ -225,12 +292,13 @@ void d_round_tint(int x, int y, int w, int h, int r, uint16_t c, int a) { round_
 
 void d_frame(int x, int y, int w, int h, int r, int t, uint16_t c)
 {
+	turn_box(&x, &y, &w, &h);
 	if (r < t)
 		r = t;
-	d_fill(x + r, y, w - 2 * r, t, c);
-	d_fill(x + r, y + h - t, w - 2 * r, t, c);
-	d_fill(x, y + r, t, h - 2 * r, c);
-	d_fill(x + w - t, y + r, t, h - 2 * r, c);
+	fill(x + r, y, w - 2 * r, t, c);
+	fill(x + r, y + h - t, w - 2 * r, t, c);
+	fill(x, y + r, t, h - 2 * r, c);
+	fill(x + w - t, y + r, t, h - 2 * r, c);
 	uint16_t *fb = hw_fb();
 	for (int j = 0; j < r; j++)
 		for (int i = 0; i < r; i++) {
@@ -250,8 +318,9 @@ void d_frame(int x, int y, int w, int h, int r, int t, uint16_t c)
 // From (cx, cy), in pixels whose middles are at the half: what is between ri and ro away
 static void annulus(float cx, float cy, float ri, float ro, uint16_t c)
 {
+	turn_at(&cx, &cy);
 	uint16_t *fb = hw_fb();
-	int y0 = (int)floorf(cy - ro - 1), y1 = (int)ceilf(cy + ro + 1);
+	int y0 = under(cy - ro - 1), y1 = over(cy + ro + 1);
 	if (y0 < cy0)
 		y0 = cy0;
 	if (y1 > cy1)
@@ -267,12 +336,12 @@ static void annulus(float cx, float cy, float ri, float ro, uint16_t c)
 		float so2 = (ro - 0.5f) * (ro - 0.5f) - dy2, si2 = (ri + 0.5f) * (ri + 0.5f) - dy2;
 		float so = ro > 0.5f && so2 > 0 ? sqrtf(so2) : 0, si = ri > 0 && si2 > 0 ? sqrtf(si2) : 0;	// all of it from si to so
 		for (int side = -1; side <= 1; side += 2) {
-			int a = side < 0 ? (int)floorf(cx - xo) : (int)floorf(cx + xh);
-			int b = side < 0 ? (int)ceilf(cx - xh) : (int)ceilf(cx + xo);
+			int a = side < 0 ? under(cx - xo) : under(cx + xh);
+			int b = side < 0 ? over(cx - xh) : over(cx + xo);
 			if (xh == 0) {
 				if (side > 0)
 					break;
-				b = (int)ceilf(cx + xo);
+				b = over(cx + xo);
 			}
 			if (a < cx0)
 				a = cx0;
@@ -338,7 +407,7 @@ static bool clip_line(float *x0, float *y0, float *x1, float *y1, float m, doubl
 	return true;
 }
 
-void d_line(float x0, float y0, float x1, float y1, float w, uint16_t c)
+static void line(float x0, float y0, float x1, float y1, float w, uint16_t c)
 {
 	uint16_t *fb = hw_fb();
 	double cut;
@@ -366,7 +435,7 @@ void d_line(float x0, float y0, float x1, float y1, float w, uint16_t c)
 	float len = x1 - x0, slope = len > 0.01f ? (y1 - y0) / len : 0;
 	float half = w * 0.5f * sqrtf(1.0f + slope * slope);
 	int lo = steep ? cy0 : cx0, hi = steep ? cy1 : cx1, olo = steep ? cx0 : cy0, ohi = steep ? cx1 : cy1;
-	int a = (int)floorf(x0), b = (int)ceilf(x1);
+	int a = under(x0), b = over(x1);
 	if (a < lo)
 		a = lo;
 	if (b > hi)
@@ -378,7 +447,7 @@ void d_line(float x0, float y0, float x1, float y1, float w, uint16_t c)
 		if ((float)(i + 1) > x1)
 			along -= (float)(i + 1) - x1;
 		float m = y0 + ((float)i + 0.5f - x0) * slope, e0 = m - half, e1 = m + half;
-		int j0 = (int)floorf(e0), j1 = (int)ceilf(e1);
+		int j0 = under(e0), j1 = over(e1);
 		if (j0 < olo)
 			j0 = olo;
 		if (j1 > ohi)
@@ -398,8 +467,17 @@ void d_line(float x0, float y0, float x1, float y1, float w, uint16_t c)
 	}
 }
 
+void d_line(float x0, float y0, float x1, float y1, float w, uint16_t c)
+{
+	turn_at(&x0, &y0);
+	turn_at(&x1, &y1);
+	line(x0, y0, x1, y1, w, c);
+}
+
 void d_dash(float x0, float y0, float x1, float y1, float w, float on, float off, uint16_t c)
 {
+	turn_at(&x0, &y0);
+	turn_at(&x1, &y1);
 	double cut;
 	if (on + off < 1 || !clip_line(&x0, &y0, &x1, &y1, w + 2, &cut))
 		return;
@@ -412,12 +490,15 @@ void d_dash(float x0, float y0, float x1, float y1, float w, float on, float off
 	for (float t = -(float)fmod(cut, on + off); t < len; t += on + off) {
 		float a = t > 0 ? t : 0, b = t + on < len ? t + on : len;
 		if (b > a)
-			d_line(x0 + dx * a, y0 + dy * a, x0 + dx * b, y0 + dy * b, w, c);
+			line(x0 + dx * a, y0 + dy * a, x0 + dx * b, y0 + dy * b, w, c);
 	}
 }
 
 void d_tri(float x0, float y0, float x1, float y1, float x2, float y2, uint16_t c)
 {
+	turn_at(&x0, &y0);
+	turn_at(&x1, &y1);
+	turn_at(&x2, &y2);
 	uint16_t *fb = hw_fb();
 	float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
 	if (fabsf(area) < 0.5f)
@@ -438,7 +519,7 @@ void d_tri(float x0, float y0, float x1, float y1, float x2, float y2, uint16_t 
 	}
 	float minx = fminf(x0, fminf(x1, x2)), maxx = fmaxf(x0, fmaxf(x1, x2));
 	float miny = fminf(y0, fminf(y1, y2)), maxy = fmaxf(y0, fmaxf(y1, y2));
-	int ax = (int)floorf(minx), bx = (int)ceilf(maxx), ay = (int)floorf(miny), by = (int)ceilf(maxy);
+	int ax = under(minx), bx = over(maxx), ay = under(miny), by = over(maxy);
 	if (ax < cx0)
 		ax = cx0;
 	if (bx > cx1)
@@ -461,22 +542,42 @@ void d_tri(float x0, float y0, float x1, float y1, float x2, float y2, uint16_t 
 
 // ---- Letters and icons --------------------------------------------------------------------------------------------
 // 4 bits a pixel, the left one in the high half, each row starting on a byte
+static inline void ink(uint16_t *p, unsigned v, uint16_t c)	// v: fifteenths of a dot
+{
+	if (v)
+		*p = v == 15 ? c : mix(*p, c, (v * 34u + 8u) >> 4);
+}
 static void bitmap4(const uint8_t *bits, int x, int y, int w, int h, uint16_t c)
 {
-	int stride = (w + 1) / 2, i0 = x < cx0 ? cx0 - x : 0, i1 = x + w > cx1 ? cx1 - x : w;
-	int j0 = y < cy0 ? cy0 - y : 0, j1 = y + h > cy1 ? cy1 - y : h;
+	int stride = (w + 1) / 2, i0 = x < lx0 ? lx0 - x : 0, i1 = x + w > lx1 ? lx1 - x : w;
+	int j0 = y < ly0 ? ly0 - y : 0, j1 = y + h > ly1 ? ly1 - y : h;
 	if (i0 >= i1)
 		return;
-	uint16_t *fb = hw_fb();
+	uint16_t *fb = hw_fb() + first;
+	const int right = stepx;
 	for (int j = j0; j < j1; j++) {
-		const uint8_t *b = bits + j * stride;
-		uint16_t *p = fb + (y + j) * LCD_W + x;
-		for (int i = i0; i < i1; i++) {
-			unsigned v = i & 1 ? b[i >> 1] & 15u : b[i >> 1] >> 4;
+		const uint8_t *b = bits + j * stride + (i0 >> 1);
+		uint16_t *p = fb + (y + j) * stepy + (x + i0) * right;
+		int n = i1 - i0;
+		if (i0 & 1) {
+			ink(p, *b++ & 15u, c);
+			p += right;
+			n--;
+		}
+		for (; n > 1; n -= 2, p += 2 * right) {
+			const unsigned v = *b++;
 			if (!v)
 				continue;
-			p[i] = v == 15 ? c : mix(p[i], c, (v * 34u + 8u) >> 4);
+			if (v == 255) {
+				p[0] = c;
+				p[right] = c;
+				continue;
+			}
+			ink(p, v >> 4, c);
+			ink(p + right, v & 15u, c);
 		}
+		if (n)
+			ink(p, *b >> 4, c);
 	}
 }
 
@@ -491,21 +592,28 @@ void d_icon(int icon, int size, int x, int y, uint16_t c)
 
 void d_image(int x, int y, int w, int h, const uint16_t *px, int stride)
 {
-	int x0 = x < cx0 ? cx0 : x, x1 = x + w > cx1 ? cx1 : x + w, y0 = y < cy0 ? cy0 : y, y1 = y + h > cy1 ? cy1 : y + h;
+	int x0 = x < lx0 ? lx0 : x, x1 = x + w > lx1 ? lx1 : x + w, y0 = y < ly0 ? ly0 : y, y1 = y + h > ly1 ? ly1 : y + h;
 	if (x0 >= x1)
 		return;
-	uint16_t *fb = hw_fb();
-	for (int j = y0; j < y1; j++)
-		memcpy(fb + j * LCD_W + x0, px + (j - y) * stride + (x0 - x), (size_t)(x1 - x0) * sizeof(uint16_t));
+	uint16_t *fb = hw_fb() + first;
+	for (int j = y0; j < y1; j++) {
+		const uint16_t *q = px + (j - y) * stride + (x0 - x);
+		uint16_t *p = fb + j * stepy + x0 * stepx;
+		if (d_way == D_UP)
+			memcpy(p, q, (size_t)(x1 - x0) * sizeof(uint16_t));
+		else
+			for (int i = x0; i < x1; i++, p += stepx)
+				*p = *q++;
+	}
 }
 
 int d_text(const font_t *f, int x, int y, const char *s, uint16_t c)
 {
-	if (y >= cy1 || y + f->line <= cy0)
+	if (y >= ly1 || y + f->line <= ly0)
 		return x + d_textw(f, s);
 	for (; *s; s++) {
 		const tglyph_t *g = &f->g[(uint8_t)*s];
-		if (g->w && x + g->x < cx1 && x + g->x + g->w > cx0)
+		if (g->w && x + g->x < lx1 && x + g->x + g->w > lx0)
 			bitmap4(f->bits + g->off, x + g->x, y + g->y, g->w, g->h, c);
 		x += g->adv;
 	}
@@ -646,12 +754,12 @@ static const uint8_t *glow(const font_t *f, uint8_t ch)
 
 void d_glow(const font_t *f, int x, int y, const char *s, uint16_t c)
 {
-	if (y - GLOW >= cy1 || y + f->line + GLOW <= cy0)
+	if (y - GLOW >= ly1 || y + f->line + GLOW <= ly0)
 		return;
 	for (; *s; s++) {
 		const tglyph_t *g = &f->g[(uint8_t)*s];
 		int gx = x + g->x - GLOW, w = g->w + 2 * GLOW;
-		const uint8_t *bits = g->w && gx < cx1 && gx + w > cx0 ? glow(f, (uint8_t)*s) : NULL;
+		const uint8_t *bits = g->w && gx < lx1 && gx + w > lx0 ? glow(f, (uint8_t)*s) : NULL;
 		if (bits)
 			bitmap4(bits, gx, y + g->y - GLOW, w, g->h + 2 * GLOW, c);
 		x += g->adv;

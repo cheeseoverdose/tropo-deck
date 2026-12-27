@@ -22,7 +22,7 @@ FF = $(BIN)/fatfs/fatfs/src
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_dm32 $(BIN)/test_photo $(BIN)/p4-sim $(CARD)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_dm32 $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -58,6 +58,7 @@ test: all
 	$(BIN)/test_p4
 	$(BIN)/test_dm32 $(NAVSIM)
 	$(BIN)/test_photo $(BIN)/photo-state.json
+	$(BIN)/test_deep
 	$(BIN)/p4-sim
 	$(BIN)/p4-sim --shake 1 3000
 	$(BIN)/p4-sim --shake 2 3000
@@ -175,17 +176,24 @@ $(BIN)/test_photo: test_photo.c p4_host.c fake_dm32.c ../main/dm32_link.c hw_hos
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lm -o $@
 
+# Its 3D sea floor: the map's files on the card, a small one of them made up, and the quick ways it draws
+DEEPSRC = $(addprefix ../main/p4/, sea3d.c relief.c rows.c squares.c sqpack.c ui.c draw.c)
+$(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ../tools/sea3d/codes.h $(wildcard ../main/p4/*.h)
+	@mkdir -p $(BIN)
+	$(CC) $(P4FLAGS) -Werror test_deep.c deep_card.c $(DEEPSRC) -lm -o $@
+
 # The T-Display P4's screens, worked with a finger (p4_sim_main.c): the same run checks them and, for p4-shots, keeps
 # a picture of each. With --shake, where the chances start and how many steps, it is fingers anywhere doing anything
 # while messages, positions and the GPS come and go; with --shake-apps the apps and a DM-32UV's cable are in it too
 P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
-	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c) \
+	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c \
+	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c) \
 	../main/dm32.c ../main/dm32_link.c fake_dm32.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1
 
-$(BIN)/p4-sim: p4_sim_main.c p4_host.c hw_host.c radio_host.c web_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h quad_jpeg.h fake_dm32.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
+$(BIN)/p4-sim: p4_sim_main.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h quad_jpeg.h fake_dm32.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror $(filter-out %.h %.inc,$^) -lz -lm -o $@
 

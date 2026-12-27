@@ -194,3 +194,4 @@ void p4_touch_poll(void)
 }
 
 bool hw_touch_next(hw_touch_t *t) { return q && xQueueReceive(q, t, 0) == pdTRUE; }
+bool hw_touch_waiting(void) { return q && uxQueueMessagesWaiting(q) > 0; }

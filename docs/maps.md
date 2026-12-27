@@ -18,7 +18,8 @@ such a map doesn't say yet which colors are its own.)
 
 On the T-Display P4 the button with the layers on it, at the top right of the map, chooses among the three, and the one
 with the waves on it, there when the sea floor is on the card, goes to the sea floor and back to the map before. With
-none of it in view, it takes the map to the nearest. The radio remembers which map it was.
+none of it in view, it takes the map to the nearest. The radio remembers which map it was. It has a fourth, **the sea
+floor in 3D**, in its GPS and maps app: how that gets onto the card is below, and `docs/t-display-p4.md` has the rest.
 
 ## Build the map pack (once, and again when LINZ updates the maps)
 
@@ -317,6 +318,19 @@ P4's, shows them a zoom further in as well). After `w` or `a` may come where the
 latitude and longitude, as in `a<-36.993500,175.901000`: `<` it ends there, `>` it starts there, `^` it stands on it, `v`
 it hangs from it, `o` its middle is there. It is written there while that is on the screen, else as far off on the other
 side of its place, or, a big island's, over it.
+
+## Put the 3D sea floor on the card (the T-Display P4 only)
+
+It is ready made: nothing to build. It covers what Tropo Pi's 3D page does, the coast from Cape Colville to White Island
+and the sea to some 200 km out, and takes 380 MB of the card.
+
+1. On GitHub open this repository's **map-3d** branch: **Code**, **Download ZIP**.
+2. Unzip it, and copy its `maps` folder to the card. It goes in beside the maps already there: `maps/sea3d/` with
+   `squares.ix`, eight files `squares-1.bin` to `squares-8.bin`, `scene.bin` and `info.txt`.
+3. Put the card in, open **GPS and maps** > **Map**, press the layers button and choose **Sea floor in 3D**.
+
+A square that got damaged on the way to the card is left out, and a coarser one shows in its place. `tools/sea3d/` has
+what made it, for when the Pi's map has grown.
 
 ## Licence
 

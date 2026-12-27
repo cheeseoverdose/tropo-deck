@@ -3,6 +3,8 @@
 // The Home tab, the bar at the top, this board's own settings, and what goes on behind whatever screen is up: a
 // message that comes, the clock chip, the compass
 #include "p4app.h"
+#include "deep.h"
+#include "held.h"
 #include "compass.h"
 #include "../companion.h"
 #include "../kestrel.h"
@@ -239,7 +241,7 @@ static void compass_poll(void)
 // ---- The bar at the top -------------------------------------------------------------------------------------------
 void app_status_bar(void)
 {
-	d_fill(0, 0, LCD_W, UI_STATUS, th.bar);
+	d_fill(0, 0, D_W, UI_STATUS, th.bar);
 	char b[24];
 	int y = 13;
 	// the left of the camera's hole (UI_HOLE_X0): the time, the radio, the Wi-Fi
@@ -264,7 +266,7 @@ void app_status_bar(void)
 	if (web_on())
 		d_icon(IC_WIFI, 32, x, y, th.barfg);
 	// ... and its right: the battery, the GPS
-	int right = LCD_W - 36, pct = hw_battery_pct();
+	int right = D_W - 36, pct = hw_battery_pct();
 	if (pct >= 0) {
 		uint16_t c = pct < 15 ? RGB(255, 120, 100) : th.barfg;
 		snprintf(b, sizeof(b), "%d%%", pct);
@@ -634,10 +636,27 @@ static void declination_poll(void)	// the variation the bearings use, once there
 	}
 }
 
+// Which way up the radio is held, for the screens that are drawn that way (ui.h: SCR_TURNS)
+static void held_poll(void)
+{
+	static held_t held;
+	static uint32_t seen;
+	hw_motion_t m;
+	if (ui_asleep() || !(ui_top()->flags & SCR_TURNS))
+		return;
+	p4_heading_want();		// (the sensor is kept awake)
+	if (!hw_motion(&m) || m.ms == seen)
+		return;
+	seen = m.ms;
+	ui_held(held_feel(&held, m.a, m.ms));
+}
+
 void p4_poll(void)
 {
 	dm32_app_poll();
 	compass_poll();
+	held_poll();
+	deep_poll();
 	bar_poll();
 	clock_poll();
 	declination_poll();

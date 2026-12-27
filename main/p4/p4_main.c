@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // Start-up on the T-Display P4: the hardware, what was stored, the services, then the screens' loop on this task
 #include "p4app.h"
+#include "deep.h"
 #include "photo.h"
 #include "tcache.h"
 #include "../kestrel.h"
@@ -53,6 +54,7 @@ static void tiles_task(void *arg)
 			card = i.gen;	// the screens' task, which a card mustn't keep waiting
 			if (hw_sd_ok())
 				tc_open(hw_sd_root());
+			deep_look(hw_sd_ok() ? hw_sd_root() : NULL);
 		}
 		if (tc_work())
 			vTaskDelay(1);
@@ -140,6 +142,7 @@ void app_main(void)
 	if (hw_sd_ok()) {
 		splash("Opening the map");
 		tc_open(hw_sd_root());
+		deep_look(hw_sd_root());
 	}
 	gps_start();
 	aprs_start();

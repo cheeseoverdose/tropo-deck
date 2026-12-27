@@ -91,7 +91,7 @@ opens from Home. A swipe in from the left edge goes back, like the arrow at the 
 | Tap a waypoint or a station | what it is, how far, go there, message it |
 | The round button | back to where you are, and follow |
 | Tap a photo | see it, send it, go there |
-| The layers button | the topo map, the aerial photos or the sea floor, in its light colors or its dark ones; and stations, waypoints, the track and photos on or off |
+| The layers button | the topo map, the aerial photos or the sea floor, in its light colors or its dark ones; and stations, waypoints, the track and photos on or off. In the GPS and maps app, the sea floor in 3D too: see **The sea floor in 3D**, below |
 | The waves button | the sea floor, on a map with no contour lines (`docs/maps.md`), and back again. It is there when the sea floor is on the card; with none of it in view, the map goes to it. It comes in the colors it had last |
 
 - **The P4 BOOT button** on the side turns the screen off and on. It also goes off by itself after two minutes
@@ -101,6 +101,37 @@ opens from Home. A swipe in from the left edge goes back, like the arrow at the 
 - **The battery switch** on the other side is the way to turn the radio off. There is no "off" on the screen: LilyGO
   warns that this board can wake from deep sleep into its flashing mode.
 - The camera looks out of a hole at the top of the TFT's glass. Nothing you need to read is drawn under it.
+
+## The sea floor in 3D
+
+A layer of the map in the **GPS and maps** app: the layers button > **Sea floor in 3D**, or the round **3D** button on the
+flat map, which goes to the same place as close in. (Tropo complete's map hasn't got it.) It is the map of Tropo Pi's 3D
+page: the coast from Cape Colville to White Island and the sea off it. It goes on the card by itself (`docs/maps.md`:
+380 MB, ready made). **Not for navigation**, as it says on the screen.
+
+| | |
+|---|---|
+| One finger | moves it; flick, and it glides |
+| Two fingers | pinch to come closer, turn them to turn it, drag both up or down to tilt it; a tap with two goes out |
+| Tap | how deep it is there, now and on the chart, which survey says so and how good that is; or what a name is |
+| Tap twice | closer; tap, then down again and drag up or down: closer and farther with one finger |
+| The needle | north to the top |
+| **2D** / **3D** | straight down on it, and back |
+| The round button with the cross | after you: it goes along, and turns with your course until you turn it yourself. Again: it stays where it is |
+| The layers button | what it shows (colors, shading, depth lines, spot depths, names, the no-fishing area, your track), its colors (dark, bright, high contrast for the sun), places and wrecks to go to, and **Another map** |
+
+- **Where you are** is an arrow on the water as the tide has it now, with a line down to the bottom marked every 10 m, and
+  a card with the depth under you. Between two fixes it goes on along your course, so that it doesn't start and stop with
+  the GPS. The tide is Tauranga's, moved to the open coast, to the end of 2031.
+- **Turn the radio on its side** and it is drawn that way.
+- **How it draws.** While it moves it is drawn at a third of its size and enlarged, forty times a second or so; when it
+  rests, whole, in about a quarter of a second, and a finger that comes back in the middle of that is followed at once.
+  At a boat's speed, going along with you, it is drawn whole every dot or two instead. Those are figures worked out on a
+  computer, from the P4's instructions and its memory: **How fast it draws**, on until you turn it off, says above the
+  scale what it manages. It takes both cores.
+- **What it needs.** About 20 MB of the P4's memory, which it gives back when the camera wants it, when another app is
+  opened, and two minutes after its page was last up; it opens again where it was. Waypoints, stations and photos are on
+  the flat maps only: picked from their lists they open one.
 
 ## The card
 
@@ -345,6 +376,15 @@ in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be do
 - Photos: `hw_p4_cam.c` runs the camera (an OV2710 on the MIPI-CSI lines, with the P4's own image processor),
   `jpgenc.c` packs JPEG, `picture.c` reads what a file says of itself and draws it at any size, `photo.c` is the store,
   and `sstv.c` works out slow scan TV's tones.
+- The sea floor in 3D: `sea3d.c` is its page, and `relief.c` draws the ground: squares of 128 x 128 cells in thirteen
+  sizes, with the light on each dot worked out beforehand (`tools/sea3d/`), from the nearest to the farthest, in bands
+  small enough for the chip's own cache, one core from the top and the other from the bottom until they meet.
+  `rows_p4.S` enlarges the moving picture with the P4's vector unit, eight dots at a time; `rows.c` tries it against
+  plain C when the page opens and uses it only if it does the same. `deep.c` is the radio's side: the second core, the
+  memory, the GPS and the track, and a task that reads the squares; `squares.c` finds them on the card and `sqpack.c`
+  unpacks them. `host/deep_card.c` makes a small map for the tests.
+- The screen has three frames, so that drawing never waits for the panel, and the bars round the 3D map aren't drawn
+  again while only the map moves.
 - `components_p4/` is Espressif's ESP-Hosted, which reaches the C6, and Espressif's USB serial drivers, which open the
   DM-32UV's cable (its `README.md` says from where).
 - The apps: `launch.c` has the start screen and each app's tabs; `ui.c` draws whichever app's tabs are up, and

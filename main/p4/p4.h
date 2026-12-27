@@ -22,13 +22,15 @@ typedef struct {
 } hw_touch_t;
 // The next reading in which something changed, in the order they came. False: none is waiting
 bool hw_touch_next(hw_touch_t *t);
+bool hw_touch_waiting(void);		// ... whether one is
 
 // ---- The side button (BOOT on the case) ---------------------------------------------------------------------------
 enum { HW_BTN_NONE, HW_BTN_PRESS, HW_BTN_LONG };
 int hw_button(void);			// what was pressed since the last call
 
 // ---- The screen ---------------------------------------------------------------------------------------------------
-uint16_t *hw_frame(void);		// before drawing a picture: waits until the next frame is off the glass (hw_fb is it)
+uint16_t *hw_frame(void);		// before drawing a picture: the frame to draw it in, which is off the glass (hw_fb is it)
+bool hw_frame_keeps(void);		// what was last drawn in each frame is still in it when its turn comes again
 void hw_screen_on(bool on);		// off: the panel sleeps and its light is out. The rest of the radio goes on
 // p4_main.c's, called by hw_init as soon as there is a screen: a card that is slow to start, or the flash being laid
 // out the first time, isn't waited for in the dark

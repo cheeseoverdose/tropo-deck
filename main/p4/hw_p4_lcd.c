@@ -3,8 +3,9 @@
 //
 // The T-Display P4's screen: a 540 x 1168 TFT (LilyGO's H0405S002T002-V0) on two MIPI DSI lanes, its controller a
 // Himax HI8561. The panel has no picture memory: the ESP32-P4 sends it the whole frame some 70 times a second out of
-// one of two frames in PSRAM, while the other is drawn (hw_frame, hw_flush). Pins, clocks and timings are the board's,
-// as LilyGO's own firmware has them; the start-up values are in hi8561_init.inc.
+// one of three frames in PSRAM: one is on the glass, one may be waiting to go there next, and one is drawn in
+// (hw_frame, hw_flush). With two, a picture that is done has to wait for the glass before the next can be begun. Pins,
+// clocks and timings are the board's, as LilyGO's own firmware has them; the start-up values are in hi8561_init.inc.
 #include "hw_p4_priv.h"
 #include "photo.h"
 #include "tcache.h"
@@ -32,10 +33,12 @@ static const uint8_t init_table[] = {
 static esp_lcd_dsi_bus_handle_t bus;
 static esp_lcd_panel_io_handle_t io;
 static esp_lcd_panel_handle_t panel;
-static uint16_t *fbs[2], *fallback;
-static int back;			// the frame that isn't on the glass
+#define FRAMES 3
+static uint16_t *fbs[FRAMES], *fallback;
+static int back;			// the frame that is drawn in: neither of the next two
+static volatile int sent, showing;	// the one that goes out next, or goes out again; and the one going out now
 static SemaphoreHandle_t frame_done;
-static bool waiting;			// the frame to draw in may still be being sent
+static bool waiting;			// the last one sent may not have begun to go out
 static bool on;
 
 static bool IRAM_ATTR done_cb(esp_lcd_panel_handle_t p, esp_lcd_dpi_panel_event_data_t *e, void *ctx)
@@ -44,7 +47,8 @@ static bool IRAM_ATTR done_cb(esp_lcd_panel_handle_t p, esp_lcd_dpi_panel_event_
 	(void)e;
 	(void)ctx;
 	BaseType_t hp = pdFALSE;
-	xSemaphoreGiveFromISR(frame_done, &hp);
+	showing = sent;			// (the driver has just begun with it. If it was sent this instant and isn't said to be yet, the
+	xSemaphoreGiveFromISR(frame_done, &hp);	// one before it counts as on the glass for a frame longer: there is a third)
 	return hp == pdTRUE;
 }
 
@@ -103,7 +107,7 @@ static bool start(void)
 		.dpi_clock_freq_mhz = PIXEL_MHZ,
 		.in_color_format = LCD_COLOR_FMT_RGB565,
 		.out_color_format = LCD_COLOR_FMT_RGB565,
-		.num_fbs = 2,
+		.num_fbs = FRAMES,
 		.video_timing = { .h_size = LCD_W, .v_size = LCD_H, .hsync_pulse_width = 28, .hsync_back_porch = 26,
 				 .hsync_front_porch = 20,
 				  .vsync_pulse_width = 2, .vsync_back_porch = 22, .vsync_front_porch = 200 },
@@ -123,8 +127,9 @@ static bool start(void)
 	vTaskDelay(pdMS_TO_TICKS(120));
 	cmd(0x29, NULL, 0);		// display on
 	vTaskDelay(pdMS_TO_TICKS(20));
-	void *a = NULL, *b = NULL;
-	e = esp_lcd_dpi_panel_get_frame_buffer(panel, 2, &a, &b);
+	void *a = NULL, *b = NULL, *c = NULL;
+	sent = showing = 0;
+	e = esp_lcd_dpi_panel_get_frame_buffer(panel, FRAMES, &a, &b, &c);
 	if (e == ESP_OK) {
 		esp_lcd_dpi_panel_event_callbacks_t cbs = { .on_frame_buf_complete = done_cb };
 		e = esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, NULL);
@@ -137,6 +142,7 @@ static bool start(void)
 	}
 	fbs[0] = a;
 	fbs[1] = b;
+	fbs[2] = c;
 	back = 1;
 	waiting = false;
 	return true;
@@ -144,10 +150,11 @@ static bool start(void)
 
 // All of it taken down again: the frames, the DSI, and the controller back into reset. What is drawn meanwhile goes into
 // the spare frame
-static void *kept[2];			// the frames' memory, so that nothing else has it when it is wanted again
+static void *kept[FRAMES];		// the frames' memory, so that nothing else has it when it is wanted again
 static void stop(void)
 {
-	fbs[0] = fbs[1] = fallback;
+	for (int i = 0; i < FRAMES; i++)
+		fbs[i] = fallback;
 	back = 0;
 	waiting = false;
 	if (panel)
@@ -160,7 +167,7 @@ static void stop(void)
 	io = NULL;
 	bus = NULL;
 	xl_set(XL_LCD_RST_N, false);
-	for (int i = 1; i >= 0; i--)
+	for (int i = FRAMES - 1; i >= 0; i--)
 		if (!kept[i])
 			kept[i] = heap_caps_aligned_alloc(128, LCD_W * LCD_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
 	if (!kept[0])			// (all it says is that there is a screen to bring back)
@@ -169,7 +176,7 @@ static void stop(void)
 
 static bool start_again(void)
 {
-	for (int i = 0; i < 2; i++) {
+	for (int i = 0; i < FRAMES; i++) {
 		free(kept[i]);
 		kept[i] = NULL;
 	}
@@ -181,7 +188,7 @@ static bool start_again(void)
 			break;		// (kept: tried again the next time the screen is wanted)
 		tc_trim();		// more room, if that was it
 		photo_trim();
-		for (int k = 0; k < 2; k++) {
+		for (int k = 0; k < FRAMES; k++) {
 			free(kept[k]);
 			kept[k] = NULL;
 		}
@@ -195,7 +202,8 @@ bool p4_lcd_init(void)
 	backlight_init();
 	// so that nothing draws into nothing
 	fallback = heap_caps_calloc(1, LCD_W * LCD_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-	fbs[0] = fbs[1] = fallback;
+	for (int i = 0; i < FRAMES; i++)
+		fbs[i] = fallback;
 	frame_done = xSemaphoreCreateBinary();
 	// the DSI's own 2.5 V supply comes from the chip's regulator 3
 	esp_ldo_channel_handle_t ldo;
@@ -211,25 +219,29 @@ bool p4_lcd_init(void)
 }
 
 uint16_t *hw_fb(void) { return fbs[back]; }
+uint16_t *hw_frame(void) { return fbs[back]; }
+bool hw_frame_keeps(void) { return panel && fbs[0] != fbs[1]; }
 
-uint16_t *hw_frame(void)
+// Waits until the last one sent has begun to go out
+static void begun(void)
 {
-	if (waiting && panel) {
-		// the one drawn last has gone out from its first line, so this one is no longer being read
+	if (waiting && panel)
 		xSemaphoreTake(frame_done, pdMS_TO_TICKS(60));
-		waiting = false;
-	}
-	return fbs[back];
+	waiting = false;
 }
 
 void hw_flush(void)
 {
-	if (!panel || fbs[0] == fbs[1])
+	if (!hw_frame_keeps())
 		return;
+	begun();			// (each one drawn is seen, and no more are drawn than can be)
 	esp_lcd_panel_draw_bitmap(panel, 0, 0, LCD_W, LCD_H, fbs[back]);	// written out of the cache, and next to be sent
 	xSemaphoreTake(frame_done, 0);	// a frame that ended before that doesn't count
+	sent = back;
 	waiting = true;
-	back = !back;
+	const int out = showing;
+	for (back = 0; back == sent || back == out; back++)
+		;
 }
 
 // Off, the panel sleeps and its light is out. Then, if that works here, all that feeds it goes off as well: it takes some
@@ -266,7 +278,7 @@ void hw_screen_on(bool want)
 		}
 		memcpy(fbs[back], fallback, LCD_W * LCD_H * sizeof(uint16_t));	// the picture drawn while it was off
 		hw_flush();
-		hw_frame();
+		begun();
 		vTaskDelay(pdMS_TO_TICKS(20));
 		p4_touch_sleep(false);
 		on = true;

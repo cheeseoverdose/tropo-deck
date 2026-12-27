@@ -36,7 +36,8 @@ static ui_app_t first;
 static void (*apps_hook)(void);
 static int tab;
 static volatile bool dirty_task;
-static bool dirty;
+static bool dirty, dirty_page;		// all of it; only the page
+static int held;			// D_UP, D_LEFT, D_RIGHT: how the radio is held, whatever is on the screen
 
 // ---- The sheet ----------------------------------------------------------------------------------------------------
 enum { SH_NONE, SH_MENU, SH_CONFIRM, SH_TELL };
@@ -100,15 +101,18 @@ uint32_t ui_idle_ms(void) { return since(hw_ms(), used_ms); }
 void ui_wake(void)
 {
 	used_ms = hw_ms();
+	if (asleep || dimmed)
+		dirty = true;
 	if (asleep) {
 		asleep = false;
 		ui_redraw();		// the picture first, then the light
 		hw_screen_on(true);
+		dirty = true;
 	}
 	if (dimmed)
 		hw_backlight(p4_backlight_level());
 	dimmed = false;
-	dirty = true;
+	dirty_page = true;		// (a finger on it: the page may look otherwise under it)
 }
 
 static void drop_fingers(void);
@@ -145,6 +149,7 @@ scr_t *ui_top(void) { return stack[depth - 1]; }
 int ui_tab_now(void) { return tab; }
 bool ui_shown(const scr_t *s) { return depth && stack[depth - 1] == s && !sheet.kind; }
 void ui_dirty(void) { dirty = true; }
+void ui_dirty_page(void) { dirty_page = true; }
 void ui_dirty_from_task(void) { dirty_task = true; }
 
 static void drop_fingers(void)		// what is under them has changed: they press nothing until they lift
@@ -162,6 +167,27 @@ static void drop_fingers(void)		// what is under them has changed: they press no
 	scroller = -1;
 	vel = 0;
 	backswipe = false;
+}
+
+// The screen on top is drawn the way the radio is held, if it can be, and else upright
+void ui_held(int way) { held = way; }
+static void face(void)
+{
+	const int way = depth && ui_top()->flags & SCR_TURNS ? held : D_UP;
+	if (way == d_way)
+		return;
+	d_turn(way);
+	drop_fingers();			// (what they are on has gone from under them)
+	nzone = 0;
+	dirty = true;
+}
+void ui_body(int *x, int *y, int *w, int *h)
+{
+	const int f = ui_top()->flags, tabs = f & SCR_NOTABS ? 0 : d_way == D_UP ? UI_TABS : UI_RAIL, top = f & SCR_FULL ? UI_STATUS : UI_BODY_Y;
+	*x = d_way == D_RIGHT ? tabs : 0;	// the tabs stay at the radio's own foot
+	*y = top;
+	*w = D_W - (d_way == D_UP ? 0 : tabs);
+	*h = D_H - top - (d_way == D_UP ? tabs : 0);
 }
 
 static void shown(void)
@@ -596,6 +622,12 @@ static void fingers(uint32_t now)
 {
 	hw_touch_t t;
 	while (hw_touch_next(&t)) {
+		for (int f = 0; f < HW_FINGERS; f++) {
+			int x = t.x[f], y = t.y[f];
+			d_from_glass(&x, &y);
+			t.x[f] = (int16_t)x;
+			t.y[f] = (int16_t)y;
+		}
 		if (asleep)
 			continue;	// a pocket is not a finger: the side button wakes it
 		bool woke = dimmed;
@@ -956,84 +988,93 @@ static void draw_sheet(void)
 {
 	nzone = 0;			// nothing under it can be pressed
 	d_noclip();
-	d_tint(0, 0, LCD_W, LCD_H, 0, 17);
-	ui_zone(OWN_SHEET_OUT, 0, 0, 0, LCD_W, LCD_H, 0);
-	int pad = 26, w = LCD_W - 2 * pad;
+	d_tint(0, 0, D_W, D_H, 0, 17);
+	ui_zone(OWN_SHEET_OUT, 0, 0, 0, D_W, D_H, 0);
+	// held sideways there is more width than a list needs and less height: a long one goes in two columns, the rest in the middle
+	const bool wide = D_W > D_H;
+	const int cols = wide && sheet.n > 3 ? 2 : 1, rows = (sheet.n + cols - 1) / cols;
+	const int sw = !wide ? D_W : cols > 1 ? D_W - 2 * UI_HOLE_END : 680, sx = (D_W - sw) / 2, cw = sw / cols;
+	int pad = 26, w = sw - 2 * pad;
 	int th_ = sheet.title[0] ? f34b.line + 12 : 0;
 	const font_t *nf = sheet.kind == SH_MENU ? &f24 : &f28;
 	int nh = sheet.note[0] ? d_wrap(nf, 0, 0, w, sheet.note, 0, 0, false, false) + 14 : 0;
-	int list = 0;
-	for (int i = 0; i < sheet.n; i++)
-		list += sheet.sub[i][0] ? 104 : 84;
+	int list = 0, tall[MENU_MAX];
+	for (int r = 0; r < rows; r++) {
+		tall[r] = 84;
+		for (int c = 0; c < cols; c++)
+			if (c * rows + r < sheet.n && sheet.sub[c * rows + r][0])
+				tall[r] = 104;
+		list += tall[r];
+	}
 	int foot = sheet.kind == SH_MENU ? 34 : 84 + 44;
-	int head = 34 + th_ + nh, max = LCD_H - UI_STATUS - 40;
+	int head = 34 + th_ + nh, max = D_H - UI_STATUS - (wide ? 8 : 40);
 	sheet.content = list;
 	sheet.view = list < max - head - foot ? list : max - head - foot;
-	int h = head + sheet.view + foot, y = LCD_H - h;
-	d_round(0, y, LCD_W, h + 40, 34, th.bg);
-	d_round(LCD_W / 2 - 32, y + 12, 64, 6, 3, th.line);
-	ui_zone(OWN_TOAST + 1, 0, 0, y, LCD_W, h, 0);	// the sheet itself: a tap on it does nothing
+	int h = head + sheet.view + foot, y = D_H - h;
+	d_round(sx, y, sw, h + 40, 34, th.bg);
+	d_round(D_W / 2 - 32, y + 12, 64, 6, 3, th.line);
+	ui_zone(OWN_TOAST + 1, 0, sx, y, sw, h, 0);	// the sheet itself: a tap on it does nothing
 	int yy = y + 34;
 	if (sheet.title[0]) {
-		d_text_fit(&f34b, pad, yy, w, sheet.title, th.fg);
+		d_text_fit(&f34b, sx + pad, yy, w, sheet.title, th.fg);
 		yy += th_;
 	}
 	if (sheet.note[0]) {
-		d_wrap(nf, pad, yy, w, sheet.note, sheet.kind == SH_MENU ? th.dim : th.fg, 0, false, true);
+		d_wrap(nf, sx + pad, yy, w, sheet.note, sheet.kind == SH_MENU ? th.dim : th.fg, 0, false, true);
 		yy += nh;
 	}
 	if (sheet.kind == SH_MENU) {
-		d_clip(0, yy, LCD_W, sheet.view);
+		d_clip(sx, yy, sw, sheet.view);
 		int ry = yy - (int)sheet.scroll;
-		for (int i = 0; i < sheet.n; i++) {
-			int rh = sheet.sub[i][0] ? 104 : 84;
-			if (ui_visible(ry, rh)) {
+		for (int r = 0; r < rows; ry += tall[r++])
+			for (int c = 0; c < cols && ui_visible(ry, tall[r]); c++) {
+				const int i = c * rows + r, rh = tall[r], x = sx + c * cw;
+				if (i >= sheet.n)
+					continue;
 				bool off = sheet.flags[i] & MI_OFF;
-				uint16_t c = off ? th.dim : sheet.flags[i] & MI_WARN ? th.warn : th.fg;
+				uint16_t col = off ? th.dim : sheet.flags[i] & MI_WARN ? th.warn : th.fg;
 				if (sheet.flags[i] & MI_LINE)
-					d_fill(pad, ry, w, 2, th.line);
+					d_fill(x + pad, ry, cw - 2 * pad, 2, th.line);
 				if (!off && ui_down(OWN_SHEET, i))
-					d_round(12, ry + 3, LCD_W - 24, rh - 6, 18, th.press);
-				int tx = pad;
+					d_round(x + 12, ry + 3, cw - 24, rh - 6, 18, th.press);
+				int tx = x + pad;
 				if (sheet.icon[i] && sheet.icon[i] != IC_NONE) {
-					d_icon(sheet.icon[i], 48, pad, ry + (rh - 48) / 2, off ? th.dim : sheet.flags[i] & MI_WARN ? th.warn : th_night ?
-					       th.fg : th.acc);
+					d_icon(sheet.icon[i], 48, x + pad, ry + (rh - 48) / 2, off ? th.dim : sheet.flags[i] & MI_WARN ? th.warn :
+					       th_night ? th.fg : th.acc);
 					tx += 64;
 				}
-				int rw = LCD_W - pad - tx;
+				int rw = x + cw - pad - tx;
 				if (sheet.flags[i] & MI_ON) {
-					d_icon(IC_CHECK, 48, LCD_W - pad - 48, ry + (rh - 48) / 2, th_night ? th.fg : th.acc);
+					d_icon(IC_CHECK, 48, x + cw - pad - 48, ry + (rh - 48) / 2, th_night ? th.fg : th.acc);
 					rw -= 56;
 				}
-				d_text_fit(&f28, tx, sheet.sub[i][0] ? ry + 16 : ry + (rh - f28.line) / 2, rw, sheet.label[i], c);
+				d_text_fit(&f28, tx, sheet.sub[i][0] ? ry + (rh - 104) / 2 + 16 : ry + (rh - f28.line) / 2, rw, sheet.label[i], col);
 				if (sheet.sub[i][0])
-					d_text_fit(&f24, tx, ry + 54, rw, sheet.sub[i], th.dim);
+					d_text_fit(&f24, tx, ry + (rh - 104) / 2 + 54, rw, sheet.sub[i], th.dim);
 				if (!off)
-					ui_zone(OWN_SHEET, i, 0, ry, LCD_W, rh, 0);
+					ui_zone(OWN_SHEET, i, x, ry, cw, rh, 0);
 			}
-			ry += rh;
-		}
 		d_noclip();
 		if (sheet.content > sheet.view) {	// there is more of it: where this is in it
 			int bh = sheet.view * sheet.view / sheet.content;
 			int by = yy + (int)(sheet.scroll * (float)(sheet.view - bh) / (float)(sheet.content - sheet.view));
-			d_round(LCD_W - 10, by, 5, bh, 2, th.dim);
+			d_round(sx + sw - 10, by, 5, bh, 2, th.dim);
 		}
 		return;
 	}
-	int by = LCD_H - foot + 10;
+	int by = D_H - foot + 10;
 	if (sheet.kind == SH_TELL) {
-		ui_button(OWN_NO, 0, pad, by, w, 84, IC_NONE, "OK", B_MAIN, false);
+		ui_button(OWN_NO, 0, sx + pad, by, w, 84, IC_NONE, "OK", B_MAIN, false);
 		return;
 	}
 	int bw = (w - 14) / 2;
-	ui_button(OWN_NO, 0, pad, by, bw, 84, IC_NONE, "Cancel", B_PLAIN, false);
-	ui_button(OWN_YES, 0, pad + bw + 14, by, bw, 84, IC_NONE, sheet.yes, sheet.warn ? B_WARN : B_MAIN, false);
+	ui_button(OWN_NO, 0, sx + pad, by, bw, 84, IC_NONE, "Cancel", B_PLAIN, false);
+	ui_button(OWN_YES, 0, sx + pad + bw + 14, by, bw, 84, IC_NONE, sheet.yes, sheet.warn ? B_WARN : B_MAIN, false);
 }
 
 static void draw_banner(void)
 {
-	int x = 14, y = UI_STATUS + 6, w = LCD_W - 28, h = 112;
+	int w = LCD_W - 28, x = (D_W - w) / 2, y = UI_STATUS + 6, h = 112;
 	d_round_tint(x - 3, y, w + 6, h + 6, 26, 0, 9);
 	d_round(x, y, w, h, 24, ui_down(OWN_BANNER, 0) ? th.press : th.card);
 	d_frame(x, y, w, h, 24, 2, th_night ? th.fg : th.acc);
@@ -1045,9 +1086,10 @@ static void draw_banner(void)
 
 static void draw_toast(int bottom)
 {
-	int w = d_textw(&f28, toast), max = LCD_W - 80;
+	int w = d_textw(&f28, toast), max = LCD_W - 80, bx, by, bw, bh;
+	ui_body(&bx, &by, &bw, &bh);
 	int tw = w < max ? w : max, h = d_wrap(&f28, 0, 0, tw, toast, 0, 3, true, false);
-	int x = (LCD_W - tw) / 2, y = bottom - h - 44;
+	int x = bx + (bw - tw) / 2, y = bottom - h - 44;
 	d_round(x - 26, y, tw + 52, h + 28, 26, th_night ? th.acc : th.bar);
 	d_wrap(&f28, x, y + 14, tw, toast, th_night ? th.accfg : th.barfg, 3, true, true);
 	ui_zone(OWN_TOAST, 0, x - 26, y, tw + 52, h + 28, 0);
@@ -1059,24 +1101,40 @@ static void draw_tabs(void)
 	int badge[TAB_N] = { 0 };
 	if (app->badges)
 		app->badges(badge);
-	int y = LCD_H - UI_TABS, n = app->n, left = 0, room = LCD_W, words = 0;
-	d_fill(0, y, LCD_W, UI_TABS, th.bar);
+	// upright they are along the foot of the screen; sideways they stay at the radio's own foot, one under the other,
+	// the apps' button first
+	const bool side = d_way != D_UP;
+	const int n = app->n, cells = n + (app->apps ? 1 : 0);
+	const int x0 = d_way == D_LEFT ? D_W - UI_RAIL : 0, tall = side ? (D_H - UI_STATUS) / cells : UI_TABS;
+	int y = side ? UI_STATUS - 2 : LCD_H - UI_TABS, left = 0, room = LCD_W, words = 0;
+	if (side)
+		d_fill(x0, UI_STATUS, UI_RAIL, D_H - UI_STATUS, th.bar);
+	else
+		d_fill(0, y, LCD_W, UI_TABS, th.bar);
 	if (app->apps) {
+		const int ax = side ? x0 : 0, aw = side ? UI_RAIL : APPS_W, acx = ax + aw / 2;
 		if (ui_down(OWN_APPS, 0))
-			d_round(APPS_W / 2 - 36, y + 8, 72, 52, 26, d_mix(th.bar, th.barfg, 6));
-		d_icon(IC_APPS, 48, APPS_W / 2 - 24, y + 10, th.bardim);
-		d_text_c(&f24, APPS_W / 2, y + 62, "Apps", th.bardim);
-		d_fill(APPS_W - 1, y + 16, 2, UI_TABS - 32, d_mix(th.bar, th.barfg, 6));
-		ui_zone(OWN_APPS, 0, 0, y, APPS_W, UI_TABS, 0);
+			d_round(acx - 36, y + 8, 72, 52, 26, d_mix(th.bar, th.barfg, 6));
+		d_icon(IC_APPS, 48, acx - 24, y + 10, th.bardim);
+		d_text_c(&f24, acx, y + 62, "Apps", th.bardim);
+		if (side)
+			d_fill(x0 + 16, y + tall - 1, UI_RAIL - 32, 2, d_mix(th.bar, th.barfg, 6));
+		else
+			d_fill(APPS_W - 1, y + 16, 2, UI_TABS - 32, d_mix(th.bar, th.barfg, 6));
+		ui_zone(OWN_APPS, 0, ax, y, aw, tall, 0);
 		left = APPS_W;
 		room = LCD_W - APPS_W;
 		// each tab as wide as its name and its share of what is over: five names don't fit five equal parts
 		for (int i = 0; i < n; i++)
 			words += d_textw(&f24, app->tabs[i].name);
+		if (side)
+			y += tall;
 	}
 	for (int i = 0, x = left; i < n; i++) {
-		int w = app->apps ? d_textw(&f24, app->tabs[i].name) + (room - words) / n : LCD_W / n;
-		if (!app->apps)
+		int w = side ? UI_RAIL : app->apps ? d_textw(&f24, app->tabs[i].name) + (room - words) / n : LCD_W / n;
+		if (side)
+			x = x0;
+		else if (!app->apps)
 			x = i * LCD_W / n;
 		else if (i == n - 1)
 			w = LCD_W - x;
@@ -1093,8 +1151,11 @@ static void draw_tabs(void)
 			d_round(cx + 12, y + 4, bw < 32 ? 32 : bw, 32, 16, th_night ? th.warn : RGB(255, 200, 40));
 			d_text_c(&f24, cx + 12 + (bw < 32 ? 16 : bw / 2), y + 4, b, RGB(20, 20, 20));
 		}
-		ui_zone(OWN_TAB, i, x, y, w, UI_TABS, 0);
-		x += w;
+		ui_zone(OWN_TAB, i, x, y, w, tall, 0);
+		if (side)
+			y += tall;
+		else
+			x += w;
 	}
 }
 
@@ -1122,14 +1183,44 @@ static void draw_title(scr_t *s)
 	d_text_fit(&f34b, x, UI_STATUS + 16, right - x - 8, s->title ? s->title : "", th.barfg);
 }
 
-void ui_redraw(void)
+// The bars over and beside the page, in each of the frames the glass is sent from: which state of them it has. A page that
+// moves is drawn again and again with nothing else changed, and what isn't drawn anew is time for the page
+static uint32_t bars_now;
+static struct { const uint16_t *frame; uint32_t has; } bars[4];
+static bool bars_there(const uint16_t *frame, bool drawn)	// they are in that frame, as they are now; drawn: from here on
 {
-	dirty = dirty_task = false;
+	int at = 0;
+	for (int i = 0; i < 4; i++) {
+		if (bars[i].frame == frame) {
+			at = i;
+			break;
+		}
+		if (bars_now - bars[i].has > bars_now - bars[at].has)
+			at = i;			// (a frame that isn't in use any more)
+	}
+	const bool there = bars[at].frame == frame && bars[at].has == bars_now && hw_frame_keeps();
+	if (drawn) {
+		bars[at].frame = frame;
+		bars[at].has = bars_now;
+	}
+	return there;
+}
+
+static void redraw(bool all)
+{
+	dirty = dirty_task = dirty_page = false;
 	scr_t *s = ui_top();
-	hw_frame();
+	face();
+	if (s->ready)
+		s->ready(s);
+	all |= dirty;			// (something else of it has changed meanwhile)
+	dirty = dirty_page = false;
+	const uint16_t *const frame = hw_frame();
 	d_noclip();
 	nzone = 0;
-	int top = s->flags & SCR_FULL ? UI_STATUS : UI_BODY_Y, low = s->flags & SCR_NOTABS ? LCD_H : LCD_H - UI_TABS;
+	int left, top, across, low;
+	ui_body(&left, &top, &across, &low);
+	low += top;
 	int bottom = low - s->foot_h;
 	bool plain = (s->flags & SCR_PLAIN) != 0;
 	if (!plain && s->scroll > 0 && !s->content) {	// opened part way down: how long it is has to be known first
@@ -1140,9 +1231,9 @@ void ui_redraw(void)
 		s->content = cur_y + 14 + 24;
 		nzone = 0;
 	}
-	d_clip(0, top, LCD_W, bottom - top);
+	d_clip(left, top, across, bottom - top);
 	if (!plain || !(s->flags & SCR_FULL))
-		d_fill(0, top, LCD_W, bottom - top, th.bg);
+		d_fill(left, top, across, bottom - top, th.bg);
 	if (!plain && s->scroll > 0 && s->content > 0 && s->scroll > (float)(s->content - (bottom - top)))
 		s->scroll = s->content > bottom - top ? (float)(s->content - (bottom - top)) : 0;
 	cur_y = top - (plain ? 0 : (int)s->scroll);
@@ -1170,6 +1261,11 @@ void ui_redraw(void)
 		d_fill(0, bottom, LCD_W, 2, th.line);
 		s->foot(s, bottom);
 	}
+	if (all || banner.on || toast[0] || sheet.kind || s->foot_h || !(s->flags & SCR_FULL))
+		bars_now++;
+	const bool there = bars_there(frame, true);
+	if (there)			// only where they can be touched is told again
+		d_clip(0, 0, 0, 0);
 	app_status_bar();
 	if (apps_hook)			// a finger held on the bar at the very top: to the apps, from any of them
 		ui_zone(OWN_APPS_HOLD, 0, 0, 0, LCD_W, UI_STATUS, Z_HOLD);
@@ -1177,6 +1273,7 @@ void ui_redraw(void)
 		draw_title(s);
 	if (!(s->flags & SCR_NOTABS))
 		draw_tabs();
+	d_noclip();
 	if (banner.on)
 		draw_banner();
 	if (toast[0])
@@ -1186,6 +1283,7 @@ void ui_redraw(void)
 	d_noclip();
 	hw_flush();
 }
+void ui_redraw(void) { redraw(true); }
 
 bool ui_loop(void)
 {
@@ -1204,6 +1302,7 @@ bool ui_loop(void)
 	} else if (b == HW_BTN_LONG && asleep) {
 		ui_wake();
 	}
+	face();
 	fingers(now);
 	scr_t *s = ui_top();
 	if (s->tick)
@@ -1231,8 +1330,8 @@ bool ui_loop(void)
 	sleep_check(now);
 	if (asleep)
 		return false;
-	if (dirty || dirty_task) {
-		ui_redraw();
+	if (dirty || dirty_task || dirty_page) {
+		redraw(dirty || dirty_task);
 		return true;
 	}
 	return vel != 0 || scroller >= 0;

@@ -10,6 +10,9 @@
 #include "p4/jpgenc.h"
 #include "p4/sstv.h"
 #include "p4/tcache.h"
+#include "p4/deep.h"
+#include "p4/sea3d.h"
+#include "p4/squares.h"
 #include "p4_pack.h"
 #include "names.h"
 #include "tiles.h"
@@ -45,6 +48,8 @@ extern float sim_heading, sim_pitch, sim_roll;
 extern const int16_t *sim_mic;
 extern const char *sim_sd;
 extern int sim_mic_pairs;
+#define M_DEEP_ 16		// the flat map's "3D" button (map.c)
+extern size_t sim_room;	// (deep.c: the memory there is for the 3D map)
 void sim_touch(const hw_touch_t *t);
 bool sim_touch_left(void);
 const uint16_t *sim_glass(void);
@@ -112,6 +117,9 @@ static void run(int ms)			// the radio's loop, for that long
 			;
 		while (photo_work())
 			;
+#ifdef DEEP_THREADS		// (the 3D map's reader and second core are threads then, and need a moment of the real clock)
+		usleep(ui_top() == &scr_map ? 500 : 0);
+#endif
 		if (sim_locked) {	// on the radio nothing else would run from here on
 			bad++;
 			printf("FAILED: the lock is held after %s\n", ui_top()->title ? ui_top()->title : "?");
@@ -1731,7 +1739,7 @@ static bool apps_mode;
 static void any_app(void)
 {
 	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
-	switch (rnd(60)) {
+	switch (rnd(69)) {
 	case 0: case 1: apps_open(); break;
 	case 2: ui_app(&app_radio); break;
 	case 3: ui_app(&app_maps); break;
@@ -1763,6 +1771,21 @@ static void any_app(void)
 		 FK.bat_pct = (int)rnd(101); break;
 	case 24: snprintf(FK.channel, sizeof(FK.channel), "%s", rnd(2) ? "A long channel name" : ""); FK.tx_hz = rnd(2) ? FK.rx_hz :
 		 0; break;
+	case 60: case 61: case 62:		// the sea floor in 3D, wherever the radio is, however it is held, and with little memory at times
+		deep_look(rnd(5) ? "/tmp/p4-deep" : NULL);
+		P4.map_show |= MAPS_DEEP;
+		ui_app(&app_maps);
+		ui_tab(1);
+		break;
+	case 63: case 64: {
+		double la, lo;
+		sea3d_from((float)rnd(9000) - 4500, (float)rnd(9000) - 4500, &la, &lo);
+		fix(la, lo, t_now(), 3, (double)rnd(30));
+		break;
+	}
+	case 65: case 66: sim_roll = (float)rnd(4) * 90; sim_pitch = (float)rnd(3) * 45; break;
+	case 67: sim_room = (size_t)(rnd(4) ? 24 : rnd(16)) << 20; break;
+	case 68: deep_close(); break;
 	default: break;
 	}
 }
@@ -2422,6 +2445,200 @@ static void test_apps(void)
 	to_apps();
 }
 
+// The sea floor in 3D, one of the map's layers in the GPS and maps app (deep_card.c makes a small one)
+int deep_card(const char *root);
+float deep_card_ground(float x, float y);
+extern int s3_laid;
+static int differ(const uint16_t *a, const uint16_t *b)
+{
+	int n = 0;
+	for (int i = UI_STATUS * LCD_W; i < (LCD_H - UI_TABS) * LCD_W; i++)
+		n += a[i] != b[i];
+	return n;
+}
+static bool deep_rests(int ms)		// it is open, has all its squares and has come to rest
+{
+	int still = 0;
+	for (int t = 0; t < ms && still < 8; t += 24) {
+		run(24);
+		still = deep_state() == DEEP_ON && !sea3d_moving() && !sea3d_missing() ? still + 1 : 0;
+	}
+	if (still < 8)
+		printf("(3D: state %d, moving %d, missing %d)\n", deep_state(), sea3d_moving(), sea3d_missing());
+	return still >= 8;
+}
+static void test_deep(void)
+{
+	static uint16_t was[LCD_W * LCD_H];
+	const char *real = getenv("DEEP");	// (a card with the whole map, to look at)
+	const char *root = real ? real : "/tmp/p4-deep";
+	const bool cal = P4.calibrated;
+	int x, y;
+	CHECK(real || deep_card(root) > 300);
+	// without such a map on the card the sheet says where it goes, and Tropo complete has no such row at all
+	to_apps();
+	ui_app(&app_maps);
+	run(100);
+	press(O_TAB, 1);
+	CHECK(ui_top() == &scr_map && !deep_there());
+	map_layers_menu();
+	run(100);
+	CHECK(ui_find(10002, 3, &x, &y) || ui_find(10002, 4, &x, &y));
+	shot("c0_deep_not_there");
+	ui_sheet_close();
+	deep_look(root);
+	CHECK(deep_there());
+	ui_app(ui_app_complete());
+	run(100);
+	map_layers_menu();
+	run(100);
+	shot("c1_complete_layers");
+	ui_sheet_close();
+	// it is picked: it opens, reads what is in view, and comes to rest
+	double la, lo;
+	sea3d_from(-2300, -900, &la, &lo);
+	fix(la, lo, t_now(), 3, 0);
+	run(1500);
+	to_apps();
+	ui_app(&app_maps);
+	run(100);
+	press(O_TAB, 1);
+	run(200);
+	CHECK(!strcmp(map_layer_name(), "Topo map") || !strcmp(map_layer_name(), "Aerial photos") || !strncmp(map_layer_name(), "Sea floor", 9));
+	map_layers_menu();
+	run(100);
+	shot("c2_layers");
+	int row = 0;
+	while (row < 12 && ui_find(10002, row, &x, &y) && deep_state() == DEEP_OFF && strcmp(map_layer_name(), "Sea floor in 3D")) {	// (its row: the last of the maps)
+		if (row == 3 + (tiles_dark_has() ? 1 : 0))
+			tap(x, y);
+		row++;
+	}
+	CHECK(!strcmp(map_layer_name(), "Sea floor in 3D"));
+	CHECK(deep_rests(9000));
+	CHECK(sea3d_has_me() && sea3d_follows());
+	shot("c3_deep_me");
+	// how deep it is, from the finest square there is of the place, and which survey says so
+	float h = 0;
+	int kind = 0;
+	for (int k = 0; k < 4 && !real; k++) {
+		static const float at[4][2] = { { 1000, -2000 }, { -3000, 500 }, { 1500, 900 }, { 30, -40 } };
+		s3_radio.ground(at[k][0], at[k][1], &h, &kind);
+		run(60);
+		CHECK(s3_radio.ground(at[k][0], at[k][1], &h, &kind));
+		CHECK(fabsf(h - deep_card_ground(at[k][0], at[k][1])) < (k == 2 ? 0.4f : 0.12f) && kind == (k == 1 ? S3_GRID : k == 3 ? S3_LAND : S3_SHIP));
+	}
+	if (!real)
+		CHECK(!s3_radio.ground(9000, 9000, &h, &kind));
+	// a finger moves it, two turn it; it is drawn small meanwhile and whole when it rests
+	memcpy(was, sim_glass(), sizeof(was));
+	const rl_cam_t c0 = *sea3d_where();
+	drag(270, 500, 330, 640, 300);
+	CHECK(!sea3d_follows() && deep_rests(6000));
+	const rl_cam_t c1 = *sea3d_where();
+	CHECK(hypotf(c1.x - c0.x, c1.y - c0.y) > 20 && differ(was, sim_glass()) > 20000);
+	pinch(270, 560, 150, 300, 300);
+	CHECK(deep_rests(6000) && sea3d_where()->dist < c1.dist * 0.8f);
+	tap(300, 620);
+	run(400);
+	shot("c4_deep_depth");
+	press(7, -1);			// its card, closed
+	run(300);
+	press(1, -1);			// what it shows
+	CHECK(ui_sheet_up());
+	shot("c5_deep_layers");
+	ui_sheet_close();
+	run(100);
+	// the way back to a flat map is at the same place, as close; and from there to this one
+	const rl_cam_t c2 = *sea3d_where();
+	press(1, -1);
+	press(10002, 0);
+	CHECK(ui_sheet_up());
+	shot("c6_deep_other");
+	press(10002, 0);
+	run(300);
+	CHECK(deep_state() == DEEP_OFF && strcmp(map_layer_name(), "Sea floor in 3D"));
+	shot("c7_flat_again");
+	press(M_DEEP_, -1);
+	CHECK(deep_rests(9000));
+	const rl_cam_t c3 = *sea3d_where();
+	CHECK(hypotf(c3.x - c2.x, c3.y - c2.y) < 0.02f * c2.dist && fabsf(c3.dist / c2.dist - 1) < 0.02f);
+	// a waypoint from its page is shown on the flat map; picked again it is the 3D one
+	scr_map_wpt(1);
+	run(200);
+	CHECK(strcmp(map_layer_name(), "Sea floor in 3D"));
+	press(M_DEEP_, -1);
+	CHECK(deep_rests(9000));
+	// held on its side it is drawn that way, and the other screens upright
+	P4.calibrated = false;
+	sim_pitch = 0;
+	sim_roll = 90;
+	run(900);
+	CHECK(d_way != D_UP && deep_rests(6000));
+	shot("c8_deep_side");
+	ui_find(O_TAB, 0, &x, &y);
+	sim_roll = 0;
+	sim_pitch = 70;
+	run(900);
+	CHECK(d_way == D_UP && deep_rests(6000));
+	// under way: it goes along
+	sea3d_follow(false);
+	run(200);
+	const rl_cam_t c4 = (press(4, -1), run(3000), *sea3d_where());
+	CHECK(sea3d_follows());
+	for (int s = 0; s < 12; s++) {
+		sea3d_from(-2300, -900 + 6.2f * (float)s, &la, &lo);
+		fix(la, lo, t_now(), 3, 12);
+		run(1000);
+	}
+	const rl_cam_t c5 = *sea3d_where();
+	CHECK(c5.y - c4.y > 40 && c5.y - c4.y < 110);
+	shot("c9_deep_going");
+	// there isn't the memory: it says so, and with it there the next try opens it
+	sim_room = 4u << 20;
+	press(1, -1);
+	press(10002, 0);
+	press(10002, 0);
+	run(200);
+	press(M_DEEP_, -1);
+	run(300);
+	CHECK(deep_state() == DEEP_FAILED && strstr(deep_why(), "memory"));
+	shot("ca_deep_no_memory");
+	sim_room = 24u << 20;
+	press(1, -1);
+	CHECK(ui_sheet_up());
+	press(10002, 0);
+	run(200);
+	press(M_DEEP_, -1);
+	CHECK(deep_rests(9000));
+	// the card comes out and another without the map goes in; and the first again
+	deep_look(NULL);
+	run(300);
+	CHECK(deep_state() == DEEP_FAILED);
+	deep_look(root);
+	CHECK(deep_rests(9000));
+	// it is left: its memory is given back, at once in another app and after a while in its own
+	press(O_TAB, 0);
+	run(5000);
+	CHECK(deep_state() == DEEP_ON);
+	to_apps();
+	run(4000);
+	CHECK(deep_state() == DEEP_OFF);
+	ui_app(&app_maps);
+	run(100);
+	press(O_TAB, 1);
+	CHECK(deep_rests(9000));
+	press(1, -1);
+	press(10002, 0);
+	press(10002, 0);
+	run(200);
+	deep_look(NULL);
+	P4.calibrated = cal;
+	sky.there = false;
+	run(1500);
+	to_apps();
+}
+
 // The DM-32UV on the USB socket
 static bool glass_has(uint16_t c, int y0, int y1)
 {
@@ -3001,6 +3218,7 @@ int main(int argc, char **argv)
 	test_map_card();
 	test_apps();
 	test_dm32();
+	test_deep();
 	printf("T-Display P4 screens: %d checks, %d failed\n", checks, bad);
 	if (wild) {
 		if (!apps_mode) {	// --shake is Tropo complete as it was before there were apps: no way to them

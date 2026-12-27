@@ -7,6 +7,8 @@
 // it; a finger held on the map does the same for that spot. While it moves it is drawn quickly, and when it comes to
 // rest once more, smoothly.
 #include "p4app.h"
+#include "deep.h"
+#include "sea3d.h"
 #include "tcache.h"
 #include "../names.h"
 #include "navigate/nav_geo.h"
@@ -763,7 +765,7 @@ static void draw_credit(int x, int y)
 
 // ---- The card at the bottom: what is picked, or the middle when the map has been moved ----------------------------
 enum { M_LAYERS = 1, M_IN, M_OUT, M_ME, M_GUIDE, M_CLOSE, M_MSG, M_GO, M_MORE, M_MARK, M_PANEL, M_OPEN, M_SEND, M_SEA,
-       M_BACK };
+       M_BACK, M_DEEP };
 #define PANEL_H 206
 
 // Is there anything to say in it? (What was picked may have gone meanwhile)
@@ -1246,8 +1248,44 @@ static void sea_show(bool on)
 
 // ---- The screen ---------------------------------------------------------------------------------------------------
 // What there can be on the sheet, the maps first; and what is in each of its rows, for not every pack has other colors
-enum { L_TOPO, L_AERIAL, L_SEA, L_DARK, L_STATIONS, L_WAYPOINTS, L_TRACK, L_PHOTOS, L_N };
+enum { L_TOPO, L_AERIAL, L_SEA, L_DARK, L_DEEP, L_STATIONS, L_WAYPOINTS, L_TRACK, L_PHOTOS, L_N };
 static uint8_t rows[L_N];
+
+// The sea floor in 3D is one more of them, in the GPS and maps app; Tropo complete's map stays as it was. It is another page (sea3d.c)
+// in this one's place: whatever opens the map opens it. What only the flat map shows (a waypoint, a station or a photo picked from its
+// list) is shown on that, until a map is picked again
+static bool flat;
+static bool deep_app(void) { return ui_app_now() == &app_maps; }
+static bool deep_on(void) { return (P4.map_show & MAPS_DEEP) && !flat && deep_app(); }
+static struct { bool set, follow; int32_t lat, lon; float m; } to_deep;	// where the flat map was, for when the other is open
+static void deep_pick(void)
+{
+	to_deep.set = true;
+	to_deep.follow = follow;
+	world_to_ll(cx, cy, &to_deep.lat, &to_deep.lon);
+	clat = to_deep.lat;
+	to_deep.m = m_per_px();
+	flat = false;
+	P4.map_show |= MAPS_DEEP;
+	p4_save();
+	if (deep_state() == DEEP_FAILED)	// (asked for again: tried again)
+		deep_close();
+	ui_dirty();
+}
+static void deep_leave(void)			// the flat map is wanted: at the same place, as close
+{
+	int32_t lat, lon;
+	float m;
+	bool on;
+	if (deep_on() && deep_at(&lat, &lon, &m, &on)) {
+		ll_to_world(lat, lon, &cx, &cy);
+		follow = on;
+		zoom = fminf(ZMAX, fmaxf(ZMIN, log2f(156543.03f * cosf((float)lat * 1.7453293e-9f) / fmaxf(m, 0.05f))));
+		vx = vy = 0;
+		zooming = false;
+	}
+	deep_close();
+}
 
 static void show_layer(int l)
 {
@@ -1276,7 +1314,17 @@ static void layers_done(int i, void *c)
 {
 	(void)c;
 	uint8_t what = rows[i];
+	if (what == L_DEEP) {
+		if (!deep_on() || deep_state() == DEEP_FAILED)
+			deep_pick();
+		return;
+	}
 	if (what <= L_DARK) {
+		if (deep_app()) {
+			deep_leave();
+			flat = false;
+			P4.map_show &= (uint8_t)~MAPS_DEEP;
+		}
 		if (what >= L_SEA)
 			show_dark(what == L_DARK);
 		show_layer(what == L_TOPO ? TILES_TOPO : what == L_AERIAL ? TILES_AERIAL : TILES_SEA);
@@ -1291,10 +1339,9 @@ static void layers_done(int i, void *c)
 	ui_dirty();
 }
 
-void map_layers_menu(void)
+static int base_rows(mitem_t *it)
 {
-	mitem_t it[L_N];
-	int l = layer_now(), n = 0;
+	int l = deep_on() ? -1 : layer_now(), n = 0;
 	bool dark = tiles_dark();
 	it[n] = (mitem_t){ IC_MOUNTAIN, "Topo map", map_info(),
 			   (uint8_t)(!tiles_has(TILES_TOPO) ? MI_OFF : l == TILES_TOPO ? MI_ON : 0) };
@@ -1311,6 +1358,24 @@ void map_layers_menu(void)
 				   l == TILES_SEA && dark ? MI_ON : 0 };
 		rows[n++] = L_DARK;
 	}
+	if (deep_app()) {
+		it[n] = (mitem_t){ IC_WAVES, "Sea floor in 3D", deep_there() ? deep_info() :
+				   "Not on the card: it goes in maps/sea3d",
+				   (uint8_t)(!deep_there() ? MI_OFF : deep_on() ? MI_ON : 0) };
+		rows[n++] = L_DEEP;
+	}
+	return n;
+}
+void map_other(void)				// the maps alone: for the 3D page, which has a sheet of its own for the rest
+{
+	mitem_t it[L_N];
+	int n = base_rows(it);
+	ui_menu("Map", NULL, it, n, layers_done, NULL);
+}
+void map_layers_menu(void)
+{
+	mitem_t it[L_N];
+	int n = base_rows(it);
 	it[n] = (mitem_t){ IC_STATIONS, "Stations heard", NULL,
 			   (uint8_t)(MI_LINE | (P4.map_show & MAPS_STATIONS ? MI_ON : 0)) };
 	rows[n++] = L_STATIONS;
@@ -1413,8 +1478,14 @@ static void map_draw(scr_t *s)
 		note_x = 110;
 	}
 	ui_icon_button(M_LAYERS, LCD_W - 96, MAP_Y + 14, 82, IC_LAYERS, false);
-	if (tiles_has(TILES_SEA) && !sea_only())
+	const bool waves = tiles_has(TILES_SEA) && !sea_only();
+	if (waves)
 		ui_icon_button(M_SEA, LCD_W - 96, MAP_Y + 14 + 82 + 14, 82, IC_WAVES, sea_on());
+	if (deep_app() && deep_there()) {
+		const int y = MAP_Y + 14 + (82 + 14) * (waves ? 2 : 1);
+		ui_icon_button(M_DEEP, LCD_W - 96, y, 82, IC_NONE, false);
+		d_text_c(&f34b, LCD_W - 96 + 41, y + 41 - f34b.line / 2, "3D", th.fg);
+	}
 	ui_icon_button(M_ME, LCD_W - 96, bottom - 82, 82, IC_LOCATE, follow && fix);
 	ui_icon_button(M_OUT, LCD_W - 96, bottom - 82 * 2 - 14, 82, IC_MINUS, false);
 	ui_icon_button(M_IN, LCD_W - 96, bottom - 82 * 3 - 28, 82, IC_PLUS, false);
@@ -1459,6 +1530,7 @@ static void map_tap(scr_t *s, int id, int arg)
 	switch (id) {
 	case M_LAYERS: map_layers_menu(); break;
 	case M_SEA: sea_show(!sea_on()); break;
+	case M_DEEP: deep_pick(); break;
 	case M_IN: zoom_by(0.5f, mx, my); break;
 	case M_OUT: zoom_by(-0.5f, mx, my); break;
 	case M_ME: {
@@ -1604,12 +1676,100 @@ static bool map_back(scr_t *s)
 	return true;
 }
 
-scr_t scr_map = { .title = "Map", .draw = map_draw, .tap = map_tap, .touch = map_touch, .tick = map_tick,
-		 .show = map_show,
-		  .back = map_back, .flags = SCR_PLAIN | SCR_FULL };
+// ---- The one or the other ------------------------------------------------------------------------------------------
+static bool deep_up;				// the 3D page is in this one's place
+static bool deep_ready(void) { return deep_state() == DEEP_ON; }
+static void wait_draw(void)			// ... but isn't open yet, or can't be
+{
+	int x, y, w, h;
+	const int s = deep_state();
+	ui_body(&x, &y, &w, &h);
+	d_fill(x, y, w, h, th.bg);
+	const int m = x + w / 2, t = y + h / 2 - 90;
+	d_icon(IC_WAVES, 64, m - 32, t - 84, s == DEEP_FAILED ? th.dim : th_night ? th.fg : th.acc);
+	d_text_c(&f34b, m, t, "Sea floor in 3D", th.fg);
+	d_wrap(&f28, x + 60, t + 58, w - 120, s == DEEP_FAILED ? deep_why() : "Opening it. This takes a few seconds.", th.dim, 5, true, true);
+	ui_icon_button(M_LAYERS, x + w - 96, y + 14, 82, IC_LAYERS, false);
+}
+static bool which(void)				// it has been changed for the other since the last time round
+{
+	if (deep_on() == deep_up)
+		return false;
+	deep_up = !deep_up;
+	scr_map.flags = SCR_PLAIN | SCR_FULL | (deep_up ? SCR_TURNS : 0);
+	if (deep_up && deep_ready()) {
+		deep_show();
+		scr_sea3d.show(&scr_map);
+	} else if (!deep_up) {
+		map_show(&scr_map);
+	}
+	ui_dirty();
+	return true;
+}
+static void any_ready(scr_t *s)
+{
+	if (deep_up && deep_ready())
+		scr_sea3d.ready(s);
+}
+static void any_draw(scr_t *s)
+{
+	if (!deep_up)
+		map_draw(s);
+	else if (deep_ready())
+		scr_sea3d.draw(s);
+	else
+		wait_draw();
+}
+static void any_tap(scr_t *s, int id, int arg)
+{
+	if (!deep_up)
+		map_tap(s, id, arg);
+	else if (deep_ready())
+		scr_sea3d.tap(s, id, arg);
+	else if (id == M_LAYERS)
+		map_other();
+}
+static bool any_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
+{
+	return !deep_up ? map_touch(s, f, ev, x, y, ms) : deep_ready() && scr_sea3d.touch(s, f, ev, x, y, ms);
+}
+static void any_tick(scr_t *s)
+{
+	which();
+	if (!deep_up) {
+		map_tick(s);
+		return;
+	}
+	p4_heading_want();		// (the motion sensor stays on: for the way you face, and for how the radio is held)
+	deep_tick();
+	if (!deep_ready())
+		return;
+	if (to_deep.set) {		// it goes to where the flat map was; if there is nothing of it there, it stays where it was, or is at its first place
+		to_deep.set = false;
+		if (!deep_go(to_deep.lat, to_deep.lon, to_deep.m, to_deep.follow))
+			ui_toast("There's none of it where the map was");
+	}
+	scr_sea3d.tick(s);
+}
+static void any_show(scr_t *s)
+{
+	if (which())
+		return;
+	if (!deep_up) {
+		map_show(s);
+	} else if (deep_ready()) {
+		deep_show();
+		scr_sea3d.show(s);
+	}
+}
+static bool any_back(scr_t *s) { return !deep_up && map_back(s); }
+
+scr_t scr_map = { .title = "Map", .ready = any_ready, .draw = any_draw, .tap = any_tap, .touch = any_touch, .tick = any_tick,
+		  .show = any_show, .back = any_back, .flags = SCR_PLAIN | SCR_FULL };
 
 static void look_at(int32_t lat, int32_t lon)
 {
+	flat = deep_app();
 	ll_to_world(lat, lon, &cx, &cy);
 	follow = false;
 	vx = vy = 0;
@@ -1714,6 +1874,8 @@ const char *map_layer_name(void)
 {
 	static const char *const names[TILES_LAYERS] = { "Topo map", "Aerial photos", "Sea floor" };
 	int l = layer_now();
+	if (deep_on())
+		return "Sea floor in 3D";
 	return l == TILES_SEA && tiles_dark() ? "Sea floor, dark" : names[l];
 }
 

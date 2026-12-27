@@ -22,6 +22,9 @@
 // that has to be read is drawn between these two in the bar at the very top
 #define UI_HOLE_X0	236
 #define UI_HOLE_X1	306
+// Held sideways that hole is at one end of the screen, half way down it: this much there is kept clear of what is read or pressed
+#define UI_HOLE_END	60
+#define UI_RAIL		128		// ... and the tabs are down its other end, this wide: at the radio's foot, as when it is upright
 
 enum { TAB_HOME, TAB_MAP, TAB_NAV, TAB_MSG, TAB_STA, TAB_N };
 
@@ -33,11 +36,14 @@ enum {
 	SCR_FULL = 2,			// no title bar: the body starts under the status bar
 	SCR_NOTABS = 4,			// no tabs under it
 	SCR_AWAKE = 8,			// the screen doesn't go to sleep while it is up
+	SCR_TURNS = 16,			// it is drawn the way the radio is held (ui_held). It lays itself out in ui_body
 };
 
 typedef struct scr scr_t;
 struct scr {
 	const char *title;
+	void (*ready)(scr_t *s);				// before draw: what can be done without a frame to draw in, as one may
+								// have to be waited for until it is off the glass
 	void (*draw)(scr_t *s);
 	void (*tap)(scr_t *s, int id, int arg);
 	void (*hold)(scr_t *s, int id, int arg);		// a Z_HOLD zone, held for half a second
@@ -94,11 +100,14 @@ int ui_depth(void);			// how many screens are up: 1 is a tab's own
 scr_t *ui_top(void);
 bool ui_shown(const scr_t *s);		// it is on top, with no sheet over it
 void ui_dirty(void);			// draw it again
+void ui_dirty_page(void);		// ... only the page itself, as one that moves does: the bars round it are left as they are
 void ui_dirty_from_task(void);		// ... from any other task
 void ui_redraw(void);			// now
 void ui_wake(void);			// as a touch does: the screen comes on and stays on for its time
 bool ui_asleep(void);
 void ui_sleep_after(int seconds);	// 0: never
+void ui_held(int way);			// how the radio is held now (held.h): the screens that turn are drawn that way
+void ui_body(int *x, int *y, int *w, int *h);	// what the screen on top has for itself, between the bars
 uint32_t ui_idle_ms(void);		// since the last touch
 
 // ---- What a screen draws its body with ----------------------------------------------------------------------------

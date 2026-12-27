@@ -10,8 +10,9 @@
 
 // ---- This board's own settings (saved under their own key, apart from settings_t) ----------------------------------
 enum { KEYER_STRAIGHT, KEYER_IAMBIC_A, KEYER_IAMBIC_B, KEYER_N };
-// What is drawn over the map; and MAPS_SEA: the map is the sea floor, not the topo map or the photos
-enum { MAPS_STATIONS = 1, MAPS_WAYPOINTS = 2, MAPS_TRACK = 4, MAPS_NO_PHOTOS = 8, MAPS_SEA = 16 };
+// What is drawn over the map; MAPS_SEA: the map is the sea floor, not the topo map or the photos; and MAPS_DEEP: it is the sea
+// floor in 3D (deep.h), which only the GPS and maps app has
+enum { MAPS_STATIONS = 1, MAPS_WAYPOINTS = 2, MAPS_TRACK = 4, MAPS_NO_PHOTOS = 8, MAPS_SEA = 16, MAPS_DEEP = 32 };
 enum { SAVER_LOW, SAVER_ALWAYS, SAVER_NEVER, SAVER_N };		// when the battery saver is at work: below 20%, ..
 typedef struct {
 	uint16_t version;

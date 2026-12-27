@@ -49,6 +49,17 @@ extern bool th_night;
 void d_theme(bool night);
 uint16_t d_mix(uint16_t under, uint16_t over, int a);	// a: 0 all under .. 32 all over
 
+// How the radio is held: upright, or on its side with its top to your left, or to your right. Everything here is drawn the
+// right way up for that, on a screen D_W wide and D_H high; upright that is LCD_W and LCD_H, which stay what the glass is
+enum { D_UP, D_LEFT, D_RIGHT };
+extern int d_way, d_w, d_h;
+#define D_W d_w
+#define D_H d_h
+void d_turn(int way);			// (and the box below is all of it again)
+void d_from_glass(int *x, int *y);	// a place on the glass (a finger), as it is on the screen now
+// Where a box of the screen lies in the frame: its first dot, and how many it has along and down there. LCD_W a row
+uint16_t *d_lies(int x, int y, int w, int h, int *along, int *down);
+
 // Everything is drawn inside this box only
 void d_clip(int x, int y, int w, int h);
 void d_noclip(void);
