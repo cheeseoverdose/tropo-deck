@@ -301,8 +301,7 @@ static void radio_card(void)
 	for (char *p = mode; *p; p++)
 		*p = (char)(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
 	snprintf(b, sizeof(b), "%s  " T_DOT "  %s%s%s", c, mode, r->power[0] ? "  " T_DOT "  " : "", r->power);
-	int end = d_text_fit(&f28, x + 22, y + 160, UI_W - 150, b, th.fg);
-	(void)end;
+	ui_text(&f28, x + 22, y + 160, tx_on || rx_on || !ui_wide() ? UI_W - 150 : UI_W - 44, b, th.fg);
 	if (tx_on || rx_on) {
 		const char *t = tx_on ? "TX" : "RX";
 		int w = d_textw(&f28, t) + 24;
@@ -567,11 +566,11 @@ static void bubble(const dm_msg_t *m)
 	int th_ = d_wrap(&f28, 0, 0, w, m->text, 0, 0, false, false);
 	char t[24], st[90];
 	when_text(t, sizeof(t), m->when);
-	snprintf(st, sizeof(st), "%s%s%s", t, in || !t[0] ? "" : "  " T_DOT "  ", in ? "" : state_text(m));
+	snprintf(st, sizeof(st), "%s%s%s", t, in || !t[0] ? "" : ui_wide() ? " " T_DOT " " : "  " T_DOT "  ", in ? "" : state_text(m));
 	int sw = d_textw(&f24, st), bw = (w > sw ? w : sw) + 40, h = th_ + f24.line + 26;
 	if (bw > UI_W)
 		bw = UI_W;
-	int x = in ? UI_SIDE : LCD_W - UI_SIDE - bw, y = ui_y();
+	int x = in ? UI_SIDE : UI_SIDE + UI_W - bw, y = ui_y();
 	if (ui_visible(y, h)) {
 		uint16_t bg = in ? th.card : bad ? d_mix(th.card, th.warn, 5) : th.acc, fg = in || bad ? th.fg : th.accfg;
 		if (ui_down(TH_BUBBLE, (int)m->id))
@@ -691,7 +690,7 @@ static void fix_card(void)
 	d_round(x, y, UI_W, h, 20, th.card);
 	d_icon(IC_LOCATE, 48, x + 18, y + 20, fix ? (th_night ? th.fg : th.acc) : th.dim);
 	if (!n->had_fix) {
-		d_text_fit(&f28, tx, y + 18, tw, "No fix since it was switched on", th.fg);
+		ui_text(&f28, tx, y + 18, tw, "No fix since it was switched on", th.fg);
 		d_text_fit(&f24, tx, y + 58, tw, "It needs a clear view of the sky", th.dim);
 		ui_space(h + 12);
 		return;
@@ -699,7 +698,7 @@ static void fix_card(void)
 	fmt_latlon(c, sizeof(c), n->lat, n->lon);
 	bool grid = fmt_grid_bare(b, sizeof(b), n->lat, n->lon);
 	d_text_fit(&f34b, tx, y + 18, tw, grid ? b : c, th.fg);
-	snprintf(b, sizeof(b), "NZTM  " T_DOT "  %s", c);
+	snprintf(b, sizeof(b), ui_wide() ? "NZTM %s" : "NZTM  " T_DOT "  %s", c);
 	d_text_fit(&f24, tx, y + 66, tw, grid ? b : "Off New Zealand's grid", th.dim);
 	int o = 0;
 	if (n->alt_m != INT16_MIN)

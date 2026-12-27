@@ -278,15 +278,16 @@ uint32_t hw_cam_serial(void)
 	return hw_cam_state(NULL, 0) == CAM_RUNNING ? (sim_ms - cam_since) / 80u + 1u : 0;
 }
 
-bool hw_cam_view(uint16_t *dst, int stride)
+bool hw_cam_view(uint16_t *dst, int stride, bool side)
 {
 	if (hw_cam_state(NULL, 0) != CAM_RUNNING)
 		return false;
 	const uint8_t *px = cam_picture();
-	for (int y = 0; y < CAM_VIEW_H; y++)
-		for (int x = 0; x < CAM_VIEW_W; x++) {
+	const int w = side ? CAM_SIDE_W : CAM_VIEW_W, h = side ? CAM_SIDE_H : CAM_VIEW_H, by = side ? 6 : 7, from = side ? 0 : 24;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
 			// a mirror's: its left is the photo's right. In memory that is from the left, from the bottom
-			const uint8_t *p = px + ((CAM_H - 1 - y * 16 / 7) * CAM_W + 24 + x * 16 / 7) * 3;
+			const uint8_t *p = px + ((CAM_H - 1 - y * 16 / by) * CAM_W + from + x * 16 / by) * 3;
 			dst[y * stride + x] = (uint16_t)((p[2] & 0xF8) << 8 | (p[1] & 0xFC) << 3 | p[0] >> 3);
 		}
 	return true;

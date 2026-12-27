@@ -22,17 +22,20 @@
 
 // ---- This board's settings ----------------------------------------------------------------------------------------
 p4_cfg_t P4;
-#define P4_VERSION 2
+#define P4_VERSION 3
 
 void p4_load(void)
 {
 	memset(&P4, 0, sizeof(P4));
 	if (hw_kv_get("p4", &P4, sizeof(P4)) && P4.version == P4_VERSION)
 		return;
-	memset(&P4, 0, sizeof(P4));
-	if (hw_kv_get("p4", &P4, offsetof(p4_cfg_t, saver)) && P4.version == 1) {	// saved before there was more of it
-		P4.version = P4_VERSION;
-		return;
+	static const size_t was[2] = { offsetof(p4_cfg_t, saver), offsetof(p4_cfg_t, turns) };
+	for (unsigned v = 2; v >= 1; v--) {	// saved before there was more of it
+		memset(&P4, 0, sizeof(P4));
+		if (hw_kv_get("p4", &P4, was[v - 1]) && P4.version == v) {
+			P4.version = P4_VERSION;
+			return;
+		}
 	}
 	memset(&P4, 0, sizeof(P4));
 	P4.version = P4_VERSION;
@@ -179,6 +182,7 @@ bool fmt_send(char *b, size_t n, int job, const char *to, int *pct, bool *going,
 
 // ---- The compass --------------------------------------------------------------------------------------------------
 static uint32_t cmp_want_ms, cmp_seen_ms;
+static bool way_wanted;			// which way up the radio is held has to be known (held_poll)
 static bool cmp_on, cmp_ok;
 static float cmp_deg;
 
@@ -199,7 +203,7 @@ static void compass_poll(void)
 	if (want != cmp_on)
 		cmp_ok = false;
 	cmp_on = want;
-	int now = want ? MOTION_ALL : power_feels() ? MOTION_FEEL : MOTION_OFF;
+	int now = want ? MOTION_ALL : way_wanted ? MOTION_WAY : power_feels() ? MOTION_FEEL : MOTION_OFF;
 	if (now != how) {
 		how = now;
 		hw_motion_on(how);
@@ -207,7 +211,18 @@ static void compass_poll(void)
 	hw_motion_t m;
 	if (!cmp_on || !P4.calibrated || !hw_motion(&m) || m.ms == cmp_seen_ms)
 		return;
-	float off[3] = { P4.off[0] / 10.0f, P4.off[1] / 10.0f, P4.off[2] / 10.0f }, d;
+	float off[3], d;
+	for (int i = 0; i < 3; i++)
+		off[i] = P4.off[i] / 10.0f;
+	if (d_way != D_UP) {		// ahead is what is up on the screen: all three as if that were the radio's top
+		const float k = d_way == D_RIGHT ? 1.0f : -1.0f;
+		float *const v[3] = { m.a, m.m, off };
+		for (int i = 0; i < 3; i++) {
+			const float x = v[i][0];
+			v[i][0] = k * v[i][1];
+			v[i][1] = -k * x;
+		}
+	}
 	static int face;
 	if (!compass_deg(m.a, m.m, off, &face, &d))
 		return;
@@ -425,7 +440,7 @@ static void home_draw(scr_t *s)
 		fmt_latlon(ll, sizeof(ll), v.pos.lat, v.pos.lon);
 		bool grid = fmt_grid_bare(b, sizeof(b), v.pos.lat, v.pos.lon);
 		d_text_fit(&f34b, tx, y + 18, tw, grid ? b : ll, th.fg);
-		snprintf(c, sizeof(c), "NZTM  " T_DOT "  %s", ll);
+		snprintf(c, sizeof(c), ui_wide() ? "NZTM %s" : "NZTM  " T_DOT "  %s", ll);
 		d_text_fit(&f24, tx, y + 66, tw, grid ? c : "Off New Zealand's grid", th.dim);
 		int o = 0;
 		if (v.pos.alt_m != NAV_ALT_NONE)
@@ -500,6 +515,8 @@ tiles:;
 	for (int k = 0; k < count; k++) {
 		int i = list[k];
 		int gx = UI_SIDE + (k % 3) * (gw + gap), gy = ui_y() + (k / 3) * (gh + gap);
+		if (k % 3 == 0)
+			ui_cut(gy);
 		if (!ui_visible(gy, gh))
 			continue;
 		bool hot;
@@ -636,19 +653,29 @@ static void declination_poll(void)	// the variation the bearings use, once there
 	}
 }
 
-// Which way up the radio is held, for the screens that are drawn that way (ui.h: SCR_TURNS)
+// Which way up the radio is held: the screens are drawn that way, unless it was asked for that they stay one way
 static void held_poll(void)
 {
 	static held_t held;
 	static uint32_t seen;
+	static bool sure;		// it has been felt since the screen came on
 	hw_motion_t m;
-	if (ui_asleep() || !(ui_top()->flags & SCR_TURNS))
+	way_wanted = P4.turns != TURNS_UP && hw_motion_present() && !ui_asleep();
+	if (ui_asleep()) {
+		sure = false;
 		return;
-	p4_heading_want();		// (the sensor is kept awake)
-	if (!hw_motion(&m) || m.ms == seen)
-		return;
-	seen = m.ms;
-	ui_held(held_feel(&held, m.a, m.ms));
+	}
+	if (way_wanted && hw_motion(&m) && m.ms != seen) {
+		seen = m.ms;
+		if (!sure)		// the first time there is nothing to wait for
+			held_feel(&held, m.a, m.ms - 1000u);
+		sure = true;
+		held_feel(&held, m.a, m.ms);
+	}
+	if (held.way != D_UP && held.way != P4.side) {
+		P4.side = held.way;	// (kept with the next thing that is saved: it isn't worth the flash by itself)
+	}
+	ui_held(P4.turns == TURNS_UP ? D_UP : P4.turns == TURNS_SIDE && held.way == D_UP ? (P4.side ? P4.side : D_RIGHT) : held.way);
 }
 
 void p4_poll(void)

@@ -56,6 +56,10 @@ extern int d_way, d_w, d_h;
 #define D_W d_w
 #define D_H d_h
 void d_turn(int way);			// (and the box below is all of it again)
+// Held sideways a page can be drawn in two halves beside each other: from here on 0 is so far from the screen's left edge,
+// for everything that is drawn and for the box below, which is all of the screen again. Upright it is always the edge
+void d_shift(int by);
+int d_shifted(void);
 void d_from_glass(int *x, int *y);	// a place on the glass (a finger), as it is on the screen now
 // Where a box of the screen lies in the frame: its first dot, and how many it has along and down there. LCD_W a row
 uint16_t *d_lies(int x, int y, int w, int h, int *along, int *down);
@@ -88,6 +92,9 @@ int d_textw(const font_t *f, const char *s);
 int d_text_c(const font_t *f, int cx, int y, const char *s, uint16_t c);
 int d_text_r(const font_t *f, int right, int y, const char *s, uint16_t c);
 int d_text_fit(const font_t *f, int x, int y, int w, const char *s, uint16_t c);	// cut with ... when it is wider
+#ifndef ESP_PLATFORM
+extern void (*d_cut_short)(const char *s);	// for the tests: told of each that was
+#endif
 // Wrapped to w, lines at most (0: as many as it takes); center: each line in the middle. draw false: only its height
 int d_wrap(const font_t *f, int x, int y, int w, const char *s, uint16_t c, int lines, bool center, bool draw);
 // The light round a line of text, for a name straight on the map: this first, then the text over it

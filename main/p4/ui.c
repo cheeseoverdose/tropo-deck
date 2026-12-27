@@ -14,7 +14,8 @@
 #define DIM_MS		6000u		// the light goes down this long before the screen sleeps
 
 // The toolkit's own zones
-enum { OWN_BACK = 10000, OWN_TAB, OWN_SHEET, OWN_SHEET_OUT, OWN_YES, OWN_NO, OWN_BANNER, OWN_TOAST, OWN_APPS, OWN_APPS_HOLD };
+enum { OWN_BACK = 10000, OWN_TAB, OWN_SHEET, OWN_SHEET_OUT, OWN_YES, OWN_NO, OWN_BANNER, OWN_TOAST, OWN_APPS, OWN_APPS_HOLD,
+       OWN_NOTHING };
 
 typedef struct {
 	int16_t x, y, w, h;
@@ -169,11 +170,24 @@ static void drop_fingers(void)		// what is under them has changed: they press no
 	backswipe = false;
 }
 
-// The screen on top is drawn the way the radio is held, if it can be, and else upright
+// The screen on top is drawn the way the radio is held
+int ui_title_h = 84, ui_col_w = LCD_W - 2 * UI_SIDE;
+#define TITLE_WIDE 64
+#define COL_WIDE 476			// beside an app's tabs, and clear of the camera's hole
 void ui_held(int way) { held = way; }
+bool ui_wide(void) { return d_way != D_UP; }
+static bool finger_holds(void)		// one holds something down (to talk, to key) or moves something: it turns when that lifts
+{
+	for (int f = 0; f < HW_FINGERS; f++)
+		if (fing[f].on && (fing[f].own == OWN_RAW_ || (fing[f].own == OWN_ZONE_ && fing[f].z.flags & (Z_RAW | Z_SLIDE)) || scroller == f))
+			return true;
+	return false;
+}
 static void face(void)
 {
-	const int way = depth && ui_top()->flags & SCR_TURNS ? held : D_UP;
+	const int f = depth ? ui_top()->flags : 0, way = f & SCR_STAYS || finger_holds() ? d_way : held;
+	ui_title_h = way == D_UP ? 84 : TITLE_WIDE;
+	ui_col_w = way == D_UP || f & SCR_NOTABS ? LCD_W - 2 * UI_SIDE : COL_WIDE;
 	if (way == d_way)
 		return;
 	d_turn(way);
@@ -188,6 +202,36 @@ void ui_body(int *x, int *y, int *w, int *h)
 	*y = top;
 	*w = D_W - (d_way == D_UP ? 0 : tabs);
 	*h = D_H - top - (d_way == D_UP ? tabs : 0);
+}
+int ui_low(void)
+{
+	int x, y, w, h;
+	ui_body(&x, &y, &w, &h);
+	return y + h;
+}
+
+// Where the column in the left half begins, sideways, and in the right one
+static int pane_x(int k)
+{
+	int x, y, w, h;
+	ui_body(&x, &y, &w, &h);
+	const bool tabs = !(ui_top()->flags & SCR_NOTABS);
+	const int gap = tabs ? 14 : 24, spare = w - (tabs ? UI_HOLE_END : 0) - 2 * UI_W - gap;
+	// with no tabs it is in the middle of the screen, which is clear of the hole at either end; beside them it is nearer to the hole
+	x += !tabs ? spare / 2 : d_way == D_RIGHT ? spare * 6 / 7 : UI_HOLE_END + spare / 7;
+	return x + k * (UI_W + gap);
+}
+void ui_pane(int k)
+{
+	int x, y, w, h;
+	if (d_way == D_UP)
+		return;
+	ui_body(&x, &y, &w, &h);
+	d_shift(k < 0 ? 0 : pane_x(k) - UI_SIDE);
+	if (k < 0)
+		d_clip(x, y, w, h);
+	else
+		d_clip(UI_SIDE - 12, y, UI_W + 24, h);
 }
 
 static void shown(void)
@@ -331,6 +375,88 @@ static void go_back(void)
 		ui_tab(0);
 }
 
+// ---- A page held sideways -----------------------------------------------------------------------------------------
+// There a column has room for less than half as much of itself, and beside it there is room for another. So the page is
+// two pieces of its one long column, as a book has its text: what goes out over the head of the right one comes in at the
+// foot of the left one, and a finger moves both. At rest nothing is cut through: the left one ends where something ends
+// (ui_cut), and the right one begins with what comes next, both under the same bar
+#define CUTS 1024
+#define HEAD 10				// what is kept clear at the head of a page, and of each piece of it
+static struct {
+	const scr_t *of;		// whose: the last one drawn so
+	int most;			// how far it can be moved: its end is at the foot of the right half then
+	int free0, next;		// moved not at all: how much of the left half is left free under the last thing that fits.
+					// ... and moved by next, the first place where it rests again, nothing is
+	int cut;			// where on the screen the piece that is drawn ends (the first), or begins (the second)
+	bool rests;			// it isn't being moved, and is where it may rest
+} book;
+static EXT_BSS int32_t cuts[CUTS];	// where it may be cut, from its head
+static int ncuts, began, piece;		// where its head is on the screen, or would be; see ui_piece
+static bool glued;
+
+int ui_piece(void) { return piece; }
+void ui_cut(int y)
+{
+	if (piece >= 0)
+		return;
+	if (!glued && ncuts < CUTS && (!ncuts || y - began > cuts[ncuts - 1]))
+		cuts[ncuts++] = y - began;
+	glued = false;
+}
+static bool at_cut(int y0, int y1)	// it is cut between these two, and at rest: what ends and begins there looks like it
+{
+	return d_way != D_UP && piece >= 0 && book.rests && book.cut > y0 && book.cut < y1;
+}
+static int cut_upto(int at)		// the last place at or over that. 0: none
+{
+	int c = 0;
+	for (int i = 0; i < ncuts && cuts[i] <= at; i++)
+		c = cuts[i];
+	return c;
+}
+static int cut_from(int at)		// the first at or under that. INT_MAX: none
+{
+	for (int i = 0; i < ncuts; i++)
+		if (cuts[i] >= at)
+			return cuts[i];
+	return INT_MAX;
+}
+
+// How far it can be moved, and where it rests. h0, h1: how tall the left half is, and the right one
+static void book_plan(scr_t *s, int h0, int h1)
+{
+	const int all = s->content;
+	int end = all <= h0 ? all : cut_upto(h0);	// where the left one ends, when it isn't moved
+	if (end <= HEAD)
+		end = h0;			// (one thing taller than that: cut through)
+	book.of = s;
+	book.free0 = all <= h0 ? 0 : h0 - end;
+	book.most = 0;
+	if (all > h0 && all > end - HEAD + h1) {
+		const int from = all - h1 + HEAD, c = cut_from(from);	// the right half holds all from here on
+		book.most = (c == INT_MAX || c > from + h0 ? from : c) - h0;
+		if (book.most < 1) {	// (one thing too tall for its place: cut through)
+			book.most = 0;
+			book.free0 = h0 - from > 0 ? h0 - from : 0;
+		}
+	}
+	// (what was left free closes as it is moved to there: not in a jump)
+	const int c = cut_from(h0 + (book.free0 * 3 / 5 > 60 ? book.free0 * 3 / 5 : 60));
+	book.next = c == INT_MAX || c - h0 > book.most ? book.most : c - h0;
+}
+// The nearest place where it may rest: 0, book.most, or wherever a thing ends at the foot of the left half
+static float book_rest(float at, int h0)
+{
+	float best = at < (float)book.next / 2 ? 0 : fabsf(at - (float)book.next) < fabsf(at - (float)book.most) ? (float)book.next :
+		(float)book.most;
+	for (int i = 0; i < ncuts; i++) {
+		const float r = (float)(cuts[i] - h0);
+		if (r > (float)book.next && r < (float)book.most && fabsf(r - at) < fabsf(best - at))
+			best = r;
+	}
+	return fabsf(best - at) > (float)h0 / 3 ? at : best;	// (in the middle of something very tall: there)
+}
+
 // ---- Zones --------------------------------------------------------------------------------------------------------
 static zone_t *zone_add(int id, int arg, int x, int y, int w, int h, int flags)
 {
@@ -348,7 +474,7 @@ static zone_t *zone_add(int id, int arg, int x, int y, int w, int h, int flags)
 	if (x >= x1 || y >= y1 || nzone >= ZONES)
 		return NULL;
 	zone_t *z = &zones[nzone++];
-	*z = (zone_t){ .x = (int16_t)x, .y = (int16_t)y, .w = (int16_t)(x1 - x), .h = (int16_t)(y1 - y), .id = (int16_t)id,
+	*z = (zone_t){ .x = (int16_t)(x + d_shifted()), .y = (int16_t)y, .w = (int16_t)(x1 - x), .h = (int16_t)(y1 - y), .id = (int16_t)id,
 		       .arg = arg, .flags = (uint8_t)flags };
 	return z;
 }
@@ -409,7 +535,7 @@ static void own_tap(int id, int arg)
 		if (apps_hook)
 			apps_hook();
 		break;
-	default: break;		// (OWN_APPS_HOLD: the top bar does nothing when it is only tapped)
+	default: break;		// (OWN_NOTHING; and OWN_APPS_HOLD: the top bar does nothing when it is only tapped)
 	}
 }
 
@@ -432,8 +558,13 @@ static float *scroll_of(int *room, int *content)
 	scr_t *s = ui_top();
 	if (s->flags & SCR_PLAIN)
 		return NULL;
-	*room = (s->flags & SCR_NOTABS ? LCD_H : LCD_H - UI_TABS) - s->foot_h - (s->flags & SCR_FULL ? UI_STATUS : UI_BODY_Y);
-	*content = s->content;
+	if (d_way == D_UP) {
+		*room = ui_low() - s->foot_h - (s->flags & SCR_FULL ? UI_STATUS : UI_BODY_Y);
+		*content = s->content;
+	} else {
+		*room = 0;
+		*content = book.of == s ? book.most : 0;
+	}
 	return &s->scroll;
 }
 
@@ -468,11 +599,11 @@ static void slide(fing_t *p, bool done)
 	dirty = true;
 }
 
-static bool on_body(int y)		// on what scrolls, not on the bars over and under it
+static bool on_body(int x, int y)	// on what scrolls, not on the bars round it
 {
-	scr_t *s = ui_top();
-	return sheet.kind || (y >= (s->flags & SCR_FULL ? UI_STATUS : UI_BODY_Y) &&
-			      y < (s->flags & SCR_NOTABS ? LCD_H : LCD_H - UI_TABS) - s->foot_h);
+	int bx, by, bw, bh;
+	ui_body(&bx, &by, &bw, &bh);
+	return sheet.kind || (x >= bx && x < bx + bw && y >= by && y < by + bh - ui_top()->foot_h);
 }
 
 static void finger_down(int f, int x, int y, uint32_t ms)
@@ -486,7 +617,7 @@ static void finger_down(int f, int x, int y, uint32_t ms)
 	p->z.id = -1;
 	float was = fabsf(vel);
 	vel = 0;
-	if (was > 0.12f && on_body(y)) {	// a finger on a list that is going only stops it; one all but at rest is at rest
+	if (was > 0.12f && on_body(x, y)) {	// a finger on a list that is going only stops it; one all but at rest is at rest
 		p->own = OWN_ZONE_;
 		return;
 	}
@@ -683,7 +814,11 @@ static int card_y = NO_CARD;		// where the card being drawn began: over the top 
 static bool card_first;
 
 int ui_y(void) { return cur_y; }
-void ui_space(int h) { cur_y += h; }
+void ui_space(int h)
+{
+	ui_cut(cur_y);
+	cur_y += h;
+}
 
 bool ui_visible(int y, int h)
 {
@@ -694,21 +829,36 @@ bool ui_visible(int y, int h)
 
 void ui_head(const char *s)
 {
+	ui_cut(cur_y + 8);
 	cur_y += 22;
 	if (ui_visible(cur_y, f24.line))
 		d_text_fit(&f24, UI_SIDE + 14, cur_y, UI_W - 28, s, th.dim);
 	cur_y += f24.line + 6;
+	glued = true;			// it isn't the last thing in a piece: it goes with what it is over
+}
+
+// A paragraph may be cut between two of its lines, but not so that one of them is alone
+static void lines_cut(int y, int h, int line)
+{
+	for (int i = 2; i * line <= h - 2 * line; i++)
+		ui_cut(y + i * line);
 }
 
 void ui_note(const char *s)
 {
+	ui_cut(cur_y);
 	cur_y += 8;
-	cur_y += d_wrap(&f24, UI_SIDE + 14, cur_y, UI_W - 28, s, th.dim, 0, false, true) + 6;
+	int h = d_wrap(&f24, UI_SIDE + 14, cur_y, UI_W - 28, s, th.dim, 0, false, true);
+	lines_cut(cur_y, h, f24.line);
+	cur_y += h + 6;
 }
 
 void ui_para(const char *s)
 {
-	cur_y += d_wrap(&f28, UI_SIDE + 14, cur_y, UI_W - 28, s, th.fg, 0, false, true) + 10;
+	ui_cut(cur_y);
+	int h = d_wrap(&f28, UI_SIDE + 14, cur_y, UI_W - 28, s, th.fg, 0, false, true);
+	lines_cut(cur_y, h, f28.line);
+	cur_y += h + 10;
 }
 
 void ui_card(void)
@@ -742,9 +892,34 @@ void ui_bar(int x, int y, int w, int h, int pct, uint16_t c)
 
 void ui_card_end(void)
 {
-	if (card_y != NO_CARD && cur_y > card_y)
-		ui_corners(UI_SIDE, card_y, UI_W, cur_y - card_y, 20, th.bg);
+	if (card_y != NO_CARD && cur_y > card_y) {
+		int y0 = card_y, y1 = cur_y;
+		if (at_cut(y0, y1) && piece == 0)	// it goes on in the other half: each has a whole card's corners
+			y1 = book.cut;
+		else if (at_cut(y0, y1))
+			y0 = book.cut;
+		ui_corners(UI_SIDE, y0, UI_W, y1 - y0, 20, th.bg);
+	}
 	card_y = NO_CARD;
+}
+
+void ui_plate(int y, int h, uint16_t c)
+{
+	int y0 = y, y1 = y + h;
+	if (at_cut(y0, y1) && piece == 0)
+		y1 = book.cut;
+	else if (at_cut(y0, y1))
+		y0 = book.cut;
+	d_round(UI_SIDE, y0, UI_W, y1 - y0, 20, c);
+}
+
+int ui_text(const font_t *f, int x, int y, int w, const char *s, uint16_t c)
+{
+	if (d_way != D_UP && f == &f28 && d_textw(f, s) > w) {
+		y += (f28.line - f24.line + 1) / 2;
+		f = &f24;
+	}
+	return d_text_fit(f, x, y, w, s, c);
 }
 
 static void chevron(int x, int cy, uint16_t c)
@@ -762,6 +937,7 @@ static void switch_at(int x, int cy, bool on, bool off)
 void ui_row(int id, int arg, const row_t *r)
 {
 	bool alone = card_y == NO_CARD;
+	ui_cut(cur_y);
 	if (alone)
 		ui_card();
 	int h = r->sub && r->sub[0] ? 108 : 88, y = cur_y;
@@ -776,7 +952,7 @@ void ui_row(int id, int arg, const row_t *r)
 			       th.acc);
 			tx = x + 80;
 		}
-		if (!card_first)
+		if (!card_first && !at_cut(y - 1, y + 1))
 			d_fill(tx, y, x + UI_W - tx, 2, th.line);
 		if (r->flags & R_SWITCH) {
 			switch_at(right - 78, y + h / 2, (r->flags & R_ON) != 0, (r->flags & R_OFF) != 0);
@@ -795,6 +971,12 @@ void ui_row(int id, int arg, const row_t *r)
 		int lw = d_textw(lf, r->label ? r->label : ""), room = right - tx;
 		if (r->value && r->value[0]) {
 			int vw = d_textw(&f28, r->value), vmax = room - (lw < room / 2 ? lw : room / 2) - 18;
+			if (vw > vmax && d_way != D_UP && !(r->flags & R_BADGE)) {	// (a narrower column: smaller letters first)
+				if (lf == &f28 && lw > room / 2)
+					lw = d_textw(&f24, r->label);
+				vmax = room - (lw < room * 3 / 5 ? lw : room * 3 / 5) - 18;
+				vw = d_textw(&f24, r->value);
+			}
 			if (vw > vmax)
 				vw = vmax;
 			int vy = y + (h - f28.line) / 2;
@@ -804,13 +986,14 @@ void ui_row(int id, int arg, const row_t *r)
 				d_round(right - vw - 14, vy - 3, vw + 28 > 44 ? vw + 28 : 44, f28.line + 6, 21, th.acc);
 				d_text_fit(&f28, right - vw, vy, vw, r->value, th.accfg);
 			} else {
-				d_text_fit(&f28, right - vw, vy, vw, r->value, r->flags & R_WARN ? th.warn : th.dim);
+				ui_text(&f28, right - vw, vy, vw, r->value, r->flags & R_WARN ? th.warn : th.dim);
 			}
 			room -= vw + 18;
 		}
-		d_text_fit(lf, tx, ly, room, r->label ? r->label : "", fg);
+		ui_text(lf, tx, ly, room, r->label ? r->label : "", fg);
 		if (r->sub && r->sub[0])
-			d_text_fit(&f24, tx, y + 58, right - tx, r->sub, th.dim);
+			d_text_fit(&f24, tx, y + 58, right - tx + (d_way == D_UP ? 0 : r->flags & R_NEXT ? 24 : r->flags & (R_SWITCH | R_CHECK) ? 0 : 8),
+				   r->sub, th.dim);	// (sideways a little further: under the chevron, nearer to the edge)
 		if (!still)
 			ui_zone(id, arg, x, y, UI_W, h, r->flags & R_HOLD ? Z_HOLD : 0);
 	}
@@ -825,12 +1008,13 @@ void ui_row(int id, int arg, const row_t *r)
 void ui_slider(int id, const char *label, const char *value, int v, int lo, int hi)
 {
 	bool alone = card_y == NO_CARD;
+	ui_cut(cur_y);
 	if (alone)
 		ui_card();
 	int h = 118, y = cur_y, x = UI_SIDE;
 	if (ui_visible(y, h)) {
 		d_fill(x, y, UI_W, h, th.card);
-		if (!card_first)
+		if (!card_first && !at_cut(y - 1, y + 1))
 			d_fill(x + 22, y, UI_W - 22, 2, th.line);
 		d_text(&f28, x + 22, y + 14, label, th.fg);
 		d_text_r(&f28, x + UI_W - 22, y + 14, value, th.dim);
@@ -842,7 +1026,7 @@ void ui_slider(int id, const char *label, const char *value, int v, int lo, int 
 		if (z) {
 			z->lo = lo;
 			z->hi = hi;
-			z->sx = (int16_t)sx;
+			z->sx = (int16_t)(sx + d_shifted());
 			z->sw = (int16_t)sw;
 		}
 	}
@@ -888,6 +1072,7 @@ void ui_button(int id, int arg, int x, int y, int w, int h, int icon, const char
 void ui_buttons(int id0, const char *const *labels, const uint8_t *icons, int n, int main_one)
 {
 	int gap = 12, w = (UI_W - gap * (n - 1)) / n;
+	ui_cut(cur_y);
 	for (int i = 0; i < n; i++)
 		ui_button(id0 + i, 0, UI_SIDE + i * (w + gap), cur_y, w, 84, icons ? icons[i] : IC_NONE, labels[i],
 			  i == main_one ? B_MAIN : B_PLAIN, false);
@@ -990,31 +1175,46 @@ static void draw_sheet(void)
 	d_noclip();
 	d_tint(0, 0, D_W, D_H, 0, 17);
 	ui_zone(OWN_SHEET_OUT, 0, 0, 0, D_W, D_H, 0);
-	// held sideways there is more width than a list needs and less height: a long one goes in two columns, the rest in the middle
+	// held sideways there is more width than a list needs and less height: a long one goes in two columns, the rest in the middle.
+	// Where a line parts it in two halves or nearly, each of them is a column
 	const bool wide = D_W > D_H;
-	const int cols = wide && sheet.n > 3 ? 2 : 1, rows = (sheet.n + cols - 1) / cols;
+	const int cols = wide && sheet.n > 3 ? 2 : 1;
+	int rows = (sheet.n + cols - 1) / cols, parted = 0;
+	for (int i = 1; i < sheet.n && cols > 1; i++)
+		if (sheet.flags[i] & MI_LINE)
+			parted = parted ? -1 : i;	// (one line only)
+	parted = parted > 0 && abs(sheet.n - 2 * parted) < 3 ? parted : 0;
+	if (parted)
+		rows = parted > sheet.n - parted ? parted : sheet.n - parted;
 	const int sw = !wide ? D_W : cols > 1 ? D_W - 2 * UI_HOLE_END : 680, sx = (D_W - sw) / 2, cw = sw / cols;
 	int pad = 26, w = sw - 2 * pad;
 	int th_ = sheet.title[0] ? f34b.line + 12 : 0;
 	const font_t *nf = sheet.kind == SH_MENU ? &f24 : &f28;
 	int nh = sheet.note[0] ? d_wrap(nf, 0, 0, w, sheet.note, 0, 0, false, false) + 14 : 0;
-	int list = 0, tall[MENU_MAX];
-	for (int r = 0; r < rows; r++) {
-		tall[r] = 84;
-		for (int c = 0; c < cols; c++)
-			if (c * rows + r < sheet.n && sheet.sub[c * rows + r][0])
-				tall[r] = 104;
-		list += tall[r];
+	// how tall each is, one line or two: what is beside each other is as tall as the taller of them, unless the two columns are apart
+	const int one = wide ? 78 : 84, two = wide ? 94 : 104, head_at = wide ? 26 : 34;
+	int list = 0, tall[2][MENU_MAX];
+	for (int c = 0; c < cols; c++) {
+		int sum = 0;
+		for (int r = 0; r < rows; r++) {
+			const int i = (parted ? c * parted : c * rows) + r, other = c ? r : rows + r;
+			tall[c][r] = parted && (c ? i >= sheet.n : r >= parted) ? 0 : (i < sheet.n && sheet.sub[i][0]) ||
+				(!parted && cols > 1 && other < sheet.n && sheet.sub[other][0]) ? two : one;
+			sum += tall[c][r];
+		}
+		list = sum > list ? sum : list;
 	}
-	int foot = sheet.kind == SH_MENU ? 34 : 84 + 44;
-	int head = 34 + th_ + nh, max = D_H - UI_STATUS - (wide ? 8 : 40);
+	int foot = sheet.kind != SH_MENU ? 84 + 44 : wide ? 12 : 34;
+	int head = head_at + th_ + nh, max = D_H - UI_STATUS - (wide ? 4 : 40);
 	sheet.content = list;
 	sheet.view = list < max - head - foot ? list : max - head - foot;
+	if (sheet.scroll > (float)(list - sheet.view))	// (it has been turned: there is less of it to move)
+		sheet.scroll = (float)(list - sheet.view);
 	int h = head + sheet.view + foot, y = D_H - h;
 	d_round(sx, y, sw, h + 40, 34, th.bg);
 	d_round(D_W / 2 - 32, y + 12, 64, 6, 3, th.line);
-	ui_zone(OWN_TOAST + 1, 0, sx, y, sw, h, 0);	// the sheet itself: a tap on it does nothing
-	int yy = y + 34;
+	ui_zone(OWN_NOTHING, 0, sx, y, sw, h, 0);	// the sheet itself: a tap on it does nothing
+	int yy = y + head_at;
 	if (sheet.title[0]) {
 		d_text_fit(&f34b, sx + pad, yy, w, sheet.title, th.fg);
 		yy += th_;
@@ -1025,15 +1225,15 @@ static void draw_sheet(void)
 	}
 	if (sheet.kind == SH_MENU) {
 		d_clip(sx, yy, sw, sheet.view);
-		int ry = yy - (int)sheet.scroll;
-		for (int r = 0; r < rows; ry += tall[r++])
-			for (int c = 0; c < cols && ui_visible(ry, tall[r]); c++) {
-				const int i = c * rows + r, rh = tall[r], x = sx + c * cw;
-				if (i >= sheet.n)
+		for (int c = 0; c < cols; c++) {
+			int ry = yy - (int)sheet.scroll;
+			for (int r = 0; r < rows; ry += tall[c][r++]) {
+				const int i = (parted ? c * parted : c * rows) + r, rh = tall[c][r], x = sx + c * cw;
+				if (i >= sheet.n || !rh || !ui_visible(ry, rh))
 					continue;
 				bool off = sheet.flags[i] & MI_OFF;
 				uint16_t col = off ? th.dim : sheet.flags[i] & MI_WARN ? th.warn : th.fg;
-				if (sheet.flags[i] & MI_LINE)
+				if (sheet.flags[i] & MI_LINE && !(parted && i == parted))
 					d_fill(x + pad, ry, cw - 2 * pad, 2, th.line);
 				if (!off && ui_down(OWN_SHEET, i))
 					d_round(x + 12, ry + 3, cw - 24, rh - 6, 18, th.press);
@@ -1054,6 +1254,9 @@ static void draw_sheet(void)
 				if (!off)
 					ui_zone(OWN_SHEET, i, x, ry, cw, rh, 0);
 			}
+		}
+		if (parted)			// ... and the line is between them
+			d_fill(sx + cw - 1, yy + 14, 2, sheet.view - 28, th.line);
 		d_noclip();
 		if (sheet.content > sheet.view) {	// there is more of it: where this is in it
 			int bh = sheet.view * sheet.view / sheet.content;
@@ -1161,26 +1364,30 @@ static void draw_tabs(void)
 
 static void draw_title(scr_t *s)
 {
-	d_fill(0, UI_STATUS, LCD_W, UI_TITLE, th.bar);
-	int x = 26, right = LCD_W - 16;
+	int from, y, w, h;
+	ui_body(&from, &y, &w, &h);
+	// (lower when it is held sideways, so what is pressed in it goes on up into the bar over it)
+	const int at = UI_STATUS + (d_way == D_UP ? 16 : 7), press = d_way == D_UP ? UI_STATUS : 0;
+	d_fill(from, UI_STATUS, w, UI_TITLE, th.bar);
+	int x = from + 26, right = from + w - 16;
 	if (depth > 1) {
 		if (ui_down(OWN_BACK, 0))
-			d_disc(44, UI_STATUS + 40, 34, d_mix(th.bar, th.barfg, 6));
-		d_icon(IC_BACK, 48, 18, UI_STATUS + 16, th.barfg);
-		ui_zone(OWN_BACK, 0, 0, UI_STATUS, 92, UI_TITLE, 0);
-		x = 80;
+			d_disc((float)from + 44, (float)at + 24, d_way == D_UP ? 34 : 30, d_mix(th.bar, th.barfg, 6));
+		d_icon(IC_BACK, 48, from + 18, at, th.barfg);
+		ui_zone(OWN_BACK, 0, from, press, 92, UI_BODY_Y - press, 0);
+		x = from + 80;
 	}
 	for (int i = 0; i < 2; i++) {
 		if (!s->act[i] || s->act[i] == IC_NONE)
 			continue;
 		right -= 64;
 		if (ui_down(UI_ACT0 + i, 0))
-			d_disc((float)right + 32, UI_STATUS + 40, 34, d_mix(th.bar, th.barfg, 6));
-		d_icon(s->act[i], 48, right + 8, UI_STATUS + 16, th.barfg);
-		ui_zone(UI_ACT0 + i, 0, right - 6, UI_STATUS, 76, UI_TITLE, 0);
+			d_disc((float)right + 32, (float)at + 24, d_way == D_UP ? 34 : 30, d_mix(th.bar, th.barfg, 6));
+		d_icon(s->act[i], 48, right + 8, at, th.barfg);
+		ui_zone(UI_ACT0 + i, 0, right - 6, press, 76, UI_BODY_Y - press, 0);
 		right -= 8;
 	}
-	d_text_fit(&f34b, x, UI_STATUS + 16, right - x - 8, s->title ? s->title : "", th.barfg);
+	d_text_fit(&f34b, x, at, right - x - 8, s->title ? s->title : "", th.barfg);
 }
 
 // The bars over and beside the page, in each of the frames the glass is sent from: which state of them it has. A page that
@@ -1206,10 +1413,66 @@ static bool bars_there(const uint16_t *frame, bool drawn)	// they are in that fr
 	return there;
 }
 
+// The page of one that is held sideways: measured first, for where it is cut
+static void draw_book(scr_t *s, int left, int top, int across, int low)
+{
+	const int h0 = low - top, h1 = h0 - s->foot_h;
+	d_clip(0, 0, 0, 0);
+	piece = -1;
+	ncuts = 0;
+	glued = false;
+	cur_y = (began = 1 << 20) + HEAD;	// (far under the screen: none of it is on it)
+	card_y = NO_CARD;
+	s->draw(s);
+	ui_card_end();
+	s->content = cur_y - began + HEAD;
+	nzone = 0;
+	book_plan(s, h0, h1);
+	if (s->scroll > (float)book.most)
+		s->scroll = (float)book.most;
+	const int by = (int)s->scroll;
+	const bool moves = scroller >= 0 || vel != 0;
+	book.rests = !moves && fabsf(book_rest(s->scroll, h0) - s->scroll) < 0.5f;
+	const int free_ = !book.next ? book.free0 : by < book.next ? book.free0 - book.free0 * by / book.next : 0;
+	const int end = s->content <= h0 ? s->content : by + h0 - free_;
+
+	d_noclip();
+	d_fill(left, top, across, h0, th.bg);
+	for (piece = 0; piece < 2; piece++) {
+		const int foot = top + (piece ? h1 : h0);
+		began = piece ? top + HEAD - end : top - by;
+		book.cut = piece ? top + HEAD : top - by + end;
+		const int from = piece && book.rests ? book.cut : top, to = !piece && book.cut < foot ? book.cut : foot;
+		if (piece && end >= s->content)
+			break;			// (all of it is in the first)
+		d_shift(pane_x(piece) - UI_SIDE);
+		d_clip(UI_SIDE - 7, from, UI_W + 14, to - from);
+		cur_y = began + HEAD;
+		card_y = NO_CARD;
+		s->draw(s);
+		ui_card_end();
+	}
+	piece = 0;
+	if (s->foot_h) {			// at the foot of the right half, where the page ends
+		d_shift(pane_x(1) - UI_SIDE);
+		const int wide = left + across - pane_x(1) + 7;
+		d_clip(UI_SIDE - 7, low - s->foot_h, wide, s->foot_h);
+		d_fill(UI_SIDE - 7, low - s->foot_h, wide, s->foot_h, th.panel);
+		d_fill(UI_SIDE - 7, low - s->foot_h, wide, 2, th.line);
+		s->foot(s, low - s->foot_h);
+	}
+	d_shift(0);
+	if (book.most > 0 && moves) {
+		const int bh = h0 * (h0 + h1) / (h0 + h1 + book.most), y = top + (h0 - bh) * by / book.most;
+		d_round(pane_x(1) + UI_W + 4, y, 5, bh, 2, th.dim);
+	}
+}
+
 static void redraw(bool all)
 {
 	dirty = dirty_task = dirty_page = false;
 	scr_t *s = ui_top();
+	piece = 0;
 	face();
 	if (s->ready)
 		s->ready(s);
@@ -1223,6 +1486,10 @@ static void redraw(bool all)
 	low += top;
 	int bottom = low - s->foot_h;
 	bool plain = (s->flags & SCR_PLAIN) != 0;
+	if (!plain && d_way != D_UP) {
+		draw_book(s, left, top, across, low);
+		goto bars;
+	}
 	if (!plain && s->scroll > 0 && !s->content) {	// opened part way down: how long it is has to be known first
 		d_clip(0, 0, 0, 0);
 		cur_y = 0;
@@ -1236,13 +1503,13 @@ static void redraw(bool all)
 		d_fill(left, top, across, bottom - top, th.bg);
 	if (!plain && s->scroll > 0 && s->content > 0 && s->scroll > (float)(s->content - (bottom - top)))
 		s->scroll = s->content > bottom - top ? (float)(s->content - (bottom - top)) : 0;
-	cur_y = top - (plain ? 0 : (int)s->scroll);
-	int began = cur_y;
+	cur_y = began = top - (plain ? 0 : (int)s->scroll);
 	card_y = NO_CARD;
 	if (!plain)
 		cur_y += 14;
 	s->draw(s);
 	ui_card_end();
+	d_shift(0);
 	if (!plain) {
 		s->content = cur_y - began + 24;
 		int room = bottom - top;
@@ -1261,6 +1528,7 @@ static void redraw(bool all)
 		d_fill(0, bottom, LCD_W, 2, th.line);
 		s->foot(s, bottom);
 	}
+bars:
 	if (all || banner.on || toast[0] || sheet.kind || s->foot_h || !(s->flags & SCR_FULL))
 		bars_now++;
 	const bool there = bars_there(frame, true);
@@ -1268,7 +1536,7 @@ static void redraw(bool all)
 		d_clip(0, 0, 0, 0);
 	app_status_bar();
 	if (apps_hook)			// a finger held on the bar at the very top: to the apps, from any of them
-		ui_zone(OWN_APPS_HOLD, 0, 0, 0, LCD_W, UI_STATUS, Z_HOLD);
+		ui_zone(OWN_APPS_HOLD, 0, 0, 0, D_W, UI_STATUS, Z_HOLD);
 	if (!(s->flags & SCR_FULL))
 		draw_title(s);
 	if (!(s->flags & SCR_NOTABS))
@@ -1319,6 +1587,16 @@ bool ui_loop(void)
 			vel = 0;
 		dirty = true;
 	}
+	if (d_way != D_UP && scroller < 0 && vel == 0 && book.of == s && !(s->flags & SCR_PLAIN) && !sheet.kind) {
+		// let go: it goes on to the nearest place where nothing is cut through
+		int x, y, w, h;
+		ui_body(&x, &y, &w, &h);
+		const float to = book_rest(s->scroll, h), left = to - s->scroll;
+		if (left != 0) {
+			s->scroll = fabsf(left) < 0.8f ? to : s->scroll + left * (1.0f - expf(-(float)(dt > 50 ? 50 : dt) / 60.0f));
+			dirty = true;
+		}
+	}
 	if (toast[0] && since(now, toast_ms) > 2600u) {
 		toast[0] = 0;
 		dirty = true;
@@ -1338,6 +1616,36 @@ bool ui_loop(void)
 }
 
 #ifndef ESP_PLATFORM
+int ui_zones(int i, int *id, int *arg, int box[4])
+{
+	if (i < nzone) {
+		*id = zones[i].id;
+		*arg = zones[i].arg;
+		box[0] = zones[i].x;
+		box[1] = zones[i].y;
+		box[2] = zones[i].w;
+		box[3] = zones[i].h;
+	}
+	return nzone;
+}
+bool ui_scroll_to(int y)
+{
+	int room, content;
+	float *p = scroll_of(&room, &content);
+	if (p)
+		*p = (float)y;
+	ui_redraw();			// (which finds out how far it goes)
+	if (!p || !(scroll_clamp() || *p < (float)y))
+		return p != NULL;
+	ui_redraw();
+	return false;
+}
+int ui_scrolled(void)
+{
+	int room, content;
+	const float *p = scroll_of(&room, &content);
+	return p ? (int)*p : 0;
+}
 bool ui_find(int id, int arg, int *x, int *y)
 {
 	for (int i = nzone - 1; i >= 0; i--)

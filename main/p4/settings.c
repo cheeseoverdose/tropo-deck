@@ -430,7 +430,8 @@ void card_poll(void)
 	was = i;
 }
 
-enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS };
+enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS };
+static const char *const turn_names[TURNS_N] = { "With the radio", "Stays upright", "Stays sideways" };
 static const uint16_t sleeps[6] = { 30, 60, 120, 300, 600, 0 };
 static const char *const sleep_names[6] = { "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes", "Never" };
 
@@ -449,6 +450,8 @@ static void set_draw(scr_t *s)
 		if (sleeps[i] == P4.sleep_s)
 			sl = sleep_names[i];
 	ui_row(S_SLEEP, 0, &(row_t){ .icon = IC_CLOCK, .label = "Turn off after", .value = sl, .flags = R_NEXT });
+	ui_row(S_TURNS, 0, &(row_t){ .icon = IC_TURN, .label = "Turns", .value = turn_names[P4.turns < TURNS_N ? P4.turns : 0],
+				    .flags = R_NEXT });
 	ui_card_end();
 	ui_note("The P4 BOOT button on the side turns the screen off and on. The radio and the track go on without it; "
 		"the GPS rests when nothing needs it.");
@@ -495,6 +498,24 @@ static void pick_sleep(int i, void *c)
 	ui_sleep_after(p4_sleep_s());
 }
 
+static void pick_turns(int i, void *c)
+{
+	(void)c;
+	P4.turns = (uint8_t)i;
+	p4_save();
+	ui_dirty();
+}
+
+static void turns_menu(void)
+{
+	static const char *const sub[TURNS_N] = { NULL, "However it is held", "The way it was last held sideways" };
+	mitem_t it[TURNS_N];
+	for (int i = 0; i < TURNS_N; i++)
+		it[i] = (mitem_t){ IC_NONE, turn_names[i], sub[i], P4.turns == i ? MI_ON : 0 };
+	ui_menu("The screen turns", hw_motion_present() ? NULL : "No motion sensor answered: it can't feel how it is held.", it, TURNS_N,
+		pick_turns, NULL);
+}
+
 void p4_sleep_menu(void)
 {
 	mitem_t it[6];
@@ -515,6 +536,7 @@ static void set_tap(scr_t *s, int id, int arg)
 		settings_save();
 		break;
 	case S_SLEEP: p4_sleep_menu(); break;
+	case S_TURNS: turns_menu(); break;
 	case S_BEEP:
 		S.beep_msg = !S.beep_msg;
 		settings_save();

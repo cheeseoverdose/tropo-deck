@@ -57,6 +57,7 @@ void sim_gps(const char *line);
 bool tnb_glue_init(void);
 
 static const char *dir;
+static bool say;			// more is said of what is done
 static int bad, checks;
 #define CHECK(c) do { checks++; if (!(c)) { bad++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
@@ -151,13 +152,15 @@ static void whole(void)
 	}
 }
 
+// (x, y) is where it is on the screen the way that is drawn now; the glass has its own way up
 static hw_touch_t now_;
 static void finger(int f, bool on, float x, float y, int in_ms)
 {
+	const float gx = d_way == D_UP ? x : d_way == D_LEFT ? (float)LCD_W - 1 - y : y, gy = d_way == D_UP ? y : d_way == D_LEFT ? x : (float)LCD_H - 1 - x;
 	now_.ms = sim_ms + (uint32_t)in_ms;
 	now_.on[f] = on;
-	now_.x[f] = (int16_t)x;
-	now_.y[f] = (int16_t)y;
+	now_.x[f] = (int16_t)(gx < 0 ? 0 : gx > LCD_W - 1 ? LCD_W - 1 : gx);
+	now_.y[f] = (int16_t)(gy < 0 ? 0 : gy > LCD_H - 1 ? LCD_H - 1 : gy);
 	sim_touch(&now_);
 }
 
@@ -200,10 +203,37 @@ static void pinch(int cx, int cy, float d0, float d1, int ms)
 	run(ms + 60);
 }
 
+// A place on the page as it is upright, 540 x 1168, wherever that comes when the radio is held sideways: as far across the page
+// and as far down it. In the bar at the very top as far along that
+static void there(int *x, int *y)
+{
+	int bx, by, bw, bh;
+	if (d_way == D_UP)
+		return;
+	ui_body(&bx, &by, &bw, &bh);
+	if (*y < UI_STATUS) {
+		*x = *x * D_W / LCD_W;
+		return;
+	}
+	*x = bx + *x * bw / LCD_W;
+	*y = *y < 140 ? by - 10 : by + 4 + (*y - 140) * (bh - 8) / (LCD_H - 140 - UI_TABS);
+	*y = *y > D_H - 4 ? D_H - 4 : *y;
+}
+static void tap_at(int x, int y) { there(&x, &y); tap(x, y); }
+static void hold_at(int x, int y, int ms) { there(&x, &y); hold(x, y, ms); }
+static void drag_at(int x0, int y0, int x1, int y1, int ms) { there(&x0, &y0); there(&x1, &y1); drag(x0, y0, x1, y1, ms); }
+static void pinch_at(int x, int y, float d0, float d1, int ms) { there(&x, &y); pinch(x, y, d0, d1, ms); }
+
 static bool press(int id, int arg)	// the thing with this number, wherever it is on the screen
 {
 	int x, y;
-	if (!ui_find(id, arg, &x, &y)) {
+	bool found = ui_find(id, arg, &x, &y);
+	for (int i = 0; i < 24 && !found && d_way != D_UP && !ui_sheet_up(); i++) {	// (sideways there is less of a page to be seen at once)
+		drag_at(270, i < 12 ? 800 : 400, 270, i < 12 ? 500 : 700, 200);
+		run(700);
+		found = ui_find(id, arg, &x, &y) && y < ui_low() - 20;
+	}
+	if (!found && !ui_find(id, arg, &x, &y)) {
 		printf("nothing on the screen is %d, %d\n", id, arg);
 		bad++;
 		return false;
@@ -216,36 +246,24 @@ static bool press(int id, int arg)	// the thing with this number, wherever it is
 static bool reach(int id, int arg)
 {
 	int x, y;
-	for (int i = 0; i < 12 && (!ui_find(id, arg, &x, &y) || y > LCD_H - UI_TABS - 30); i++)
-		drag(270, 900, 270, 560, 260);
+	for (int i = 0; i < 12 && (!ui_find(id, arg, &x, &y) || y > ui_low() - 30); i++)
+		drag_at(270, 900, 270, 560, 260);
 	run(1300);			// it has come to rest: a finger on a list that is going only stops it
 	return press(id, arg);
 }
 
-// The keyboard: each character's key, found by where keys.c puts it
+// The keyboard: each character's key, wherever it is
 static void type(const char *s)
 {
-	static const char *const rows[4] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" };
-	int u = (LCD_W - 6) / 10, y0 = LCD_H - (5 * 88 + 20) + 8;
 	for (; *s; s++) {
-		char c = (char)(*s >= 'A' && *s <= 'Z' ? *s + 32 : *s);
-		bool done = false;
-		for (int r = 0; r < 4 && !done; r++) {
-			const char *p = strchr(rows[r], c);
-			int n = (int)strlen(rows[r]);
-			if (p) {
-				tap((LCD_W - n * u) / 2 + (int)(p - rows[r]) * u + u / 2, y0 + r * 88 + 44);
-				done = true;
-			}
+		const int c = *s;
+		int x, y;
+		if (ui_find_key(c, &x, &y) || ui_find_key(c >= 'A' && c <= 'Z' ? c + 32 : c >= 'a' && c <= 'z' ? c - 32 : c, &x, &y)) {
+			tap(x, y);
+		} else {
+			printf("no key for %d\n", c);
+			bad++;
 		}
-		if (done)
-			continue;
-		if (c == ' ')
-			tap(280, y0 + 4 * 88 + 44);
-		else if (c == '-')
-			tap(30, y0 + 3 * 88 + 44);
-		else if (c == '\n')
-			tap(LCD_W - 60, y0 + 4 * 88 + 44);
 	}
 }
 
@@ -330,32 +348,146 @@ static void heard(const char *from, const char *info, int rssi, uint8_t top)
 	tl_link_rx_end(&LINK, hw_ms());
 }
 
+// Whatever page or sheet is up: all that can be pressed on it, upright, can be pressed when the radio is held sideways, either
+// way; none of it is behind the camera's hole or off the screen; and no text is cut short there that isn't upright
+typedef struct { int id, arg; } what_t;
+#define WHATS 1200
+static int pages_turned, now_cut;
+static char cut_up[400][64], (*cut_to)[64];
+static int ncut_up;
+static const char *cut_on;
+static void cut_short(const char *s)
+{
+	char b[64];
+	snprintf(b, sizeof(b), "%s", s);
+	for (int i = 0; i < ncut_up; i++)
+		if (!strcmp(cut_up[i], b))
+			return;
+	if (cut_to) {
+		if (ncut_up < 400)
+			snprintf(cut_up[ncut_up++], sizeof(b), "%s", b);
+		return;
+	}
+	now_cut++;
+	if (say)
+		printf("cut short sideways, on %s: %s\n", cut_on, b);
+	if (ncut_up < 400)
+		snprintf(cut_up[ncut_up++], sizeof(b), "%s", b);	// (once is enough)
+}
+static int gather(what_t *to, const char *name)
+{
+	int n = 0, id = 0, arg = 0, box[4];
+	bool more = true;
+	const int hx = d_way == D_LEFT ? 44 : LCD_H - 1 - 44, hy = 270;	// the hole
+	for (int at = 0; more; at += 150) {
+		more = ui_scroll_to(at);
+		for (int i = 0; i < ui_zones(i, &id, &arg, box); i++) {
+			const int mx = box[0] + box[2] / 2, my = box[1] + box[3] / 2;
+			if (box[0] < 0 || box[1] < 0 || box[0] + box[2] > D_W || box[1] + box[3] > D_H) {
+				bad++;
+				printf("FAILED: %s: %d, %d is off the screen\n", name, id, arg);
+			}
+			if (d_way != D_UP && abs(mx - hx) < 24 && abs(my - hy) < 24) {
+				bad++;
+				printf("FAILED: %s: %d, %d is behind the camera's hole\n", name, id, arg);
+			}
+			if (ui_top()->title && !strncmp(ui_top()->title, "Camera", 6) && id == 7)
+				id = 10000;	// (sideways its page has a way back of its own)
+			if (id > 10002 || id == 10001)	// (the tabs are the same everywhere, and what is under a sheet isn't pressed)
+				continue;
+			int k = 0;
+			while (k < n && (to[k].id != id || to[k].arg != arg))
+				k++;
+			if (k == n && n < WHATS)
+				to[n++] = (what_t){ id, arg };
+		}
+	}
+	return n;
+}
+// arg false: only the kinds of things are compared. (A photo in a list is known by its place among those that are up at once, and
+// sideways there can be more of them)
+static int missing(const what_t *a, int na, const what_t *b, int nb, bool args, const char *name, const char *how)
+{
+	int n = 0;
+	for (int i = 0; i < na; i++) {
+		int k = 0;
+		while (k < nb && (b[k].id != a[i].id || (args && b[k].arg != a[i].arg)))
+			k++;
+		if (k == nb) {
+			n++;
+			printf("FAILED: %s: %d, %d %s\n", name, a[i].id, a[i].arg, how);
+		}
+	}
+	return n;
+}
+static bool deep_page(void) { return ui_top() == &scr_map && (P4.map_show & MAPS_DEEP) && ui_app_now() == &app_maps; }
+static void turned(const char *name)
+{
+	static what_t up[WHATS], on[WHATS];
+	if (d_way != D_UP || ui_asleep() || deep_page())	// (what moves by itself has its own tests)
+		return;
+	ui_held(D_LEFT);
+	ui_redraw();
+	if (d_way == D_UP) {		// a finger holds something: it doesn't turn
+		ui_held(D_UP);
+		return;
+	}
+	ui_held(D_UP);
+	ui_redraw();
+	const int at = ui_scrolled(), before = bad;
+	ncut_up = 0;
+	cut_on = name;
+	d_cut_short = cut_short;
+	cut_to = cut_up;
+	const int n = gather(up, name);
+	cut_to = NULL;
+	for (int way = D_LEFT; way <= D_RIGHT; way++) {
+		ui_held(way);
+		ui_redraw();
+		CHECK(d_way == way);
+		const int m = gather(on, name);
+		bad += missing(up, n, on, m, true, name, way == D_LEFT ? "isn't there with its top to the left" : "isn't there with its top to the right");
+		bad += missing(on, m, up, n, false, name, "is there only sideways");
+	}
+	d_cut_short = NULL;
+	ui_held(D_UP);
+	ui_scroll_to(at);
+	run(48);			// (what another picture had to be read for is there again)
+	checks++;
+	pages_turned++;
+	if (bad != before && say)
+		printf("  (%d upright)\n", n);
+}
+
 static void shot(const char *name)
 {
 	ui_dirty();
 	run(24);
 	if (!ui_asleep())
 		whole();
-	if (!dir)
+	if (!dir) {
+		turned(name);
 		return;
+	}
 	char p[200];
 	snprintf(p, sizeof(p), "%s/%s.ppm", dir, name);
 	FILE *f = fopen(p, "wb");
 	if (!f)
 		return;
-	fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
+	fprintf(f, "P6\n%d %d\n255\n", D_W, D_H);		// the way it is held
 	const uint16_t *fb = sim_glass();
-	static uint8_t row[LCD_W * 3];
-	for (int y = 0; y < LCD_H; y++) {
-		for (int x = 0; x < LCD_W; x++) {
-			uint16_t c = fb[y * LCD_W + x];
-			if ((x - 270) * (x - 270) + (y - 44) * (y - 44) < 20 * 20)	// the camera's hole in the glass
+	static uint8_t row[LCD_H * 3];
+	for (int y = 0; y < D_H; y++) {
+		for (int x = 0; x < D_W; x++) {
+			const int gx = d_way == D_UP ? x : d_way == D_LEFT ? LCD_W - 1 - y : y, gy = d_way == D_UP ? y : d_way == D_LEFT ? x : LCD_H - 1 - x;
+			uint16_t c = fb[gy * LCD_W + gx];
+			if ((gx - 270) * (gx - 270) + (gy - 44) * (gy - 44) < 20 * 20)	// the camera's hole in the glass
 				c = 0;
 			row[3 * x] = (uint8_t)((c >> 11) * 255 / 31);
 			row[3 * x + 1] = (uint8_t)((c >> 5 & 63) * 255 / 63);
 			row[3 * x + 2] = (uint8_t)((c & 31) * 255 / 31);
 		}
-		fwrite(row, 1, sizeof(row), f);
+		fwrite(row, 3, (size_t)D_W, f);
 	}
 	fclose(f);
 }
@@ -462,24 +594,24 @@ static void test_map(void)
 	run(400);
 	CHECK(!strcmp(map_layer_name(), "Topo map"));
 	shot("10_map");
-	drag(270, 700, 180, 480, 240);
+	drag_at(270, 700, 180, 480, 240);
 	shot("11_map_moved");
 	run(1500);
 	shot("12_map_at_rest");
 	press(4, -1);			// back to here
 	run(300);
-	pinch(270, 560, 160, 330, 300);
+	pinch_at(270, 560, 160, 330, 300);
 	run(500);
 	shot("13_map_zoomed");
-	tap(300, 500);			// twice: in
-	tap(300, 500);
+	tap_at(300, 500);			// twice: in
+	tap_at(300, 500);
 	run(700);
-	pinch(270, 560, 420, 90, 300);
-	pinch(270, 560, 420, 160, 300);
+	pinch_at(270, 560, 420, 90, 300);
+	pinch_at(270, 560, 420, 160, 300);
 	run(900);
 	shot("14_map_out");
 	int before = wpt_n();
-	hold(330, 420, 600);		// that spot
+	hold_at(330, 420, 600);		// that spot
 	shot("15_map_spot");
 	press(10, -1);			// marked
 	CHECK(wpt_n() == before + 1);
@@ -506,7 +638,7 @@ static void test_map(void)
 		run(900);
 		whole();
 		CHECK(inked(water) > 100 && inked(closed) > 300);
-		drag(300, 600, 200, 480, 200);	// and they are there while it moves
+		drag_at(300, 600, 200, 480, 200);	// and they are there while it moves
 		CHECK(inked(water) > 60);
 		press(4, -1);
 		run(900);
@@ -580,7 +712,7 @@ static void test_nav(void)
 	shot("24_waypoint");
 	press(3, -1);			// renamed
 	for (int i = 0; i < 10; i++)
-		tap(500, LCD_H - (5 * 88 + 20) + 8 + 3 * 88 + 44);
+		type("\b");
 	type("BIVVY 2");
 	shot("25_rename");
 	type("\n");
@@ -616,7 +748,7 @@ static void test_nav(void)
 	run(60);
 	reach(9, -1);
 	shot("32_trip");
-	drag(270, 900, 270, 300, 200);
+	drag_at(270, 900, 270, 300, 200);
 	run(900);
 	shot("33_trip_more");
 }
@@ -644,7 +776,9 @@ static void test_compass(void)
 	sim_heading = 100;
 	run(2500);
 	float h;
-	CHECK(p4_heading(&h) && fabsf(h - 121.6f) < 2.5f);	// and the variation there is 21.6 degrees east
+	// and the variation there is 21.6 degrees east. Drawn sideways, ahead is what is up on the screen, a quarter turn from the top
+	const float side = d_way == D_UP ? 0 : d_way == D_LEFT ? 90 : -90;
+	CHECK(p4_heading(&h) && fabsf(h - side - 121.6f) < 2.5f);
 	shot("36_compass");
 	ui_pop();
 	run(100);
@@ -676,7 +810,7 @@ static void test_messages(void)
 	int n = msg_count();
 	type("\n");
 	CHECK(msg_count() == n + 1);
-	CHECK(strcmp(msg_at(0)->text, "On the ridge half an hour") == 0);	// (there is no comma key in this test's fingers)
+	CHECK(strcmp(msg_at(0)->text, "On the ridge, half an hour") == 0);
 	shot("43_thread_sent");
 	press(3, -1);
 	shot("44_quick");
@@ -718,7 +852,7 @@ static void test_messages(void)
 	shot("47_stations");
 	press(1, 0);
 	shot("48_station");
-	drag(270, 900, 270, 400, 200);
+	drag_at(270, 900, 270, 400, 200);
 	run(900);
 	shot("49_station_more");
 }
@@ -728,11 +862,11 @@ static void test_radio(void)
 	home();
 	press(7, T_RADIO);
 	shot("50_radio");
-	drag(270, 900, 270, 300, 200);
+	drag_at(270, 900, 270, 300, 200);
 	run(900);
 	shot("51_radio_more");
 	scr_radio_open();
-	drag(270, 300, 270, 1000, 200);
+	drag_at(270, 300, 270, 1000, 200);
 	run(900);
 	press(4, -1);
 	shot("52_frequency");
@@ -780,15 +914,15 @@ static void test_settings(void)
 	shot("57_settings");
 	int x, y;
 	CHECK(ui_find(1, -1, &x, &y));
-	drag(60, y, 500, y, 200);
+	drag(x - 210, y, x + 230, y, 200);
 	CHECK(S.brightness == 16);
-	drag(500, y, 285, y, 200);
+	drag(x + 230, y, x + 15, y, 200);
 	CHECK(S.brightness >= 8 && S.brightness <= 10);
-	drag(270, 900, 270, 300, 200);
+	drag_at(270, 900, 270, 300, 200);
 	run(900);
 	shot("58_settings_more");
-	drag(270, 900, 270, 300, 200);
-	drag(270, 900, 270, 300, 200);
+	drag_at(270, 900, 270, 300, 200);
+	drag_at(270, 900, 270, 300, 200);
 	run(900);
 	shot("59_settings_end");
 	reach(9, -1);
@@ -808,7 +942,7 @@ static void test_settings(void)
 	tc_open(hw_sd_root());
 	drag(4, 300, 300, 310, 160);	// a sheet goes by the same swipe a screen does
 	CHECK(!ui_sheet_up() && ui_top() != &scr_home);
-	drag(270, 500, 270, 900, 60);	// while the list is still going, the tabs work
+	drag_at(270, 500, 270, 900, 60);	// while the list is still going, the tabs work
 	press(10001, TAB_NAV);
 	CHECK(ui_tab_now() == TAB_NAV);
 	home();
@@ -1021,7 +1155,7 @@ static void test_more(void)
 	run(100);
 	shot("96_phone");
 	sim_web_clients = 1;
-	drag(270, 900, 270, 300, 200);
+	drag_at(270, 900, 270, 300, 200);
 	run(900);
 	shot("97_phone_more");
 	// everything the bar at the top can hold: it stays clear of the camera's hole
@@ -1031,7 +1165,7 @@ static void test_more(void)
 	run(300);
 	const uint16_t *fb = sim_glass();
 	bool clear = true;
-	for (int y = 0; y < UI_STATUS; y++)
+	for (int y = 0; y < UI_STATUS && d_way == D_UP; y++)	// (sideways the hole isn't in it)
 		for (int x = UI_HOLE_X0; x < UI_HOLE_X1; x++)
 			clear &= fb[y * LCD_W + x] == fb[0];
 	CHECK(clear);
@@ -1055,19 +1189,19 @@ static void test_sleep(void)
 {
 	home();
 	ui_sleep_after(30);
-	tap(270, 100);
+	tap_at(270, 100);
 	run(25500);
 	CHECK(!ui_asleep());
 	run(5000);
 	CHECK(ui_asleep() && !sim_screen_on);
 	int f = sim_frames;
-	tap(270, 600);			// a pocket: nothing happens
+	tap_at(270, 600);			// a pocket: nothing happens
 	CHECK(ui_asleep() && sim_frames == f && ui_top() == &scr_home);
 	sim_button = HW_BTN_PRESS;
 	run(40);
 	CHECK(!ui_asleep() && sim_screen_on);
 	run(25000);			// the light has gone down: this touch only brings it back
-	tap(80, 1000);
+	tap_at(80, 1000);
 	CHECK(ui_top() == &scr_home && !ui_asleep());
 	run(29000);
 	CHECK(!ui_asleep());
@@ -1077,12 +1211,168 @@ static void test_sleep(void)
 	sim_button = HW_BTN_PRESS;
 	run(40);
 	ui_sleep_after(0);
-	drag(4, 600, 300, 610, 160);	// from the edge: back. There is nowhere further back than Home
+	drag(4, D_H / 2, 300, D_H / 2 + 10, 160);	// from the edge: back. There is nowhere further back than Home
 	CHECK(ui_top() == &scr_home);
 	press(7, T_ABOUT);
 	CHECK(ui_top() != &scr_home);
-	drag(4, 600, 300, 610, 160);
+	drag(4, D_H / 2, 300, D_H / 2 + 10, 160);
 	CHECK(ui_top() == &scr_home);
+}
+
+// ---- Held sideways ------------------------------------------------------------------------------------------------
+// Each thing in the left half is whole at its foot, and what comes next is at the head of the right one
+static int rows_seen;
+static void whole_rows(const char *when)
+{
+	int id = 0, arg = 0, box[4], bx, by, bw, bh;
+	ui_body(&bx, &by, &bw, &bh);
+	for (int i = 0; i < ui_zones(i, &id, &arg, box); i++) {
+		if (id >= 9000 || box[0] > bx + bw / 2 - 40)
+			continue;
+		rows_seen++;
+		if (box[1] > by + 2 && box[3] < 70) {	// (over its head one can be cut: it has been moved up)
+			printf("FAILED: %s: %d, %d is only %d high at the foot of the left half\n", when, id, arg, box[3]);
+			bad++;
+		}
+	}
+	checks++;
+}
+
+static void test_sideways(void)
+{
+	int x, y, x2, y2;
+	const uint8_t turns = P4.turns;
+	home();
+	// it turns as the radio is turned, a moment after, and back again; lying flat it stays as it was
+	sim_pitch = 0;
+	sim_roll = 90;
+	run(200);
+	CHECK(d_way == D_UP);
+	run(500);
+	const int one = d_way;
+	CHECK(one != D_UP && D_W == LCD_H && D_H == LCD_W);
+	sim_roll = 0;
+	run(2000);
+	CHECK(d_way == one);
+	sim_roll = -90;
+	run(700);
+	CHECK(d_way != D_UP && d_way != one);
+	sim_roll = 0;
+	sim_pitch = 60;
+	run(700);
+	CHECK(d_way == D_UP);
+	// asleep it isn't felt; woken, it is drawn as it is held by then
+	sim_button = HW_BTN_PRESS;
+	run(100);
+	CHECK(ui_asleep());
+	sim_pitch = 0;
+	sim_roll = 90;
+	run(3000);
+	CHECK(d_way == D_UP && sim_motion_how != MOTION_WAY);
+	sim_button = HW_BTN_PRESS;
+	run(200);
+	CHECK(!ui_asleep() && d_way == one);
+	// it can be told to stay as it is
+	P4.turns = TURNS_UP;
+	run(100);
+	CHECK(d_way == D_UP && sim_motion_how != MOTION_WAY);
+	P4.turns = TURNS_SIDE;
+	sim_roll = 0;
+	sim_pitch = 60;
+	run(700);
+	CHECK(d_way == one);
+	P4.turns = TURNS_HELD;
+	run(700);
+	CHECK(d_way == D_UP);
+	// while a finger holds the key to talk it doesn't turn under it
+	scr_voice_to("ZL2TDK-7");
+	run(100);
+	CHECK(ui_find(2, -1, &x, &y));
+	finger(0, true, (float)x, (float)y, 0);
+	run(300);
+	sim_pitch = 0;
+	sim_roll = 90;
+	run(1500);
+	CHECK(d_way == D_UP);
+	finger(0, false, (float)x, (float)y, 0);
+	run(200);
+	CHECK(d_way == one);
+	voice_cancel();
+	run(100);
+	home();
+	// a page in two halves: at rest nothing is cut through, however far it was moved, by a finger in either half
+	for (int page = 0; page < 3; page++) {
+		page == 0 ? scr_settings_open() : page == 1 ? scr_radio_open() : scr_battery_open();
+		run(100);
+		whole_rows("as it opens");
+		for (int i = 0; i < 9; i++) {
+			const int half = i % 2 ? D_W * 3 / 4 : D_W * 2 / 5, by = 31 + i * 17;
+			drag(half, 500, half, 500 - by, 400);
+			run(1400);
+			whole_rows("moved up");
+		}
+		const int end = ui_scrolled();
+		CHECK(end > 0);
+		drag(D_W / 2, 500, D_W / 2, 140, 200);
+		run(1400);
+		CHECK(ui_scrolled() >= end);
+		for (int i = 0; i < 5; i++) {
+			drag(D_W * 3 / 4, 200, D_W * 3 / 4, 260 + i * 11, 300);
+			run(1400);
+			whole_rows("moved down");
+		}
+		home();
+	}
+	CHECK(rows_seen > 60);
+	// what is in the right half goes with the finger, at the start a little ahead of it, and never in a jump
+	scr_settings_open();
+	run(100);
+	int was = -1, most = 0;
+	for (int at = 0; ui_scroll_to(at); at++) {
+		if (!ui_find(7, -1, &x, &y) || x < D_W / 2) {	// (the row of the map that is shown)
+			was = -1;
+			continue;
+		}
+		if (was >= 0 && was - y > most)
+			most = was - y;
+		CHECK(was < 0 || (y <= was && was - y <= 4));
+		was = y;
+	}
+	CHECK(most > 0);
+	ui_scroll_to(100000);
+	CHECK(ui_find(11, -1, &x, &y) && x > D_W / 2 && y < D_H - 40);	// its last row is whole at its end
+	home();
+	// the compass is turned every way while it is set: its page isn't
+	scr_compass_open();
+	run(100);
+	press(1, -1);
+	run(100);
+	sim_roll = 0;
+	sim_pitch = 80;
+	run(1500);
+	CHECK(d_way == one);
+	press(1, -1);
+	run(700);
+	CHECK(d_way == D_UP);
+	// typed sideways: the same letters, and the figures beside them
+	sim_pitch = 0;
+	sim_roll = 90;
+	run(700);
+	scr_compose("ZL2TDK-7");
+	run(100);
+	type("A longer one, that goes on over 2 lines of 30/40 letters each");
+	CHECK(ui_find_key('8', &x, &y) && ui_find_key('p', &x2, &y2) && x > x2);
+	shot("g1_typing_sideways");
+	type("\n");
+	run(200);
+	CHECK(!strcmp(msg_at(0)->text, "A longer one, that goes on over 2 lines of 30/40 letters each"));
+	shot("g2_sent_sideways");
+	home();
+	sim_roll = 0;
+	sim_pitch = 40;
+	run(700);
+	P4.turns = turns;
+	run(100);
 }
 
 // ---- The camera ---------------------------------------------------------------------------------------------------
@@ -1165,12 +1455,16 @@ static void test_camera(void)
 	sky.there = false;
 	run(8000);
 	sim_roll = 90;
-	run(400);
+	run(700);
+	CHECK(d_way != D_UP);		// (and the page has turned with it)
 	press(1, -1);
 	run(1500);
 	CHECK(photo_count() == 4 && photo_get(0, &p) && !p.i.pos && (p.i.turn == 1 || p.i.turn == 3));
-	shot("c06_camera_no_fix");
 	sim_roll = 0;
+	sim_pitch = 40;
+	run(700);
+	CHECK(d_way == D_UP || P4.turns == TURNS_SIDE);
+	shot("c06_camera_no_fix");
 	fix(-39.1990, 175.5690, t_now(), 1385, 0);
 	// it is on for this page only, while the screen is, and not for ever
 	sim_button = HW_BTN_LONG;
@@ -1243,16 +1537,17 @@ static void test_photos(void)
 	press(UI_ACT0, -1);
 	run(300);
 	CHECK(photo_get(0, &p) && p.i.turn == was);
-	drag(400, 400, 120, 410, 160);	// the next one
+	const int px = ui_wide() ? 300 : 270, py = ui_wide() ? 330 : 400;	// (on the picture)
+	drag(px + 130, py, px - 150, py + 10, 160);	// the next one
 	run(300);
 	shot("c13_photo_next");
-	tap(270, 400);			// big
+	tap(px, py);			// big
 	run(300);
 	shot("c14_photo_wide");
 	CHECK(ui_top()->flags & SCR_FULL);
-	drag(270, 800, 275, 400, 160);
+	drag_at(270, 800, 275, 400, 160);
 	run(300);
-	tap(270, 400);
+	tap(px, py);
 	CHECK(!(ui_top()->flags & SCR_FULL));
 	home();
 	press(7, T_PHOTOS);
@@ -1405,7 +1700,7 @@ static void test_battery(void)
 	reach(7, T_BAT);
 	run(60000);
 	shot("d01_battery");
-	drag(270, 900, 270, 300, 200);
+	drag_at(270, 900, 270, 300, 200);
 	run(900);
 	shot("d02_battery_more");
 	// low: the saver
@@ -1419,7 +1714,7 @@ static void test_battery(void)
 	shot("d03_battery_low");
 	home();
 	P4.sleep_s = 0;
-	tap(270, 100);
+	tap_at(270, 100);
 	run(31000);
 	CHECK(ui_asleep());		// even when it never sleeps else
 	sim_pct = 23;
@@ -1535,7 +1830,7 @@ static void test_battery(void)
 	old.tone_hz = 777;
 	hw_kv_set("p4", &old, offsetof(p4_cfg_t, saver));
 	p4_load();
-	CHECK(P4.sleep_s == 300 && P4.tone_hz == 777 && P4.saver == SAVER_LOW && P4.bat_mah == 0 && P4.version == 2);
+	CHECK(P4.sleep_s == 300 && P4.tone_hz == 777 && P4.saver == SAVER_LOW && P4.bat_mah == 0 && P4.turns == TURNS_HELD && P4.version == 3);
 	P4 = keep;
 	p4_save();
 	S.brightness = bright;
@@ -1556,7 +1851,6 @@ static void coast(int which)		// a card with these packs on it, and no others
 // or more screens over each other than there are
 static unsigned rnd(unsigned n) { return n ? (unsigned)rand() % n : 0; }
 static int shaken;
-static bool say;
 static void stuck(int sig)
 {
 	(void)sig;
@@ -1567,17 +1861,17 @@ static void stuck(int sig)
 
 static void any_finger(void)
 {
-	int x = (int)rnd(LCD_W), y = (int)rnd(LCD_H);
+	int x = (int)rnd((unsigned)D_W), y = (int)rnd((unsigned)D_H);
 	switch (rnd(14)) {
 	default: tap(x, y); break;
 	case 6: hold(x, y, 300 + (int)rnd(1500)); break;
 	case 7: tap(x, y); tap(x, y); break;
-	case 8: case 9: drag(x, y, (int)rnd(LCD_W), (int)rnd(LCD_H), 24 + (int)rnd(500)); break;
-	case 10: drag((int)rnd(12), y, (int)rnd(LCD_W), y, 60 + (int)rnd(200)); break;
+	case 8: case 9: drag(x, y, (int)rnd((unsigned)D_W), (int)rnd((unsigned)D_H), 24 + (int)rnd(500)); break;
+	case 10: drag((int)rnd(12), y, (int)rnd((unsigned)D_W), y, 60 + (int)rnd(200)); break;
 	case 11: pinch(x, y, (float)rnd(500), (float)rnd(500), 24 + (int)rnd(400)); break;
 	case 12:			// fingers that come and go in any order
 		for (int i = 0, n = (int)rnd(12); i < n; i++) {
-			finger((int)rnd(HW_FINGERS), rnd(2), (float)rnd(LCD_W), (float)rnd(LCD_H), (int)rnd(40));
+			finger((int)rnd(HW_FINGERS), rnd(2), (float)rnd((unsigned)D_W), (float)rnd((unsigned)D_H), (int)rnd(40));
 			run((int)rnd(120));
 		}
 		for (int f = 0; f < HW_FINGERS; f++)
@@ -1586,7 +1880,7 @@ static void any_finger(void)
 		break;
 	case 13:			// two at once, and a third thing on the way
 		finger(0, true, (float)x, (float)y, 0);
-		finger(1, true, (float)rnd(LCD_W), (float)rnd(LCD_H), (int)rnd(30));
+		finger(1, true, (float)rnd((unsigned)D_W), (float)rnd((unsigned)D_H), (int)rnd(30));
 		run((int)rnd(700));
 		sim_button = (int)rnd(3);
 		run((int)rnd(100));
@@ -1911,7 +2205,7 @@ static void test_names(void)
 	press(14, -1);
 	CHECK(settled_bare() && count(red) > 300 && count(blue) > 300);
 	shot("e07_names");
-	drag(270, 700, 270, 560, 200);	// they go with the map
+	drag_at(270, 700, 270, 560, 200);	// they go with the map
 	CHECK(count(red) > 300 && count(blue) > 300);
 	CHECK(settled_bare() && count(red) > 300 && count(blue) > 300);
 	press(14, -1);
@@ -2127,9 +2421,10 @@ static void card_says(bool brief, const char *want)
 		printf("the card's line is \"%s\", not \"%s\"\n", t, want);
 		bad++;
 	}
-	if (d_textw(&f24, t) > UI_W - 100) {	// (the second line of a row with an icon: ui_row)
+	const int room = UI_W - 100 + (ui_wide() ? 8 : 0);	// (the second line of a row with an icon: ui_row)
+	if (d_textw(&f24, t) > room) {
 		printf("the card's line \"%s\" is %d wide: too long for its row by %d\n", t, d_textw(&f24, t),
-		       d_textw(&f24, t) - (UI_W - 100));
+		       d_textw(&f24, t) - room);
 		bad++;
 	}
 	checks += 2;
@@ -2302,7 +2597,7 @@ static void test_map_card(void)
 
 // ---- The apps -----------------------------------------------------------------------------------------------------
 // The toolkit's own things to press: a tab, the Apps button at the left of an app's tabs, a sheet's rows, its yes
-enum { O_BACK = 10000, O_TAB, O_SHEET, O_SHEET_OUT, O_YES, O_NO, O_BANNER, O_TOAST, O_APPS };
+enum { O_BACK = 10000, O_TAB, O_SHEET, O_SHEET_OUT, O_YES, O_NO, O_BANNER, O_TOAST, O_APPS, O_APPS_HOLD, O_NOTHING };
 static void to_apps(void)
 {
 	if (ui_sheet_up())
@@ -2329,20 +2624,31 @@ static void test_apps(void)
 	press(O_TAB, TAB_MAP);
 	CHECK(ui_top() == &scr_map);
 	// a tap on the bar at the very top does nothing; a finger held there comes back to the apps, from anywhere
-	tap(120, 28);
+	tap_at(120, 28);
 	CHECK(ui_app_now() == ui_app_complete() && ui_top() == &scr_map);
 	int buzzes = sim_buzzes;
-	hold(120, 28, 700);
+	hold_at(120, 28, 700);
 	CHECK(ui_app_now() == &app_picker && sim_buzzes == buzzes + 1);
 	press(1, 3);
 	press(7, T_SET);
 	CHECK(ui_depth() == 2);
-	hold(400, 20, 700);
+	hold_at(400, 20, 700);
 	CHECK(ui_app_now() == &app_picker && ui_depth() == 1);
 	// ... and a finger that only passes over it scrolls as it always did
 	press(1, 3);
-	drag(270, 30, 270, 400, 200);
+	drag_at(270, 30, 270, 400, 200);
 	CHECK(ui_app_now() == ui_app_complete());
+	// a tap on a sheet's name does nothing either: the sheet stays, and so does the app
+	press(O_TAB, TAB_MAP);
+	map_layers_menu();
+	run(100);
+	int id = 0, arg, box[4] = { 0 };
+	for (int i = 0; i < ui_zones(i, &id, &arg, box) && id != O_NOTHING; i++)
+		;
+	CHECK(id == O_NOTHING);
+	tap(box[0] + box[2] / 2, box[1] + 44);
+	CHECK(ui_sheet_up() && ui_app_now() == ui_app_complete());
+	ui_sheet_close();
 	to_apps();
 	// a message that comes while the start screen is up: what it says, tapped, opens over it, and back is the start
 	// screen again
@@ -2523,8 +2829,11 @@ static void test_deep(void)
 	int kind = 0;
 	for (int k = 0; k < 4 && !real; k++) {
 		static const float at[4][2] = { { 1000, -2000 }, { -3000, 500 }, { 1500, 900 }, { 30, -40 } };
-		s3_radio.ground(at[k][0], at[k][1], &h, &kind);
-		run(60);
+		// asked for as the page asks, again and again: while the square under you is on its way, as once a second, the first time does nothing
+		for (int again = 0; again < 4; again++) {
+			s3_radio.ground(at[k][0], at[k][1], &h, &kind);
+			run(60);
+		}
 		CHECK(s3_radio.ground(at[k][0], at[k][1], &h, &kind));
 		CHECK(fabsf(h - deep_card_ground(at[k][0], at[k][1])) < (k == 2 ? 0.4f : 0.12f) && kind == (k == 1 ? S3_GRID : k == 3 ? S3_LAND : S3_SHIP));
 	}
@@ -2533,13 +2842,13 @@ static void test_deep(void)
 	// a finger moves it, two turn it; it is drawn small meanwhile and whole when it rests
 	memcpy(was, sim_glass(), sizeof(was));
 	const rl_cam_t c0 = *sea3d_where();
-	drag(270, 500, 330, 640, 300);
+	drag_at(270, 500, 330, 640, 300);
 	CHECK(!sea3d_follows() && deep_rests(6000));
 	const rl_cam_t c1 = *sea3d_where();
 	CHECK(hypotf(c1.x - c0.x, c1.y - c0.y) > 20 && differ(was, sim_glass()) > 20000);
-	pinch(270, 560, 150, 300, 300);
+	pinch_at(270, 560, 150, 300, 300);
 	CHECK(deep_rests(6000) && sea3d_where()->dist < c1.dist * 0.8f);
-	tap(300, 620);
+	tap_at(300, 620);
 	run(400);
 	shot("c4_deep_depth");
 	press(7, -1);			// its card, closed
@@ -2580,7 +2889,7 @@ static void test_deep(void)
 	sim_roll = 0;
 	sim_pitch = 70;
 	run(900);
-	CHECK(d_way == D_UP && deep_rests(6000));
+	CHECK((d_way == D_UP || P4.turns == TURNS_SIDE) && deep_rests(6000));
 	// under way: it goes along
 	sea3d_follow(false);
 	run(200);
@@ -2640,9 +2949,11 @@ static void test_deep(void)
 }
 
 // The DM-32UV on the USB socket
-static bool glass_has(uint16_t c, int y0, int y1)
+static bool glass_has(uint16_t c, int y0, int y1)	// between these two rows; anywhere on it when it is held sideways
 {
 	const uint16_t *fb = sim_glass();
+	y0 = d_way == D_UP ? y0 : 0;
+	y1 = d_way == D_UP ? y1 : LCD_H;
 	for (int i = y0 * LCD_W; i < y1 * LCD_W; i++)
 		if (fb[i] == c)
 			return true;
@@ -2841,7 +3152,7 @@ static void test_dm32(void)
 	run(9000);
 	CHECK(dm32_lists_state(NULL) == DML_READ);
 	for (int i = 0; i < 12; i++)
-		drag(270, 900, 270, 200, 120);
+		drag_at(270, 900, 270, 200, 120);
 	run(4000);
 	shot("c3_dm32_waypoints_500");
 	press(O_BACK, -1);
@@ -3048,7 +3359,7 @@ static void test_dm32(void)
 	run(6000);
 	CHECK(sim_usb_on && dm32_app_ready() && radio_parked() && dm32_msgs(mm, DM_MSGS_MAX) >= 2);
 	// a finger held on the top bar leaves it too
-	hold(120, 28, 700);
+	hold_at(120, 28, 700);
 	CHECK(ui_app_now() == &app_picker && !radio_parked() && !sim_usb_on);
 
 	// ---- the USB port left on: the switch at the top of the first page ----
@@ -3088,7 +3399,7 @@ static void test_dm32(void)
 	run(6000);
 	CHECK(dm32_unread() >= 1 && sim_buzzes == buzz + 1 && ui_app_now() == &app_radio);
 	shot("f0_radio_dm32_message");
-	tap(270, 150);
+	tap_at(270, 150);
 	run(800);
 	CHECK(ui_app_now() == &app_dm32 && dm32_app_up() && ui_depth() == 2);
 	shot("f1_dm32_message_opened");
@@ -3140,7 +3451,7 @@ int main(int argc, char **argv)
 	sim_ms_step = 1;		// time goes on while the code runs, as it does on the radio: a clock read twice isn't the same
 	bool wild = argc > 3 && (!strcmp(argv[1], "--shake") || !strcmp(argv[1], "--shake-apps"));
 	apps_mode = wild && !strcmp(argv[1], "--shake-apps");
-	say = argc > 4;
+	say = argc > 4 || getenv("SAY");
 	dir = argc > 1 && !wild ? argv[1] : NULL;
 	if (!dir) {			// (the pictures are taken with the bigger map of tools/mappack in /tmp/sdtest)
 		sim_sd = "/tmp/p4-sdtest";
@@ -3153,6 +3464,13 @@ int main(int argc, char **argv)
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();
 	p4_load();
+	// SIDE=left or SIDE=right: all of it again with the screens drawn sideways, the radio's top to that side
+	const char *side = getenv("SIDE");
+	if (side) {
+		P4.turns = TURNS_SIDE;
+		P4.side = !strcmp(side, "left") ? D_LEFT : D_RIGHT;
+		p4_save();
+	}
 	d_theme(false);
 	tnb_glue_init();
 	navigate_init(hw_ms());
@@ -3211,6 +3529,8 @@ int main(int argc, char **argv)
 	test_send_photo();
 	test_sstv();
 	test_battery();
+	if (!side)
+		test_sideways();
 	test_names();
 	test_sea_floor();
 	test_sea_dark();
@@ -3219,7 +3539,8 @@ int main(int argc, char **argv)
 	test_apps();
 	test_dm32();
 	test_deep();
-	printf("T-Display P4 screens: %d checks, %d failed\n", checks, bad);
+	CHECK(now_cut <= 2);		// (nothing but what somebody else wrote)
+	printf("T-Display P4 screens: %d checks, %d failed; %d of them turned, %d texts cut short by it\n", checks, bad, pages_turned, now_cut);
 	if (wild) {
 		if (!apps_mode) {	// --shake is Tropo complete as it was before there were apps: no way to them
 			ui_app(ui_app_complete());

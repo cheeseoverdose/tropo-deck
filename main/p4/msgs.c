@@ -166,7 +166,7 @@ static bool photo_bubble(const msg_t *m)
 	if (!photo_of_line(m->text, &id))
 		return false;
 	bool in = m->flags & MSG_IN, bad = !in && (m->flags & (MSG_FAILED | MSG_REJ));
-	int w = 336, h = 189, bw = w + 24, bh = h + f24.line + 30, x = in ? UI_SIDE : LCD_W - UI_SIDE - bw, y = ui_y();
+	int w = 336, h = 189, bw = w + 24, bh = h + f24.line + 30, x = in ? UI_SIDE : UI_SIDE + UI_W - bw, y = ui_y();
 	if (ui_visible(y, bh)) {
 		char t[24], st[80], how[56];
 		bool can = nshown < PICS, down = can && ui_down(TH_PIC, nshown);
@@ -210,7 +210,7 @@ static void bubble(const msg_t *m)
 		state_text(m, how, sizeof(how));
 	snprintf(st, sizeof(st), "%s%s%s", t, in || !t[0] ? "" : "  " T_DOT "  ", how);
 	int sw = d_textw(&f24, st), bw = (w > sw ? w : sw) + 40, h = th_ + f24.line + 26;
-	int x = in ? UI_SIDE : LCD_W - UI_SIDE - bw, y = ui_y();
+	int x = in ? UI_SIDE : UI_SIDE + UI_W - bw, y = ui_y();
 	if (ui_visible(y, h)) {
 		uint16_t bg = in ? th.card : bad ? d_mix(th.card, th.warn, 5) : th.acc, fg = in || bad ? th.fg : th.accfg;
 		bool can = bad && nundelivered < AGAIN;
@@ -232,7 +232,8 @@ static void th_draw(scr_t *s)
 	(void)s;
 	static int16_t ours[MSG_MAX];
 	int n = 0;
-	nundelivered = nshown = 0;
+	if (ui_piece() != 1)
+		nundelivered = nshown = 0;
 	app_lock();
 	for (int i = msg_count() - 1; i >= 0; i--)
 		if (tl_call_equal(msg_at(i)->peer, peer))

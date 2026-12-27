@@ -60,6 +60,8 @@ test: all
 	$(BIN)/test_photo $(BIN)/photo-state.json
 	$(BIN)/test_deep
 	$(BIN)/p4-sim
+	SIDE=left $(BIN)/p4-sim
+	SIDE=right $(BIN)/p4-sim
 	$(BIN)/p4-sim --shake 1 3000
 	$(BIN)/p4-sim --shake 2 3000
 	$(BIN)/p4-sim --shake-apps 1 3000

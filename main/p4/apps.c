@@ -43,6 +43,7 @@ static void v_draw(scr_t *s)
 	voice_status(&st);
 	char b[64], c[48];
 	bool bad = false;
+	ui_pane(0);
 	int y = UI_BODY_Y + 14, x = UI_SIDE;
 	// who it goes to
 	d_round(x, y, UI_W, 96, 20, ui_down(V_TO, 0) ? th.press : th.card);
@@ -85,16 +86,18 @@ static void v_draw(scr_t *s)
 			       "arrived.", th.dim, 3, false, true);
 	}
 	y += 176;
-	// the talk key
-	int bot = LCD_H - UI_TABS - 116;
-	float r = 146, cx = LCD_W / 2, cy = (float)(y + bot) / 2;
+	// the talk key: under that, or held sideways to the right of it all
+	int bot = ui_low() - 116;
+	ui_pane(1);
+	float r = 146, cx = (float)UI_MID, cy = ui_wide() ? (float)(UI_BODY_Y + ui_low()) / 2 : (float)(y + bot) / 2;
 	bool talking = st.state == VS_REC || v_down, stop = st.state == VS_PACK || st.state == VS_PLAY;
 	d_disc(cx, cy, r, talking ? th.warn : th.acc);
 	d_ring(cx, cy, r + 14, 5, talking ? d_mix(th.bg, th.warn, 14) : d_mix(th.bg, th.acc, 12));
-	d_icon(stop ? IC_STOP : IC_MIC, 64, LCD_W / 2 - 32, (int)cy - 66, th.accfg);
-	d_text_c(&f34b, LCD_W / 2, (int)cy + 8, stop ? "Stop" : talking ? "Talk" : "Hold to talk", th.accfg);
+	d_icon(stop ? IC_STOP : IC_MIC, 64, UI_MID - 32, (int)cy - 66, th.accfg);
+	d_text_c(&f34b, UI_MID, (int)cy + 8, stop ? "Stop" : talking ? "Talk" : "Hold to talk", th.accfg);
 	ui_zone(stop ? V_STOP : V_TALK, 0, (int)(cx - r), (int)(cy - r), (int)(2 * r), (int)(2 * r), stop ? 0 : Z_RAW);
-	// under it
+	ui_pane(0);
+	// at the foot
 	int w = (UI_W - 2 * 12) / 3, fresh = voice_fresh();
 	if (fresh)
 		snprintf(c, sizeof(c), "%d new", fresh);

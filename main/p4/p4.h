@@ -43,12 +43,17 @@ void p4_first_light(void);
 #define CAM_H 720
 #define CAM_VIEW_W 539			// the picture on the screen: it leaves out 24 of the photo's columns at each side
 #define CAM_VIEW_H 315
+// ... and a smaller one, all of the photo, for a screen that is held sideways. Whichever way that is the picture lies on the glass
+// as it does upright: the camera turns with it
+#define CAM_SIDE_W 480
+#define CAM_SIDE_H 270
 enum { CAM_OFF, CAM_STARTING, CAM_RUNNING, CAM_FAILED };
 bool hw_cam_room(void);			// there is the memory for it
 void hw_cam(bool on);			// returns at once: a task of its own starts it and stops it
 int hw_cam_state(char *why, size_t n);	// CAM_*; why: what went wrong, in a line, once it has failed
 uint32_t hw_cam_serial(void);		// moves with each picture that comes, some twelve a second; 0: none yet
-bool hw_cam_view(uint16_t *dst, int stride);	// the newest into dst, stride pixels a row, as a mirror shows it. False: none
+// The newest into dst, stride pixels a row, as a mirror shows it; side: the smaller one. False: none, or none of that size yet
+bool hw_cam_view(uint16_t *dst, int stride, bool side);
 // The newest picture whole. It stays as it is until hw_cam_release, and the ones on the screen go on meanwhile
 typedef struct {
 	const uint8_t *px;		// CAM_W x CAM_H, three bytes a pixel
@@ -119,8 +124,9 @@ typedef struct {
 	float a[3], m[3];
 } hw_motion_t;
 bool hw_motion_present(void);
-// Asleep until something needs it. FEEL: gravity alone, twice a second, for a hundredth of what the GPS takes
-enum { MOTION_OFF, MOTION_FEEL, MOTION_ALL };
+// Asleep until something needs it. FEEL: gravity alone, twice a second, for a hundredth of what the GPS takes; WAY: the
+// same eight times a second, for which way up the radio is held while its screen is on
+enum { MOTION_OFF, MOTION_FEEL, MOTION_WAY, MOTION_ALL };
 void hw_motion_on(int how);
 bool hw_motion(hw_motion_t *m);		// the latest reading. False: none yet
 

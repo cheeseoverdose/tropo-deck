@@ -281,7 +281,10 @@ static void wx_draw(scr_t *s)
 		ui_space(156 + 14);
 		int n = 0, rows = ((w.rh10 != WEATHER_U16_NONE) + (w.dew_c10 != WEATHER_TEMP_NONE) + (w.press_hpa10 != 0) +
 				   (w.baro_hpa10 != 0) + 2 * (w.wind_dms != WEATHER_U16_NONE) + 1) / 2;
-		d_round(UI_SIDE, ui_y(), UI_W, rows * 98 + 18, 20, th.card);
+		ui_plate(ui_y(), rows * 98 + 18, th.card);
+		ui_cut(ui_y());
+		for (int i = 1; i < rows; i++)
+			ui_cut(ui_y() + 7 + i * 98);
 		if (w.rh10 != WEATHER_U16_NONE) {
 			snprintf(b, sizeof(b), "%u%%", (w.rh10 + 5u) / 10u);
 			wx_fact(n++, "Humidity", b);

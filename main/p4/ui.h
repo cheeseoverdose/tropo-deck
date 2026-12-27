@@ -12,12 +12,16 @@
 #include "p4.h"
 
 #define UI_STATUS	56		// the bar at the very top: the time, the GPS, the radio, the battery
-#define UI_TITLE	84		// a screen's own bar under it
+#define UI_TITLE	ui_title_h	// a screen's own bar under it: 84
 #define UI_TABS		112		// the five tabs at the bottom
 #define UI_BODY_Y	(UI_STATUS + UI_TITLE)
-#define UI_BODY_H	(LCD_H - UI_BODY_Y - UI_TABS)
 #define UI_SIDE		20		// the edge kept clear at both sides
-#define UI_W		(LCD_W - 2 * UI_SIDE)
+#define UI_W		ui_col_w	// how wide what is drawn is: 500
+#define UI_MID		(UI_SIDE + UI_W / 2)
+// Held sideways the screen is as wide as two of its columns and less than half as high, so two pieces of a page are up
+// beside each other, as in a book (ui_pane). Each is drawn as if it were the only one, from UI_SIDE on; the bar over
+// them is lower, and beside an app's tabs a column is a little narrower. face() in ui.c sets both
+extern int ui_title_h, ui_col_w;
 // The TFT's glass has a hole for a camera at the top, in the middle: some 40 pixels across at about 270, 44. Nothing
 // that has to be read is drawn between these two in the bar at the very top
 #define UI_HOLE_X0	236
@@ -36,7 +40,7 @@ enum {
 	SCR_FULL = 2,			// no title bar: the body starts under the status bar
 	SCR_NOTABS = 4,			// no tabs under it
 	SCR_AWAKE = 8,			// the screen doesn't go to sleep while it is up
-	SCR_TURNS = 16,			// it is drawn the way the radio is held (ui_held). It lays itself out in ui_body
+	SCR_STAYS = 16,			// it doesn't turn while it is up, however the radio is held (the compass being calibrated)
 };
 
 typedef struct scr scr_t;
@@ -106,8 +110,10 @@ void ui_redraw(void);			// now
 void ui_wake(void);			// as a touch does: the screen comes on and stays on for its time
 bool ui_asleep(void);
 void ui_sleep_after(int seconds);	// 0: never
-void ui_held(int way);			// how the radio is held now (held.h): the screens that turn are drawn that way
+void ui_held(int way);			// how the radio is held now (held.h): the screens are drawn that way
+bool ui_wide(void);			// ... sideways
 void ui_body(int *x, int *y, int *w, int *h);	// what the screen on top has for itself, between the bars
+int ui_low(void);			// ... and where that ends
 uint32_t ui_idle_ms(void);		// since the last touch
 
 // ---- What a screen draws its body with ----------------------------------------------------------------------------
@@ -115,6 +121,13 @@ uint32_t ui_idle_ms(void);		// since the last touch
 int ui_y(void);				// where the next one goes
 void ui_space(int h);			// ... moved down
 bool ui_visible(int y, int h);		// any of it is on the screen: skip the work when not
+// Sideways a page is drawn three times over: to see how long it is and where it may be cut in two, and then each piece.
+// It may be cut wherever one thing ends and the next begins; in the middle of one, only where that has said so
+void ui_cut(int y);
+int ui_piece(void);			// which piece is drawn: 0 the first, or all there is; 1 the second; -1 none, it is measured.
+					// What a page keeps of what is on the screen, it starts afresh when this isn't 1
+void ui_pane(int k);			// for one that lays itself out: what follows is in the left half (0), the right half (1), or
+					// anywhere (-1), from UI_SIDE on and UI_W wide in each half. Upright it does nothing
 void ui_head(const char *s);		// a section's name
 void ui_note(const char *s);		// a paragraph of small print
 void ui_para(const char *s);		// ... of the usual size
@@ -153,6 +166,10 @@ void ui_zone(int id, int arg, int x, int y, int w, int h, int flags);
 bool ui_down(int id, int arg);		// a finger is on it now
 void ui_icon_button(int id, int x, int y, int size, int icon, bool lit);	// round, over the map
 void ui_corners(int x, int y, int w, int h, int r, uint16_t behind);	// cut off what is there, with the color behind it
+void ui_plate(int y, int h, uint16_t c);	// a card as wide as the column, for a page that draws what is on it itself. It can be cut
+						// where ui_cut said so
+// A line of text cut with ... when it is wider than w. Sideways, where a column is narrower, it is smaller first: f28, then f24
+int ui_text(const font_t *f, int x, int y, int w, const char *s, uint16_t c);
 void ui_bar(int x, int y, int w, int h, int pct, uint16_t c);	// how far something has got
 
 // ---- Over everything ----------------------------------------------------------------------------------------------
@@ -184,6 +201,10 @@ void ui_edit_num(const char *title, int32_t v, int32_t lo, int32_t hi, int32_t s
 #ifndef ESP_PLATFORM
 // For the tests: the middle of the zone on the screen now with this id (arg -1: any)
 bool ui_find(int id, int arg, int *x, int *y);
+int ui_zones(int i, int *id, int *arg, int box[4]);	// ... one after another: x, y, width, height. How many there are
+bool ui_scroll_to(int y);		// what is on top (a sheet, or the page) moved so far down, or to its end: false then
+int ui_scrolled(void);			// ... and how far it is
+bool ui_find_key(int c, int *x, int *y);	// ... of a key of the keyboard, when that is up
 #endif
 
 // What the bars show (home.c)

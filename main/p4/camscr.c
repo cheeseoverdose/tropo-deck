@@ -69,8 +69,7 @@ static uint32_t cam_seen, shot_ms, count_ms;	// shot_ms: when the last photo was
 static int shot_was;			// what photo_taken said last
 static photo_id_t last;
 static bool have_last;
-enum { C_SHOOT = 1, C_TIMER, C_LAST, C_SEND, C_ALL, C_AGAIN };
-#define CAM_Y UI_BODY_Y
+enum { C_SHOOT = 1, C_TIMER, C_LAST, C_SEND, C_ALL, C_AGAIN, C_BACK };
 #define CAM_IDLE_MS 180000u		// nobody has touched it for so long: it goes off, whatever the screen's own time is
 
 static bool cam_rests(void) { return ui_idle_ms() > CAM_IDLE_MS; }
@@ -129,105 +128,172 @@ static void shutter(void)
 	}
 }
 
-static void cam_draw(scr_t *s)
+// The page's colors: dark round the picture, day and night
+static struct { uint16_t back, ink, faint, plate; } dark;
+
+static void cam_line(box_t at, int y, const char *s)
 {
-	(void)s;
-	char b[96], why[80];
-	uint16_t back = th_night ? th.bg : RGB(14, 18, 20), ink = th_night ? th.fg : RGB(236, 240, 236);
-	uint16_t faint = th_night ? th.dim : RGB(156, 168, 162), plate = th_night ? th.card : RGB(38, 46, 48);
-	uint32_t now = hw_ms();
-	int y = CAM_Y, st = hw_cam_state(why, sizeof(why));
-	d_fill(0, y, LCD_W, LCD_H - y, back);
-	// what it sees, as a mirror does
+	if (d_textw(&f28, s) <= at.w - 20)
+		d_text_c(&f28, at.x + at.w / 2, y, s, dark.ink);
+	else
+		d_wrap(&f28, at.x + 10, y, at.w - 20, s, dark.ink, 2, true, true);
+}
+
+// What it sees, as a mirror does. Its box is the picture's: held sideways that is higher than it is wide
+static void cam_view(box_t at, int st, const char *why)
+{
+	const bool side = ui_wide();
+	const uint32_t now = hw_ms();
+	const int mid = at.x + at.w / 2;
+	char b[8];
+	int along, down;
+	d_clip(at.x, at.y, at.w, at.h);
 	if (shot_ms && now - shot_ms < 90u) {
-		d_fill(0, y, LCD_W, CAM_VIEW_H, th_night ? th.acc : RGB(255, 255, 255));
-	} else if (st == CAM_RUNNING && hw_cam_view(hw_fb() + y * LCD_W, LCD_W)) {
+		d_fill(at.x, at.y, at.w, at.h, th_night ? th.acc : RGB(255, 255, 255));
+	} else if (st == CAM_RUNNING && hw_cam_view(d_lies(at.x, at.y, at.w, at.h, &along, &down), LCD_W, side)) {
 		if (th_night)
-			d_redden(0, y, CAM_VIEW_W, CAM_VIEW_H, RED_PHOTO);
+			d_redden(at.x, at.y, side ? at.w : CAM_VIEW_W, at.h, RED_PHOTO);
 	} else {
-		d_fill(0, y, LCD_W, CAM_VIEW_H, plate);
-		d_icon(IC_CAMERA, 64, LCD_W / 2 - 32, y + 80, faint);
+		const int y = side ? at.y + 60 : at.y, w = side ? at.w - 20 : 220;
+		d_fill(at.x, at.y, at.w, at.h, dark.plate);
+		d_icon(IC_CAMERA, 64, mid - 32, y + 80, dark.faint);
 		if (cam_rests()) {
-			d_text_c(&f28, LCD_W / 2, y + 156, "The camera is resting", ink);
-			ui_button(C_AGAIN, 0, LCD_W / 2 - 110, y + 208, 220, 76, IC_NONE, "Go on", B_MAIN, false);
+			cam_line(at, y + 156, "The camera is resting");
+			ui_button(C_AGAIN, 0, mid - w / 2, y + (side ? 240 : 208), w, 76, IC_NONE, "Go on", B_MAIN, false);
 		} else if (st == CAM_FAILED) {
-			d_wrap(&f28, 30, y + 150, LCD_W - 60, why, ink, 2, true, true);
-			ui_button(C_AGAIN, 0, LCD_W / 2 - 110, y + 226, 220, 76, IC_NONE, "Try again", B_MAIN, false);
-		} else {
-			d_text_c(&f28, LCD_W / 2, y + 156, "Starting the camera", ink);
+			d_wrap(&f28, at.x + (side ? 10 : 30), y + 150, at.w - (side ? 20 : 60), why, dark.ink, side ? 4 : 2, true, true);
+			ui_button(C_AGAIN, 0, mid - w / 2, y + (side ? 310 : 226), w, 76, IC_NONE, "Try again", B_MAIN, false);
+		} else if (st != CAM_RUNNING) {
+			cam_line(at, y + 156, "Starting the camera");
 		}
 	}
 	if (count_ms) {
 		int left = (int)((int32_t)(count_ms - now) + 999) / 1000;
 		snprintf(b, sizeof(b), "%d", left < 1 ? 1 : left);
-		d_disc(LCD_W / 2, (float)y + CAM_VIEW_H / 2, 100, d_mix(back, plate, 16));
-		d_text_c(&f128b, LCD_W / 2, y + CAM_VIEW_H / 2 - f128b.ascent + f128b.cap / 2, b, ink);
+		d_disc((float)mid, (float)at.y + (float)(at.h / 2), 100, d_mix(dark.back, dark.plate, 16));
+		d_text_c(&f128b, mid, at.y + at.h / 2 - f128b.ascent + f128b.cap / 2, b, dark.ink);
 	}
-	y += CAM_VIEW_H + 16;
-	// what goes in the photo
+}
+
+// What goes in the photo: where and when. x: its icon's left edge, w: from there to its text's end
+static void cam_says(int x, int y, int w)
+{
 	nav_view_t v;
 	bool fix = here(&v);
-	char g[48], t[24];
+	char b[96], g[48], t[24];
 	app_fmt_time(app_time(), t, sizeof(t));
-	d_icon(IC_LOCATE, 32, 26, y + 3, fix ? ink : faint);
+	d_icon(IC_LOCATE, 32, x, y + 3, fix ? dark.ink : dark.faint);
 	if (fix) {
 		fmt_grid(g, sizeof(g), v.pos.lat, v.pos.lon);
 		snprintf(b, sizeof(b), "%s  " T_DOT "  %s", g, t);
-		d_text_fit(&f24, 68, y + 2, LCD_W - 92, b, ink);
+		d_text_fit(&f24, x + 42, y + 2, w - 42, b, dark.ink);
 	} else {
-		d_text_fit(&f24, 68, y + 2, LCD_W - 92, G.present ? "No GPS fix: it won't say where it was taken" :
-			   "No GPS found: it won't say where it was taken", faint);
+		d_text_fit(&f24, x + 42, y + 2, w - 42, G.present ? "No GPS fix: it won't say where it was taken" :
+			   "No GPS found: it won't say where it was taken", dark.faint);
 	}
-	y += 52;
-	// the last one
-	int ch = 168, shot = photo_taken(NULL, why, sizeof(why));
-	if (shot == SHOT_SAVING || have_last || shot == SHOT_FAILED) {
-		d_round(UI_SIDE, y, UI_W, ch, 20, plate);
-		box_t bx = { UI_SIDE + 12, y + 12, 256, ch - 24 };
-		int tx = UI_SIDE + 12 + 256 + 18, tw = UI_W - (tx - UI_SIDE) - 14;
-		if (shot == SHOT_SAVING) {
-			d_round(bx.x, bx.y, bx.w, bx.h, 12, back);
-			d_text(&f28, tx, y + 24, "Saving it", ink);
-		} else if (shot == SHOT_FAILED) {
-			d_wrap(&f28, UI_SIDE + 22, y + 22, UI_W - 44, why, th_night ? th.warn : RGB(255, 150, 130), 3, false, true);
-		} else {
-			photo_t p;
-			int k = photo_find(&last);
-			if (photo_thumb(&last, bx.w, bx.h, true, put, &bx) != PIC_HERE)
-				d_round(bx.x, bx.y, bx.w, bx.h, 12, back);
-			ui_corners(bx.x, bx.y, bx.w, bx.h, 12, plate);
-			ui_zone(C_LAST, 0, UI_SIDE, y, tx - UI_SIDE, ch, 0);
-			if (k >= 0 && photo_get(k, &p)) {
-				fmt_when(b, sizeof(b), p.when);
-				d_text_fit(&f28, tx, y + 14, tw, p.when ? b : "No date", ink);
-				size_text(b, sizeof(b), p.size);
-				d_text_fit(&f24, tx, y + 48, tw, b, faint);
-			}
-			ui_button(C_SEND, 0, tx, y + ch - 12 - 72, tw, 72, IC_SEND, "Send", B_MAIN, false);
+}
+
+// The last one, w wide
+#define LAST_H 168
+static void cam_last(int x, int y, int w, int shot, const char *why)
+{
+	const int ch = LAST_H;
+	char b[96];
+	if (shot != SHOT_SAVING && !have_last && shot != SHOT_FAILED)
+		return;
+	d_round(x, y, w, ch, 20, dark.plate);
+	box_t bx = { x + 12, y + 12, 256, ch - 24 };
+	int tx = x + 12 + 256 + 18, tw = w - (tx - x) - 14;
+	if (shot == SHOT_SAVING) {
+		d_round(bx.x, bx.y, bx.w, bx.h, 12, dark.back);
+		d_text(&f28, tx, y + 24, "Saving it", dark.ink);
+	} else if (shot == SHOT_FAILED) {
+		d_wrap(&f28, x + 22, y + 22, w - 44, why, th_night ? th.warn : RGB(255, 150, 130), 3, false, true);
+	} else {
+		photo_t p;
+		int k = photo_find(&last);
+		if (photo_thumb(&last, bx.w, bx.h, true, put, &bx) != PIC_HERE)
+			d_round(bx.x, bx.y, bx.w, bx.h, 12, dark.back);
+		ui_corners(bx.x, bx.y, bx.w, bx.h, 12, dark.plate);
+		ui_zone(C_LAST, 0, x, y, tx - x, ch, 0);
+		if (k >= 0 && photo_get(k, &p)) {
+			fmt_when(b, sizeof(b), p.when);
+			d_text_fit(&f28, tx, y + 14, tw, p.when ? b : "No date", dark.ink);
+			size_text(b, sizeof(b), p.size);
+			d_text_fit(&f24, tx, y + 48, tw, b, dark.faint);
 		}
+		ui_button(C_SEND, 0, tx, y + ch - 12 - 72, tw, 72, IC_SEND, "Send", B_MAIN, false);
 	}
-	y += ch;
+}
+
+// The shutter, r its ring's outside, about (cx, cy); and a smaller button beside it
+static void cam_shutter(int cx, int cy, int r, bool can)
+{
+	bool down = ui_down(C_SHOOT, 0);
+	d_ring((float)cx, (float)cy, (float)r, 7, can ? dark.ink : dark.faint);
+	d_disc((float)cx, (float)cy, (float)(down ? r - 22 : r - 14), count_ms ? RGB(214, 60, 40) : can ? dark.ink : dark.plate);
+	if (count_ms)
+		d_round(cx - 24, cy - 24, 48, 48, 8, RGB(255, 255, 255));
+	else
+		d_icon(IC_CAMERA, 64, cx - 32, cy - 32, dark.back);
+	ui_zone(C_SHOOT, 0, cx - r - 4, cy - r - 4, 2 * r + 8, 2 * r + 8, 0);
+}
+static void cam_small(int id, int cx, int cy, int icon, uint16_t c, const char *name)
+{
+	d_disc((float)cx, (float)cy, 46, ui_down(id, 0) ? th.press : dark.plate);
+	d_icon(icon, 48, cx - 24, cy - 24, c);
+	d_text_c(&f24, cx, cy + 54, name, dark.faint);
+	ui_zone(id, 0, cx - 70, cy - 60, 140, ui_wide() ? 146 : 150, 0);
+}
+
+static void cam_draw(scr_t *s)
+{
+	char why[80], shot_why[80], timer[16];
+	dark.back = th_night ? th.bg : RGB(14, 18, 20);
+	dark.ink = th_night ? th.fg : RGB(236, 240, 236);
+	dark.faint = th_night ? th.dim : RGB(156, 168, 162);
+	dark.plate = th_night ? th.card : RGB(38, 46, 48);
+	int x, y, w, h, st = hw_cam_state(why, sizeof(why)), shot = photo_taken(NULL, shot_why, sizeof(shot_why));
+	const bool can = st == CAM_RUNNING && shot != SHOT_SAVING;
+	const uint16_t clock = pc.timer ? (th_night ? th.fg : RGB(255, 206, 80)) : dark.ink;
+	snprintf(timer, sizeof(timer), "%u s", pc.timer);
+	if (!pc.timer)
+		snprintf(timer, sizeof(timer), "Timer off");
+	ui_body(&x, &y, &w, &h);
+	d_fill(x, y, w, h, dark.back);
+	if (ui_wide()) {
+		// the picture beside the camera itself, which is behind the hole at that end; the rest beside that, with the way back over it
+		const box_t at = { d_way == D_RIGHT ? D_W - UI_HOLE_END - CAM_SIDE_H : UI_HOLE_END, y + 2, CAM_SIDE_H, CAM_SIDE_W };
+		x = d_way == D_RIGHT ? 0 : at.x + at.w;
+		cam_view(at, st, why);
+		d_clip(0, y, D_W, h);
+		ui_icon_button(C_BACK, x + 20, y + 14, 72, IC_BACK, false);
+		d_text_fit(&f34b, x + 112, y + 28, 410, s->title, dark.ink);
+		cam_says(x + 26, y + 120, 490);
+		cam_last(x + 24, y + 186, 500, shot, shot_why);
+		x += 681;
+		cam_small(C_ALL, x, y + 64, IC_PHOTO, dark.ink, "Photos");
+		cam_shutter(x, y + 242, 84, can);
+		cam_small(C_TIMER, x, y + 386, IC_CLOCK, clock, timer);
+		return;
+	}
+	cam_view((box_t){ 0, y, LCD_W, CAM_VIEW_H }, st, why);
+	d_clip(0, y, LCD_W, h);
+	y += CAM_VIEW_H + 16;
+	cam_says(26, y, LCD_W - 50);
+	y += 52;
+	cam_last(UI_SIDE, y, UI_W, shot, shot_why);
+	y += LAST_H;
 	// the shutter, with the timer at its left and all the photos at its right
 	int cy = (y + LCD_H) / 2 + 4;
-	bool down = ui_down(C_SHOOT, 0), can = st == CAM_RUNNING && shot != SHOT_SAVING;
-	d_ring(LCD_W / 2, (float)cy, 96, 7, can ? ink : faint);
-	d_disc(LCD_W / 2, (float)cy, down ? 74 : 82, count_ms ? RGB(214, 60, 40) : can ? ink : plate);
-	if (count_ms)
-		d_round(LCD_W / 2 - 24, cy - 24, 48, 48, 8, RGB(255, 255, 255));
-	else
-		d_icon(IC_CAMERA, 64, LCD_W / 2 - 32, cy - 32, back);
-	ui_zone(C_SHOOT, 0, LCD_W / 2 - 100, cy - 100, 200, 200, 0);
-	int bx = 96;
-	d_disc((float)bx, (float)cy, 46, ui_down(C_TIMER, 0) ? th.press : plate);
-	d_icon(IC_CLOCK, 48, bx - 24, cy - 24, pc.timer ? (th_night ? th.fg : RGB(255, 206, 80)) : ink);
-	snprintf(b, sizeof(b), "%u s", pc.timer);
-	d_text_c(&f24, bx, cy + 54, pc.timer ? b : "Timer off", faint);
-	ui_zone(C_TIMER, 0, bx - 70, cy - 60, 140, 150, 0);
-	bx = LCD_W - 96;
-	d_disc((float)bx, (float)cy, 46, ui_down(C_ALL, 0) ? th.press : plate);
-	d_icon(IC_PHOTO, 48, bx - 24, cy - 24, ink);
-	d_text_c(&f24, bx, cy + 54, "Photos", faint);
-	ui_zone(C_ALL, 0, bx - 70, cy - 60, 140, 150, 0);
+	cam_shutter(LCD_W / 2, cy, 96, can);
+	cam_small(C_TIMER, 96, cy, IC_CLOCK, clock, timer);
+	cam_small(C_ALL, LCD_W - 96, cy, IC_PHOTO, dark.ink, "Photos");
+}
+
+static void cam_ready(scr_t *s)		// sideways it has no bar of its own: the picture is as high as there is room for
+{
+	s->flags = SCR_PLAIN | SCR_NOTABS | (ui_wide() ? SCR_FULL : 0);
 }
 
 static void cam_tap(scr_t *s, int id, int arg)
@@ -244,6 +310,7 @@ static void cam_tap(scr_t *s, int id, int arg)
 	case C_SEND: scr_photo_send(&last, cam_for[0] ? cam_for : NULL); break;
 	case C_ALL: scr_photos_open(cam_for[0] ? cam_for : NULL); break;
 	case C_AGAIN: hw_cam(false); break;	// (photos_poll starts it again)
+	case C_BACK: ui_pop(); break;
 	default: break;
 	}
 }
@@ -328,7 +395,7 @@ void scr_camera_open(const char *to)
 	snprintf(cam_for, sizeof(cam_for), "%s", to ? to : "");
 	if (to)
 		snprintf(cam_title, sizeof(cam_title), "Photo for %s", to);
-	cam = (scr_t){ .title = to ? cam_title : "Camera", .draw = cam_draw, .tap = cam_tap, .tick = cam_tick, .show = cam_show,
+	cam = (scr_t){ .title = to ? cam_title : "Camera", .ready = cam_ready, .draw = cam_draw, .tap = cam_tap, .tick = cam_tick, .show = cam_show,
 		       .close = cam_close, .button = cam_button, .flags = SCR_PLAIN | SCR_NOTABS };
 	ui_push(&cam);
 }
@@ -359,7 +426,10 @@ static void day_name(char *b, size_t n, uint32_t day, uint32_t today)
 static void grid_draw(scr_t *s)
 {
 	(void)s;
-	int n = photo_count(), cw = 170, h = 128, gap = 6, x0 = (LCD_W - 3 * cw - 2 * gap) / 2, col = 0, ncell = 0;
+	static int ncell;
+	int n = photo_count(), cw = ui_wide() ? 154 : 170, h = ui_wide() ? 116 : 128, gap = 6, x0 = UI_MID - (3 * cw + 2 * gap) / 2, col = 0;
+	if (ui_piece() != 1)
+		ncell = 0;
 	uint32_t last_day = 0xFFFFFFFFu, today = 0;
 	if (local_now(&today))
 		today /= 86400u;
@@ -456,6 +526,7 @@ static int down_x, down_y;
 static bool held_down;
 enum { O_SEND = 1, O_TV, O_MAP, O_GO };
 #define PIC_H 540
+static box_t shown;			// where the picture is on the screen
 
 static void one_draw(scr_t *s)
 {
@@ -466,18 +537,26 @@ static void one_draw(scr_t *s)
 	char b[96], c[64], d[32];
 	int y = UI_BODY_Y;
 	(void)fix;
-	d_fill(0, y, LCD_W, PIC_H, th_night ? th.bg : RGB(14, 18, 20));
-	box_t bx = { 0, y, LCD_W, PIC_H };
-	photo_view(&pic, LCD_W, PIC_H, 0);
-	int st = photo_view_draw(put, &bx);
+	// (held sideways it is at the left, clear of the camera's hole, and what there is to say of it at the right)
+	const bool side = ui_wide();
+	const box_t bx = side ? (box_t){ d_way == D_LEFT ? UI_HOLE_END + 6 : 14, y, 560, D_H - y } : (box_t){ 0, y, LCD_W, PIC_H };
+	const int mid = bx.x + bx.w / 2;
+	shown = bx;
+	d_fill(bx.x, y, bx.w, bx.h, th_night ? th.bg : RGB(14, 18, 20));
+	photo_view(&pic, bx.w, bx.h, 0);
+	int st = photo_view_draw(put, &shown);
 	if (st != PIC_HERE) {
-		d_icon(st == PIC_NONE ? IC_WARN : IC_PHOTO, 64, LCD_W / 2 - 32, y + PIC_H / 2 - 60, RGB(150, 160, 156));
+		d_icon(st == PIC_NONE ? IC_WARN : IC_PHOTO, 64, mid - 32, y + bx.h / 2 - 60, RGB(150, 160, 156));
 		if (st == PIC_NONE)
-			d_text_c(&f28, LCD_W / 2, y + PIC_H / 2 + 20, "This one can't be shown", RGB(210, 216, 212));
+			d_text_c(&f28, mid, y + bx.h / 2 + 20, "This one can't be shown", RGB(210, 216, 212));
 	}
-	y += PIC_H + 14;
+	y += side ? 20 : PIC_H + 14;
 	if (!there)
 		return;
+	if (side) {
+		d_shift(bx.x + bx.w + 20 - UI_SIDE);
+		d_clip(UI_SIDE, UI_BODY_Y, UI_W, D_H - UI_BODY_Y);
+	}
 	// when and by whom, where, and how big
 	fmt_when(d, sizeof(d), p.when);
 	if (p.id.came)
@@ -499,7 +578,7 @@ static void one_draw(scr_t *s)
 	size_text(c, sizeof(c), p.size);
 	snprintf(b, sizeof(b), "%u x %u  " T_DOT "  %s  " T_DOT "  %s", p.i.w, p.i.h, c, p.id.name);
 	d_text_fit(&f24, UI_SIDE, y, UI_W, b, th.dim);
-	y += f24.line + 14;
+	y += f24.line + (side ? 40 : 14);
 	int w = (UI_W - 12) / 2;
 	ui_button(O_SEND, 0, UI_SIDE, y, w, 84, IC_SEND, "Send", B_MAIN, !p.ok);
 	ui_button(O_TV, 0, UI_SIDE + w + 12, y, w, 84, IC_TV, "SSTV", B_PLAIN, !p.ok);
@@ -577,9 +656,8 @@ static void one_tap(scr_t *s, int id, int arg)
 static bool one_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
 {
 	(void)ms;
-	int top = s == &wide ? UI_STATUS : UI_BODY_Y, h = s == &wide ? LCD_H - UI_STATUS : PIC_H;
 	if (ev == TOUCH_DOWN) {
-		if (f || x < 28 || y < top || y >= top + h)
+		if (f || x < 28 || x < shown.x || x >= shown.x + shown.w || y < shown.y || y >= shown.y + shown.h)
 			return false;
 		down_x = x;
 		down_y = y;
@@ -623,12 +701,12 @@ static void wide_draw(scr_t *s)
 {
 	(void)s;
 	photo_t p;
-	bool lies = photo_get(photo_find(&pic), &p) && (p.i.turn & 1 ? p.i.h > p.i.w : p.i.w > p.i.h);
-	d_fill(0, UI_STATUS, LCD_W, LCD_H - UI_STATUS, 0);
-	box_t bx = { 0, UI_STATUS, LCD_W, LCD_H - UI_STATUS };
-	photo_view(&pic, bx.w, bx.h, lies ? 1 : 0);	// one that is wider than tall lies along the screen
-	if (photo_view_draw(put, &bx) == PIC_NONE)
-		d_icon(IC_WARN, 64, LCD_W / 2 - 32, LCD_H / 2 - 32, RGB(150, 160, 156));
+	bool lies = !ui_wide() && photo_get(photo_find(&pic), &p) && (p.i.turn & 1 ? p.i.h > p.i.w : p.i.w > p.i.h);
+	ui_body(&shown.x, &shown.y, &shown.w, &shown.h);
+	d_fill(shown.x, shown.y, shown.w, shown.h, 0);
+	photo_view(&pic, shown.w, shown.h, lies ? 1 : 0);	// upright one that is wider than tall lies along the screen
+	if (photo_view_draw(put, &shown) == PIC_NONE)
+		d_icon(IC_WARN, 64, D_W / 2 - 32, D_H / 2 - 32, RGB(150, 160, 156));
 }
 
 void scr_photo_open(const photo_id_t *id)
@@ -790,7 +868,7 @@ static void snd_foot(scr_t *s, int y)
 	int n = photo_packs(&out, !pc.no_place, p);
 	if (out_job && fmt_send(b, sizeof(b), out_job, out_to, &pct, &going, &bad)) {
 		int w = going ? UI_W - 170 : UI_W - 210;
-		d_text_fit(&f28, UI_SIDE, y + 16, w, b, bad ? th.warn : th.fg);
+		ui_text(&f28, UI_SIDE, y + 16, w, b, bad ? th.warn : th.fg);
 		ui_bar(UI_SIDE, y + 68, w, 18, pct, bad ? th.warn : th.acc);
 		if (going)
 			ui_button(S_STOP, 0, UI_SIDE + UI_W - 150, y + 14, 150, 84, IC_NONE, "Stop", B_WARN, false);

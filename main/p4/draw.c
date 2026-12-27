@@ -44,6 +44,7 @@ void d_theme(bool night)
 // and it is drawn where they are then; only letters and icons are gone through dot by dot, by steps that are turned
 int d_way, d_w = LCD_W, d_h = LCD_H;
 static int stepx = 1, stepy = LCD_W, first;	// from one dot to the one right of it, and under it; where dot 0, 0 is
+static int over_by;				// how far from the screen's left edge what is drawn at 0 lies (d_shift)
 static int lx0, ly0, lx1 = LCD_W, ly1 = LCD_H;	// the box, as you see it
 static int cx0, cy0, cx1 = LCD_W, cy1 = LCD_H;	// ... and as it lies in the frame
 
@@ -51,7 +52,7 @@ static inline void turn_box(int *x, int *y, int *w, int *h)
 {
 	if (d_way == D_UP)
 		return;
-	const int a = *x, b = *y, c = *w, d = *h;
+	const int a = *x + over_by, b = *y, c = *w, d = *h;
 	*x = d_way == D_LEFT ? LCD_W - b - d : b;
 	*y = d_way == D_LEFT ? a : LCD_H - a - c;
 	*w = d;
@@ -61,7 +62,7 @@ static inline void turn_at(float *x, float *y)
 {
 	if (d_way == D_UP)
 		return;
-	const float a = *x, b = *y;
+	const float a = *x + (float)over_by, b = *y;
 	*x = d_way == D_LEFT ? (float)LCD_W - b : b;
 	*y = d_way == D_LEFT ? a : (float)LCD_H - a;
 }
@@ -83,9 +84,9 @@ uint16_t *d_lies(int x, int y, int w, int h, int *along, int *down)
 
 void d_clip(int x, int y, int w, int h)
 {
-	lx0 = x < 0 ? 0 : x;
+	lx0 = x < -over_by ? -over_by : x;
 	ly0 = y < 0 ? 0 : y;
-	lx1 = x + w > d_w ? d_w : x + w;
+	lx1 = x + w > d_w - over_by ? d_w - over_by : x + w;
 	ly1 = y + h > d_h ? d_h : y + h;
 	int a = lx0, b = ly0, c = lx1 - lx0, d = ly1 - ly0;
 	turn_box(&a, &b, &c, &d);
@@ -95,7 +96,7 @@ void d_clip(int x, int y, int w, int h)
 	cy1 = b + d;
 }
 
-void d_noclip(void) { d_clip(0, 0, d_w, d_h); }
+void d_noclip(void) { d_clip(-over_by, 0, d_w, d_h); }
 
 void d_clip_get(int *x, int *y, int *w, int *h)
 {
@@ -112,9 +113,16 @@ void d_turn(int way)
 	d_h = way == D_UP ? LCD_H : LCD_W;
 	stepx = way == D_UP ? 1 : way == D_LEFT ? LCD_W : -LCD_W;
 	stepy = way == D_UP ? LCD_W : way == D_LEFT ? -1 : 1;
-	first = way == D_UP ? 0 : way == D_LEFT ? LCD_W - 1 : (LCD_H - 1) * LCD_W;
+	d_shift(0);
+}
+
+void d_shift(int by)
+{
+	over_by = d_way == D_UP ? 0 : by;
+	first = (d_way == D_UP ? 0 : d_way == D_LEFT ? LCD_W - 1 : (LCD_H - 1) * LCD_W) + over_by * stepx;
 	d_noclip();
 }
+int d_shifted(void) { return over_by; }
 
 static inline int under(float v) { const int i = (int)v; return i - ((float)i > v); }
 static inline int over(float v) { const int i = (int)v; return i + ((float)i < v); }
@@ -250,6 +258,8 @@ static void round_box(int x, int y, int w, int h, int r, uint16_t c, int a)
 	if (w <= 0 || h <= 0)
 		return;
 	turn_box(&x, &y, &w, &h);
+	if (x >= cx1 || y >= cy1 || x + w <= cx0 || y + h <= cy0)
+		return;			// (none of it is in the box: its corners needn't be worked out)
 	if (r > w / 2)
 		r = w / 2;
 	if (r > h / 2)
@@ -293,6 +303,8 @@ void d_round_tint(int x, int y, int w, int h, int r, uint16_t c, int a) { round_
 void d_frame(int x, int y, int w, int h, int r, int t, uint16_t c)
 {
 	turn_box(&x, &y, &w, &h);
+	if (x >= cx1 || y >= cy1 || x + w <= cx0 || y + h <= cy0)
+		return;
 	if (r < t)
 		r = t;
 	fill(x + r, y, w - 2 * r, t, c);
@@ -637,10 +649,17 @@ int d_text_r(const font_t *f, int right, int y, const char *s, uint16_t c)
 	return d_text(f, right - d_textw(f, s), y, s, c);
 }
 
+#ifndef ESP_PLATFORM
+void (*d_cut_short)(const char *s);
+#endif
 int d_text_fit(const font_t *f, int x, int y, int w, const char *s, uint16_t c)
 {
 	if (d_textw(f, s) <= w)
 		return d_text(f, x, y, s, c);
+#ifndef ESP_PLATFORM
+	if (d_cut_short && y < ly1 && y + f->line > ly0)
+		d_cut_short(s);
+#endif
 	int dots = f->g[(uint8_t)T_ELL[0]].adv, at = 0;
 	char b[160];
 	unsigned n = 0;

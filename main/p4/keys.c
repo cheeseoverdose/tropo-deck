@@ -4,21 +4,25 @@
 // The editors: a keyboard along the bottom for text, with the figures always on it (this is a radio: callsigns), and
 // a number pad. A key is typed when the finger comes up, so it can be slid onto the right one first (the key under it
 // is shown above it), or as soon as another finger goes down, so two thumbs can be quick. A tap in the text puts the
-// cursor there.
+// cursor there. Held sideways the keyboard is as wide and lower, with the figures in a block of their own at its right.
 #include "ui.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define KH	88			// a row of keys
-#define KEYS_H	(5 * KH + 20)
-#define KEYS_Y	(LCD_H - KEYS_H)
 #define TXT	160
 
 // ---- Text ---------------------------------------------------------------------------------------------------------
 enum { KEY_SHIFT = 1, KEY_ERASE, KEY_SYM, KEY_DONE, KEY_SPACE = ' ' };	// the rest are their characters
 typedef struct { int16_t x, y, w; uint8_t c; } key_t_;
+
+// Where things are. Upright a row of keys is 88 tall and there are five; sideways there are four, clear of the camera's hole
+static struct {
+	int way;			// ... for this
+	int x, y, w, lines;		// the field: its text can be this many lines at once
+	int kx, kw, ky, kh;		// the keyboard: its keys are between these, from there on down, a row so tall
+} at = { .way = -1 };
 
 static scr_t ed;
 static char ttl[48], hint[96], done_word[12], txt[TXT + 1];
@@ -32,9 +36,32 @@ static key_t_ keys[48];
 static int nkey;
 static struct { int key; bool on, spent; uint32_t t0, rep; } kf[HW_FINGERS];
 static int16_t px[TXT + 2], py[TXT + 2];
-#define FIELD_Y (UI_BODY_Y + 20)
-#define FIELD_X 24
-#define FIELD_W (LCD_W - 2 * FIELD_X)
+static int first;			// the line of the text that is at the top of the field
+
+static bool places(void)		// true: they have changed
+{
+	if (at.way == d_way)
+		return false;
+	at.way = d_way;
+	if (ui_wide()) {
+		at.x = at.kx = UI_HOLE_END + 4;
+		at.w = at.kw = D_W - 2 * at.x;
+		at.y = UI_BODY_Y + 4;
+		at.lines = 2;
+		at.kh = 74;
+		at.ky = D_H - 4 * at.kh - 12;
+	} else {
+		at.x = 24;
+		at.w = LCD_W - 2 * at.x;
+		at.y = UI_BODY_Y + 20;
+		at.lines = 99;
+		at.kx = 0;
+		at.kw = LCD_W;
+		at.kh = 88;
+		at.ky = LCD_H - 5 * at.kh - 20;
+	}
+	return true;
+}
 
 static void auto_shift(void)		// a capital starts a sentence
 {
@@ -46,42 +73,62 @@ static void auto_shift(void)		// a capital starts a sentence
 	shift = i == 0 || (i < cur && strchr(".!?", txt[i - 1])) ? 1 : 0;
 }
 
+static void key(int x, int y, int w, uint8_t c)
+{
+	keys[nkey++] = (key_t_){ (int16_t)x, (int16_t)y, (int16_t)w, c };
+}
+
 static void put_keys(void)
 {
 	static const char *const low[4] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" };
 	static const char *const sm[4] = { "1234567890", "-/:;()&@\"'", ".,?!+=*%#$", "<>[]_^\\" };
 	bool caps = mode != ED_TEXT || shift || lock;
+	places();
 	nkey = 0;
-	int u = (LCD_W - 6) / 10;
-	for (int r = 0; r < 4; r++) {
+	// the letters' own part of the keyboard: all of it, or sideways what the figures leave
+	const bool wide = ui_wide();
+	const int pad = wide ? 3 * 80 : 0, x0 = at.kx, x1 = at.kx + at.kw - (wide ? pad + 20 : 0), all = x1 - x0;
+	int u = (all - 6) / 10, y = at.ky + 8;
+	for (int r = wide ? 1 : 0; r < 4; r++, y += at.kh) {
 		const char *s = sym && mode == ED_TEXT ? sm[r] : low[r];
-		int n = (int)strlen(s), x = (LCD_W - n * u) / 2;
+		int n = (int)strlen(s), x = x0 + (all - n * u) / 2;
 		for (int i = 0; i < n; i++, x += u)
-			keys[nkey++] = (key_t_){ (int16_t)x, (int16_t)(KEYS_Y + 8 + r * KH), (int16_t)u,
-						 (uint8_t)(caps && !sym ? toupper((unsigned char)s[i]) : s[i]) };
+			key(x, y, u, (uint8_t)(caps && !sym ? toupper((unsigned char)s[i]) : s[i]));
 	}
-	int y3 = KEYS_Y + 8 + 3 * KH, y4 = KEYS_Y + 8 + 4 * KH, side = (LCD_W - 6 - 7 * u) / 2;
+	int y3 = y - at.kh, y4 = y, side = (all - 6 - 7 * u) / 2;
 	if (mode == ED_TEXT && !sym)
-		keys[nkey++] = (key_t_){ 3, (int16_t)y3, (int16_t)side, KEY_SHIFT };
+		key(x0 + 3, y3, side, KEY_SHIFT);
 	else if (mode != ED_TEXT)
-		keys[nkey++] = (key_t_){ 3, (int16_t)y3, (int16_t)side, '-' };
-	keys[nkey++] = (key_t_){ (int16_t)(LCD_W - 3 - side), (int16_t)y3, (int16_t)side, KEY_ERASE };
-	int x = 3;
+		key(x0 + 3, y3, side, '-');
+	key(x1 - 3 - side, y3, side, KEY_ERASE);
+	int x = x0 + 3;
 	if (mode == ED_TEXT) {
-		keys[nkey++] = (key_t_){ (int16_t)x, (int16_t)y4, 96, KEY_SYM };
+		key(x, y4, 96, KEY_SYM);
 		x += 96;
-		keys[nkey++] = (key_t_){ (int16_t)x, (int16_t)y4, 58, ',' };
+		key(x, y4, 58, ',');
 		x += 58;
 	}
 	int dw = 132, dot = mode == ED_CALL ? 0 : 58;
 	if (mode != ED_CALL)
-		keys[nkey++] = (key_t_){ (int16_t)x, (int16_t)y4, (int16_t)(LCD_W - 3 - dw - dot - x), KEY_SPACE };
+		key(x, y4, x1 - 3 - dw - dot - x, KEY_SPACE);
 	if (dot)
-		keys[nkey++] = (key_t_){ (int16_t)(LCD_W - 3 - dw - dot), (int16_t)y4, (int16_t)dot, '.' };
+		key(x1 - 3 - dw - dot, y4, dot, '.');
 	if (mode == ED_CALL)
-		keys[nkey++] = (key_t_){ 3, (int16_t)y4, (int16_t)(LCD_W - 6), KEY_DONE };
+		key(x0 + 3, y4, all - 6, KEY_DONE);
 	else
-		keys[nkey++] = (key_t_){ (int16_t)(LCD_W - 3 - dw), (int16_t)y4, (int16_t)dw, KEY_DONE };
+		key(x1 - 3 - dw, y4, dw, KEY_DONE);
+	if (wide) {			// 1 to 9 as on a telephone, and under them 0, in a text with what a callsign has beside it
+		x = x1 + 20;
+		for (int i = 0; i < 9; i++)
+			key(x + i % 3 * 80, at.ky + 8 + i / 3 * at.kh, 80, (uint8_t)('1' + i));
+		if (mode == ED_TEXT) {
+			key(x, y4, 80, '-');
+			key(x + 80, y4, 80, '0');
+			key(x + 160, y4, 80, '/');
+		} else {
+			key(x, y4, pad, '0');
+		}
+	}
 }
 
 static int key_at(int x, int y)		// the nearest key: there are no gaps to miss into
@@ -90,7 +137,7 @@ static int key_at(int x, int y)		// the nearest key: there are no gaps to miss i
 	long bd = 1L << 30;
 	for (int i = 0; i < nkey; i++) {
 		int dx = x < keys[i].x ? keys[i].x - x : x > keys[i].x + keys[i].w ? x - keys[i].x - keys[i].w : 0;
-		int dy = y < keys[i].y ? keys[i].y - y : y > keys[i].y + KH ? y - keys[i].y - KH : 0;
+		int dy = y < keys[i].y ? keys[i].y - y : y > keys[i].y + at.kh ? y - keys[i].y - at.kh : 0;
 		long d = (long)dx * dx + (long)dy * dy;
 		if (d < bd) {
 			bd = d;
@@ -192,10 +239,10 @@ static bool ed_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
 {
 	(void)s;
 	if (ev == TOUCH_DOWN) {
-		if (y < KEYS_Y - 10) {	// in the text: the cursor goes to the letter nearest
-			int line = (y - FIELD_Y - 14) / f34.line, best = -1, bd = 1 << 30, n = (int)strlen(txt);
+		if (y < at.ky - 10) {	// in the text: the cursor goes to the letter nearest
+			int line = (y - at.y - 14) / f34.line + first, best = -1, bd = 1 << 30, n = (int)strlen(txt);
 			for (int i = 0; i <= n; i++) {
-				int d = abs(px[i] - (x - FIELD_X - 18)) + (abs(py[i] - line) << 12);
+				int d = abs(px[i] - (x - at.x - 18)) + (abs(py[i] - line) << 12);
 				if (d < bd) {
 					bd = d;
 					best = i;
@@ -258,25 +305,39 @@ static void ed_tick(scr_t *s)
 static void ed_draw(scr_t *s)
 {
 	(void)s;
-	int lines = lay(FIELD_W - 36), show = lines < 2 ? 1 : lines;
-	int fh = show * f34.line + 28, n = (int)strlen(txt);
-	d_round(FIELD_X, FIELD_Y, FIELD_W, fh, 18, th.card);
-	d_frame(FIELD_X, FIELD_Y, FIELD_W, fh, 18, 3, th_night ? th.fg : th.acc);
+	if (at.way != d_way)
+		put_keys();
+	int lines = lay(at.w - 36), show = lines < 2 ? 1 : lines > at.lines ? at.lines : lines, n = (int)strlen(txt);
+	const int edge = ui_wide() ? 8 : 14, fh = show * f34.line + 2 * edge;
+	// (sideways it holds two lines: those about the cursor)
+	first = py[cur] < first ? py[cur] : py[cur] >= first + show ? py[cur] - show + 1 : first;
+	first = first > lines - show ? lines - show : first;
+	d_round(at.x, at.y, at.w, fh, 18, th.card);
+	d_frame(at.x, at.y, at.w, fh, 18, 3, th_night ? th.fg : th.acc);
 	for (int i = 0; i < n; i++) {
 		char c[2] = { txt[i], 0 };
-		d_text(&f34, FIELD_X + 18 + px[i], FIELD_Y + 14 + py[i] * f34.line, c, th.fg);
+		if (py[i] >= first && py[i] < first + show)
+			d_text(&f34, at.x + 18 + px[i], at.y + edge + (py[i] - first) * f34.line, c, th.fg);
 	}
 	if (hw_ms() / 530u % 2u == 0)
-		d_fill(FIELD_X + 17 + px[cur], FIELD_Y + 18 + py[cur] * f34.line, 3, f34.line - 8, th_night ? th.fg : th.acc);
+		d_fill(at.x + 17 + px[cur], at.y + edge + 4 + (py[cur] - first) * f34.line, 3, f34.line - 8, th_night ? th.fg : th.acc);
 	char b[24];
 	snprintf(b, sizeof(b), "%d / %d", n, max);
-	int y = FIELD_Y + fh + 10;
-	d_text_r(&f24, LCD_W - FIELD_X - 8, y, b, n >= max ? th.warn : th.dim);
-	if (hint[0])
-		d_wrap(&f24, FIELD_X + 8, y, FIELD_W - 130, hint, th.dim, 5, false, true);
+	int y = at.y + fh + (ui_wide() ? 4 : 10);
+	if (!ui_wide()) {
+		d_text_r(&f24, at.x + at.w - 8, y, b, n >= max ? th.warn : th.dim);
+		if (hint[0])
+			d_wrap(&f24, at.x + 8, y, at.w - 130, hint, th.dim, 5, false, true);
+	} else if (show < 2) {			// (with two lines there is no room for it: how long it may be shows when it is full)
+		d_text_r(&f24, at.x + at.w - 8, y, b, n >= max ? th.warn : th.dim);
+		if (hint[0])
+			d_text_fit(&f24, at.x + 8, y, at.w - 150, hint, th.dim);
+	} else if (n >= max - 20) {
+		d_plate(&f24, at.x + at.w - 26 - d_textw(&f24, b), at.y + fh - 20, b, n >= max ? th.warn : th.dim, th.card);
+	}
 	// the keyboard
-	d_fill(0, KEYS_Y, LCD_W, KEYS_H, th.panel);
-	d_fill(0, KEYS_Y, LCD_W, 2, th.line);
+	d_fill(0, at.ky, D_W, D_H - at.ky, th.panel);
+	d_fill(0, at.ky, D_W, 2, th.line);
 	for (int i = 0; i < nkey; i++) {
 		key_t_ *k = &keys[i];
 		bool down = false;
@@ -288,8 +349,8 @@ static void ed_draw(scr_t *s)
 			bg = k->c == KEY_DONE ? d_mix(th.acc, th.bg, 9) : th.press;
 		if (k->c == KEY_SHIFT && (shift || lock))
 			bg = th_night ? th.acc : d_mix(th.card, th.acc, 10);
-		d_round(k->x + 3, k->y + 4, k->w - 6, KH - 8, 12, bg);
-		int cx = k->x + k->w / 2, cy = k->y + KH / 2;
+		d_round(k->x + 3, k->y + 4, k->w - 6, at.kh - 8, 12, bg);
+		int cx = k->x + k->w / 2, cy = k->y + at.kh / 2;
 		if (k->c == KEY_SHIFT) {
 			d_icon(lock ? IC_LOCK : IC_SHIFT, 48, cx - 24, cy - 24, th.fg);
 		} else if (k->c == KEY_ERASE) {
@@ -312,8 +373,8 @@ static void ed_draw(scr_t *s)
 		int w = 84, x = k->x + k->w / 2 - w / 2, yy = k->y - 92;
 		if (x < 4)
 			x = 4;
-		if (x > LCD_W - 4 - w)
-			x = LCD_W - 4 - w;
+		if (x > D_W - 4 - w)
+			x = D_W - 4 - w;
 		d_round(x, yy, w, 92, 18, th.acc);
 		char c[2] = { (char)k->c, 0 };
 		d_text_c(&f44b, x + w / 2, yy + 16, c, th.accfg);
@@ -324,8 +385,23 @@ static void ed_show(scr_t *s)
 {
 	(void)s;
 	memset(kf, 0, sizeof(kf));
+	at.way = -1;
+	first = 0;
 	put_keys();
 }
+#ifndef ESP_PLATFORM
+bool ui_find_key(int c, int *x, int *y)	// c: a letter, a figure or a mark, 8 to erase, 14 for the shift, 15 for the marks, '\n' for the last one
+{
+	const int k = c == 8 ? KEY_ERASE : c == 14 ? KEY_SHIFT : c == 15 ? KEY_SYM : c == '\n' ? KEY_DONE : c;
+	for (int i = 0; i < nkey; i++)
+		if (keys[i].c == k) {
+			*x = keys[i].x + keys[i].w / 2;
+			*y = keys[i].y + at.kh / 2;
+			return ui_top() == &ed;
+		}
+	return false;
+}
+#endif
 
 void ui_edit_text(const char *title, const char *h, const char *init, int mx, int md, const char *done,
 		  void (*cb)(const char *, void *), void *ctx)
@@ -481,24 +557,29 @@ static void nu_draw(scr_t *s)
 		snprintf(b, sizeof(b), "%s%s", neg ? T_MINUS : "", typed);
 	else
 		fmt_num(b, sizeof(b), nv);
-	int y = UI_BODY_Y + 56;
+	const bool side = ui_wide();	// the number at the left then, and what it is typed with at the right
+	ui_pane(0);
+	int y = UI_BODY_Y + (side ? 92 : 56);
 	const font_t *f = d_textw(&f72b, b) <= 304 ? &f72b : &f44b;	// between the two buttons
-	d_text_c(f, LCD_W / 2, y + (f72b.line - f->line) / 2, b, th.fg);
-	d_text_c(&f28, LCD_W / 2, y + 96, unit, th.dim);
+	d_text_c(f, UI_MID, y + (f72b.line - f->line) / 2, b, th.fg);
+	d_text_c(&f28, UI_MID, y + 96, unit, th.dim);
 	range_text(r, sizeof(r));
-	d_text_c(&f24, LCD_W / 2, y + 138, r, th.dim);
+	d_text_c(&f24, UI_MID, y + 138, r, th.dim);
 	int by = y + 6;
 	for (int i = 0; i < 2; i++) {
-		int id = i ? NU_MORE : NU_LESS, x = i ? LCD_W - 20 - 88 : 20;
+		int id = i ? NU_MORE : NU_LESS, x = i ? UI_SIDE + UI_W - 88 : UI_SIDE;
 		d_disc((float)x + 44, (float)by + 44, 44, ui_down(id, 0) ? th.press : th.card);
 		d_ring((float)x + 44, (float)by + 44, 44, 2, th.line);
 		d_icon(i ? IC_PLUS : IC_MINUS, 48, x + 20, by + 20, th.fg);
 		ui_zone(id, 0, x - 10, by - 10, 108, 108, Z_REPEAT);
 	}
 	static const char *const cap[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "" };
-	int gy = y + 206, w = (LCD_W - 2 * 20 - 2 * 12) / 3, h = 112;
+	if (ndec && nlo < 0)		// both a point and a sign: the sign has a button of its own, above the pad
+		ui_button(NU_SIGN, 0, UI_SIDE, y + 122, 104, 64, IC_NONE, "+/" T_MINUS, B_PLAIN, false);
+	ui_pane(1);
+	int gy = side ? UI_BODY_Y + 12 : y + 206, w = (UI_W - 2 * 12) / 3, h = side ? 68 : 112, g = side ? 10 : 12;
 	for (int i = 0; i < 12; i++) {
-		int x = 20 + (i % 3) * (w + 12), ky = gy + (i / 3) * (h + 12);
+		int x = UI_SIDE + (i % 3) * (w + 12), ky = gy + (i / 3) * (h + g);
 		if (i == 9 && !ndec && nlo >= 0)
 			continue;
 		int id = i == 9 ? (ndec ? NU_DOT : NU_SIGN) : i == 11 ? NU_ERASE : NU_KEY, arg = i == 10 ? 0 : i + 1;
@@ -512,9 +593,7 @@ static void nu_draw(scr_t *s)
 			d_text_c(&f44b, x + w / 2, ky + (h - f44b.line) / 2, i == 9 ? (ndec ? "." : "+/" T_MINUS) : cap[i], th.fg);
 		ui_zone(id, arg, x, ky, w, h, i == 11 ? Z_REPEAT : 0);
 	}
-	if (ndec && nlo < 0)		// both a point and a sign: the sign has a button of its own, above the pad
-		ui_button(NU_SIGN, 0, 20, y + 122, 104, 64, IC_NONE, "+/" T_MINUS, B_PLAIN, false);
-	ui_button(NU_DONE, 0, 20, gy + 4 * (h + 12) + 14, LCD_W - 40, 92, IC_NONE, "Done", B_MAIN, false);
+	ui_button(NU_DONE, 0, UI_SIDE, gy + 4 * (h + g) + (side ? 2 : 14), UI_W, side ? 76 : 92, IC_NONE, "Done", B_MAIN, false);
 }
 
 void ui_edit_num(const char *title, int32_t v, int32_t lo, int32_t hi, int32_t step, int decimals, const char *un,

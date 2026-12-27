@@ -59,7 +59,9 @@ static void cw_draw(scr_t *s)
 {
 	(void)s;
 	char b[64], f[16];
-	int y = UI_BODY_Y + 12;
+	const bool side = ui_wide();	// what is heard and sent at the left then, and what is pressed at the right
+	ui_pane(0);
+	int y = UI_BODY_Y + (side ? 8 : 12);
 	bool on = cw_carrier(), tx = R.state == RADIO_TX;
 	d_round(UI_SIDE, y, UI_W, 64, 20, tx ? RGB(214, 40, 24) : on ? th.acc : th.card);
 	uint16_t fg = tx || on ? th.accfg : th.fg;
@@ -78,25 +80,32 @@ static void cw_draw(scr_t *s)
 	y += 196 + 12;
 	box(y, 124, cw_sending() ? "Sent (still going)" : "Sent", cw_keyed(), &f28, 2, th_night ? th.fg : th.acc);
 	y += 124 + 12;
+	if (side) {
+		ui_pane(1);
+		y = UI_BODY_Y + 8;
+	}
 	// what gets changed most, a tap away
+	// (in a narrower column as much as each needs)
 	int w = (UI_W - 3 * 10) / 4;
+	const int mid = side ? 118 : w, end = side ? (UI_W - 3 * 10 - 2 * 118) / 2 : w;
 	snprintf(b, sizeof(b), "%u wpm", (unsigned)CW.wpm);
-	ui_button(C_WPM, 0, UI_SIDE, y, w, 68, IC_NONE, b, B_PLAIN, false);
-	ui_button(C_FREQ, 0, UI_SIDE + (w + 10), y, w, 68, IC_NONE, f, B_PLAIN, false);
-	ui_button(C_KEYER, 0, UI_SIDE + 2 * (w + 10), y, w, 68, IC_NONE,
+	ui_button(C_WPM, 0, UI_SIDE, y, end, 68, IC_NONE, b, B_PLAIN, false);
+	ui_button(C_FREQ, 0, UI_SIDE + (end + 10), y, mid, 68, IC_NONE, f, B_PLAIN, false);
+	ui_button(C_KEYER, 0, UI_SIDE + end + 10 + mid + 10, y, mid, 68, IC_NONE,
 		  P4.keyer == KEYER_STRAIGHT ? "Hand key" : P4.keyer == KEYER_IAMBIC_A ? "Iambic A" : "Iambic B", B_PLAIN, false);
-	ui_button(C_MORE, 0, UI_SIDE + 3 * (w + 10), y, w, 68, IC_NONE, "More", B_PLAIN, false);
+	ui_button(C_MORE, 0, UI_SIDE + end + 10 + 2 * (mid + 10), y, end, 68, IC_NONE, "More", B_PLAIN, false);
 	y += 68 + 12;
 	if (cw_sending())
 		ui_button(C_STOP, 0, UI_SIDE, y, UI_W, 76, IC_STOP, "Stop", B_WARN, false);
 	else
 		ui_button(C_TYPE, 0, UI_SIDE, y, UI_W, 76, IC_KEY, "Type something to send", B_MAIN, false);
 	y += 76 + 8;
-	d_text_c(&f24, LCD_W / 2, y, cw_note()[0] ? cw_note() : P4.keyer == KEYER_STRAIGHT ?
+	d_text_c(&f24, UI_MID, y, cw_note()[0] ? cw_note() : P4.keyer == KEYER_STRAIGHT ?
 		 "The key, or one on IO25 of the header" :
-		 "The paddles, or real ones on IO25 and IO32", cw_note()[0] ? th.warn : th.dim);
+		 side ? "The paddles, or real ones on IO25, IO32" : "The paddles, or real ones on IO25 and IO32",
+		 cw_note()[0] ? th.warn : th.dim);
 	y += 38;
-	int h = LCD_H - UI_TABS - y - 12;
+	int h = ui_low() - y - 12;
 	bool pads = P4.keyer != KEYER_STRAIGHT;
 	for (int i = 0; i < (pads ? 2 : 1); i++) {
 		int pw = pads ? (UI_W - 12) / 2 : UI_W, x = UI_SIDE + i * (pw + 12);

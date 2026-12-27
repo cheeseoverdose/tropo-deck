@@ -112,8 +112,10 @@ static bool ground(float x, float y, float *h, int *kind)
 			probe[k].i = i;
 			probe[k].j = j;
 			probe[k].is = P_ASKED;
-			if (!ask((ask_t){ NULL, k }))
+			if (!ask((ask_t){ NULL, k })) {
 				probe[k].is = P_NONE;
+				return any;
+			}
 		}
 		probe[k].used = ++turn;
 		if (probe[k].is == P_ASKED)

@@ -4,7 +4,8 @@
 // The motion sensor and the compass in it, on the second I2C bus. T-Display P4s come with one of two sets: TDK's
 // ICM-20948, which has an AK09916 compass inside (reached here directly, through the chip's bypass), or QST's QMI8658
 // with a QMC6309 beside it. Only what is needed is on: for a screen that shows a direction the accelerometer and the
-// magnetometer, some 25 times a second; to feel whether the radio lies still, the accelerometer, twice a second.
+// magnetometer, some 25 times a second; for which way up it is held the accelerometer, eight times a second; and to feel
+// whether the radio lies still, the same twice a second.
 #include "hw_p4_priv.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -116,9 +117,9 @@ void p4_motion_poll(void)
 		return;
 	uint8_t a[6], b[9] = { 0 };
 	hw_motion_t m;
-	if (on == MOTION_FEEL) {
+	if (on == MOTION_FEEL || on == MOTION_WAY) {
 		static uint32_t t;
-		if (hw_ms() - t < 500u)
+		if (hw_ms() - t < (on == MOTION_FEEL ? 500u : 120u))
 			return;
 		t = hw_ms();
 	}

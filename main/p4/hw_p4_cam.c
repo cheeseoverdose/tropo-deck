@@ -33,6 +33,7 @@ static const char *TAG = "camera";
 #define VIEW_BYTES	((VIEW_STRIDE * CAM_VIEW_H * 2 + 127) / 128 * 128)
 #define SCALE		0.4375f			// 7/16: the scaler works in sixteenths
 #define VIEW_X		((CAM_W - CAM_VIEW_W * 16 / 7) / 2)	// 24 columns of the photo at each side aren't in the view
+#define SIDE_SCALE	0.375f			// 6/16: the smaller one, with all of them
 
 static volatile bool want, failed, running;	// what was asked for; how that went; pictures are coming
 static volatile uint32_t serial;
@@ -236,7 +237,8 @@ static bool buffers_get(void)
 static ppa_client_handle_t ppa;
 static uint16_t *view;
 static SemaphoreHandle_t view_mx;
-static bool view_there;
+static bool view_there, view_side;		// there is a picture in it, and it is the smaller one
+static volatile bool side_wanted;
 static bool flips_known, blue_first, flip_x, flip_y;
 
 static bool scale(const uint8_t *in, int w, int h, int x, int bw, uint16_t *out, size_t bytes, int ow, int oh, float by)
@@ -300,9 +302,12 @@ static bool preview(void)
 	portEXIT_CRITICAL(&mux);
 	if (k < 0)
 		return true;
+	const bool side = side_wanted;
 	xSemaphoreTake(view_mx, portMAX_DELAY);
-	bool ok = scale(buf[k], CAM_W, CAM_H, VIEW_X, CAM_VIEW_W * 16 / 7, view, VIEW_BYTES, VIEW_STRIDE, CAM_VIEW_H, SCALE);
+	bool ok = side ? scale(buf[k], CAM_W, CAM_H, 0, CAM_W, view, VIEW_BYTES, VIEW_STRIDE, CAM_SIDE_H, SIDE_SCALE) :
+		scale(buf[k], CAM_W, CAM_H, VIEW_X, CAM_VIEW_W * 16 / 7, view, VIEW_BYTES, VIEW_STRIDE, CAM_VIEW_H, SCALE);
 	view_there = ok;
+	view_side = side;
 	xSemaphoreGive(view_mx);
 	portENTER_CRITICAL(&mux);
 	scaling = -1;
@@ -314,14 +319,16 @@ static bool preview(void)
 	return ok;
 }
 
-bool hw_cam_view(uint16_t *dst, int stride)
+bool hw_cam_view(uint16_t *dst, int stride, bool side)
 {
+	side_wanted = side;
 	if (!running || !view_mx)
 		return false;
 	xSemaphoreTake(view_mx, portMAX_DELAY);
-	bool ok = view_there && view;
-	for (int y = 0; ok && y < CAM_VIEW_H; y++)
-		memcpy(dst + y * stride, view + y * VIEW_STRIDE, CAM_VIEW_W * sizeof(uint16_t));
+	bool ok = view_there && view && view_side == side;
+	const int w = side ? CAM_SIDE_W : CAM_VIEW_W, h = side ? CAM_SIDE_H : CAM_VIEW_H;
+	for (int y = 0; ok && y < h; y++)
+		memcpy(dst + y * stride, view + y * VIEW_STRIDE, (size_t)w * sizeof(uint16_t));
 	xSemaphoreGive(view_mx);
 	return ok;
 }

@@ -86,22 +86,33 @@ static void pick_draw(scr_t *s)
 		"Everything in one, as it was",
 	};
 	static const uint8_t icon[APP_N] = { IC_STATIONS, IC_HANDHELD, IC_MAP, IC_HOME };
-	int gap = 14, h = 192, y0 = UI_BODY_Y + 18, tx = UI_SIDE + 108, tw = UI_W - 108 - 56;
+	// (one under the other, or two and two)
+	const bool side = ui_wide();
+	int gap = 14, h = side ? 158 : 192, y0 = UI_BODY_Y + (side ? 14 : 18), tx = UI_SIDE + 108, tw = UI_W - 108 - 56;
 	char b[48];
 	for (int i = 0; i < APP_N; i++) {
-		int x = UI_SIDE, y = y0 + i * (h + gap), ty = y + 68;
+		if (side)
+			ui_pane(i % 2);
+		int x = UI_SIDE, y = y0 + (side ? i / 2 : i) * (h + gap), ty = y + (side ? 50 : 68);
 		bool hot;
 		app_line(i, b, sizeof(b), &hot);
 		d_round(x, y, UI_W, h, 24, ui_down(L_APP, i) ? th.press : th.card);
 		d_icon(icon[i], 64, x + 24, y + 28, th_night ? th.fg : th.acc);
-		d_text_fit(&f34b, tx, y + 18, tw, name[i], th.fg);
+		d_text_fit(&f34b, tx, y + (side ? 6 : 18), tw, name[i], th.fg);
 		if (b[0]) {		// what it has to say for itself now
 			d_text_fit(&f24, tx, ty, tw, b, hot ? th.warn : th_night ? th.fg : th.acc);
-			ty += 34;
+			ty += side ? 32 : 34;
 		}
 		d_wrap(&f24, tx, ty, tw, what[i], th.dim, b[0] ? 2 : 3, false, true);
 		d_icon(IC_NEXT, 32, x + UI_W - 46, y + h / 2 - 16, th.dim);
 		ui_zone(L_APP, i, x, y, UI_W, h, 0);
+	}
+	if (side) {
+		ui_pane(-1);
+		d_wrap(&f24, 72, y0 + APP_N / 2 * (h + gap) - 2, D_W - 144, "To come back here: the Apps button at the head of an app's tabs. From Tropo "
+		       "complete, hold a finger on the bar at the very top. " APP_NAME " " APP_VERSION " for the LilyGO T-Display P4.",
+		       th.dim, 2, true, true);
+		return;
 	}
 	int y = y0 + APP_N * (h + gap) + 4;
 	d_wrap(&f24, UI_SIDE + 14, y, UI_W - 28, "To come back here: the Apps button at the left of an app's tabs. From Tropo "

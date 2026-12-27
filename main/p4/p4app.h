@@ -14,6 +14,7 @@ enum { KEYER_STRAIGHT, KEYER_IAMBIC_A, KEYER_IAMBIC_B, KEYER_N };
 // floor in 3D (deep.h), which only the GPS and maps app has
 enum { MAPS_STATIONS = 1, MAPS_WAYPOINTS = 2, MAPS_TRACK = 4, MAPS_NO_PHOTOS = 8, MAPS_SEA = 16, MAPS_DEEP = 32 };
 enum { SAVER_LOW, SAVER_ALWAYS, SAVER_NEVER, SAVER_N };		// when the battery saver is at work: below 20%, ..
+enum { TURNS_HELD, TURNS_UP, TURNS_SIDE, TURNS_N };	// how the screens are drawn: as the radio is held, always upright, always sideways
 typedef struct {
 	uint16_t version;
 	uint16_t sleep_s;		// the screen sleeps this long after the last touch; 0 never
@@ -31,6 +32,11 @@ typedef struct {
 	uint8_t saver;			// SAVER_*
 	uint8_t gps_stays;		// the GPS runs on when the screen goes off, whether anything needs it or not
 	uint16_t bat_mah;		// how much the battery holds; 0: what LilyGO's does
+	// ... and since version 3:
+	uint8_t turns;			// TURNS_*
+	uint8_t side;			// D_LEFT or D_RIGHT, the way it was last held sideways; 0: not yet
+	uint8_t kb_light;		// the keyboard's light: 0 as LilyGO's comes up .. (keyboard.h)
+	uint8_t spare;
 } p4_cfg_t;
 extern p4_cfg_t P4;
 void p4_load(void);

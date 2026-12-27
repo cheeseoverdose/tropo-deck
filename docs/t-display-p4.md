@@ -102,6 +102,22 @@ opens from Home. A swipe in from the left edge goes back, like the arrow at the 
   warns that this board can wake from deep sleep into its flashing mode.
 - The camera looks out of a hole at the top of the TFT's glass. Nothing you need to read is drawn under it.
 
+## Held sideways
+
+Turn the radio on its side, either way, and every screen turns with it, in Tropo complete and in the apps, half a second
+after it is held so. The tabs go to the radio's foot, whichever side that is, and nothing to read or press is behind the
+camera's hole at the other end.
+
+- **A page is two halves beside each other, as in a book.** What goes on under the foot of the left one is at the head of
+  the right one. Drag either of them; at rest neither has a line cut through. That is as much of a page at once as upright.
+- The map takes all of the screen there is beside the tabs, with what you picked at its left and the buttons at its right.
+- The keyboard is as wide as the screen, with the figures in a block of their own at its right.
+- The pointer, the camera, a photo, CW and a voice memo's key have a layout of their own.
+- The compass, the pointer and the map's arrow go by what is up on the screen, whichever way that is.
+- It doesn't turn while a finger holds something, such as the key to talk, nor while the compass is being calibrated;
+  lying flat it stays as it was.
+- **Settings > Screen > Turns**: with the radio, or always upright, or always sideways.
+
 ## The sea floor in 3D
 
 A layer of the map in the **GPS and maps** app: the layers button > **Sea floor in 3D**, or the round **3D** button on the
@@ -123,7 +139,7 @@ page: the coast from Cape Colville to White Island and the sea off it. It goes o
 - **Where you are** is an arrow on the water as the tide has it now, with a line down to the bottom marked every 10 m, and
   a card with the depth under you. Between two fixes it goes on along your course, so that it doesn't start and stop with
   the GPS. The tide is Tauranga's, moved to the open coast, to the end of 2031.
-- **Turn the radio on its side** and it is drawn that way.
+- **Turn the radio on its side** and it is drawn that way, like every other screen.
 - **How it draws.** While it moves it is drawn at a third of its size and enlarged, forty times a second or so; when it
   rests, whole, in about a quarter of a second, and a finger that comes back in the middle of that is followed at once.
   At a boat's speed, going along with you, it is drawn whole every dot or two instead. Those are figures worked out on a
@@ -387,11 +403,17 @@ in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be do
   again while only the map moves.
 - `components_p4/` is Espressif's ESP-Hosted, which reaches the C6, and Espressif's USB serial drivers, which open the
   DM-32UV's cable (its `README.md` says from where).
+- Held sideways: `held.c` works out which way that is from what the motion sensor feels, `draw.c` draws every letter and
+  shape turned, straight into the frame (the panel can't turn it), and `ui.c` sets a page in two halves (`draw_book`): the
+  page's own drawing is run three times, once to measure it and find where it may be cut (`ui_cut`), and once for each half.
+  A page that lays itself out asks for a half with `ui_pane`.
 - The apps: `launch.c` has the start screen and each app's tabs; `ui.c` draws whichever app's tabs are up, and
   `ui_go` takes a screen to its tab in an app that has one, or puts it over what is up in one that hasn't. Tropo
   complete's tabs and screens are unchanged: every picture `make -C host p4-shots` took of them before the apps is the
   same byte for byte after, but for twelve of pages that were scrolled down, where a card's rows came apart once its top
-  had gone over the top of the glass, and don't any more.
+  had gone over the top of the glass, and don't any more. Since they turn with the radio they are still that upright, but
+  for one more row in Settings; the tests turn every page they come to both ways, and check that whatever could be pressed
+  upright can be, that none of it is behind the camera's hole, and that no text is cut short.
 - The DM-32UV: `main/dm32_link.c` is the radio's debug link from the computer's side (Tropo's
   `docs/spec/debuglink.md`): a request in a frame, and the wait for its answer, one at a time. `main/dm32.c` is the
   cable's one owner, as Tropo Pi's `pi/radio_link.py` is: it finds the radio, keeps asking it how it is, and does what

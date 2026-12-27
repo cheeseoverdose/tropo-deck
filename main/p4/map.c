@@ -23,8 +23,6 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-#define MAP_Y UI_STATUS
-#define MAP_H (LCD_H - UI_STATUS - UI_TABS)
 #define ZMIN 5.0f
 #define ZMAX 18.0f
 #define ZSTART 15.0f		// one map pixel to one of the screen's: close to the paper map's 1:50,000 at this pitch
@@ -37,6 +35,10 @@ static const uint16_t C_TRACK = RGB(200, 30, 140), C_WPT = RGB(20, 40, 160), C_S
 	C_ME = RGB(224, 26, 26), C_PHOTO = RGB(112, 48, 160);
 
 // ---- The view -----------------------------------------------------------------------------------------------------
+// Where the map is on the screen: all there is between the bars, whichever way the radio is held (map_box)
+static struct { int x, y, w, h; } area = { 0, UI_STATUS, LCD_W, LCD_H - UI_STATUS - UI_TABS };
+#define MID_X (area.x + area.w / 2)
+#define MID_Y (area.y + area.h / 2)
 static double cx = -1, cy;		// the middle, as a part of the whole world: 0 .. 1 each way (Web Mercator)
 static float zoom = ZSTART;
 static bool follow = true;		// it stays on you
@@ -79,20 +81,20 @@ static void to_screen(int32_t lat, int32_t lon, float *x, float *y)
 	float d = (float)(lat - clat);
 	int64_t e = (int64_t)lon - clon;	// the short way round: the Chathams are across the date line
 	e = e > 1800000000 ? e - 3600000000 : e < -1800000000 ? e + 3600000000 : e;
-	*x = LCD_W / 2 + (float)e * kx;
+	*x = (float)MID_X + (float)e * kx;
 	if (fabsf(d) < 3e7f) {
-		*y = MAP_Y + MAP_H / 2 - d * (k1 + d * (k2 + d * k3));
+		*y = (float)MID_Y - d * (k1 + d * (k2 + d * k3));
 	} else {
 		float la = (float)lat * (float)(M_PI / 180.0 / 1e7);
 		la = la > 1.484f ? 1.484f : la < -1.484f ? -1.484f : la;	// 85 degrees: the map ends there
-		*y = MAP_Y + MAP_H / 2 - kr * (asinhf(tanf(la)) - kc);
+		*y = (float)MID_Y - kr * (asinhf(tanf(la)) - kc);
 	}
 }
 
 static void from_screen(float x, float y, int32_t *lat, int32_t *lon)
 {
 	double n = world_px();
-	world_to_ll(cx + (x - LCD_W / 2) / n, cy + (y - (MAP_Y + MAP_H / 2)) / n, lat, lon);
+	world_to_ll(cx + (x - (float)MID_X) / n, cy + (y - (float)MID_Y) / n, lat, lon);
 }
 
 static float m_per_px(void) { return (float)(156543.03 * cos(clat / 1e7 * M_PI / 180.0) / pow(2.0, zoom)); }
@@ -148,35 +150,63 @@ static int layer_now(void)
 
 // ---- Tiles --------------------------------------------------------------------------------------------------------
 static uint16_t *canvas;		// the map as last drawn at rest, without what goes over it
-static struct { double x, y; float z; int layer, up; bool night, guided; uint32_t serial; bool ok; } drawn;
+#define CANVAS (LCD_W * (LCD_H - UI_STATUS - UI_TABS))
+static struct { double x, y; float z; int layer, up, way; bool night, guided; uint32_t serial; bool ok; } drawn;
 
 static inline uint32_t wide(uint16_t c) { return (c | (uint32_t)c << 16) & 0x07E0F81Fu; }
 
-// The square part x part of tile t at (ox, oy) onto the box x0, y0 to x1, y1 of dst (LCD_W x MAP_H)
-static void blit(uint16_t *dst, const uint16_t *t, int ox, int oy, int part, int x0, int y0, int x1, int y1, bool fine)
+// What the tiles are drawn in, the frame or the canvas: as the glass has it, whichever way the radio is held. Held sideways
+// a row of it goes down the map, or up, and the next one is beside it: so a tile is read a column at a time, not a row
+typedef struct { uint16_t *px; int row, along, down; } sheet_t;	// where the map's part of it begins; row: from one row to the next
+
+// A box of the map, from its top left corner, as it lies there
+static inline void lay(int *x0, int *y0, int *x1, int *y1)
+{
+	const int a = *x0, b = *y0, c = *x1, d = *y1;
+	if (d_way == D_LEFT) {
+		*x0 = area.h - d;
+		*x1 = area.h - b;
+		*y0 = a;
+		*y1 = c;
+	} else if (d_way == D_RIGHT) {
+		*x0 = b;
+		*x1 = d;
+		*y0 = area.w - c;
+		*y1 = area.w - a;
+	}
+}
+
+// The square part x part of tile t at (ox, oy) onto the box x0, y0 to x1, y1 of dst, both as they lie: right, from one of the
+// tile's dots to the one that goes at its right in dst, and under, to the one under that; back: taken from the far end
+static inline __attribute__((always_inline)) void blit_as(const sheet_t *dst, const uint16_t *t, int ox, int oy, int part, int x0, int y0,
+							  int x1, int y1, bool fine, const int right, const int under, bool backx, bool backy)
 {
 	if (x1 <= x0 || y1 <= y0)
 		return;
 	int32_t sx = (int32_t)(((int64_t)part << 16) / (x1 - x0)), sy = (int32_t)(((int64_t)part << 16) / (y1 - y0));
-	int ax = x0 < 0 ? 0 : x0, bx = x1 > LCD_W ? LCD_W : x1, ay = y0 < 0 ? 0 : y0, by = y1 > MAP_H ? MAP_H : y1;
+	int ax = x0 < 0 ? 0 : x0, bx = x1 > dst->along ? dst->along : x1, ay = y0 < 0 ? 0 : y0, by = y1 > dst->down ? dst->down : y1;
 	int n = bx - ax;
 	if (n <= 0)
 		return;
-	if (!fine || (sx == 65536 && sy == 65536)) {
-		int32_t u0 = (ox << 16) + (ax - x0) * sx + sx / 2;
+	// where the first dot's middle is in the tile, and from one to the next
+	const int32_t bu = backx ? ((ox + part) << 16) - sx / 2 : (ox << 16) + sx / 2, bv = backy ? ((oy + part) << 16) - sy / 2 : (oy << 16) + sy / 2;
+	sx = backx ? -sx : sx;
+	sy = backy ? -sy : sy;
+	if (!fine || (abs(sx) == 65536 && abs(sy) == 65536)) {
+		const int32_t u0 = bu + (ax - x0) * sx;
 		for (int y = ay; y < by; y++) {
-			const uint16_t *row = t + (oy + (int)(((int64_t)(y - y0) * sy + sy / 2) >> 16)) * 256;
-			uint16_t *d = dst + y * LCD_W + ax;
+			const uint16_t *row = t + (int)((bv + (int64_t)(y - y0) * sy) >> 16) * under;
+			uint16_t *d = dst->px + y * dst->row + ax;
 			int32_t u = u0;
 			int i = 0;
 			for (; i + 4 <= n; i += 4, u += 4 * sx) {
-				d[i] = row[u >> 16];
-				d[i + 1] = row[(u + sx) >> 16];
-				d[i + 2] = row[(u + 2 * sx) >> 16];
-				d[i + 3] = row[(u + 3 * sx) >> 16];
+				d[i] = row[(u >> 16) * right];
+				d[i + 1] = row[((u + sx) >> 16) * right];
+				d[i + 2] = row[((u + 2 * sx) >> 16) * right];
+				d[i + 3] = row[((u + 3 * sx) >> 16) * right];
 			}
 			for (; i < n; i++, u += sx)
-				d[i] = row[u >> 16];
+				d[i] = row[(u >> 16) * right];
 		}
 		return;
 	}
@@ -186,7 +216,7 @@ static void blit(uint16_t *dst, const uint16_t *t, int ox, int oy, int part, int
 	int have[2] = { -1, -1 };
 	const int32_t xmin = 0, xmax = (256 << 16) - 1;
 	for (int y = ay; y < by; y++) {
-		int32_t v = (oy << 16) + (int32_t)((int64_t)(y - y0) * sy) + sy / 2 - 32768;
+		int32_t v = bv + (int32_t)((int64_t)(y - y0) * sy) - 32768;
 		if (v < 0)
 			v = 0;
 		int r0 = v >> 16, r1 = r0 < 255 ? r0 + 1 : 255;
@@ -196,37 +226,47 @@ static void blit(uint16_t *dst, const uint16_t *t, int ox, int oy, int part, int
 			if (have[slot] == r)
 				continue;
 			have[slot] = r;
-			const uint16_t *row = t + r * 256;
-			int32_t u = (ox << 16) + (ax - x0) * sx + sx / 2 - 32768;
+			const uint16_t *row = t + r * under;
+			int32_t u = bu + (ax - x0) * sx - 32768;
 			uint32_t *l = line[slot];
 			for (int i = 0; i < n; i++, u += sx) {
 				int32_t w = u < xmin ? xmin : u;
-				uint32_t a = wide(row[w >> 16]), b = wide(row[w + 65536 > xmax ? w >> 16 : (w >> 16) + 1]);
+				uint32_t a = wide(row[(w >> 16) * right]), b = wide(row[(w + 65536 > xmax ? w >> 16 : (w >> 16) + 1) * right]);
 				l[i] = (a + ((b - a) * ((uint32_t)(w >> 11) & 31u) >> 5)) & 0x07E0F81Fu;
 			}
 		}
 		const uint32_t *a = line[r0 & 1], *b = line[r1 & 1];
-		uint16_t *d = dst + y * LCD_W + ax;
+		uint16_t *d = dst->px + y * dst->row + ax;
 		for (int i = 0; i < n; i++) {
 			uint32_t c = (a[i] + ((b[i] - a[i]) * wv >> 5)) & 0x07E0F81Fu;
 			d[i] = (uint16_t)(c | c >> 16);
 		}
 	}
 }
-
-static void fill(uint16_t *dst, int x0, int y0, int x1, int y1, uint16_t c)
+// ... onto that box of the map
+static void blit(const sheet_t *dst, const uint16_t *t, int ox, int oy, int part, int x0, int y0, int x1, int y1, bool fine)
 {
+	lay(&x0, &y0, &x1, &y1);
+	if (d_way == D_UP)
+		blit_as(dst, t, ox, oy, part, x0, y0, x1, y1, fine, 1, 256, false, false);
+	else
+		blit_as(dst, t, oy, ox, part, x0, y0, x1, y1, fine, 256, 1, d_way == D_LEFT, d_way == D_RIGHT);
+}
+
+static void fill(const sheet_t *dst, int x0, int y0, int x1, int y1, uint16_t c)
+{
+	lay(&x0, &y0, &x1, &y1);
 	if (x0 < 0)
 		x0 = 0;
 	if (y0 < 0)
 		y0 = 0;
-	if (x1 > LCD_W)
-		x1 = LCD_W;
-	if (y1 > MAP_H)
-		y1 = MAP_H;
+	if (x1 > dst->along)
+		x1 = dst->along;
+	if (y1 > dst->down)
+		y1 = dst->down;
 	for (int y = y0; y < y1; y++)
 		for (int x = x0; x < x1; x++)
-			dst[y * LCD_W + x] = c;
+			dst->px[y * dst->row + x] = c;
 }
 
 // The night colors (d_redden) turn a map's light paper dark, and leave a photo as it is. A map's color that will be
@@ -240,22 +280,23 @@ static inline uint16_t night_paper(uint16_t c)
 }
 
 // A square of the topo map among photos, for the night colors
-static void at_night(uint16_t *dst, int x0, int y0, int x1, int y1)
+static void at_night(const sheet_t *dst, int x0, int y0, int x1, int y1)
 {
+	lay(&x0, &y0, &x1, &y1);
 	x0 = x0 < 0 ? 0 : x0;
 	y0 = y0 < 0 ? 0 : y0;
-	x1 = x1 > LCD_W ? LCD_W : x1;
-	y1 = y1 > MAP_H ? MAP_H : y1;
+	x1 = x1 > dst->along ? dst->along : x1;
+	y1 = y1 > dst->down ? dst->down : y1;
 	for (int y = y0; y < y1; y++)
 		for (int x = x0; x < x1; x++)
-			dst[y * LCD_W + x] = night_paper(dst[y * LCD_W + x]);
+			dst->px[y * dst->row + x] = night_paper(dst->px[y * dst->row + x]);
 }
 
 // One square of the map from a layer: its own tile, a part of a closer one than the pack goes, or for now, while it is
 // read, a part of one that is here already. TC_READY: drawn. TC_LOADING: nothing is here yet, TC_EMPTY: the layer has
 // nothing there; and nothing was drawn. Not asked: only what is here already. back: from that many zooms further out at
 // the least
-static int square(uint16_t *dst, int layer, int z, uint32_t tx, uint32_t ty, int x0, int y0, int x1, int y1,
+static int square(const sheet_t *dst, int layer, int z, uint32_t tx, uint32_t ty, int x0, int y0, int x1, int y1,
 		  uint32_t far, bool fine, bool ask, int back)
 {
 	if (!tiles_has(layer) || z - back < tiles_layer_zmin(layer))
@@ -282,7 +323,7 @@ static int square(uint16_t *dst, int layer, int z, uint32_t tx, uint32_t ty, int
 
 #define SEA_DETAIL_Z 17	// a metre a pixel (tools/mappack/sea.py)
 
-static void draw_tiles(uint16_t *dst, bool fine)
+static void draw_tiles(const sheet_t *dst, bool fine)
 {
 	tc_frame();
 	int layer = layer_now();
@@ -291,7 +332,7 @@ static void draw_tiles(uint16_t *dst, bool fine)
 	const uint16_t *other = layer == TILES_SEA ? tiles_dark_names() : NULL;
 	const uint16_t sea = other ? other[DARK_SEA] : PALE_SEA, land = other ? other[DARK_PAPER] : PALE_LAND;
 	if (!tiles_has(layer)) {
-		fill(dst, 0, 0, LCD_W, MAP_H, land);
+		fill(dst, 0, 0, area.w, area.h, land);
 		return;
 	}
 	// The topo map is under the photos, and the bare one under the sea floor: where those have no tile, it shows
@@ -308,21 +349,21 @@ static void draw_tiles(uint16_t *dst, bool fine)
 	if (z < zlo)
 		z = zlo;
 	double n = ldexp(1.0, z), size = world_px() / n;
-	double wx = cx * n - LCD_W / 2 / size, wy = cy * n - MAP_H / 2 / size;	// the top left corner, in tiles
+	double wx = cx * n - area.w / 2 / size, wy = cy * n - area.h / 2 / size;	// the top left corner, in tiles
 	if (size < 60) {		// zoomed out past everything the packs have
-		fill(dst, 0, 0, LCD_W, MAP_H, land);
+		fill(dst, 0, 0, area.w, area.h, land);
 		return;
 	}
 	int64_t tx0 = (int64_t)floor(wx), ty0 = (int64_t)floor(wy);
-	for (int64_t ty = ty0; (ty - wy) * size < MAP_H; ty++) {
+	for (int64_t ty = ty0; (ty - wy) * size < area.h; ty++) {
 		int y0 = (int)lround((ty - wy) * size), y1 = (int)lround((ty + 1 - wy) * size);
-		for (int64_t tx = tx0; (tx - wx) * size < LCD_W; tx++) {
+		for (int64_t tx = tx0; (tx - wx) * size < area.w; tx++) {
 			int x0 = (int)lround((tx - wx) * size), x1 = (int)lround((tx + 1 - wx) * size);
 			if (tx < 0 || ty < 0 || tx >= (int64_t)n || ty >= (int64_t)n) {
 				fill(dst, x0, y0, x1, y1, sea);
 				continue;
 			}
-			int dx = (x0 + x1) / 2 - LCD_W / 2, dy = (y0 + y1) / 2 - MAP_H / 2;
+			int dx = (x0 + x1) / 2 - area.w / 2, dy = (y0 + y1) / 2 - area.h / 2;
 			uint32_t far = (uint32_t)(dx * dx + dy * dy), x = (uint32_t)tx, y = (uint32_t)ty;
 			int st = square(dst, layer, z, x, y, x0, y0, x1, y1, far, fine, true, 0);
 			// The sea floor has tiles from SEA_DETAIL_Z in only where a survey is that fine: elsewhere the zoom
@@ -443,9 +484,9 @@ enum { SEL_NONE, SEL_STA, SEL_WPT, SEL_SPOT, SEL_PHOTO };
 static struct { uint8_t kind; char call[TL_CALL_LEN]; uint16_t num; int32_t lat, lon; photo_id_t photo; } sel;
 static char spot_name[NAV_NAME_LEN + 1];	// what a spot shown from elsewhere is called (scr_map_spot); "" one held here
 
-static bool on_map(float x, float y, float m)
+static bool on_map(float x, float y, float by)
 {
-	return x > -m && x < LCD_W + m && y > MAP_Y - m && y < MAP_Y + MAP_H + m;
+	return x > (float)area.x - by && x < (float)(area.x + area.w) + by && y > (float)area.y - by && y < (float)(area.y + area.h) + by;
 }
 
 // ---- The sea floor's names (../names.c) -----------------------------------------------------------------------------
@@ -488,6 +529,14 @@ static void name_at(int32_t lat, int32_t lon, int *x, int *y)
 	*y = (int)lroundf(fy);
 }
 
+// What is over the map along its edges: the buttons at its right, and at its left the way to go, the card with what is picked, the
+// scale. Held sideways the right ones are clear of the camera's hole, or the left ones are; there is room for the layers' buttons
+// beside each other then, and there isn't under each other
+static int edge_left(void) { return area.x + (d_way == D_LEFT ? UI_HOLE_END : 0) + 14; }
+static int edge_right(void) { return area.x + area.w - (d_way == D_RIGHT ? UI_HOLE_END : 0) - 14 - 82; }
+static int layer_x(int i) { return edge_right() - (ui_wide() ? i * 96 : 0); }
+static int layer_y(int i) { return area.y + 14 + (ui_wide() ? 0 : i * 96); }
+
 // up: how much of the map the card at the bottom covers; guided: the way to go is along the top
 static void draw_names(int up, bool guided)
 {
@@ -495,13 +544,17 @@ static void draw_names(int up, bool guided)
 	const uint16_t *other = tiles_dark_names();	// on the dark sea floor: light letters, dark round them
 	const uint16_t white = other ? other[DARK_HALO] : RGB(255, 255, 255), black = other ? other[DARK_INK] : RGB(0, 0, 0);
 	const uint16_t water = other ? other[DARK_WATER] : RGB(0, 56, 150), shut = other ? other[DARK_CLOSED] : RGB(190, 16, 16);
-	int bottom = MAP_Y + MAP_H - up;
-	const nbox_t taken[] = { { LCD_W - 100, MAP_Y, LCD_W, MAP_Y + 200 }, { LCD_W - 100, bottom - 292, LCD_W, bottom },
-				 { 0, bottom - 134, 350, bottom }, { 0, MAP_Y, guided ? LCD_W : 0, guided ? MAP_Y + 112 : MAP_Y } };
-	const nview_t v = { .zoom = names_zoom(), .fine = true, .view = { 0, MAP_Y, LCD_W, bottom }, .taken = taken,
-			    .ntaken = sizeof(taken) / sizeof(taken[0]), .at = name_at, .size = name_size, .gap = 12 };
+	const int low = area.y + area.h, bottom = low - up, l = edge_left() - 14, r = edge_right() - 4;
+	const nbox_t taken_up[] = { { LCD_W - 100, area.y, LCD_W, area.y + 200 }, { LCD_W - 100, bottom - 292, LCD_W, bottom },
+				    { 0, bottom - 134, 350, bottom }, { 0, area.y, guided ? LCD_W : 0, guided ? area.y + 112 : area.y } };
+	const nbox_t taken_side[] = { { layer_x(2) - 4, area.y, area.x + area.w, area.y + 104 }, { r, low - 292, area.x + area.w, low },
+				      { l, bottom - 134, l + 350, bottom }, { l, area.y, guided ? l + 440 : l, guided ? area.y + 112 : area.y },
+				      { l, bottom, up ? l + 540 : l, low } };
+	const bool side = ui_wide();
+	const nview_t v = { .zoom = names_zoom(), .fine = true, .view = { area.x, area.y, area.x + area.w, side ? low : bottom },
+			    .taken = side ? taken_side : taken_up, .ntaken = side ? 5 : 4, .at = name_at, .size = name_size, .gap = 12 };
 	int n = names_place(&v, put);
-	d_clip(0, MAP_Y, LCD_W, MAP_H);
+	d_clip(area.x, area.y, area.w, area.h);
 	for (int i = n - 1; i >= 0; i--) {	// the most important last, on top
 		const nput_t *p = &put[i];
 		if (p->cross) {
@@ -528,7 +581,6 @@ static void draw_names(int up, bool guided)
 			}
 		}
 	}
-	d_noclip();
 }
 
 static void draw_track(void)
@@ -542,8 +594,8 @@ static void draw_track(void)
 			float dx = x - px, dy = y - py;
 			if (dx * dx + dy * dy < 9.0f && !track[i].start && i < ntrack - 1)
 				continue;	// closer than the line is wide: on to the next one
-			if ((x > -20 || px > -20) && (x < LCD_W + 20 || px < LCD_W + 20) && (y > MAP_Y - 20 || py > MAP_Y - 20) &&
-			    (y < LCD_H || py < LCD_H)) {
+			const float l = (float)area.x - 20, r = (float)(area.x + area.w) + 20, t = (float)area.y - 20, b = (float)D_H;
+			if ((x > l || px > l) && (x < r || px < r) && (y > t || py > t) && (y < b || py < b)) {
 				d_line(px, py, x, y, 6, C_TRACK);
 				if (on_map(x, y, 4))
 					d_disc(x, y, 3, C_TRACK);
@@ -853,7 +905,7 @@ static void panel(const nav_view_t *v)
 			lat = sel.lat;
 			lon = sel.lon;
 		} else {
-			from_screen(LCD_W / 2, MAP_Y + MAP_H / 2, &lat, &lon);
+			from_screen((float)MID_X, (float)MID_Y, &lat, &lon);
 			sel.lat = lat;
 			sel.lon = lon;
 		}
@@ -870,7 +922,7 @@ static void panel(const nav_view_t *v)
 		lab[n] = "Go here"; ids[n++] = M_GO;
 		lab[n] = "Mark it"; ids[n++] = M_MARK;
 	}
-	int x = 12, w = LCD_W - 24, y = MAP_Y + MAP_H - PANEL_H - 12;
+	int x = edge_left() - 2, w = LCD_W - 24, y = area.y + area.h - PANEL_H - 12;
 	d_round_tint(x - 2, y - 2, w + 4, PANEL_H + 6, 26, 0, 8);
 	d_round(x, y, w, PANEL_H, 24, th.card);
 	ui_zone(M_PANEL, 0, x, y, w, PANEL_H, 0);
@@ -890,7 +942,7 @@ static bool guide(const nav_view_t *v)
 {
 	if (v->target.kind == NAV_TARGET_NONE)
 		return false;
-	int x = 12, y = MAP_Y + 12, w = LCD_W - 24 - 96, h = 92;
+	int x = edge_left() - 2, y = area.y + 12, w = LCD_W - 24 - 96, h = 92;
 	d_round_tint(x - 2, y - 2, w + 4, h + 6, 24, 0, 8);
 	d_round(x, y, w, h, 22, ui_down(M_GUIDE, 0) ? th.press : th.card);
 	ui_zone(M_GUIDE, 0, x, y, w, h, 0);
@@ -952,15 +1004,15 @@ static void set_zoom(float z)
 static void world_at(float x, float y, double *wx, double *wy)
 {
 	double n = world_px();
-	*wx = cx + (x - LCD_W / 2) / n;
-	*wy = cy + (y - (MAP_Y + MAP_H / 2)) / n;
+	*wx = cx + (x - (float)MID_X) / n;
+	*wy = cy + (y - (float)MID_Y) / n;
 }
 
 static void put_at(double wx, double wy, float x, float y)	// that spot of the world goes to (x, y)
 {
 	double n = world_px();
-	cx = wx - (x - LCD_W / 2) / n;
-	cy = wy - (y - (MAP_Y + MAP_H / 2)) / n;
+	cx = wx - (x - (float)MID_X) / n;
+	cy = wy - (y - (float)MID_Y) / n;
 	clamp_view();
 }
 
@@ -971,8 +1023,8 @@ static void zoom_by(float dz, float x, float y)
 	zoom_to = floorf((zoom_to + dz) * 2.0f + 0.5f) / 2.0f;
 	zoom_to = zoom_to < ZMIN ? ZMIN : zoom_to > ZMAX ? ZMAX : zoom_to;
 	if (follow) {			// about you, wherever the finger was
-		x = LCD_W / 2;
-		y = MAP_Y + MAP_H / 2;
+		x = (float)MID_X;
+		y = (float)MID_Y;
 	}
 	world_at(x, y, &pin_x, &pin_y);
 	zoom_x = x;
@@ -1058,7 +1110,7 @@ static bool map_touch(scr_t *s, int f, int ev, int ix, int iy, uint32_t ms)
 	(void)s;
 	float x = (float)ix, y = (float)iy;
 	if (ev == TOUCH_DOWN) {
-		if (iy < MAP_Y || iy >= MAP_Y + MAP_H)
+		if (ix < area.x || ix >= area.x + area.w || iy < area.y || iy >= area.y + area.h)
 			return false;
 		fg[f].on = true;
 		fg[f].x = x;
@@ -1122,7 +1174,7 @@ static bool map_touch(scr_t *s, int f, int ev, int ix, int iy, uint32_t ms)
 		else
 			mode = F_NONE;
 		if (tap2)		// a tap with two fingers: out
-			zoom_by(-1, LCD_W / 2, MAP_Y + MAP_H / 2);
+			zoom_by(-1, (float)MID_X, (float)MID_Y);
 		touched();
 		return true;
 	}
@@ -1195,7 +1247,7 @@ static bool cover_all(uint32_t x, uint32_t y, void *ctx)
 static cover_t cover(int z, bool (*each)(uint32_t, uint32_t, void *))
 {
 	double n = ldexp(1.0, z), px = world_px() / n;
-	cover_t c = { .x = cx * n, .y = cy * n, .w = LCD_W / px, .h = MAP_H / px };
+	cover_t c = { .x = cx * n, .y = cy * n, .w = area.w / px, .h = area.h / px };
 	tc_walk(TILES_SEA, (uint8_t)z, each, &c);
 	return c;
 }
@@ -1216,10 +1268,10 @@ static void sea_go(void)
 	cover_t c = cover(z, cover_all);
 	if (!c.n)
 		return;
-	double n = ldexp(1.0, z), m = sqrt(c.best) * world_px() / n * m_per_px();
-	double w = LCD_W / 256.0 / (c.x1 - c.x0 + 1), h = MAP_H / 256.0 / (c.y1 - c.y0 + 1);
+	double n = ldexp(1.0, z), away = sqrt(c.best) * world_px() / n * m_per_px();
+	double w = area.w / 256.0 / (c.x1 - c.x0 + 1), h = area.h / 256.0 / (c.y1 - c.y0 + 1);
 	float all = (float)(z + log2(w < h ? w : h)), most = (float)(z + 1);	// all of it on the screen; one tile of it
-	if (m > NEAR_M && all > (float)lo - 0.45f) {
+	if (away > NEAR_M && all > (float)lo - 0.45f) {
 		cx = (c.x0 + c.x1 + 1) / 2.0 / n;
 		cy = (c.y0 + c.y1 + 1) / 2.0 / n;
 		zoom = all < most ? all : most;
@@ -1275,12 +1327,12 @@ static void deep_pick(void)
 static void deep_leave(void)			// the flat map is wanted: at the same place, as close
 {
 	int32_t lat, lon;
-	float m;
+	float dot_m;
 	bool on;
-	if (deep_on() && deep_at(&lat, &lon, &m, &on)) {
+	if (deep_on() && deep_at(&lat, &lon, &dot_m, &on)) {
 		ll_to_world(lat, lon, &cx, &cy);
 		follow = on;
-		zoom = fminf(ZMAX, fmaxf(ZMIN, log2f(156543.03f * cosf((float)lat * 1.7453293e-9f) / fmaxf(m, 0.05f))));
+		zoom = fminf(ZMAX, fmaxf(ZMIN, log2f(156543.03f * cosf((float)lat * 1.7453293e-9f) / fmaxf(dot_m, 0.05f))));
 		vx = vy = 0;
 		zooming = false;
 	}
@@ -1360,7 +1412,7 @@ static int base_rows(mitem_t *it)
 	}
 	if (deep_app()) {
 		it[n] = (mitem_t){ IC_WAVES, "Sea floor in 3D", deep_there() ? deep_info() :
-				   "Not on the card: it goes in maps/sea3d",
+				   "Not on the card: maps/sea3d",
 				   (uint8_t)(!deep_there() ? MI_OFF : deep_on() ? MI_ON : 0) };
 		rows[n++] = L_DEEP;
 	}
@@ -1388,37 +1440,52 @@ void map_layers_menu(void)
 	ui_menu("What the map shows", NULL, it, n, layers_done, NULL);
 }
 
+// From the one to the other: a map of ours as the glass has it
+static void copy(const sheet_t *to, const sheet_t *from)
+{
+	if (to->row == from->row && to->along == to->row) {
+		memcpy(to->px, from->px, (size_t)to->row * (size_t)to->down * sizeof(uint16_t));
+		return;
+	}
+	for (int y = 0; y < to->down; y++)
+		memcpy(to->px + y * to->row, from->px + y * from->row, (size_t)to->along * sizeof(uint16_t));
+}
+
 static void map_draw(scr_t *s)
 {
 	(void)s;
 	nav_view_t v;
 	bool fix = here(&v);
+	ui_body(&area.x, &area.y, &area.w, &area.h);
 	if (cx < 0)
 		center_me();
 	if (follow && fix)
 		ll_to_world(v.pos.lat, v.pos.lon, &cx, &cy);
 	prep();
-	if (!canvas) {
+	sheet_t fb = { .row = LCD_W }, keep;
+	fb.px = d_lies(area.x, area.y, area.w, area.h, &fb.along, &fb.down);
+	if (!canvas) {			// (upright there is the most of it: sideways it is as large as that, less the tabs)
 #ifdef ESP_PLATFORM
-		canvas = heap_caps_aligned_alloc(128, LCD_W * MAP_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+		canvas = heap_caps_aligned_alloc(128, CANVAS * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
 #else
-		canvas = malloc(LCD_W * MAP_H * sizeof(uint16_t));
+		canvas = malloc(CANVAS * sizeof(uint16_t));
 #endif
 	}
-	uint16_t *fb = hw_fb() + MAP_Y * LCD_W;
+	keep = (sheet_t){ .px = canvas, .row = fb.along, .along = fb.along, .down = fb.down };
 	int layer = layer_now(), up = card_up(&v) ? PANEL_H + 26 : 0;
 	bool guided = v.target.kind != NAV_TARGET_NONE;
 	if (moving() || tc_busy() || !canvas) {		// (tiles still coming: smoothly once the last of them is here)
-		draw_tiles(fb, false);
+		draw_tiles(&fb, false);
 		if (layer == TILES_SEA)
 			draw_names(up, guided);
 		drawn.ok = false;
 	} else {
 		uint32_t ser = tc_serial();
-		bool same = drawn.ok && drawn.x == cx && drawn.y == cy && drawn.z == zoom && drawn.layer == layer &&
+		bool same = drawn.ok && drawn.x == cx && drawn.y == cy && drawn.z == zoom && drawn.layer == layer && drawn.way == d_way &&
 			    drawn.night == th_night && drawn.serial == ser && drawn.up == up && drawn.guided == guided;
 		if (!same) {
-			draw_tiles(canvas, true);
+			draw_tiles(&keep, true);
+			drawn.way = d_way;
 			drawn.x = cx;
 			drawn.y = cy;
 			drawn.z = zoom;
@@ -1429,10 +1496,10 @@ static void map_draw(scr_t *s)
 			drawn.serial = ser;
 			drawn.ok = true;
 		}
-		memcpy(fb, canvas, LCD_W * MAP_H * sizeof(uint16_t));
+		copy(&fb, &keep);
 		if (!same && layer == TILES_SEA) {	// its names are kept with it: letters go into the screen's frame only
 			draw_names(up, guided);
-			memcpy(canvas, fb, LCD_W * MAP_H * sizeof(uint16_t));
+			copy(&keep, &fb);
 		}
 	}
 	if (!over_ok)
@@ -1453,7 +1520,7 @@ static void map_draw(scr_t *s)
 		d_disc(x, y, 15, RGB(255, 255, 255));
 		d_disc(x, y, 11, C_WPT);
 	} else if (!follow && sel.kind == SEL_NONE) {	// moved: a cross marks the middle
-		float x = LCD_W / 2, y = MAP_Y + MAP_H / 2;
+		float x = (float)MID_X, y = (float)MID_Y;
 		for (int k = 0; k < 2; k++) {
 			uint16_t c = k ? RGB(20, 20, 20) : RGB(255, 255, 255);
 			float w = k ? 3 : 7, a = k ? 26 : 28, b = k ? 8 : 6;
@@ -1463,37 +1530,38 @@ static void map_draw(scr_t *s)
 			d_line(x, y + b, x, y + a, w, c);
 		}
 	}
-	int bottom = MAP_Y + MAP_H - 14;
-	draw_credit(14, bottom - up - 6);
-	draw_scale(14, bottom - up - (layer == TILES_SEA ? 84 : 48));
+	const int l = edge_left(), r = edge_right();
+	int bottom = area.y + area.h - 14;
+	draw_credit(l, bottom - up - 6);
+	draw_scale(l, bottom - up - (layer == TILES_SEA ? 84 : 48));
 	if (th_night)			// the maps are drawn for daylight: in shades of red for the night, and all that is on them
-		d_redden(0, MAP_Y, LCD_W, MAP_H, layer == TILES_AERIAL ? RED_PHOTO : on_dark() ? RED_DARK : RED_PAPER);
+		d_redden(area.x, area.y, area.w, area.h, layer == TILES_AERIAL ? RED_PHOTO : on_dark() ? RED_DARK : RED_PAPER);
 	guide(&v);
 	if (up)
 		panel(&v);
-	bottom -= up;
-	int note_x = 14;
+	bottom -= ui_wide() ? 0 : up;	// (sideways the card is beside them)
+	int note_x = l;
 	if (ui_depth() > 1) {		// over another app's screen, not a tab of its own: the way back, under the guide
-		ui_icon_button(M_BACK, 14, MAP_Y + (guided ? 126 : 14), 82, IC_BACK, false);
-		note_x = 110;
+		ui_icon_button(M_BACK, l, area.y + (guided ? 126 : 14), 82, IC_BACK, false);
+		note_x = l + 96;
 	}
-	ui_icon_button(M_LAYERS, LCD_W - 96, MAP_Y + 14, 82, IC_LAYERS, false);
+	ui_icon_button(M_LAYERS, layer_x(0), layer_y(0), 82, IC_LAYERS, false);
 	const bool waves = tiles_has(TILES_SEA) && !sea_only();
 	if (waves)
-		ui_icon_button(M_SEA, LCD_W - 96, MAP_Y + 14 + 82 + 14, 82, IC_WAVES, sea_on());
+		ui_icon_button(M_SEA, layer_x(1), layer_y(1), 82, IC_WAVES, sea_on());
 	if (deep_app() && deep_there()) {
-		const int y = MAP_Y + 14 + (82 + 14) * (waves ? 2 : 1);
-		ui_icon_button(M_DEEP, LCD_W - 96, y, 82, IC_NONE, false);
-		d_text_c(&f34b, LCD_W - 96 + 41, y + 41 - f34b.line / 2, "3D", th.fg);
+		const int i = waves ? 2 : 1;
+		ui_icon_button(M_DEEP, layer_x(i), layer_y(i), 82, IC_NONE, false);
+		d_text_c(&f34b, layer_x(i) + 41, layer_y(i) + 41 - f34b.line / 2, "3D", th.fg);
 	}
-	ui_icon_button(M_ME, LCD_W - 96, bottom - 82, 82, IC_LOCATE, follow && fix);
-	ui_icon_button(M_OUT, LCD_W - 96, bottom - 82 * 2 - 14, 82, IC_MINUS, false);
-	ui_icon_button(M_IN, LCD_W - 96, bottom - 82 * 3 - 28, 82, IC_PLUS, false);
+	ui_icon_button(M_ME, r, bottom - 82, 82, IC_LOCATE, follow && fix);
+	ui_icon_button(M_OUT, r, bottom - 82 * 2 - 14, 82, IC_MINUS, false);
+	ui_icon_button(M_IN, r, bottom - 82 * 3 - 28, 82, IC_PLUS, false);
 	if (!tiles_any())
-		d_plate(&f24, note_x, MAP_Y + (guided ? 128 : 34), hw_sd_ok() ? "No map pack on the card" : "No microSD card: no map",
+		d_plate(&f24, note_x, area.y + (guided ? 128 : 34), hw_sd_ok() ? "No map pack on the card" : "No microSD card: no map",
 			th.fg, th.card);
 	else if (!fix && !guided)
-		d_plate(&f24, note_x, MAP_Y + 34, "Waiting for a GPS fix", th.fg, th.card);
+		d_plate(&f24, note_x, area.y + 34, "Waiting for a GPS fix", th.fg, th.card);
 }
 
 static void go_to(void)
@@ -1526,7 +1594,7 @@ static void map_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
 	(void)arg;
-	float mx = LCD_W / 2, my = MAP_Y + MAP_H / 2;
+	float mx = (float)MID_X, my = (float)MID_Y;
 	switch (id) {
 	case M_LAYERS: map_layers_menu(); break;
 	case M_SEA: sea_show(!sea_on()); break;
@@ -1681,22 +1749,21 @@ static bool deep_up;				// the 3D page is in this one's place
 static bool deep_ready(void) { return deep_state() == DEEP_ON; }
 static void wait_draw(void)			// ... but isn't open yet, or can't be
 {
-	int x, y, w, h;
 	const int s = deep_state();
-	ui_body(&x, &y, &w, &h);
-	d_fill(x, y, w, h, th.bg);
-	const int m = x + w / 2, t = y + h / 2 - 90;
-	d_icon(IC_WAVES, 64, m - 32, t - 84, s == DEEP_FAILED ? th.dim : th_night ? th.fg : th.acc);
-	d_text_c(&f34b, m, t, "Sea floor in 3D", th.fg);
-	d_wrap(&f28, x + 60, t + 58, w - 120, s == DEEP_FAILED ? deep_why() : "Opening it. This takes a few seconds.", th.dim, 5, true, true);
-	ui_icon_button(M_LAYERS, x + w - 96, y + 14, 82, IC_LAYERS, false);
+	ui_body(&area.x, &area.y, &area.w, &area.h);
+	d_fill(area.x, area.y, area.w, area.h, th.bg);
+	const int mid = MID_X, t = MID_Y - 90;
+	d_icon(IC_WAVES, 64, mid - 32, t - 84, s == DEEP_FAILED ? th.dim : th_night ? th.fg : th.acc);
+	d_text_c(&f34b, mid, t, "Sea floor in 3D", th.fg);
+	d_wrap(&f28, area.x + 60, t + 58, area.w - 120, s == DEEP_FAILED ? deep_why() : "Opening it. This takes a few seconds.", th.dim, 5, true,
+	       true);
+	ui_icon_button(M_LAYERS, layer_x(0), layer_y(0), 82, IC_LAYERS, false);
 }
 static bool which(void)				// it has been changed for the other since the last time round
 {
 	if (deep_on() == deep_up)
 		return false;
 	deep_up = !deep_up;
-	scr_map.flags = SCR_PLAIN | SCR_FULL | (deep_up ? SCR_TURNS : 0);
 	if (deep_up && deep_ready()) {
 		deep_show();
 		scr_sea3d.show(&scr_map);

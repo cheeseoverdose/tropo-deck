@@ -67,13 +67,13 @@ static void tv_draw(scr_t *s)
 	(void)s;
 	const sstv_mode_t *m = &sstv_modes[tc.mode];
 	char b[128], c[32];
-	int y = ui_y(), x = (LCD_W - SHOW_W) / 2;
+	int y = ui_y(), x = UI_MID - SHOW_W / 2;
 	d_round(UI_SIDE, y, UI_W, SHOW_H + 32, 20, RGB(14, 18, 20));
 	const uint8_t *rgb = photo_tv(&pic, m->w, m->h, text);
 	if (rgb)
 		put_tv(x, y + 16 + (SHOW_H - m->h * SHOW_W / 320) / 2, rgb, m->h);
 	else
-		d_icon(IC_TV, 64, LCD_W / 2 - 32, y + SHOW_H / 2 - 16, RGB(150, 160, 156));
+		d_icon(IC_TV, 64, UI_MID - 32, y + SHOW_H / 2 - 16, RGB(150, 160, 156));
 	if (busy() && rgb)			// how far down it has got
 		d_fill(x - 8, y + 16 + R.tv_line * SHOW_W / 320, SHOW_W + 16, 4, RGB(255, 80, 60));
 	ui_space(SHOW_H + 32 + 14);
@@ -107,7 +107,7 @@ static void tv_foot(scr_t *s, int y)
 			snprintf(b, sizeof(b), "Waiting for the link to be quiet");
 		else
 			snprintf(b, sizeof(b), "Sending: %lu s to go", (unsigned long)(left / 1000u));
-		d_text_fit(&f28, UI_SIDE, y + 16, UI_W - 170, b, th.fg);
+		ui_text(&f28, UI_SIDE, y + 16, UI_W - 170, b, th.fg);
 		ui_bar(UI_SIDE, y + 68, UI_W - 170, 18, R.tv_line * 100 / m->h, th.acc);
 		ui_button(T_STOP, 0, UI_SIDE + UI_W - 150, y + 14, 150, 84, IC_NONE, "Stop", B_WARN, false);
 		return;

@@ -100,7 +100,7 @@ static void ph_draw(scr_t *s)
 	char b[96], left[24];
 	if (state == PH_FAILED) {
 		ui_space(20);
-		d_icon(IC_WARN, 64, LCD_W / 2 - 32, ui_y(), th.warn);
+		d_icon(IC_WARN, 64, UI_MID - 32, ui_y(), th.warn);
 		ui_space(80);
 		ui_para(why);
 		ui_note("The T-Display P4's Wi-Fi and Bluetooth are in a second chip, an ESP32-C6, which needs LilyGO's network "
@@ -113,9 +113,9 @@ static void ph_draw(scr_t *s)
 	}
 	if (state != PH_ON) {
 		ui_space(120);
-		d_icon(IC_WIFI, 64, LCD_W / 2 - 32, ui_y(), th.dim);
+		d_icon(IC_WIFI, 64, UI_MID - 32, ui_y(), th.dim);
 		ui_space(84);
-		d_text_c(&f34b, LCD_W / 2, ui_y(), state == PH_STARTING || want ? "Starting the Wi-Fi" : "The Wi-Fi is off", th.fg);
+		d_text_c(&f34b, UI_MID, ui_y(), state == PH_STARTING || want ? "Starting the Wi-Fi" : "The Wi-Fi is off", th.fg);
 		ui_space(60);
 		if (!want) {
 			static const char *const on[1] = { "Turn it on" };
@@ -131,7 +131,7 @@ static void ph_draw(scr_t *s)
 		if (!qr_make(b, m))
 			memset(m, 0, sizeof(m));
 	}
-	int px = 9, w = (QR_N + 8) * px, x = (LCD_W - w) / 2, y = ui_y();
+	int px = 9, w = (QR_N + 8) * px, x = (2 * UI_MID - w) / 2, y = ui_y();
 	d_round(x, y, w, w, 20, RGB(255, 255, 255));		// white on both sides of the day: a camera reads it
 	for (int j = 0; j < QR_N; j++)
 		for (int i = 0; i < QR_N; i++)

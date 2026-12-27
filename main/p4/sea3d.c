@@ -2134,4 +2134,4 @@ void sea3d_prefer(uint32_t p)
 	drawn_ok = false;
 }
 
-scr_t scr_sea3d = { .title = "Sea floor in 3D", .ready = map_ready, .draw = map_draw, .tap = map_tap, .touch = map_touch, .tick = map_tick, .show = map_show, .flags = SCR_PLAIN | SCR_FULL | SCR_TURNS };
+scr_t scr_sea3d = { .title = "Sea floor in 3D", .ready = map_ready, .draw = map_draw, .tap = map_tap, .touch = map_touch, .tick = map_tick, .show = map_show, .flags = SCR_PLAIN | SCR_FULL };

@@ -230,31 +230,38 @@ static void ptr_draw(scr_t *s)
 	bool fix = here(&v);
 	char b[48], c[48];
 	if (v.target.kind == NAV_TARGET_NONE) {
-		d_icon(IC_COMPASS, 64, LCD_W / 2 - 32, 420, th.dim);
-		d_text_c(&f34b, LCD_W / 2, 510, "Not going anywhere", th.fg);
-		d_wrap(&f28, 60, 566, LCD_W - 120, "Pick a waypoint, a course or a spot on the map to go to", th.dim, 0, true, true);
-		ui_button(P_PICK, 0, 90, 690, LCD_W - 180, 88, IC_PIN, "Waypoints", B_MAIN, false);
+		int bx, by, bw, bh;
+		ui_body(&bx, &by, &bw, &bh);
+		const int mid = bx + bw / 2, at = ui_wide() ? by + 40 : 420;
+		d_icon(IC_COMPASS, 64, mid - 32, at, th.dim);
+		d_text_c(&f34b, mid, at + 90, "Not going anywhere", th.fg);
+		d_wrap(&f28, mid - 210, at + 146, 420, "Pick a waypoint, a course or a spot on the map to go to", th.dim, 0, true, true);
+		ui_button(P_PICK, 0, mid - 180, at + (ui_wide() ? 240 : 270), 360, 88, IC_PIN, "Waypoints", B_MAIN, false);
 		return;
 	}
 	uint32_t d = fix ? nav_distance_m(v.pos.lat, v.pos.lon, v.target.lat, v.target.lon) : 0;
 	uint16_t brg = fix ? nav_bearing(v.pos.lat, v.pos.lon, v.target.lat, v.target.lon) : 0;
 	int y = UI_BODY_Y + 6;
+	// (held sideways the rose is at the left, and all that is said at the right)
+	const bool side = ui_wide();
+	ui_pane(1);
 	if (!fix) {
-		d_text_c(&f44b, LCD_W / 2, y + 60, "Waiting for GPS", th.warn);
+		d_text_c(&f44b, UI_MID, y + 60, "Waiting for GPS", th.warn);
 	} else if (d < 20) {
-		d_text_c(&f72b, LCD_W / 2, y + 30, "You're there", th.ok);
+		d_text_c(&f72b, UI_MID, y + 30, "You're there", th.ok);
 	} else {
 		fmt_dist(b, sizeof(b), d);		// the number as big as it goes, its unit after it
 		char *sp = strchr(b, ' ');
 		if (sp)
 			*sp++ = 0;
 		int w = d_textw(&f128b, b), u = d_textw(&f44b, sp ? sp : "");
-		int x = (LCD_W - w - 12 - u) / 2;
+		int x = (2 * UI_MID - w - 12 - u) / 2;
 		d_text(&f128b, x, y - 18, b, th.fg);
 		d_text(&f44b, x + w + 12, y + 64, sp ? sp : "", th.dim);
 	}
 	// the rose: turned so that ahead is up when the radio knows which way that is
-	float head = 0, cx = LCD_W / 2, cy = (float)y + 372, r = 214;
+	ui_pane(0);
+	float head = 0, cx = (float)UI_MID, r = side ? 184 : 214, cy = side ? (float)(y + ui_low() - 6) / 2 + 8 : (float)y + 372;
 	const char *by = "North is up: walk, or calibrate the compass";
 	bool rel = v.moving && v.pos.course != NAV_COURSE_NONE;
 	if (rel) {
@@ -274,11 +281,11 @@ static void ptr_draw(scr_t *s)
 	}
 	static const char *const nesw[4] = { "N", "E", "S", "W" };
 	for (int i = 0; i < 4; i++)
-		letter(cx, cy, r - 54, (float)(i * 90) - head, nesw[i], i ? th.dim : th.warn);
+		letter(cx, cy, r - (side ? 48 : 54), (float)(i * 90) - head, nesw[i], i ? th.dim : th.warn);
 	if (rel)
 		d_tri(cx, cy - r - 2, cx - 14, cy - r - 24, cx + 14, cy - r - 24, th.fg);
 	if (fix) {
-		float t = ((float)brg - head) * DEG2RAD, sn = sinf(t), cs = cosf(t), k = 150;
+		float t = ((float)brg - head) * DEG2RAD, sn = sinf(t), cs = cosf(t), k = side ? 128 : 150;
 		uint16_t col = d < 20 ? th.ok : th_night ? th.fg : th.acc;
 		float tx = cx + k * sn, ty = cy - k * cs, nx = cx - 34 * sn, ny = cy + 34 * cs;
 		float lx = cx - 100 * sn - 74 * cs, ly = cy + 100 * cs - 74 * sn, qx = cx - 100 * sn + 74 * cs,
@@ -286,9 +293,10 @@ static void ptr_draw(scr_t *s)
 		d_tri(tx, ty, lx, ly, nx, ny, col);
 		d_tri(tx, ty, qx, qy, nx, ny, d_mix(col, th.card, 6));
 	}
-	y = (int)cy + (int)r + 14;
-	d_text_c(&f24, LCD_W / 2, y, by, th.dim);
-	y += 42;
+	ui_pane(1);
+	y = side ? y + 156 : (int)cy + (int)r + 14;
+	d_text_c(&f24, UI_MID, y, by, th.dim);
+	y += side ? 52 : 42;
 	// four facts under it
 	int w = UI_W / 2;
 	if (fix)
@@ -389,7 +397,10 @@ static void hm(char *b, size_t n, uint32_t s)
 static void facts(const char *const *name, char val[][24], int n)
 {
 	int y = ui_y(), h = (n + 1) / 2 * 98 + 18, w = UI_W / 2;
-	d_round(UI_SIDE, y, UI_W, h, 20, th.card);
+	ui_plate(y, h, th.card);
+	ui_cut(y);
+	for (int i = 2; i < n; i += 2)
+		ui_cut(y + 7 + i / 2 * 98);
 	for (int i = 0; i < n; i++)
 		ui_fact(UI_SIDE + 20 + (i % 2) * w, y + 14 + i / 2 * 98, w - (i % 2 ? 26 : 8), name[i], val[i], th.fg);
 	ui_space(h + 14);
@@ -868,7 +879,7 @@ static void cmp_draw(scr_t *s)
 	}
 	int y = ui_y(), h = 400;
 	d_round(UI_SIDE, y, UI_W, h, 24, th.card);
-	float cx = LCD_W / 2, cy = (float)y + h / 2, r = 170, head;
+	float cx = (float)UI_MID, cy = (float)y + h / 2, r = 170, head;
 	if (calling) {
 		int pct = compass_cal_pct(&cal);
 		d_ring(cx, cy, r, 22, th.line);
@@ -878,7 +889,7 @@ static void cmp_draw(scr_t *s)
 		}
 		char b[16];
 		snprintf(b, sizeof(b), "%d%%", pct);
-		d_text_c(&f72b, LCD_W / 2, (int)cy - 60, b, th.fg);
+		d_text_c(&f72b, UI_MID, (int)cy - 60, b, th.fg);
 	} else if (p4_heading(&head)) {
 		d_ring(cx, cy, r, 4, th.line);
 		static const char *const nesw[4] = { "N", "E", "S", "W" };
@@ -887,10 +898,10 @@ static void cmp_draw(scr_t *s)
 		d_tri(cx, cy - r - 2, cx - 12, cy - r - 20, cx + 12, cy - r - 20, th.fg);
 		char b[16];
 		snprintf(b, sizeof(b), "%03d" DEG, (int)(head + 0.5f) % 360);
-		d_text_c(&f72b, LCD_W / 2, (int)cy - 58, b, th.fg);
+		d_text_c(&f72b, UI_MID, (int)cy - 58, b, th.fg);
 	} else {
-		d_icon(IC_COMPASS, 64, LCD_W / 2 - 32, (int)cy - 70, th.dim);
-		d_text_c(&f28, LCD_W / 2, (int)cy + 14, P4.calibrated ? "Reading it" : "Not calibrated yet", th.dim);
+		d_icon(IC_COMPASS, 64, UI_MID - 32, (int)cy - 70, th.dim);
+		d_text_c(&f28, UI_MID, (int)cy + 14, P4.calibrated ? "Reading it" : "Not calibrated yet", th.dim);
 	}
 	ui_space(h + 14);
 	if (calling) {
@@ -935,7 +946,7 @@ static void cmp_tap(scr_t *s, int id, int arg)
 static void cmp_tick(scr_t *s)
 {
 	p4_heading_want();
-	s->flags = calling ? SCR_AWAKE : 0;
+	s->flags = calling ? SCR_AWAKE | SCR_STAYS : 0;	// (it is turned every way there is: the screen isn't)
 	hw_motion_t m;
 	if (calling && hw_motion(&m) && m.ms != cal_seen) {
 		cal_seen = m.ms;
