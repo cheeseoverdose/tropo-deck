@@ -92,10 +92,18 @@ void scr_hardware_open(void);
 void scr_battery_open(void);
 void scr_camera_open(const char *to);		// to: a station the photo is for, or NULL
 void scr_photos_open(const char *to);		// ... one of them is chosen for
+void scr_photos_pick(const char *title, void (*cb)(const photo_id_t *id));	// ... or for something else: cb has it
 void scr_photo_open(const photo_id_t *id);	// one photo
 void scr_photo_for(const char *to);		// a sheet: take one, or choose one, for a station
 void scr_photo_send(const photo_id_t *id, const char *to);
-void scr_sstv_open(const photo_id_t *id);
+void scr_sstv_open(const photo_id_t *id);	// slow scan TV by the P4's own radio
+void scr_dmtv_send(const photo_id_t *id);	// ... and by the DM-32UV on its cable (dmair.c)
+// Its picture on a page: rgb, w x h of it (w 320 or 640), 400 wide. key: another one is another picture, NULL: draw it anew
+#define TV_SHOW_W 400
+#define TV_SHOW_H 320
+void tv_show(int x, int y, const uint8_t *rgb, int w, int h, const void *key);
+void tv_show_done(void);
+void tv_text(char *b, size_t n, const photo_id_t *id, const char *me, int room);	// the line along its top: whose, and when it was taken
 void scr_map_photo(const photo_id_t *id);	// the map where it was taken, picked
 void scr_map_spot(int32_t lat, int32_t lon, const char *name);	// the map on a place that isn't this radio's, named
 // A sheet of the stations heard, and a callsign to type. now: the one it is now, or NULL. cb: the one chosen

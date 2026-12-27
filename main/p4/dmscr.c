@@ -3,8 +3,9 @@
 //
 // The DM-32's app: the DM-32UV on the T-Display P4's USB socket through its programming cable, laid out as Tropo Pi's
 // panel is. The cable's own task (../dm32.c) talks to the radio; these screens show what it knows and tell it what is
-// wanted. In this first stage: the radio and its channel, its GPS with its waypoints and courses, the APRS beacon and
-// messages, and a Kestrel's weather sent on to it. The rest of what the Pi does is listed under More, still to come.
+// wanted: the radio and its channel, its GPS with its waypoints and courses, the APRS beacon and messages, a Kestrel's
+// weather sent on to it; and in dmair.c the pictures and the voice it sends, and the pictures it hears. The rest of what
+// the Pi does is listed under More, still to come.
 //
 // The USB port and the cable's task run while the app is up, and stop when it is left, unless the switch at the top of
 // its first page says to leave them on: then the radio's messages come over whatever app is up, and the port starts
@@ -12,8 +13,7 @@
 // Once a cable is found in the port the P4's own radio is held off, and so off its antenna (../radio.c): the DM-32UV is
 // 5 W on the same band a cable's length away. It comes back 30 s after the cable has gone, not at once: a DM-32UV that
 // sends can put the cable out for as long as it sends. A switch on the P4's own radio's page lets it listen instead.
-#include "p4app.h"
-#include "../dm32.h"
+#include "dmapp.h"
 #include "../kestrel.h"
 #include "navigate/nav_geo.h"
 #include "navigate/nav_nz.h"
@@ -23,6 +23,7 @@
 
 static scr_t d_sum, d_msgs, d_gps, d_more, d_thread, d_wpts, d_courses, d_course, d_aprs, d_wx, d_cable, d_own;
 static dm_view_t V;			// what the cable's task knew at the last turn of the loop
+const dm_view_t *dm_now(void) { return &V; }
 static bool up, started;
 static bool linked;			// the USB port and the cable's task are running: the app is up, or the port is left on
 static bool cable_was;			// a cable was in the port at the last look
@@ -71,15 +72,9 @@ static void link_set(bool on)
 		return;
 	linked = on;
 	if (on) {
-		if (!started) {
-			started = true;
-			const dm_hw_t hw = { .port = { .read = usb_read, .write = usb_write, .drop = usb_drop, .ms = hw_ms,
-						       .sleep = hw_delay_ms },
-					     .cable = usb_cable, .clock = app_time, .lock = app_lock, .unlock = app_unlock,
-					     .changed = ui_dirty_from_task };
-			dm32_init(&hw);
+		if (!started)
 			dm32_task_start();
-		}
+		started = true;
 		hw_usb_start();
 		dm32_wx_on(cfg.wx != 0);
 		dm32_want(true);
@@ -135,9 +130,17 @@ static void closed(void)
 		ui_toast("The DM-32 link is off: the P4's radio is on again");
 }
 
-// The P4 is switched on: the port and the link start with it when they are left on
+// The P4 is switched on: the messages kept from before are read, and the port and the link start when they are left on
+static int unread_was;
 void dm32_app_boot(void)
 {
+	const dm_hw_t hw = { .port = { .read = usb_read, .write = usb_write, .drop = usb_drop, .ms = hw_ms, .sleep = hw_delay_ms },
+			     .cable = usb_cable, .clock = app_time, .lock = app_lock, .unlock = app_unlock,
+			     .changed = ui_dirty_from_task };
+	dm32_init(&hw);
+	dm_keep_start();
+	unread_was = dm32_unread();
+	dm_air_start();
 	cfg_load();
 	if (cfg.keep)
 		link_set(true);
@@ -147,18 +150,19 @@ bool dm32_app_up(void) { return up; }
 bool dm32_app_linked(void) { return linked; }
 bool dm32_app_ready(void) { return linked && V.state == DM_READY; }
 
-// What the start screen says of it under its name: nothing while the port is off
+// What the start screen says of it under its name: with the port off only what hasn't been read yet
 void dm32_app_line(char *b, size_t n, bool *hot)
 {
 	b[0] = 0;
 	*hot = false;
-	if (!linked)
-		return;
-	int unread = dm32_unread();
-	if (unread) {
-		snprintf(b, n, "%d new message%s", unread, unread == 1 ? "" : "s");
+	int unread = dm32_unread(), pics = dm_pics_new();
+	if (unread || pics) {
+		if (unread)
+			snprintf(b, n, "%d new message%s", unread, unread == 1 ? "" : "s");
+		else
+			snprintf(b, n, "%d new picture%s", pics, pics == 1 ? "" : "s");
 		*hot = true;
-	} else {
+	} else if (linked) {
 		snprintf(b, n, "%s", V.state == DM_READY ? "USB port on: the radio answers" : V.state == DM_NOT_SERIAL ?
 			 "USB port on: not a cable" : V.state == DM_LOOKING || V.state == DM_NO_ANSWER ?
 			 "USB port on: no radio answers" : "USB port on: no cable");
@@ -183,7 +187,7 @@ static void dur_text(char *b, size_t n, uint32_t s)
 		snprintf(b, n, "%u s", (unsigned)s);
 }
 
-static void mhz_text(char *b, size_t n, uint32_t hz)
+void dm_mhz_text(char *b, size_t n, uint32_t hz)
 {
 	char f[16];
 	fmt_freq_mhz(f, sizeof(f), hz);
@@ -191,7 +195,7 @@ static void mhz_text(char *b, size_t n, uint32_t hz)
 }
 
 // A card that says something: an icon, a line in bold, and what there is to know about it under that
-static void notice(int icon, const char *title, const char *text, bool warn)
+void dm_notice(int icon, const char *title, const char *text, bool warn)
 {
 	int x = UI_SIDE, y = ui_y(), tw = UI_W - 108;
 	int h1 = d_wrap(&f28, 0, 0, tw, title, 0, 0, false, false), h2 = text ? d_wrap(&f24, 0, 0, tw, text, 0, 0, false, false) : 0;
@@ -212,7 +216,7 @@ static const char *const no_power_text = "It has power only while the P4 is fed 
 	"a power bank or LilyGO's battery pack. On its own battery alone, a cable in it gets none and isn't seen.";
 
 // Why there is no radio to talk to, when there isn't. True: there is one
-static bool trouble(bool whole)
+bool dm_trouble(bool whole)
 {
 	char t[120];
 	hw_usb_t u;
@@ -222,32 +226,32 @@ static bool trouble(bool whole)
 	case DM_OFF:
 		hw_usb_info(&u);
 		if (u.why[0]) {		// the port itself: nothing put into it will be seen
-			notice(IC_WARN, "The USB socket isn't working", whole ? u.why : NULL, true);
+			dm_notice(IC_WARN, "The USB socket isn't working", whole ? u.why : NULL, true);
 			break;
 		}
-		notice(IC_USB, "No cable in the USB socket", whole ? "Plug the DM-32UV's programming cable into the wide USB "
+		dm_notice(IC_USB, "No cable in the USB socket", whole ? "Plug the DM-32UV's programming cable into the wide USB "
 		       "socket, and its other end into the radio." : NULL, false);
 		if (!whole)
 			break;
 		// (current out of the battery: nothing is feeding the board, so the socket's 5 V isn't there)
 		if (hw_battery_pct() >= 0 && hw_battery_ma() < -20)
-			notice(IC_BOLT, "The USB socket has no power now", "The P4 is running on its own battery. The socket has "
+			dm_notice(IC_BOLT, "The USB socket has no power now", "The P4 is running on its own battery. The socket has "
 			       "power only while the P4 is fed through one of its USB-C sockets: a charger, a power bank or "
 			       "LilyGO's battery pack.", true);
 		else
-			notice(IC_BOLT, "The USB socket needs outside power", no_power_text, true);
+			dm_notice(IC_BOLT, "The USB socket needs outside power", no_power_text, true);
 		break;
 	case DM_NOT_SERIAL:
 		hw_usb_info(&u);
 		snprintf(t, sizeof(t), "%s%sThe DM-32UV's programming cable is a USB serial cable.", u.why, u.why[0] ? ". " : "");
-		notice(IC_USB, "That isn't a programming cable", whole ? t : NULL, true);
+		dm_notice(IC_USB, "That isn't a programming cable", whole ? t : NULL, true);
 		break;
 	case DM_LOOKING:
 		snprintf(t, sizeof(t), "A %s cable is in. Asking the radio.", V.cable[0] ? V.cable : "serial");
-		notice(IC_USB, "Looking for the radio", whole ? t : NULL, false);
+		dm_notice(IC_USB, "Looking for the radio", whole ? t : NULL, false);
 		break;
 	default:
-		notice(IC_WARN, "The cable is in, but no radio answers", whole ? "Switch the DM-32UV on and push the plug right "
+		dm_notice(IC_WARN, "The cable is in, but no radio answers", whole ? "Switch the DM-32UV on and push the plug right "
 		       "into it. The radio has to run Tropo: its maker's firmware doesn't answer here." : NULL, true);
 		break;
 	}
@@ -267,7 +271,7 @@ static void each_second(scr_t *s)
 static void watch_none(scr_t *s) { (void)s; dm32_watch(DMW_NONE); }
 
 // ---- Radio: is everything working, and what is new ----------------------------------------------------------------
-enum { S_GPS = 1, S_MSGS, S_APRS, S_WX, S_CABLE, S_KEEP };
+enum { S_GPS = 1, S_MSGS, S_APRS, S_WX, S_CABLE, S_KEEP, S_PICS, S_SAY };
 #define ID_OWN 50			// the row about the P4's own radio, on whichever page has it
 
 static void radio_card(void)
@@ -295,7 +299,7 @@ static void radio_card(void)
 		return;
 	}
 	d_text_fit(&f44b, x + 22, y + 100, UI_W - 44, r->channel[0] ? r->channel : r->vfo ? "VFO" : "No channel", th.fg);
-	mhz_text(c, sizeof(c), r->rx_hz);
+	dm_mhz_text(c, sizeof(c), r->rx_hz);
 	char mode[8];
 	snprintf(mode, sizeof(mode), "%s", r->mode);
 	for (char *p = mode; *p; p++)
@@ -359,7 +363,7 @@ static void sum_draw(scr_t *s)
 	ui_note(cfg.keep ? "On: the USB port and the DM-32 link stay on when you leave this app, so the radio's messages still "
 		"reach you in the other apps. They start with the P4 too. That uses more battery." :
 		"Off: the USB port and the DM-32 link shut down when you leave this app.");
-	if (trouble(true))
+	if (dm_trouble(true))
 		radio_card();
 	bool ok = V.state == DM_READY;
 	ui_card();
@@ -381,6 +385,18 @@ static void sum_draw(scr_t *s)
 		b[0] = 0;
 	ui_row(S_MSGS, 0, &(row_t){ .icon = IC_MESSAGE, .label = "Messages", .value = b,
 				    .flags = (uint16_t)(R_NEXT | (unread ? R_BADGE | R_STRONG : 0)) });
+	dm_tv_t tv;
+	dm32_tv(&tv);
+	const int pics = dm_pics_new();
+	if (tv.coming)
+		snprintf(b, sizeof(b), "One is coming");
+	else if (pics)
+		snprintf(b, sizeof(b), "%d new", pics);
+	else
+		snprintf(b, sizeof(b), "%s", !ok ? "" : tv.state == DMT_OPEN ? "Listening" : tv.state == DMT_NONE ? "Not in its firmware" : "");
+	ui_row(S_PICS, 0, &(row_t){ .icon = IC_PHOTO, .label = "Pictures", .value = b,
+				    .flags = (uint16_t)(R_NEXT | (pics && !tv.coming ? R_BADGE | R_STRONG : 0)) });
+	ui_row(S_SAY, 0, &(row_t){ .icon = IC_MIC, .label = "Voice on FM", .flags = R_NEXT });
 	if (!ok || !V.aprs.known)
 		b[0] = 0;
 	else if (!V.aprs.built)
@@ -408,6 +424,8 @@ static void sum_tap(scr_t *s, int id, int arg)
 	switch (id) {
 	case S_GPS: ui_go(&d_gps); break;
 	case S_MSGS: ui_go(&d_msgs); break;
+	case S_PICS: ui_go(&dm_pics); break;
+	case S_SAY: dm_say_open(); break;
 	case S_APRS: ui_push(&d_aprs); break;
 	case S_WX: ui_push(&d_wx); break;
 	case ID_OWN: ui_push(&d_own); break;
@@ -435,7 +453,7 @@ static void msgs_get(void)
 	nmm = dm32_msgs(mm, DM_MSGS_MAX);
 }
 
-#define PEERS 24
+#define PEERS 60
 static struct {
 	char call[12];
 	int last, unread;		// its newest, a place in mm
@@ -488,9 +506,9 @@ static void ml_draw(scr_t *s)
 	char t[24], sub[80];
 	peers_get();
 	if (V.state != DM_READY)
-		trouble(false);
+		dm_trouble(false);
 	else if (V.pkt.known && !V.pkt.built)
-		notice(IC_WARN, "This radio's firmware has no messages over the cable", "Update Tropo on the DM-32UV.", true);
+		dm_notice(IC_WARN, "This radio's firmware has no messages over the cable", "Update Tropo on the DM-32UV.", true);
 	if (!npeers) {
 		ui_space(20);
 		ui_para("No messages yet. These are APRS text messages, sent and heard by the DM-32UV's own APRS, on its APRS "
@@ -507,13 +525,16 @@ static void ml_draw(scr_t *s)
 			snprintf(t, sizeof(t), "%d new", peers[i].unread);
 		else
 			when_text(t, sizeof(t), m->when);
+		if (t[0] >= '0' && t[0] <= '9' && !peers[i].unread && strrchr(t, ' '))
+			*strrchr(t, ' ') = 0;		// (older than yesterday's: its date is enough here)
 		snprintf(sub, sizeof(sub), "%s%s", m->state != DMM_IN ? "You: " : "", m->text);
 		ui_row(ML_ROW, i, &(row_t){ .icon = IC_MESSAGE, .label = peers[i].call, .sub = sub, .value = t,
 					    .flags = (uint16_t)(peers[i].unread ? R_BADGE | R_STRONG : 0) });
 	}
 	ui_card_end();
-	ui_note("The radio itself keeps the newest eight. What came while the cable was in stays here until the P4 is "
-		"switched off.");
+	ui_note(dm_keep_failed() ? "The P4's own memory is full: what is new here is lost when it is switched off." :
+		"The radio itself keeps the newest eight, until it is switched off. What was seen here stays, in the P4's own "
+		"memory.");
 }
 
 static void ml_tap(scr_t *s, int id, int arg)
@@ -554,14 +575,20 @@ static const char *state_text(const dm_msg_t *m)
 	case DMM_SENT: return "sent";
 	case DMM_FAILED: return "not delivered";
 	case DMM_REJECTED: return "refused by the station";
-	case DMM_NOT_TAKEN: return "the radio wouldn't take it";
+	case DMM_NOT_TAKEN: return "not taken";
+	case DMM_NOT_SENT: return "not sent";
 	default: return "";
 	}
 }
 
+static bool failed(const dm_msg_t *m)
+{
+	return m->state == DMM_FAILED || m->state == DMM_REJECTED || m->state == DMM_NOT_TAKEN || m->state == DMM_NOT_SENT;
+}
+
 static void bubble(const dm_msg_t *m)
 {
-	bool in = m->state == DMM_IN, bad = m->state == DMM_FAILED || m->state == DMM_REJECTED || m->state == DMM_NOT_TAKEN;
+	bool in = m->state == DMM_IN, bad = failed(m);
 	int max = 380, tw = d_textw(&f28, m->text), w = tw < max ? tw : max;
 	int th_ = d_wrap(&f28, 0, 0, w, m->text, 0, 0, false, false);
 	char t[24], st[90];
@@ -615,6 +642,9 @@ static void th_foot(scr_t *s, int y)
 	ui_zone(TH_ACK, 0, bx, y, bw, FOOT, 0);
 }
 
+static char again[DM_MSG_TEXT_MAX + 1];
+static void send_again(void *c) { (void)c; th_sent(again, NULL); }
+
 static void th_delete(void *c)
 {
 	(void)c;
@@ -648,6 +678,18 @@ static void th_tap(scr_t *s, int id, int arg)
 	(void)arg;
 	if (id == TH_WRITE) {
 		write_one("");
+	} else if (id == TH_BUBBLE) {		// one that didn't get there: tapped, it can go again
+		for (int i = 0; i < nmm; i++)
+			if ((int)mm[i].id == arg && failed(&mm[i])) {
+				char ask[200];
+				snprintf(again, sizeof(again), "%s", mm[i].text);
+				snprintf(ask, sizeof(ask), "%s\n\n%s Send it again?", again, mm[i].state == DMM_NOT_SENT ?
+					 "It was still waiting for the radio when the P4 was switched off." : mm[i].state == DMM_NOT_TAKEN ?
+					 "The radio wouldn't take it." : mm[i].state == DMM_REJECTED ? "The station refused it." :
+					 "No answer came to it.");
+				ui_confirm(ask, "Send", false, send_again, NULL);
+				break;
+			}
 	} else if (id == TH_ACK) {
 		cfg.no_ack = !cfg.no_ack;
 		cfg_save();
@@ -743,7 +785,7 @@ static void gps_draw(scr_t *s)
 	(void)s;
 	char b[64], c[32];
 	const dm_nav_t *n = &V.nav;
-	if (!trouble(false))
+	if (!dm_trouble(false))
 		return;
 	if (!n->known) {
 		ui_space(20);
@@ -751,7 +793,7 @@ static void gps_draw(scr_t *s)
 		return;
 	}
 	if (!n->built) {
-		notice(IC_WARN, "This radio's firmware has no navigation", "Update Tropo on the DM-32UV.", true);
+		dm_notice(IC_WARN, "This radio's firmware has no navigation", "Update Tropo on the DM-32UV.", true);
 		return;
 	}
 	fix_card();
@@ -1028,13 +1070,14 @@ static void co_show(scr_t *s)
 }
 
 // ---- More: the rest, each a page of its own ------------------------------------------------------------------------
-enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER };
+enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY };
 
 static void more_draw(scr_t *s)
 {
 	(void)s;
 	ui_head("Tools");
 	ui_card();
+	ui_row(MO_SAY, 0, &(row_t){ .icon = IC_MIC, .label = "Voice on FM", .flags = R_NEXT });
 	ui_row(MO_APRS, 0, &(row_t){ .icon = IC_SEND, .label = "APRS beacon",
 				     .value = V.state == DM_READY && V.aprs.built ? V.aprs.call : "", .flags = R_NEXT });
 	ui_row(MO_WX, 0, &(row_t){ .icon = IC_WEATHER, .label = "Weather station", .value = cfg.wx ? "To the radio" : "",
@@ -1047,10 +1090,8 @@ static void more_draw(scr_t *s)
 	ui_card_end();
 	ui_head("Still to come");
 	static const struct { uint8_t icon; const char *name, *what; } later[] = {
-		{ IC_PHOTO, "Pictures", "SSTV, sent and heard" },
-		{ IC_MIC, "Voice memos", "Spoken here, sent on FM" },
 		{ IC_MAIL, "Mail", "Check-ins, inbox and outbox" },
-		{ IC_STATIONS, "Packet radio", "Mailboxes, the monitor, chat" },
+		{ IC_STATIONS, "Packet radio", "Mailboxes, chat, voice memos" },
 		{ IC_MESSAGE, "DMR data", "Messages and files on DMR" },
 		{ IC_ANTENNA, "70 cm link", "To other Tropo radios" },
 		{ IC_SATELLITE, "Satellites", "Passes, and tracking one" },
@@ -1070,6 +1111,7 @@ static void more_tap(scr_t *s, int id, int arg)
 	(void)s;
 	(void)arg;
 	switch (id) {
+	case MO_SAY: dm_say_open(); break;
 	case MO_APRS: ui_push(&d_aprs); break;
 	case MO_WX: ui_push(&d_wx); break;
 	case MO_CABLE: ui_push(&d_cable); break;
@@ -1092,7 +1134,7 @@ static void ap_draw(scr_t *s)
 	(void)s;
 	char b[64];
 	const dm_aprs_t *a = &V.aprs;
-	if (!trouble(false))
+	if (!dm_trouble(false))
 		return;
 	if (!a->known) {
 		ui_space(20);
@@ -1100,13 +1142,13 @@ static void ap_draw(scr_t *s)
 		return;
 	}
 	if (!a->built) {
-		notice(IC_WARN, "This radio's firmware has no APRS", "Update Tropo on the DM-32UV.", true);
+		dm_notice(IC_WARN, "This radio's firmware has no APRS", "Update Tropo on the DM-32UV.", true);
 		return;
 	}
 	ui_card();
 	ui_row(AP_ROW, 0, &(row_t){ .label = "Callsign", .value = a->call[0] ? a->call : "None set", .flags = (uint16_t)(
 				    R_STILL | (a->call[0] ? 0 : R_WARN)) });
-	mhz_text(b, sizeof(b), a->freq_hz);
+	dm_mhz_text(b, sizeof(b), a->freq_hz);
 	ui_row(AP_ROW, 1, &(row_t){ .label = "Frequency", .value = a->freq_hz ? b : "None set",
 				    .sub = a->freq_nz ? NULL : "Not New Zealand's 144.575 MHz", .flags = (uint16_t)(R_STILL |
 				    (a->freq_nz ? 0 : R_WARN)) });
@@ -1130,7 +1172,7 @@ static void ap_draw(scr_t *s)
 	static const uint8_t ic[1] = { IC_SEND };
 	ui_buttons(AP_SEND, one, ic, 1, 0);
 	if (a->beacon != DMB_IDLE)
-		notice(a->beacon == DMB_SENT ? IC_CHECK : a->beacon == DMB_SENDING || a->beacon == DMB_WAITING ? IC_CLOCK : IC_WARN,
+		dm_notice(a->beacon == DMB_SENT ? IC_CHECK : a->beacon == DMB_SENDING || a->beacon == DMB_WAITING ? IC_CLOCK : IC_WARN,
 		       a->beacon_note, NULL, a->beacon == DMB_FAILED || a->beacon == DMB_REFUSED || a->beacon == DMB_UNKNOWN);
 	if (a->last_info[0]) {
 		ui_head("The last one it sent");
@@ -1288,7 +1330,7 @@ static void cb_draw(scr_t *s)
 	char b[64];
 	hw_usb_t u;
 	hw_usb_info(&u);
-	trouble(true);
+	dm_trouble(true);
 	ui_card();
 	if (u.state != USB_NONE) {
 		snprintf(b, sizeof(b), "USB %04X:%04X", u.vid, u.pid);
@@ -1333,7 +1375,8 @@ static void banner_open(void)
 void dm32_app_poll(void)
 {
 	static uint32_t note_seen, wx_ms, msgs_seen;
-	static int unread_was;
+	dm_air_poll();			// (these with the port off too: what the pages leave behind is let go of there,
+	dm_keep_poll();			// and what was read or deleted is written down)
 	if (!linked)
 		return;
 	protect();
@@ -1376,7 +1419,11 @@ void dm32_app_poll(void)
 	}
 }
 
-static void badges(int n[TAB_N]) { n[1] = dm32_unread(); }
+static void badges(int n[TAB_N])
+{
+	n[1] = dm32_unread();
+	n[2] = dm_pics_new();
+}
 
 static scr_t d_sum = { .title = "DM-32", .draw = sum_draw, .tap = sum_tap, .tick = each_second, .show = sum_show };
 static scr_t d_msgs = { .title = "Messages", .draw = ml_draw, .tap = ml_tap, .tick = each_second, .show = ml_show,
@@ -1395,11 +1442,12 @@ static scr_t d_wx = { .title = "Weather station", .draw = wx_draw, .tap = wx_tap
 static scr_t d_cable = { .title = "The cable and the radio", .draw = cb_draw, .tick = each_second, .show = sum_show };
 static scr_t d_own = { .title = "The P4's own radio", .draw = ow_draw, .tap = ow_tap, .tick = each_second, .show = watch_none };
 
-static const ui_tabdef_t tabs[4] = {
+static const ui_tabdef_t tabs[5] = {
 	{ "Radio", IC_HANDHELD, &d_sum },
 	{ "Messages", IC_MESSAGE, &d_msgs },
+	{ "Pictures", IC_PHOTO, &dm_pics },
 	{ "GPS", IC_LOCATE, &d_gps },
 	{ "More", IC_MORE, &d_more },
 };
-const ui_app_t app_dm32 = { .name = "DM-32", .tabs = tabs, .n = 4, .apps = true, .badges = badges, .opened = opened,
+const ui_app_t app_dm32 = { .name = "DM-32", .tabs = tabs, .n = 5, .apps = true, .badges = badges, .opened = opened,
 			    .closed = closed };

@@ -419,6 +419,7 @@ void ui_cut(int y)
 		cuts[ncuts++] = y - began;
 	glued = false;
 }
+void ui_keep(void) { glued = true; }
 static bool at_cut(int y0, int y1)	// it is cut between these two, and at rest: what ends and begins there looks like it
 {
 	return d_way != D_UP && piece >= 0 && book.rests && book.cut > y0 && book.cut < y1;
@@ -981,7 +982,7 @@ void ui_row(int id, int arg, const row_t *r)
 			right -= 44 + 10;
 		} else if (r->flags & R_NEXT) {
 			chevron(right - 12, y + h / 2, th.dim);
-			right -= 12 + 16;
+			right -= 12 + (r->flags & R_BADGE ? 28 : 16);	// (the plate is wider than its text)
 		}
 		int ly = r->sub && r->sub[0] ? y + 16 : y + (h - f28.line) / 2;
 		const font_t *lf = r->flags & R_STRONG ? &f34b : &f28;
@@ -1336,6 +1337,9 @@ static void draw_tabs(void)
 	const int n = app->n, cells = n + (app->apps ? 1 : 0);
 	const int x0 = d_way == D_LEFT ? D_W - UI_RAIL : 0, tall = side ? (D_H - UI_STATUS) / cells : UI_TABS;
 	int y = side ? UI_STATUS - 2 : LCD_H - UI_TABS, left = 0, room = LCD_W, words = 0;
+	// (six under one another beside the screen: smaller icons, or each name would stand on the next one's)
+	const bool tight = tall < 90;
+	const int icon = tight ? 32 : 48, icon_y = tight ? 8 : 10, name_y = tight ? 44 : 62, plate_y = tight ? 4 : 8, plate_h = tight ? 40 : 52;
 	if (side)
 		d_fill(x0, UI_STATUS, UI_RAIL, D_H - UI_STATUS, th.bar);
 	else
@@ -1343,9 +1347,9 @@ static void draw_tabs(void)
 	if (app->apps) {
 		const int ax = side ? x0 : 0, aw = side ? UI_RAIL : APPS_W, acx = ax + aw / 2;
 		if (ui_down(OWN_APPS, 0))
-			d_round(acx - 36, y + 8, 72, 52, 26, d_mix(th.bar, th.barfg, 6));
-		d_icon(IC_APPS, 48, acx - 24, y + 10, th.bardim);
-		d_text_c(&f24, acx, y + 62, "Apps", th.bardim);
+			d_round(acx - 36, y + plate_y, 72, plate_h, plate_h / 2, d_mix(th.bar, th.barfg, 6));
+		d_icon(IC_APPS, icon, acx - icon / 2, y + icon_y, th.bardim);
+		d_text_c(&f24, acx, y + name_y, "Apps", th.bardim);
 		if (side)
 			d_fill(x0 + 16, y + tall - 1, UI_RAIL - 32, 2, d_mix(th.bar, th.barfg, 6));
 		else
@@ -1370,9 +1374,10 @@ static void draw_tabs(void)
 		int cx = x + w / 2, pill = w < 92 ? w - 8 : 84;
 		bool on = i == tab, down = ui_down(OWN_TAB, i);
 		if (on || down)
-			d_round(cx - pill / 2, y + 8, pill, 52, 26, on ? (th_night ? th.acc : RGB(0, 110, 70)) : d_mix(th.bar, th.barfg, 6));
-		d_icon(app->tabs[i].icon, 48, cx - 24, y + 10, on ? th.accfg : th.barfg);
-		d_text_c(&f24, cx, y + 62, app->tabs[i].name, on ? th.barfg : th.bardim);
+			d_round(cx - pill / 2, y + plate_y, pill, plate_h, plate_h / 2,
+				on ? (th_night ? th.acc : RGB(0, 110, 70)) : d_mix(th.bar, th.barfg, 6));
+		d_icon(app->tabs[i].icon, icon, cx - icon / 2, y + icon_y, on ? th.accfg : th.barfg);
+		d_text_c(&f24, cx, y + name_y, app->tabs[i].name, on ? th.barfg : th.bardim);
 		if (badge[i]) {
 			char b[8];
 			snprintf(b, sizeof(b), "%d", badge[i] > 99 ? 99 : badge[i]);

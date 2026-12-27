@@ -6,8 +6,9 @@
 // kept for the screens to copy; what they want is queued for it. dm32_step is its whole life: a task of its own calls
 // it on the radio, the tests call it themselves.
 //
-// In this first stage: the radio and its channel, its GPS and what its navigation holds, its APRS (the beacon and the
-// text messages), and the weather sentences a Kestrel's readings go down the cable as.
+// The radio and its channel, its GPS and what its navigation holds, its APRS (the beacon and the text messages), the
+// weather sentences a Kestrel's readings go down the cable as; pictures by slow scan TV both ways (dm32_tv.c), and
+// recordings sent on FM (dm32_say.c).
 #ifndef DM32_H
 #define DM32_H
 
@@ -122,7 +123,7 @@ uint32_t dm32_step(void);
 void dm32_view(dm_view_t *v);
 bool dm32_has(const char *feature);	// the radio's firmware says it has it (VERSION's features)
 // What a screen is showing, so that is asked for more often: a page's number, 0 none
-enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS };
+enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY };
 void dm32_watch(int what);
 
 // ---- Weather ------------------------------------------------------------------------------------------------------
@@ -156,11 +157,12 @@ int dm32_courses(dm_course_t *out, int max);
 // ---- APRS ---------------------------------------------------------------------------------------------------------
 void dm32_beacon(void);			// a position beacon now, as the radio's own Send position now
 void dm32_aprs_nz(void);		// the radio's APRS frequency to New Zealand's
-// The text messages: the radio's list (it keeps eight), and what was seen in it since the cable went in
+// The text messages: the radio's list (it keeps eight, until it is switched off), and what has been seen in it from here
 enum {
 	DMM_IN = 0, DMM_SENDING = 1, DMM_DELIVERED = 2, DMM_SENT = 3, DMM_FAILED = 4, DMM_REJECTED = 5,
 	DMM_QUEUED = 100,		// ours, not yet given to the radio (it takes one at a time)
 	DMM_NOT_TAKEN = 101,		// ... and the radio wouldn't take it
+	DMM_NOT_SENT = 102,		// ... or it was still waiting when this side was switched off
 };
 typedef struct {
 	uint8_t state;			// DMM_*
@@ -172,7 +174,7 @@ typedef struct {
 	char text[68];
 	uint32_t id;			// this side's number for it
 } dm_msg_t;
-#define DM_MSGS_MAX 64
+#define DM_MSGS_MAX 200
 #define DM_MSG_TEXT_MAX 67
 int dm32_msgs(dm_msg_t *out, int max);	// newest first
 uint32_t dm32_msgs_serial(void);	// moves with every change
@@ -182,5 +184,80 @@ bool dm32_msg_send(const char *call, const char *text, bool ack, bool position);
 void dm32_msg_read(const char *call);	// everything from that station has been seen
 void dm32_msg_delete(uint32_t id);
 void dm32_msgs_forget(const char *call);	// the whole conversation
+// For them to outlive this side being switched off: all of them, and what was deleted here, as bytes for a file ...
+#define DM_KEEP_MAX 20480
+int dm32_msgs_keep(uint8_t *out, int max);	// how many bytes; 0: more than max
+// ... and back, after dm32_init and before the first step. What was still waiting for the radio isn't sent then: it is said
+// not to have been. False: that isn't such a file, or not all of one, and nothing has changed
+bool dm32_msgs_kept(const uint8_t *in, int n);
+
+// ---- Something of ours on the air ---------------------------------------------------------------------------------
+enum {
+	DMX_NONE,
+	DMX_STARTING,			// asked for: the radio hasn't been told yet
+	DMX_LOADING,			// going to the radio, which starts once it has enough of it
+	DMX_WAITING,			// ... for a clear channel
+	DMX_SENDING,
+	DMX_NAME,			// (voice) its callsign in Morse, after it
+	DMX_SENT, DMX_STOPPED, DMX_FAILED,	// it is over: why, in words, beside it
+};
+static inline bool dmx_going(int x) { return x > DMX_NONE && x < DMX_SENT; }
+
+// ---- Pictures: slow scan TV, with Tools > SSTV open on the radio (dm32_tv.c) --------------------------------------
+enum { DMT_UNKNOWN, DMT_NONE, DMT_CLOSED, DMT_OPEN };
+typedef struct {
+	uint8_t state;			// DMT_*: its firmware has none; that screen of it is closed, or open
+	uint8_t rx;			// what it says of its hearing: 0 no way to, 1 not on an FM channel, 2 starting, 3 listening, 4 a picture
+	uint8_t level;			// ... how loud
+	uint8_t radio_tx;		// ... and of its sending
+	bool no_room;			// there isn't the memory to read pictures now
+	// the picture that is coming
+	bool coming, rx_sent;		// rx_sent: one that the radio itself sends
+	int8_t rx_mode;			// TV_* (p4/tvrx.h)
+	uint16_t rx_line, rx_lines;
+	uint32_t rx_lost;
+	uint32_t begun, pictures;	// how many have begun, and come to an end worth keeping, since the P4 was switched on
+	int8_t last_mode;
+	// ... and the one sent from here
+	uint8_t tx;			// DMX_*
+	int8_t tx_mode;
+	uint16_t tx_line, tx_lines, tx_grey;	// grey: lines whose dots weren't there in time
+	char tx_why[80];
+} dm_tv_t;
+void dm32_tv(dm_tv_t *t);
+// A picture to send, of the mode's size (tv_modes), three bytes a dot, from malloc: it is freed here whatever comes of it.
+// False: the radio's screen isn't open, or one is going
+bool dm32_tv_send(uint8_t *rgb, int mode, const char *call);
+void dm32_tv_cancel(void);
+void dm32_tv_seen(void);		// how the last one ended has been read: it is forgotten
+bool dm32_tv_live(uint8_t *rgb, int *w, int *h);	// the one that is coming, into 320 x 256 x 3 bytes. False: there is none
+// Called from the cable's task with each picture that has come: rgb is the callee's to free
+void dm32_tv_got(void (*cb)(uint8_t *rgb, int w, int h, int mode, bool sent, bool whole));
+
+// ---- Voice: a recording that the radio sends on its FM channel, its callsign in Morse after it (dm32_say.c) --------
+#define DM_SAY_RATE	6000u		// samples a second, two to a byte
+#define DM_SAY_MAX_S	120u
+typedef struct {
+	bool known, built;		// the radio has said; its firmware can do it
+	bool can;			// the channel it is on would take one now, or once it is clear
+	bool busy;			// ... which it isn't now
+	bool narrow;			// it is 12.5 kHz: half the deviation
+	char why[80];			// why it wouldn't
+	char call[12];
+	uint32_t hz;
+	uint16_t longest_s;		// what the radio and its channel's time-out allow, the callsign after it left out
+	uint8_t tx;			// DMX_*
+	uint16_t said_s, total_s;
+	char tx_why[80];
+} dm_say_t;
+void dm32_say(dm_say_t *s);
+// adpcm: 6 kHz IMA ADPCM, the first sample in the low half of each byte, from malloc: freed here whatever comes of it.
+// False: one is going
+bool dm32_say_send(uint8_t *adpcm, uint32_t n);
+void dm32_say_cancel(void);
+void dm32_say_seen(void);
+// Speech at 8 kHz as the radio wants it: its rate, its band, a little compressed so that it carries, as loud as the channel
+// lets it be. NULL: no memory. *bytes: how long that is
+uint8_t *dm32_say_pack(const int16_t *pcm, uint32_t n, bool narrow, uint32_t *bytes);
 
 #endif

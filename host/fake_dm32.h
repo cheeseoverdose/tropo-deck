@@ -66,6 +66,31 @@ typedef struct {
 	bool msg_pending;
 	bool refuse_msg;
 	uint8_t last_opts;		// of the last MSG_SEND
+	// ---- pictures (Tools > SSTV) ----
+	bool has_tv, tv_open;		// that screen of it is open
+	int tv_busy;			// so many BEGINs are told that it is busy
+	bool tv_refuse;			// it may not send on its channel
+	bool tv_wait;			// the channel isn't clear
+	uint8_t tv_mode, tv_tx, tv_rx;	// as its sstv_mode_t, sstv_tx_state_t, sstv_rx_state_t have them
+	char tv_call[12];
+	uint8_t tv_got[360000];		// the picture that came down the cable, as it did
+	uint32_t tv_total, tv_wr, tv_rd;
+	uint16_t tv_line, tv_grey;	// where it is; scans that went out grey
+	bool tv_host, tv_go;
+	uint32_t tv_ms;			// when it began to go out
+	const uint8_t *tv_air;		// what it hears: 4000 values a second,
+	uint32_t tv_air_n, tv_air_ms;	// ... so many, from this moment on
+	bool tv_air_sent;		// ... which is what it sends
+	uint32_t tv_fwd_ms, tv_track_at, tv_track_ms, tv_lost;	// what it hears is forwarded since then, as far as this
+	// ---- voice ----
+	bool has_say;
+	uint8_t say_can, say_deny;	// the channel's why (host_voice_why_t), 0: it would take one
+	uint16_t say_out_s;		// its time-out
+	uint8_t say_state, say_why;
+	uint16_t say_number;
+	uint8_t say_got[420000];
+	uint32_t say_total, say_wr, say_rd, say_ms, say_silent;
+	bool say_host, say_go, say_narrow;
 	// ---- what came down the cable ----
 	int requests, lines;
 	char last_line[160];
@@ -85,6 +110,7 @@ void fake_feed(const uint8_t *b, int n);	// what the computer sends
 int fake_take(uint8_t *b, int max);	// what the radio has answered since: up to max of it
 void fake_drop(void);			// ... thrown away unread
 int fake_waiting(void);
+void fake_tv_ptt(void);			// PTT is pressed on it while it sends something of ours
 // The radio's own doings
 void fake_msg_in(const char *from, const char *text);	// a message heard for us
 void fake_msg_end(int state);		// ours that is being sent ends: 2 delivered, 4 not delivered, 5 refused

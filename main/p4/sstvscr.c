@@ -34,32 +34,39 @@ static scr_t tv;
 static photo_id_t pic;
 static char text[64];
 static EXT_BSS uint8_t going[320 * 256 * 3];	// the picture on the air: the radio's task reads it as it sends
-#define SHOW_W 400
-#define SHOW_H 320
+#define SHOW_W TV_SHOW_W
+#define SHOW_H TV_SHOW_H
 static uint16_t *shown;			// ... and how it will look, for this screen
-static const uint8_t *shown_of;
+static const void *shown_of;
 enum { T_MODE = 1, T_FREQ, T_POWER, T_GO, T_STOP };
 
 static bool busy(void) { return R.tv == TV_WAITING || R.tv == TV_SENDING; }
 
-static void put_tv(int x, int y, const uint8_t *rgb, int h)
+void tv_show(int x, int y, const uint8_t *rgb, int w, int h, const void *key)
 {
-	int sh = h * SHOW_W / 320;
+	static const char fresh;
+	int sh = h * SHOW_W / w;
 	if (!shown)
 		shown = malloc(SHOW_W * SHOW_H * sizeof(uint16_t));
-	if (shown && shown_of != rgb) {
+	if (shown && (!key || shown_of != key)) {
 		const pic_to_t to = { .w = SHOW_W, .h = sh, .px = shown, .stride = SHOW_W };
-		pic_scale_t *s = pic_scale_new(320, h, &to);
+		pic_scale_t *s = pic_scale_new(w, h, &to);
 		for (int r = 0; s && r < h; r++)
-			pic_scale_row(s, rgb + r * 320 * 3);
-		if (s)
-			shown_of = rgb;
+			pic_scale_row(s, rgb + r * w * 3);
+		shown_of = !s ? NULL : key ? key : &fresh;
 		pic_scale_free(s);
 	}
 	if (shown && shown_of)
 		d_image(x, y, SHOW_W, sh, shown, SHOW_W);
 	if (th_night)
 		d_redden(x, y, SHOW_W, sh, RED_PHOTO);
+}
+
+void tv_show_done(void)
+{
+	free(shown);
+	shown = NULL;
+	shown_of = NULL;
 }
 
 static void tv_draw(scr_t *s)
@@ -71,7 +78,7 @@ static void tv_draw(scr_t *s)
 	d_round(UI_SIDE, y, UI_W, SHOW_H + 32, 20, RGB(14, 18, 20));
 	const uint8_t *rgb = photo_tv(&pic, m->w, m->h, text);
 	if (rgb)
-		put_tv(x, y + 16 + (SHOW_H - m->h * SHOW_W / 320) / 2, rgb, m->h);
+		tv_show(x, y + 16 + (SHOW_H - m->h * SHOW_W / 320) / 2, rgb, 320, m->h, rgb);
 	else
 		d_icon(IC_TV, 64, UI_MID - 32, y + SHOW_H / 2 - 16, RGB(150, 160, 156));
 	if (busy() && rgb)			// how far down it has got
@@ -217,27 +224,31 @@ static void tv_close(scr_t *s)
 {
 	(void)s;
 	(void)photo_tv(NULL, 0, 0, "");
-	free(shown);
-	shown = NULL;
-	shown_of = NULL;
+	tv_show_done();
 }
 
-void scr_sstv_open(const photo_id_t *id)
+void tv_text(char *b, size_t n, const photo_id_t *id, const char *me, int room)
 {
 	photo_t p;
-	char me[TL_CALL_LEN], when[24] = "";
-	tc_load();
-	pic = *id;
-	app_mycall(me);
+	char when[24] = "";
 	if (photo_get(photo_find(id), &p) && p.when) {	// "ZL1ABC-7  23 Dec 17:45": the date as it is, not "Today"
 		static const char *const mon[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
 						     "Dec" };
 		if (p.i.year)
 			snprintf(when, sizeof(when), "%u %s %02u:%02u", p.i.day, mon[(p.i.mon + 11u) % 12u], p.i.hour, p.i.min);
 	}
-	snprintf(text, sizeof(text), "%s%s%s", me, me[0] && when[0] ? "  " : "", when);
-	if (d_textw(&f24, text) > 308)		// a long callsign: that matters most
-		snprintf(text, sizeof(text), "%s", me);
+	snprintf(b, n, "%s%s%s", me, me[0] && when[0] ? "  " : "", when);
+	if (d_textw(&f24, b) > room)		// a long callsign: that matters most
+		snprintf(b, n, "%s", me);
+}
+
+void scr_sstv_open(const photo_id_t *id)
+{
+	char me[TL_CALL_LEN];
+	tc_load();
+	pic = *id;
+	app_mycall(me);
+	tv_text(text, sizeof(text), id, me, 308);
 	if (!busy())
 		R.tv = TV_NONE;
 	shown_of = NULL;

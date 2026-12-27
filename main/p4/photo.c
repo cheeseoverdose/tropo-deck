@@ -594,6 +594,144 @@ static bool save(void)
 	return true;
 }
 
+// ---- One that was heard --------------------------------------------------------------------------------------------
+#define HEARD_WAIT 3
+static struct { uint8_t *rgb; int w, h; char how[16]; uint32_t t; } waits[HEARD_WAIT];
+static int nwaits, nheard, nlost;
+static photo_id_t last_heard;
+
+bool photo_heard(uint8_t *rgb, int w, int h, const char *how, uint32_t t)
+{
+	LOCK();
+	const bool ok = rgb && nwaits < HEARD_WAIT;
+	if (ok) {
+		waits[nwaits].rgb = rgb;
+		waits[nwaits].w = w;
+		waits[nwaits].h = h;
+		waits[nwaits].t = t;
+		int n = 0;
+		for (; *how && n < (int)sizeof(waits[0].how) - 1; how++)	// "Martin 1": martin1
+			if (isalnum((unsigned char)*how))
+				waits[nwaits].how[n++] = (char)tolower((unsigned char)*how);
+		waits[nwaits++].how[n] = 0;
+	}
+	nlost += rgb && !ok;
+	UNLOCK();
+	if (ok)
+		wake();
+	else
+		free(rgb);
+	return ok;
+}
+
+int photo_heard_lost(void) { return nlost; }
+
+int photo_heards(photo_id_t *id)
+{
+	LOCK();
+	const int n = nheard;
+	if (id)
+		*id = last_heard;
+	UNLOCK();
+	return n;
+}
+
+static void forget_oldest(void)		// the radio itself keeps no more of these than it does of its own photos
+{
+	photo_id_t old;
+	int n = 0;
+	LOCK();
+	for (int i = 0; i < nlist; i++)		// (the newest are first)
+		if (list[i].id.came && strstr(list[i].id.name, "-sstv")) {
+			old = list[i].id;
+			n++;
+		}
+	UNLOCK();
+	if (n >= PHOTOS_FLASH)
+		photo_delete(&old);
+}
+
+static bool save_heard(void)
+{
+	LOCK();
+	const bool any = nwaits > 0;
+	uint8_t *rgb = waits[0].rgb;
+	const int w = waits[0].w, h = waits[0].h;
+	const uint32_t t = waits[0].t;
+	char how[sizeof(waits[0].how)];
+	memcpy(how, waits[0].how, sizeof(how));
+	UNLOCK();
+	if (!any)
+		return false;
+	const char *r = root();
+	photo_t p;
+	memset(&p, 0, sizeof(p));
+	p.id.came = true;
+	p.i = (pic_info_t){ .w = (uint16_t)w, .h = (uint16_t)h, .plain = true, .ahead = INT16_MIN, .alt = PIC_ALT_NONE };
+	snprintf(p.i.who, sizeof(p.i.who), "SSTV");
+	if (t) {
+		const int q = nav_nz_utc_q(t);
+		p.when = t + (uint32_t)(q * 900);
+		p.i.ahead = (int16_t)(q * 15);
+		date_of(p.when, &p.i);
+	}
+	uint8_t *mark = malloc(PIC_MARK_MAX), *jpg = NULL;
+	size_t n = 0;
+	const size_t marked = mark ? pic_mark(&p.i, false, NULL, 0, mark, PIC_MARK_MAX) : 0;
+	const mem_pic_t m = { rgb, w };
+	bool ok = r && jpg_encode_mem((jpg_enc_t){ .w = w, .h = h, .quality = 92, .tight = true, .app1 = marked ? mark : NULL,
+						   .app1_n = marked, .rows = mem_rows, .ctx = (void *)&m }, 1u << 20, &jpg, &n);
+	free(mark);
+	if (ok) {
+		char dir[80], path[200];
+		if (!hw_sd_ok())
+			forget_oldest();
+		snprintf(dir, sizeof(dir), "%s/inbox", r);
+		mkdir(dir, 0775);
+		for (int v = 1; v < 10000; v++) {
+			char *nm = p.id.name, more[8] = "";
+			if (v > 1)
+				snprintf(more, sizeof(more), "-%d", v);
+			if (p.i.year)
+				snprintf(nm, sizeof(p.id.name), "%04d%02u%02u-%02u%02u%02u-sstv-%s%s.jpg", p.i.year, p.i.mon, p.i.day, p.i.hour,
+					 p.i.min, p.i.sec, how, more);
+			else
+				snprintf(nm, sizeof(p.id.name), "heard-sstv-%s-%04d.jpg", how, v);
+			if (!path_of(&p.id, path, sizeof(path)) || !exists(path))
+				break;
+		}
+		ok = path_of(&p.id, path, sizeof(path)) && write_file(path, jpg, n);
+	}
+	if (ok) {
+		part_t f;
+		p.size = (uint32_t)n;
+		p.known = p.ok = true;
+		if (part_open(&p.id, &f)) {
+			pic_info(part_read, &f, &p.i);
+			fclose(f.f);
+		}
+	}
+	free(jpg);
+	free(rgb);
+	LOCK();
+	memmove(&waits[0], &waits[1], sizeof(waits[0]) * (size_t)(--nwaits));
+	if (ok) {
+		if (nlist == PHOTOS_MAX)
+			nlist--;
+		memmove(&list[1], &list[0], sizeof(list[0]) * (size_t)nlist);
+		list[0] = p;
+		nlist++;
+		qsort(list, (size_t)nlist, sizeof(list[0]), newer);
+		last_heard = p.id;
+		nheard++;
+	} else {
+		nlost++;
+	}
+	serial++;
+	UNLOCK();
+	return true;
+}
+
 // ---- Small ones ----------------------------------------------------------------------------------------------------
 #define THUMBS 64
 #define THUMB_BYTES (3u << 20)
@@ -1102,9 +1240,10 @@ static bool make_tv(void)
 				memcpy(rgb + (size_t)y * (size_t)bw * 3, big + ((size_t)((h - bh) / 2 + y) * (size_t)w + (size_t)((w - bw) / 2)) * 3,
 				       (size_t)bw * 3);
 			if (text[0]) {	// along the top, on a darker band
-				for (size_t k = 0; k < (size_t)bw * 28 * 3; k++)
+				const bool wide = bw > 400;
+				for (size_t k = 0; k < (size_t)bw * (wide ? 48u : 28u) * 3; k++)
 					rgb[k] = (uint8_t)(rgb[k] / 4);
-				d_letters(rgb, bw, bh, &f24, 6, -2, text, 255);
+				d_letters(rgb, bw, bh, wide ? &f44b : &f24, wide ? 10 : 6, wide ? -5 : -2, text, 255);
 			}
 		} else {
 			free(rgb);
@@ -1268,7 +1407,12 @@ void photo_trim(void)
 	UNLOCK();
 }
 
+static bool (*also)(void);
+void photo_also(bool (*work)(void)) { also = work; }
+void photo_poke(void) { wake(); }
+
 bool photo_work(void)
 {
-	return save() || make_turn() || make_view() || make_thumb() || make_tv() || make_packs() || scan() || look();
+	return save() || save_heard() || (also && also()) || make_turn() || make_view() || make_thumb() || make_tv() || make_packs() ||
+	       scan() || look();
 }

@@ -62,7 +62,9 @@ void fake_reset(void)
 {
 	memset(&FK, 0, sizeof(FK));
 	nin = nout = 0;
-	FK.on = FK.tropo = FK.has_nav = FK.has_pkt = FK.has_aprs = true;
+	FK.on = FK.tropo = FK.has_nav = FK.has_pkt = FK.has_aprs = FK.has_tv = FK.has_say = true;
+	FK.tv_rx = 3;
+	FK.say_out_s = 180;
 	snprintf(FK.board, sizeof(FK.board), "DM-32UV");
 	snprintf(FK.git, sizeof(FK.git), "bde55720");
 	snprintf(FK.release, sizeof(FK.release), "v26.12");
@@ -486,6 +488,296 @@ static int aprs(const uint8_t *q, int len, uint8_t *p)
 	return 1;
 }
 
+// ---- Pictures, and voice: a stream that is taken ahead of what goes out, some of it at a time ----------------------
+#define RING 2048u
+typedef struct { uint8_t line, what; uint16_t n; } tscan_t;
+static const struct { uint16_t lines, periods; uint8_t per, n; tscan_t s[4]; float ms; } tvm[11] = {
+	{ 240, 240, 1, 2, { { 0, 0, 320 }, { 0, 6, 160 } }, 150 },
+	{ 240, 240, 1, 3, { { 0, 0, 320 }, { 0, 4, 160 }, { 0, 5, 160 } }, 300 },
+	{ 256, 256, 1, 3, { { 0, 2, 320 }, { 0, 3, 320 }, { 0, 1, 320 } }, 446.446f },
+	{ 256, 256, 1, 3, { { 0, 2, 240 }, { 0, 3, 240 }, { 0, 1, 240 } }, 226.798f },
+	{ 256, 256, 1, 3, { { 0, 2, 320 }, { 0, 3, 320 }, { 0, 1, 320 } }, 428.22f },
+	{ 256, 256, 1, 3, { { 0, 2, 320 }, { 0, 3, 320 }, { 0, 1, 320 } }, 277.692f },
+	{ 256, 256, 1, 3, { { 0, 2, 320 }, { 0, 3, 320 }, { 0, 1, 320 } }, 1050.3f },
+	{ 256, 128, 2, 4, { { 0, 0, 320 }, { 0, 4, 160 }, { 0, 5, 160 }, { 1, 0, 320 } }, 388.16f },
+	{ 256, 128, 2, 4, { { 0, 0, 320 }, { 0, 4, 160 }, { 0, 5, 160 }, { 1, 0, 320 } }, 703.04f },
+	{ 496, 248, 2, 4, { { 0, 0, 480 }, { 0, 4, 240 }, { 0, 5, 240 }, { 1, 0, 480 } }, 508.48f },
+	{ 496, 248, 2, 4, { { 0, 0, 640 }, { 0, 4, 320 }, { 0, 5, 320 }, { 1, 0, 640 } }, 754.24f },
+};
+static uint32_t period_of(int m)
+{
+	uint32_t n = 0;
+	for (int i = 0; i < tvm[m].n; i++)
+		n += tvm[m].s[i].n * 3u / 4u;
+	return n;
+}
+
+static void tv_run(void)		// ... as far as it is now
+{
+	if (!FK.tv_host || !FK.tv_go)
+		return;
+	if (FK.tv_tx != 2) {
+		if (FK.tv_wait)
+			return;
+		if (FK.tv_refuse) {
+			FK.tv_tx = 5;
+			FK.tv_host = false;
+			return;
+		}
+		FK.tv_tx = 2;
+		FK.tv_ms = FK.ms + 1000;	// (its header)
+	}
+	const uint32_t per = period_of(FK.tv_mode);
+	while (FK.tv_line < tvm[FK.tv_mode].lines &&
+	       (int32_t)(FK.ms - FK.tv_ms) > (int32_t)((float)(FK.tv_line / tvm[FK.tv_mode].per) * tvm[FK.tv_mode].ms)) {
+		// a line begins: what of it isn't there goes out grey, and isn't waited for
+		FK.tv_rd += per;
+		if (FK.tv_wr < FK.tv_rd) {
+			FK.tv_grey++;
+			FK.tv_wr = FK.tv_rd;
+		}
+		FK.tv_line = (uint16_t)(FK.tv_line + tvm[FK.tv_mode].per);
+	}
+	if (FK.tv_line >= tvm[FK.tv_mode].lines && FK.tv_rd >= FK.tv_total) {
+		FK.tv_tx = 3;
+		FK.tv_host = false;
+	}
+}
+
+static int piece(const uint8_t *q, int len, uint8_t *p, bool there, uint8_t *got, uint32_t room, uint32_t total, uint32_t *wr, uint32_t rd)
+{
+	if (len < 5)
+		return p[0] = DL_BAD_ARG, 1;
+	if (!there)
+		return p[0] = DL_UNAVAILABLE, 1;
+	const uint32_t at = dl_u32(q + 1);
+	if (at <= *wr)
+		for (int i = (int)(*wr - at); i < len - 5 && *wr < total && *wr < rd + RING && *wr < room; i++)
+			got[(*wr)++] = q[5 + i];
+	dl_p32(p + 1, *wr);
+	dl_p32(p + 5, rd);
+	return 9;
+}
+
+static int sstv(const uint8_t *q, int len, uint8_t *p)
+{
+	tv_run();
+	if (!FK.has_tv)
+		return p[0] = DL_UNAVAILABLE, 1;
+	switch (len ? q[0] : 99) {
+	case 0:
+		memset(p + 1, 0, 34);
+		p[1] = 1;
+		p[2] = (uint8_t)((FK.tv_open ? 1 : 0) | (FK.tv_host ? 2 : 0));
+		p[3] = FK.tv_rx;
+		p[7] = 40;
+		p[12] = FK.tv_tx;
+		p[13] = FK.tv_mode;
+		p[14] = 2;
+		dl_p16(p + 15, FK.tv_line);
+		dl_p16(p + 17, tvm[FK.tv_mode].lines);
+		dl_p16(p + 19, FK.tv_grey);
+		dl_p32(p + 21, FK.tv_wr);
+		dl_p32(p + 25, FK.tv_rd);
+		dl_p32(p + 29, FK.tv_total);
+		dl_p16(p + 33, RING);
+		return 35;
+	case 1: {
+		if (len < 3 || len < 3 + q[2] || q[2] > 10 || q[1] > 10)
+			return p[0] = DL_BAD_ARG, 1;
+		if (!FK.tv_open)
+			return p[0] = DL_UNAVAILABLE, 1;
+		if (FK.tv_busy > 0 || FK.tv_host)
+			return FK.tv_busy--, p[0] = DL_BUSY, 1;
+		const int m = q[1];
+		memcpy(FK.tv_call, q + 3, q[2]);
+		FK.tv_call[q[2]] = 0;
+		FK.tv_mode = (uint8_t)m;
+		FK.tv_host = true;
+		FK.tv_go = false;
+		FK.tv_tx = 0;
+		FK.tv_wr = FK.tv_rd = 0;
+		FK.tv_line = FK.tv_grey = 0;
+		FK.tv_total = period_of(m) * tvm[m].periods;
+		dl_p32(p + 1, FK.tv_total);
+		dl_p16(p + 5, RING);
+		dl_p16(p + 7, tvm[m].lines);
+		dl_p16(p + 9, tvm[m].periods);
+		p[11] = tvm[m].per;
+		p[12] = tvm[m].n;
+		p[13] = 0;
+		for (int i = 0; i < tvm[m].n; i++) {
+			p[14 + 4 * i] = tvm[m].s[i].line;
+			p[15 + 4 * i] = tvm[m].s[i].what;
+			dl_p16(p + 16 + 4 * i, tvm[m].s[i].n);
+		}
+		return 14 + 4 * tvm[m].n;
+	}
+	case 2: return piece(q, len, p, FK.tv_host, FK.tv_got, sizeof(FK.tv_got), FK.tv_total, &FK.tv_wr, FK.tv_rd);
+	case 3:
+		if (!FK.tv_host)
+			return p[0] = DL_UNAVAILABLE, 1;
+		FK.tv_go = true;
+		if (FK.tv_tx < 2)
+			FK.tv_tx = 1;
+		return 1;
+	case 4:
+		if (FK.tv_host)
+			FK.tv_tx = 4;
+		FK.tv_host = false;
+		return 1;
+	case 5: {
+		if (!FK.tv_open)
+			return p[0] = DL_UNAVAILABLE, 1;
+		// what has come since: it keeps seven blocks, and what there is no room for is lost. Without being asked for two
+		// seconds it stops, and begins again from nothing
+		if (!FK.tv_fwd_ms || FK.ms - FK.tv_track_ms > 2000u) {
+			FK.tv_fwd_ms = FK.ms;
+			FK.tv_track_at = 0;
+		}
+		FK.tv_track_ms = FK.ms;
+		uint32_t ready = ((FK.ms - FK.tv_fwd_ms) * 4u - FK.tv_track_at) / 128u, lost = 0;
+		if (ready > 7) {
+			lost = (ready - 7) * 128u;
+			ready = 7;
+			FK.tv_track_at += lost;
+			FK.tv_lost += lost;
+		}
+		p[1] = (uint8_t)ready;
+		dl_p16(p + 2, (uint16_t)(lost / 128u));
+		for (uint32_t i = 0; i < ready; i++, FK.tv_track_at += 128) {
+			uint8_t *b = p + 4 + i * 136;
+			dl_p32(b, FK.tv_track_at);
+			dl_p32(b + 4, FK.tv_air_sent);
+			for (uint32_t k = 0; k < 128; k++) {
+				const uint32_t at = FK.tv_fwd_ms * 4u + FK.tv_track_at + k - FK.tv_air_ms * 4u;
+				b[8 + k] = FK.tv_air && at < FK.tv_air_n ? FK.tv_air[at] : (uint8_t)(110 + (at * 2654435761u >> 24) % 90u);	// (noise)
+			}
+		}
+		return 4 + (int)ready * 136;
+	}
+	default: return p[0] = DL_BAD_ARG, 1;
+	}
+}
+
+static void say_run(void)
+{
+	if (!FK.say_host || !FK.say_go)
+		return;
+	if (FK.say_state < 2) {
+		if (FK.tv_wait)
+			return;
+		FK.say_state = 2;
+		FK.say_ms = FK.ms + 150;
+	}
+	while (FK.say_state == 2 && (int32_t)(FK.ms - FK.say_ms) >= 0) {	// 3 bytes a millisecond; a held sample where there are none
+		FK.say_ms++;
+		if (FK.say_rd + 3 <= FK.say_wr || (FK.say_wr == FK.say_total && FK.say_rd < FK.say_total)) {
+			FK.say_rd = FK.say_rd + 3 < FK.say_total ? FK.say_rd + 3 : FK.say_total;
+		} else if (FK.say_rd >= FK.say_total) {
+			FK.say_state = 3;
+			FK.say_ms += 3500;		// a pause, and its callsign in Morse
+		} else if (++FK.say_silent > 2000) {
+			FK.say_state = 5;
+			FK.say_why = 3;
+			FK.say_host = false;
+			return;
+		}
+	}
+	if (FK.say_state == 3 && (int32_t)(FK.ms - FK.say_ms) >= 0) {
+		FK.say_state = 4;
+		FK.say_host = false;
+	}
+}
+
+static int voice(const uint8_t *q, int len, uint8_t *p)
+{
+	say_run();
+	if (!FK.has_say)
+		return p[0] = DL_UNAVAILABLE, 1;
+	switch (len ? q[0] : 99) {
+	case 0: {
+		char call[12];
+		snprintf(call, sizeof(call), "%s", FK.call);
+		if (strchr(call, '-'))
+			*strchr(call, '-') = 0;
+		const int k = (int)strlen(call);
+		memset(p + 1, 0, 42);
+		p[1] = 1;
+		p[2] = (uint8_t)((FK.say_host ? 1 : 0) | (FK.say_state == 2 || FK.say_state == 3 ? 2 : 0) | (FK.say_narrow ? 4 : 0));
+		p[3] = FK.say_state;
+		p[4] = FK.say_why;
+		dl_p16(p + 6, FK.say_number);
+		dl_p32(p + 8, FK.say_wr);
+		dl_p32(p + 12, FK.say_rd);
+		dl_p32(p + 16, FK.say_total);
+		dl_p32(p + 20, FK.say_rd / 3u);
+		dl_p32(p + 24, FK.say_silent);
+		dl_p16(p + 28, RING);
+		dl_p16(p + 30, 6000);
+		dl_p16(p + 32, 140);
+		p[34] = FK.say_can ? FK.say_can : FK.tv_wait ? 6 : 0;
+		p[35] = FK.say_deny;
+		dl_p32(p + 36, FK.tx_hz);
+		dl_p16(p + 40, FK.say_out_s);
+		p[42] = (uint8_t)k;
+		memcpy(p + 43, call, (size_t)k);
+		return 43 + k;
+	}
+	case 1: {
+		if (len < 5 || !dl_u32(q + 1) || dl_u32(q + 1) > 140u * 3000u)
+			return p[0] = DL_BAD_ARG, 1;
+		if (FK.say_host)
+			return p[0] = DL_BUSY, 1;
+		const uint32_t n = dl_u32(q + 1), ms = n / 3u, air = 150 + ms + 500 + 3000;
+		if (FK.say_can || !FK.call[0] || (FK.say_out_s && air > FK.say_out_s * 1000u)) {
+			p[0] = DL_REFUSED;
+			p[1] = FK.say_can ? FK.say_can : FK.call[0] ? 12 : 11;
+			p[2] = FK.say_deny;
+			return 3;
+		}
+		FK.say_number++;
+		FK.say_state = 1;
+		FK.say_why = 0;
+		FK.say_total = n;
+		FK.say_wr = FK.say_rd = FK.say_silent = 0;
+		FK.say_host = true;
+		FK.say_go = false;
+		dl_p16(p + 1, RING);
+		dl_p16(p + 3, 6000);
+		dl_p32(p + 5, ms);
+		dl_p32(p + 9, air);
+		return 13;
+	}
+	case 2: return piece(q, len, p, FK.say_host, FK.say_got, sizeof(FK.say_got), FK.say_total, &FK.say_wr, FK.say_rd);
+	case 3:
+		if (!FK.say_host)
+			return p[0] = DL_UNAVAILABLE, 1;
+		FK.say_go = true;
+		return 1;
+	case 4:
+		if (FK.say_host) {
+			FK.say_state = 5;
+			FK.say_why = 1;
+		}
+		FK.say_host = false;
+		return 1;
+	default: return p[0] = DL_BAD_ARG, 1;
+	}
+}
+
+void fake_tv_ptt(void)
+{
+	if (FK.tv_host)
+		FK.tv_tx = 4;
+	FK.tv_host = false;
+	if (FK.say_host) {
+		FK.say_state = 5;
+		FK.say_why = 2;
+	}
+	FK.say_host = false;
+}
+
 static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 {
 	static uint8_t p[DL_REPLY_MAX + 8];
@@ -530,6 +822,8 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 	case DL_NAV: n = nav(q, len, p); break;
 	case DL_PKT: n = pkt(q, len, p); break;
 	case DL_APRS: n = aprs(q, len, p); break;
+	case DL_SSTV: n = sstv(q, len, p); break;
+	case DL_VOICE: n = voice(q, len, p); break;
 	default:
 		p[0] = DL_UNKNOWN;
 		break;

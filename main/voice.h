@@ -100,6 +100,11 @@ bool voice_busy(void);			// recording, packing, playing or testing
 // off, the station too slow for even a short memo, something else going
 bool voice_rec_start(const char *to, char *why, size_t n);
 void voice_rec_stop(void);		// the talking is over: pack it and send it
+// ... or record speech for something else: when the talking is over it isn't packed, but made ready as for the codec (its
+// quiet ends cut off, its level set) and given to got, on the voice task: n samples at 8 kHz, which it only borrows
+typedef void (*voice_raw_fn)(const int16_t *pcm, uint32_t n);
+// (and most_s seconds at the most)
+bool voice_rec_raw(voice_raw_fn got, int most_s, char *why, size_t n);
 void voice_cancel(void);		// whatever is going stops; a recording is thrown away
 // Play a memo: file is a whole Codec2 file (copied). False: not one this radio can play, or something else is going
 bool voice_play(const uint8_t *file, uint32_t len, const char *who);

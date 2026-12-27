@@ -136,6 +136,7 @@ bool ui_visible(int y, int h);		// any of it is on the screen: skip the work whe
 // Sideways a page is drawn three times over: to see how long it is and where it may be cut in two, and then each piece.
 // It may be cut wherever one thing ends and the next begins; in the middle of one, only where that has said so
 void ui_cut(int y);
+void ui_keep(void);			// ... and not here: what comes next stays under what is above it
 int ui_piece(void);			// which piece is drawn: 0 the first, or all there is; 1 the second; -1 none, it is measured.
 					// What a page keeps of what is on the screen, it starts afresh when this isn't 1
 void ui_pane(int k);			// for one that lays itself out: what follows is in the left half (0), the right half (1), or

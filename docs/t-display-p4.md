@@ -67,7 +67,7 @@ It starts on a screen with four of them:
 | App | What it is | Its tabs |
 |---|---|---|
 | **433 radio** | the radio inside, and nothing else | **Radio** (its channel, what it is doing, voice, CW, WSPR, photos to send, its settings), **Messages**, **Stations** |
-| **DM-32** | a DM-32UV on the USB socket, through its programming cable | **Radio**, **Messages**, **GPS**, **More**: see **The DM-32 app**, below |
+| **DM-32** | a DM-32UV on the USB socket, through its programming cable | **Radio**, **Messages**, **Pictures**, **GPS**, **More**: see **The DM-32 app**, below |
 | **GPS and maps** | where you are | **GPS** (your position, mark it, waypoints, courses, the trip, the map's layers, the camera and photos, the weather), **Map**, **Navigate** |
 | **Tropo complete** | everything in one, as it was before there were apps | **Home**, **Map**, **Nav**, **Messages**, **Stations** |
 
@@ -275,7 +275,9 @@ callsign and the time along its top, and the callsign again as the FSK ID after 
 - It starts on 432.220 MHz, in the narrow-mode part of New Zealand's 70 cm plan, which has no place of its own for
   SSTV; PD 90, a minute and a half; 14 dBm. All three can be changed.
 - It listens on the frequency first and gives way to anybody it hears. While it sends, the link hears nothing.
-- **Sending only.** The tones themselves agree with another SSTV encoder's on a computer. How clean the stepped carrier
+- **A DM-32UV on the USB socket does it on FM**, both ways and in color: **SSTV** then asks which of the two radios is to
+  send (**Pictures through the DM-32**, below).
+- **With the radio inside, sending only.** The tones themselves agree with another SSTV encoder's on a computer. How clean the stepped carrier
   comes out of the chip hasn't been measured: try it on your own receiver, at low power, before anybody else's.
 
 ## The battery
@@ -354,8 +356,8 @@ socket on top marked C6 UART, and LilyGO's helper firmware in the P4 for a momen
 ## The DM-32 app
 
 A DM-32UV running Tropo, on its programming cable in the P4's wide USB socket: what Tropo Pi does with the radio
-(its `pi/README.md`), on the P4's screen. **This is its first stage**, and like the rest of Tropo P4 it has not been
-run on the board: the cable's side has been run against Tropo's own navigation code and a made-up radio, and the USB
+(its `pi/README.md`), on the P4's screen. **It isn't all of it yet**, and like the rest of Tropo P4 it has not been
+run on the board: the cable's side has been run against parts of Tropo's own code and a made-up radio, and the USB
 port's side against a made-up port with each kind of cable in it (**How it is built**).
 
 **The USB socket only has power while the P4 is fed from outside**: through one of its USB-C sockets, by a charger,
@@ -380,18 +382,20 @@ a CH343) are known. Any other is named on the page, with its USB numbers, as not
 | Tab | What is on it |
 |---|---|
 | **Radio** | The cable and the radio found on it; the radio's channel, frequency, mode and power, **RX** or **TX** as it happens, its battery. Then where each thing below stands |
-| **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
+| **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. One that didn't get there goes again at a tap. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
+| **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**; **All photos**. See below |
 | **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; how full its track is; its trip computer |
-| **More** | **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
+| **More** | **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
 
-**Still to come**, listed on More: pictures (SSTV), voice memos, mail, packet radio, DMR data, the 70 cm link through
-the DM-32UV, satellites, the radio's track copied by the day and deleted from it, and installing firmware and the
-codeplug's backups and editor. Tropo Pi has all of these.
+**Still to come**, listed on More: mail, packet radio (and its voice memos), DMR data, the 70 cm link through the
+DM-32UV, satellites, the radio's track copied by the day and deleted from it, and installing firmware and the codeplug's
+backups and editor. Tropo Pi has all of these.
 
 Good to know:
 
-- The radio keeps its newest eight messages. The P4 keeps what it saw of them while the cable was in, until it is
-  switched off: they are not yet saved on the card.
+- The radio keeps its newest eight messages, until it is switched off. The P4 keeps what it saw of them, and yours, up
+  to 200 in its own memory, card or no card, and they are there again when it is switched on. One of yours that was
+  still waiting for the radio when the P4 was switched off isn't sent later by itself: it says so, and a tap sends it.
 - With **Leave the USB port on** off, nothing is sent down the cable while another app is up, and the port's own
   electronics are off. The socket's 5 V isn't the P4's to switch: a cable left in it keeps its power for as long as the
   P4 is fed from outside.
@@ -399,6 +403,36 @@ Good to know:
   battery.
 - A cable that isn't found: take it out and put it in again with the screen on.
 - A message of yours waits for the one before it: the radio takes one at a time.
+
+### Pictures through the DM-32
+
+Open **Tools > SSTV** on the DM-32UV: it only hears and sends pictures with that screen of its own open, and the
+**Pictures** tab says so until it is.
+
+- **Hearing**: the radio measures the tone on its FM channel 4000 times a second and hands that down the cable; the P4
+  reads the picture out of it, in color, whatever the mode: Robot 36 and 72, Martin 1 and 2, Scottie 1, 2 and DX, PD 50,
+  90, 120 and 180. It is drawn as it comes, straightened when it has ended, and kept with your photos (in `inbox` on
+  the card; without a card the newest 30 in the P4's own memory), from where it can be sent on like any other. This
+  goes on in other apps while **Leave the USB port on** is on: a picture that begins and one that has come are said
+  over whatever is up.
+- **Sending**: **Send a photo** here, or **SSTV** beside any photo. The page has the mode, how long it takes and the channel
+  it goes out on. The radio waits for the channel to be clear, does its own checks and uses its own power; **Stop** here
+  or PTT on the radio ends it. It goes on when you leave the page, and the Pictures tab leads back to it. Your callsign
+  and the time are along the top of the picture, and the callsign after it.
+- It is ordinary SSTV on FM: any FM receiver with an SSTV program beside it draws it, and so does another DM-32UV with
+  Tropo.
+
+### Voice on FM
+
+Under **More**, and on the first page. Hold the button and talk, up to 30 seconds, and let go: the P4 brings the quiet
+parts of it up to the loud ones, sends it down the cable, and the DM-32UV puts it on its FM channel, with its callsign
+in Morse after it. **It isn't live**: it goes out once you have let go, and what the radio hears isn't heard here.
+
+- The channel has to be FM, in an amateur band, and one the radio may send on; the page says which of these it isn't.
+  A channel with a short time-out takes only as much as fits in it.
+- With LilyGO's keyboard on, the space bar or the key with the microphone is the button. A press while it is on the air
+  stops it, as PTT on the radio does.
+- Leave the page while you are talking and nothing is sent.
 
 ### The P4's own radio, and a 5 W radio beside it
 
@@ -435,7 +469,8 @@ distances, not by measurement). On 2 m there is far less to worry about. So:
 ## What isn't there
 
 Ethernet isn't used, nor are the other radios on LilyGO's keyboard. The camera takes photos, not video. A file that isn't
-a photo is picked in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be done with this radio chip.
+a photo is picked in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be done with the radio
+chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket.
 
 ## How it is built
 
@@ -479,11 +514,17 @@ a photo is picked in the phone app, as on the T-Deck. FM voice, DMR and receivin
 - The DM-32UV: `main/dm32_link.c` is the radio's debug link from the computer's side (Tropo's
   `docs/spec/debuglink.md`): a request in a frame, and the wait for its answer, one at a time. `main/dm32.c` is the
   cable's one owner, as Tropo Pi's `pi/radio_link.py` is: it finds the radio, keeps asking it how it is, and does what
-  the screens (`p4/dmscr.c`) queue for it. `p4/hw_p4_usb.c` is the USB socket. `host/test_dm32.c` runs the first two
+  the screens (`p4/dmscr.c`, `p4/dmair.c`) queue for it. `dm32_tv.c` and `dm32_say.c` are its pictures and voice, which go
+  before everything else because the radio plays them as they come; `p4/tvrx.c` reads slow scan TV out of what the radio
+  measured, a little at a time; `p4/dmkeep.c` writes the messages down. `p4/hw_p4_usb.c` is the USB socket. `host/test_dm32.c` runs the first two
   against a radio made up in `host/fake_dm32.c`, with answers late, garbled, in pieces and missing, the cable pulled
   out and the radio switched off in the middle of everything; with `NAVSIM=` the path of Tropo's own
   `tests/host/navSim`, it also reads the radio's real navigation code through its real debug link. The made-up radio
   itself was checked against Tropo Pi's own link code and decoders, which read out of it what was put in.
+  Pictures were checked three ways: `host/test_tvrx.c` reads made-up signals in every mode, with noise, off tune, with a
+  clock that is wrong and with pieces missing; Tropo Pi's own reader, given the same signals, draws the same pictures to
+  within 2 parts in 255; and what the P4 sends down the cable was put through the radio's own transmitter code and read
+  back, in all eleven modes. `p4-sim --again` is the P4 switched on after `p4-sim`, with what that left in its memory.
   `p4/hw_p4_usb.c` and Espressif's serial drivers, as they are, were run on a computer against a made-up USB host port:
   a CH340, a CP210x, an FT232, a PL2303 and a CH9102 as real ones describe themselves, each opened and set to 115200
   baud the way its chip is told, written to and read from, stuck, refusing, and pulled out at every moment of being

@@ -31,6 +31,8 @@ typedef struct {
 
 void photo_start(void (*wake)(void));	// wake: called when there is something to do for
 bool photo_work(void);			// ... this. False: there wasn't
+void photo_also(bool (*work)(void));	// something else for the same task, that isn't in a hurry either: true when it did it
+void photo_poke(void);			// ... and it has something to do now
 uint32_t photo_serial(void);
 void photo_trim(void);			// gives back all the memory it can do without
 
@@ -62,6 +64,13 @@ typedef struct {
 bool photo_take(const shot_t *s);	// the camera's newest picture. False: the last one isn't saved yet, or there is none
 enum { SHOT_NONE, SHOT_SAVING, SHOT_SAVED, SHOT_FAILED };
 int photo_taken(photo_id_t *id, char *why, size_t n);	// what became of the last one
+
+// ---- One that was heard ------------------------------------------------------------------------------------------
+// Slow scan TV that came through a DM-32UV: w x h of red, green and blue bytes from malloc, which are freed here. how: the
+// mode, for its name; t: app_time(). It is packed and kept in inbox/, with what other stations send. False: too many wait
+bool photo_heard(uint8_t *rgb, int w, int h, const char *how, uint32_t t);
+int photo_heards(photo_id_t *id);	// how many have been kept since the start, and the last of them
+int photo_heard_lost(void);		// ... and how many couldn't be: no room for them
 
 // ---- Showing them --------------------------------------------------------------------------------------------------
 enum { PIC_COMING, PIC_HERE, PIC_NONE };

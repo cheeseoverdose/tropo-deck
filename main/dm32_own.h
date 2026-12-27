@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+// What the files of the DM-32UV's one owner share (dm32.c, dm32_tv.c, dm32_say.c): only the cable's own task calls these.
+// Each of them does one thing with the radio at a step, if it has something due, and leaves the rest to the others
+#ifndef DM32_OWN_H
+#define DM32_OWN_H
+
+#include "dm32.h"
+
+// A request and its answer, with what the cable's troubles mean for the radio (dl_request)
+int dm_ask(uint8_t cmd, const uint8_t *req, int n, uint8_t *reply, int max, int *got);
+void dm_lock(void);			// around what the screens copy
+void dm_unlock(void);
+void dm_changed(void);			// something they show has
+uint32_t dm_ms(void);
+bool dm_due(uint32_t at);
+int dm_watched(void);			// DMW_*
+
+// Something that goes to the radio a piece at a time, ahead of what goes out on the air: a picture's lines, a recording. The
+// radio keeps some 2 KB of it (its ring) and starts once that is full and it is told to go. Pictures and voice are alike in
+// this, by command: the third operation is DATA and the fourth GO
+typedef struct {
+	uint8_t cmd;			// DL_SSTV, DL_VOICE
+	uint16_t ring;
+	uint32_t total, wr, rd;		// its length, what the radio has of it, what has gone out
+	bool go;			// it has been told to
+	uint32_t asked_ms;
+} dm_stream_t;
+enum { DMS_NOT_DUE, DMS_DID, DMS_GONE };
+#define DM_PIECE 59			// bytes a request carries
+// The next piece, if there is room for one. give: so many bytes of it from there on. hold: no more of it, only how far it
+// is. DMS_GONE: the radio has it no longer: it went, or was stopped or refused
+int dm_stream_step(dm_stream_t *s, bool hold, void (*give)(uint32_t at, uint8_t *out, int n), uint32_t *wait);
+
+// A step. True: it did something, and *wait is how long the next may wait. False: nothing was due; *wait is made shorter
+// when something will be soon
+bool dm_tv_step(uint32_t *wait);
+bool dm_say_step(uint32_t *wait);
+// The radio has been found; it has gone (or the cable, or nobody wants it any more)
+void dm_tv_found(void);
+void dm_tv_lost(void);
+void dm_say_found(void);
+void dm_say_lost(void);
+
+#endif

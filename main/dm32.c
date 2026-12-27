@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 // The DM-32UV on its programming cable (dm32.h): finding it, asking it how it is, and what the screens want of it
-#include "dm32.h"
+#include "dm32_own.h"
 #include "hw.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,7 +60,7 @@ static int nwpts_new;
 
 // the messages
 static EXT_BSS dm_msg_t msgs[DM_MSGS_MAX];
-static struct {
+static EXT_BSS struct {
 	uint8_t opts;			// ours not yet given to the radio: 1 ask for an ack, 2 with our position
 	int8_t slot;			// its place in the radio's list, -1 not there
 	uint32_t given;			// ours: when the radio took it (0: it hasn't)
@@ -97,6 +97,12 @@ static void unlock(void) { if (hw.unlock) hw.unlock(); }
 static void changed(void) { if (hw.changed) hw.changed(); }
 static uint32_t now_ms(void) { return hw.port.ms(); }
 static bool due(uint32_t at) { return (int32_t)(now_ms() - at) >= 0; }
+void dm_lock(void) { lock(); }
+void dm_unlock(void) { unlock(); }
+void dm_changed(void) { changed(); }
+uint32_t dm_ms(void) { return now_ms(); }
+bool dm_due(uint32_t at) { return due(at); }
+int dm_watched(void) { return watch; }
 
 static void note(const char *text)
 {
@@ -132,6 +138,8 @@ static void lost(int state)
 	if (was)
 		msgs_serial++;
 	unlock();
+	dm_tv_lost();
+	dm_say_lost();
 	features[0] = 0;
 	misses = 0;
 	radio_serial_known = false;
@@ -170,6 +178,40 @@ static int ask(uint8_t cmd, const uint8_t *req, int n, uint8_t *reply, int max, 
 		misses = 0;
 	}
 	return st;
+}
+
+int dm_ask(uint8_t cmd, const uint8_t *req, int n, uint8_t *reply, int max, int *got) { return ask(cmd, req, n, reply, max, got); }
+
+// ---- Something that goes to the radio a piece at a time (dm32_own.h) -----------------------------------------------
+int dm_stream_step(dm_stream_t *s, bool hold, void (*give)(uint32_t at, uint8_t *out, int n), uint32_t *wait)
+{
+	const uint32_t held = s->wr - s->rd, room = s->ring > held ? s->ring - held : 0, left = s->total > s->wr ? s->total - s->wr : 0;
+	int n = hold ? 0 : (int)(room < left ? room : left);
+	n = n < DM_PIECE ? n : DM_PIECE;
+	// with most of its room full there is time for the radio's other business; and how far it is needn't be asked all the time
+	if ((n == 0 || (s->go && held > s->ring * 3u / 4u)) && !due(s->asked_ms + 25u)) {
+		*wait = *wait < 10u ? *wait : 10u;
+		return DMS_NOT_DUE;
+	}
+	uint8_t q[5 + DM_PIECE] = { 2 }, r[8];
+	dl_p32(q + 1, s->wr);
+	if (n > 0)
+		give(s->wr, q + 5, n);
+	int got = 0;
+	const int st = ask(s->cmd, q, 5 + n, r, sizeof(r), &got);
+	s->asked_ms = now_ms();
+	*wait = 0;
+	if (st == DL_UNAVAILABLE)
+		return DMS_GONE;
+	if (st != DL_OK || got < 8)
+		return DMS_DID;			// (an answer missed: the same again. The radio says where to go on from)
+	s->wr = dl_u32(r);
+	s->rd = dl_u32(r + 4);
+	if (!s->go && s->wr >= (s->total < s->ring ? s->total : s->ring)) {
+		const uint8_t op = 3;
+		s->go = ask(s->cmd, &op, 1, NULL, 0, NULL) == DL_OK;
+	}
+	return DMS_DID;
 }
 
 // The value of key in key=value lines. False: no such line
@@ -272,6 +314,8 @@ static void find(void)
 	unlock();
 	next_view = next_bat = next_nav = next_pkt = next_aprs = now_ms();
 	msgs_due = true;
+	dm_tv_found();
+	dm_say_found();
 	changed();
 }
 
@@ -1006,10 +1050,11 @@ void dm32_msg_read(const char *call)
 	unlock();
 }
 
-// It goes from here, and from the radio's list if it is in it: remembered until the radio no longer lists it
+// It goes from here, and from the radio's list if it is in it: remembered until the radio no longer lists it. With the radio
+// away nobody knows whether it does: one that it has listed is remembered then too, until its list is read again
 static void msg_kill(int i)		// under the lock
 {
-	if (msgs[i].on_radio) {
+	if (msgs[i].on_radio || msgs[i].radio_ms || msgs[i].state == DMM_IN) {
 		change_add(mx[i].slot, msgs[i].radio_ms, true);
 		if (ngone >= GONE)
 			memmove(&gone[0], &gone[1], sizeof(gone[0]) * (size_t)(--ngone));
@@ -1071,6 +1116,117 @@ int dm32_unread(void)
 		n += msgs[i].state == DMM_IN && !msgs[i].read;
 	unlock();
 	return n;
+}
+
+// Kept in a file: a head (what it is, how long, a sum over what follows), the messages, then the ones deleted here. Each
+// text has its length before it
+#define KEEP_MARK 0x314D4B44u		// "DKM1"
+#define KEEP_HEAD 20
+static uint32_t keep_sum(const uint8_t *b, int n)
+{
+	uint32_t h = 2166136261u;
+	for (int i = 0; i < n; i++)
+		h = (h ^ b[i]) * 16777619u;
+	return h;
+}
+
+static uint8_t *put_text(uint8_t *p, const char *t)
+{
+	const size_t n = strlen(t);
+	*p++ = (uint8_t)n;
+	memcpy(p, t, n);
+	return p + n;
+}
+
+static const uint8_t *get_text(const uint8_t *p, const uint8_t *end, char *t, size_t room)	// NULL: that isn't one
+{
+	if (!p || p >= end || *p >= room || p + 1 + *p > end)
+		return NULL;
+	memcpy(t, p + 1, *p);
+	t[*p] = 0;
+	return strlen(t) == *p ? p + 1 + *p : NULL;
+}
+
+int dm32_msgs_keep(uint8_t *out, int max)
+{
+	uint8_t *p = out + KEEP_HEAD;
+	lock();
+	int need = KEEP_HEAD;
+	for (int i = 0; i < nmsgs; i++)
+		need += 12 + (int)strlen(msgs[i].call) + (int)strlen(msgs[i].text);
+	for (int i = 0; i < ngone; i++)
+		need += 7 + (int)strlen(gone[i].call) + (int)strlen(gone[i].text);
+	const bool fits = need <= max;
+	for (int i = 0; fits && i < nmsgs; i++) {
+		const dm_msg_t *m = &msgs[i];
+		*p++ = m->state;
+		*p++ = (uint8_t)((m->read ? 1 : 0) | mx[i].opts << 1);
+		dl_p32(p, m->when);
+		dl_p32(p + 4, m->radio_ms);
+		p = put_text(put_text(p + 8, m->call), m->text);
+	}
+	for (int i = 0; fits && i < ngone; i++) {
+		dl_p32(p, gone[i].ms);
+		p[4] = gone[i].ours;
+		p = put_text(put_text(p + 5, gone[i].call), gone[i].text);
+	}
+	dl_p16(out + 12, (uint16_t)nmsgs);
+	dl_p16(out + 14, (uint16_t)ngone);
+	unlock();
+	if (!fits)
+		return 0;
+	dl_p32(out, KEEP_MARK);
+	dl_p32(out + 4, (uint32_t)(p - out));
+	dl_p32(out + 16, 0);
+	dl_p32(out + 8, keep_sum(out + 12, (int)(p - out) - 12));
+	return (int)(p - out);
+}
+
+bool dm32_msgs_kept(const uint8_t *in, int n)
+{
+	if (n < KEEP_HEAD || dl_u32(in) != KEEP_MARK || dl_u32(in + 4) != (uint32_t)n || dl_u32(in + 8) != keep_sum(in + 12, n - 12))
+		return false;
+	const int nm = dl_u16(in + 12), ng = dl_u16(in + 14);
+	const uint8_t *p = in + KEEP_HEAD, *end = in + n;
+	bool ok = nm <= DM_MSGS_MAX && ng <= GONE;
+	lock();
+	nmsgs = ngone = 0;
+	for (int i = 0; ok && i < nm; i++) {
+		dm_msg_t m;
+		memset(&m, 0, sizeof(m));
+		ok = end - p > 10;
+		if (!ok)
+			break;
+		m.state = p[0];
+		m.read = p[1] & 1;
+		memset(&mx[i], 0, sizeof(mx[i]));
+		mx[i].opts = p[1] >> 1 & 3;
+		mx[i].slot = -1;
+		mx[i].given = now_ms();		// (one that was being sent is looked for in the radio's list first)
+		m.when = dl_u32(p + 2);
+		m.radio_ms = dl_u32(p + 6);
+		p = get_text(get_text(p + 10, end, m.call, sizeof(m.call)), end, m.text, sizeof(m.text));
+		ok = p != NULL && (m.state <= DMM_REJECTED || (m.state >= DMM_QUEUED && m.state <= DMM_NOT_SENT));
+		if (m.state == DMM_QUEUED)
+			m.state = DMM_NOT_SENT;
+		m.id = next_id++;
+		msgs[nmsgs++] = m;
+	}
+	for (int i = 0; ok && i < ng; i++) {
+		ok = end - p > 5;
+		if (!ok)
+			break;
+		gone[i].ms = dl_u32(p);
+		gone[i].ours = p[4] != 0;
+		p = get_text(get_text(p + 5, end, gone[i].call, sizeof(gone[i].call)), end, gone[i].text, sizeof(gone[i].text));
+		ok = p != NULL;
+		ngone++;
+	}
+	if (!ok)
+		nmsgs = ngone = 0;
+	msgs_serial++;
+	unlock();
+	return ok;
 }
 
 // ---- Weather ------------------------------------------------------------------------------------------------------
@@ -1181,6 +1337,11 @@ uint32_t dm32_step(void)
 		return 100;
 	}
 	weather_step();
+	// what goes out on the air, or is heard on it, doesn't wait: it has the first turn at each step
+	uint32_t wait = 100;
+	if (dm_tv_step(&wait) || dm_say_step(&wait))
+		return wait < 5 ? wait : 5;
+	const uint32_t soon = wait < 20 ? wait : 20;
 	lock();
 	bool b = beacon_ask, z = nz_ask, l = lists_ask && !reading.on;
 	beacon_ask = nz_ask = false;
@@ -1240,7 +1401,6 @@ uint32_t dm32_step(void)
 		;
 	} else if (reading.on) {
 		lists_step();
-		return 20;
 	} else if (due(next_view)) {
 		next_view = now_ms() + (w == DMW_SUMMARY ? VIEW_MS : VIEW_SLOW_MS);
 		read_radio();
@@ -1254,7 +1414,7 @@ uint32_t dm32_step(void)
 		next_bat = now_ms() + BATTERY_MS;
 		read_battery();
 	} else {
-		return 100;
+		return wait;
 	}
-	return 20;
+	return soon;
 }

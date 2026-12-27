@@ -405,6 +405,7 @@ static struct {
 	uint8_t state;
 	// orders, set by the other tasks under the app's lock
 	bool rec_want, cancel, test_want, play_pending;
+	voice_raw_fn raw;		// what is recorded is for this, not for a station on the link
 	char to[TL_CALL_LEN];
 	uint32_t pend_len;
 	char pend_who[TL_CALL_LEN + 8];
@@ -554,6 +555,28 @@ bool voice_rec_start(const char *to, char *why, size_t n)
 		V.rec_n = 0;
 		V.cancel = false;
 		V.test_want = false;
+		V.raw = NULL;
+		V.rec_want = true;
+	}
+	app_unlock();
+	if (!free_now)
+		snprintf(why, n, "Something else is still going");
+	return free_now;
+}
+
+bool voice_rec_raw(voice_raw_fn got, int most_s, char *why, size_t n)
+{
+	if (!hw_mic_present()) {
+		snprintf(why, n, "No microphone found");
+		return false;
+	}
+	app_lock();
+	const bool free_now = (V.state == VS_IDLE || V.state == VS_PLAY || V.state == VS_TEST) && !V.rec_want && !V.play_pending;
+	if (free_now) {
+		V.rec_max = ((uint32_t)most_s < VOICE_MAX_S ? (uint32_t)most_s : VOICE_MAX_S) * VOICE_RATE;
+		V.rec_n = 0;
+		V.cancel = V.test_want = false;
+		V.raw = got;
 		V.rec_want = true;
 	}
 	app_unlock();
@@ -872,6 +895,12 @@ static void pack_begin(void)
 	char line[sizeof(V.note)];
 	if (V.pcm_n == 0) {
 		fail = "Nothing heard: try the microphone test";
+	} else if (V.raw) {
+		set_state(VS_PACK);
+		V.raw(V.pcm, V.pcm_n);
+		rec_free();
+		set_state(VS_IDLE);
+		return;
 	} else {
 		V.mode = voice_pick_mode(VOICE.quality, V.pcm_n, companion_fits(V.to), air_to, V.to);
 		if (V.mode < 0) {

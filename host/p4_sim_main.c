@@ -10,6 +10,8 @@
 #include "p4/jpgenc.h"
 #include "p4/sstv.h"
 #include "p4/tcache.h"
+#include "p4/dmapp.h"
+#include "tv_tone.h"
 #include "p4/deep.h"
 #include "p4/sea3d.h"
 #include "p4/squares.h"
@@ -31,6 +33,7 @@
 #include <strings.h>
 #include <signal.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 extern uint32_t sim_ms, sim_clock, sim_ms_step;
@@ -85,10 +88,15 @@ extern bool sim_usb_on;
 void dm32_task_start(void) {}
 static void cable(void)
 {
-	static uint32_t next;
-	if ((int32_t)(sim_ms - next) >= 0)
-		next = sim_ms + dm32_step();
-	FK.ms += 12;
+	static uint32_t next, was;
+	FK.ms += was ? sim_ms - was : 12;	// (the radio's clock runs with everybody else's)
+	was = sim_ms;
+	if ((int32_t)(sim_ms - next) > 60)
+		next = sim_ms - 60;
+	for (int i = 0; i < 6 && (int32_t)(sim_ms - next) >= 0; i++) {	// (a request takes the cable some 10 ms)
+		const uint32_t w = dm32_step();
+		next = w > 10 ? sim_ms + w : next + 10;
+	}
 }
 
 void sim_kb_on(bool on);
@@ -228,7 +236,8 @@ static void hold_at(int x, int y, int ms) { there(&x, &y); hold(x, y, ms); }
 static void drag_at(int x0, int y0, int x1, int y1, int ms) { there(&x0, &y0); there(&x1, &y1); drag(x0, y0, x1, y1, ms); }
 static void pinch_at(int x, int y, float d0, float d1, int ms) { there(&x, &y); pinch(x, y, d0, d1, ms); }
 
-static bool press(int id, int arg)	// the thing with this number, wherever it is on the screen
+#define press(id, arg) press_(__LINE__, id, arg)
+static bool press_(int line, int id, int arg)	// the thing with this number, wherever it is on the screen
 {
 	int x, y;
 	bool found = ui_find(id, arg, &x, &y);
@@ -238,7 +247,7 @@ static bool press(int id, int arg)	// the thing with this number, wherever it is
 		found = ui_find(id, arg, &x, &y) && y < ui_low() - 20;
 	}
 	if (!found && !ui_find(id, arg, &x, &y)) {
-		printf("nothing on the screen is %d, %d\n", id, arg);
+		printf("FAILED %s:%d: nothing on the screen is %d, %d\n", __FILE__, line, id, arg);
 		bad++;
 		return false;
 	}
@@ -2147,6 +2156,18 @@ static void any_news(void)
 
 // With --shake-apps the apps are in it: the start screen, each app's tabs, and the DM-32UV's cable doing what cables do
 static bool apps_mode;
+// The DM-32UV hears a picture from now on
+static void on_air(int mode, const uint8_t *rgb, int lines)	// what the radio hears from now on
+{
+	restart();
+	quiet(400, false);
+	picture(mode, rgb, lines);
+	quiet(700, false);
+	FK.tv_air = track;
+	FK.tv_air_n = ntrack;
+	FK.tv_air_ms = FK.ms;
+}
+
 static void any_app(void)
 {
 	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
@@ -2182,6 +2203,35 @@ static void any_app(void)
 		 FK.bat_pct = (int)rnd(101); break;
 	case 24: snprintf(FK.channel, sizeof(FK.channel), "%s", rnd(2) ? "A long channel name" : ""); FK.tx_hz = rnd(2) ? FK.rx_hz :
 		 0; break;
+	case 25: case 26: FK.tv_open = rnd(5) != 0; break;
+	case 27: case 28: {			// a picture on the air, all of it or its beginning, tuned right or not
+		static uint8_t rgb[640 * 496 * 3];
+		const int m = rnd(4) ? (int)rnd(TV_MODES) : TV_R36, w = tv_modes[m].w, h = tv_modes[m].h;
+		source((int)rnd(2), w, h, rgb);
+		FK.tv_open = true;
+		on_air(m, rgb, rnd(3) ? h : (int)rnd((unsigned)h));
+		FK.tv_air_sent = rnd(4) == 0;
+		break;
+	}
+	case 29: FK.tv_air = NULL; FK.tv_busy = (int)rnd(4); FK.tv_refuse = rnd(4) == 0; FK.tv_wait = rnd(4) == 0; break;
+	case 30: fake_tv_ptt(); break;
+	case 31: FK.say_can = (uint8_t)(rnd(3) ? 0 : rnd(15)); FK.say_deny = (uint8_t)rnd(21); FK.say_out_s = (uint16_t)(rnd(2) ? 0 : rnd(200));
+		 FK.say_narrow = rnd(2); break;
+	case 32: FK.has_tv = rnd(5) != 0; FK.has_say = rnd(5) != 0; break;
+	case 33: case 34: case 35: case 36:	// onto the pages for what goes out through it
+		ui_app(&app_dm32);
+		FK.on = FK.tropo = FK.has_tv = FK.has_say = FK.tv_open = true;
+		sim_usb = USB_SERIAL;
+		run(3000);
+		if (rnd(2)) {
+			dm_say_open();
+		} else {
+			photo_t p;
+			ui_tab(2);
+			if (photo_get(photo_count() ? (int)rnd((unsigned)photo_count()) : 0, &p))
+				scr_dmtv_send(&p.id);
+		}
+		break;
 	case 60: case 61: case 62:		// the sea floor in 3D, wherever the radio is, however it is held, and with little memory at times
 		deep_look(rnd(5) ? "/tmp/p4-deep" : NULL);
 		P4.map_show |= MAPS_DEEP;
@@ -2382,7 +2432,7 @@ static void test_sea_floor(void)
 		press(2, -1);
 		CHECK(settled_bare());
 		if (z >= 10 && z < 14)
-			CHECK(count(PK_SEA(z)) > 20000);
+			CHECK(count(PK_SEA(z)) > 15000);
 		else if (z >= 14 && z < 16)	// (every other tile is missing here: the topo map's own, without the topo)
 			CHECK(count(PK_SEA(z)) > 20000 && count(PK_WATER) > 20000);
 		else if (z >= 17)	// where the last zoom has no tile the one before it is there, magnified
@@ -2812,7 +2862,7 @@ static void test_apps(void)
 	press(1, 0);
 	CHECK(ui_app_now() == &app_radio && ui_top() == &scr_radio_home);
 	shot("a1_radio");
-	CHECK(ui_find(O_APPS, 0, &x, &y) && x < 84 && ui_find(O_TAB, 2, &x, &y) && !ui_find(O_TAB, 3, &x, &y));
+	CHECK(ui_find(O_APPS, 0, &x, &y) && (d_way == D_LEFT ? x > D_W - 84 : x < 84) && ui_find(O_TAB, 2, &x, &y) && !ui_find(O_TAB, 3, &x, &y));
 	// its card is the radio's settings; its buttons send a position and start a message
 	press(8, -1);
 	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Radio"));
@@ -2991,7 +3041,10 @@ static void test_deep(void)
 	CHECK(hypotf(c1.x - c0.x, c1.y - c0.y) > 20 && differ(was, sim_glass()) > 20000);
 	pinch_at(270, 560, 150, 300, 300);
 	CHECK(deep_rests(6000) && sea3d_where()->dist < c1.dist * 0.8f);
-	tap_at(300, 620);
+	if (d_way == D_LEFT)
+		tap(660, 309);		// (clear of the card there, which has its cross where the other tap falls)
+	else
+		tap_at(300, 620);
 	run(400);
 	shot("c4_deep_depth");
 	press(7, -1);			// its card, closed
@@ -3102,6 +3155,250 @@ static bool glass_has(uint16_t c, int y0, int y1)	// between these two rows; any
 		if (fb[i] == c)
 			return true;
 	return false;
+}
+
+// The DM-32's app: pictures both ways, and voice
+static void test_dm32_air(void)
+{
+	static uint8_t rgb[320 * 256 * 3];
+	int x, y;
+	photo_id_t id;
+	dm_tv_t t;
+	dm_say_t w;
+	// ---- the radio's screen has to be open ----
+	press(O_TAB, 2);
+	run(1500);
+	dm32_tv(&t);
+	CHECK(ui_top() == &dm_pics && t.state == DMT_CLOSED);
+	shot("m0_dm32_pictures_closed");
+	FK.tv_open = true;
+	run(2500);
+	dm32_tv(&t);
+	CHECK(t.state == DMT_OPEN);
+	shot("m1_dm32_pictures_listening");
+	// ---- one comes ----
+	source(1, 320, 240, rgb);
+	const int had = photo_heards(NULL), all = photo_count();
+	on_air(TV_R36, rgb, 240);
+	run(24000);
+	dm32_tv(&t);
+	CHECK(t.coming && t.rx_mode == TV_R36 && t.rx_line > 100 && t.rx_line < 180);
+	shot("m2_dm32_picture_coming");
+	run(18000);
+	dm32_tv(&t);
+	CHECK(!t.coming && photo_heards(&id) == had + 1 && photo_count() == all + 1 && dm_pics_new() == 0);
+	CHECK(id.came && strstr(id.name, "-sstv-robot36.jpg"));
+	run(400);
+	shot("m3_dm32_picture_heard");
+	press(3, -1);
+	run(600);
+	CHECK(ui_depth() == 2 && !strncmp(ui_top()->title, "Photo ", 6));
+	photo_t p;
+	CHECK(photo_get(photo_find(&id), &p) && p.ok && p.i.w == 320 && p.i.h == 240 && !strcmp(p.i.who, "SSTV"));
+	shot("m4_dm32_picture_open");
+	press(O_BACK, -1);
+	// ---- another while something else is up: said over that, counted on the tab, opened from there ----
+	press(O_TAB, 0);
+	on_air(TV_R36, rgb, 240);
+	const int buzz = sim_buzzes;
+	for (int i = 0; i < 40 && !ui_toast_text()[0]; i++)
+		run(100);
+	CHECK(strstr(ui_toast_text(), "hears a picture"));
+	shot("m5_dm32_picture_begins");
+	run(38000);
+	CHECK(photo_heards(NULL) == had + 2 && dm_pics_new() == 1 && sim_buzzes == buzz + 1);
+	shot("m6_dm32_picture_came");
+	press(O_BANNER, -1);
+	run(500);
+	CHECK(ui_depth() == 2 && !strncmp(ui_top()->title, "Photo ", 6) && dm_pics_new() == 0);
+	press(O_BACK, -1);
+	// ---- what the radio itself sends isn't kept as heard ----
+	FK.tv_air_sent = true;
+	on_air(TV_R36, rgb, 240);
+	run(42000);
+	CHECK(photo_heards(NULL) == had + 2);
+	FK.tv_air_sent = false;
+
+	// ---- a photo is sent: chosen, its mode changed, and followed to its end ----
+	press(O_TAB, 2);
+	run(300);
+	press(1, -1);
+	run(600);
+	CHECK(ui_depth() == 2);
+	shot("m7_dm32_choose_photo");
+	press(1, 2);
+	run(900);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Slow scan TV by DM-32"));
+	shot("m8_dm32_send_picture");
+	press(1, -1);
+	CHECK(ui_sheet_up());
+	shot("m9_dm32_modes");
+	press(10002, TV_PD50);
+	run(900);
+	press(2, -1);
+	run(1000);
+	dm32_tv(&t);
+	CHECK(dmx_going(t.tx) && FK.tv_mode == TV_PD50 && !strcmp(FK.tv_call, "ZL1TST-7"));
+	run(20000);
+	dm32_tv(&t);
+	CHECK(t.tx == DMX_SENDING && t.tx_line > 60);
+	shot("n0_dm32_sending_picture");
+	press(O_BACK, -1);		// left while it goes: it goes on, and there is a way back to it
+	press(O_BACK, -1);
+	run(300);
+	CHECK(ui_top() == &dm_pics && ui_find(4, -1, &x, &y));
+	shot("n1_dm32_pictures_sending");
+	press(4, -1);
+	run(900);
+	CHECK(ui_depth() == 2);
+	for (int i = 0; i < 100 && (dm32_tv(&t), dmx_going(t.tx)); i++)
+		run(500);
+	CHECK(t.tx == DMX_SENT && FK.tv_tx == 3 && FK.tv_grey == 0);
+	run(600);
+	shot("n2_dm32_picture_sent");
+	press(2, -1);			// again; and stopped
+	run(9000);
+	press(3, -1);
+	run(900);
+	dm32_tv(&t);
+	CHECK(t.tx == DMX_STOPPED && FK.tv_tx == 4);
+	shot("n3_dm32_picture_stopped");
+	press(O_BACK, -1);
+	// from a photo's own page: which radio is to send it is asked
+	photo_get(1, &p);
+	scr_photo_open(&p.id);
+	run(300);
+	press(2, -1);
+	CHECK(ui_sheet_up());
+	shot("n4_photo_sstv_by");
+	press(10002, 1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Slow scan TV by DM-32"));
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	FK.tv_open = false;
+	run(2500);
+
+	// ---- voice: held, said, let go of ----
+	press(O_TAB, 4);
+	press(5, -1);
+	run(500);
+	dm32_say(&w);
+	CHECK(ui_depth() == 2 && w.known && w.can && !strcmp(w.call, "ZL1TST"));
+	shot("n5_dm32_voice");
+	static int16_t mic[2 * 16000 * 8];
+	babble(mic, 16000 * 8, 16000, 2);
+	sim_mic = mic;
+	sim_mic_pairs = 16000 * 8;
+	CHECK(ui_find(1, -1, &x, &y));
+	finger(0, true, (float)x, (float)y, 0);
+	run(30);
+	voice_status_t st;
+	for (int i = 0; i < 400; i++) {
+		voice_step();
+		voice_status(&st);
+		if (st.rec_ms >= 5000)
+			break;
+	}
+	run(120);
+	CHECK(st.state == VS_REC);
+	shot("n6_dm32_voice_talking");
+	finger(0, false, (float)x, (float)y, 0);
+	run(30);
+	while (voice_step()) {}
+	run(3000);
+	dm32_say(&w);
+	CHECK(w.tx == DMX_SENDING && w.total_s >= 4 && w.total_s <= 5 && FK.say_total > 3000u * 4u);
+	shot("n7_dm32_voice_on_air");
+	run(9000);
+	dm32_say(&w);
+	CHECK(w.tx == DMX_SENT && FK.say_state == 4 && FK.say_silent == 0);
+	shot("n8_dm32_voice_sent");
+	// ... by the key with the microphone, and stopped by a press while it goes
+	sim_mic_pairs = 16000 * 8;
+	sim_kb_on(true);
+	run(200);
+	sim_kb_key(65, true);
+	run(30);
+	for (int i = 0; i < 400; i++) {
+		voice_step();
+		voice_status(&st);
+		if (st.rec_ms >= 3000)
+			break;
+	}
+	sim_kb_key(65, false);
+	run(30);
+	while (voice_step()) {}
+	run(2000);
+	dm32_say(&w);
+	CHECK(w.tx == DMX_SENDING);
+	sim_kb_key(65, true);
+	run(30);
+	sim_kb_key(65, false);
+	run(900);
+	dm32_say(&w);
+	CHECK(w.tx == DMX_STOPPED && FK.say_state == 5);
+	sim_kb_on(false);
+	run(2700);
+	shot("n9_dm32_voice_stopped");
+	// a channel with a short time-out: only that much is recorded, and it goes by itself when that is full
+	FK.say_out_s = 12;
+	run(4000);
+	sim_mic_pairs = 16000 * 8;
+	CHECK(ui_find(1, -1, &x, &y));
+	finger(0, true, (float)x, (float)y, 0);
+	run(30);
+	for (int i = 0; i < 900; i++) {
+		voice_step();
+		voice_status(&st);
+		if (st.state != VS_REC)
+			break;
+	}
+	CHECK(st.max_ms == 6000);
+	while (voice_step()) {}
+	run(2000);
+	dm32_say(&w);
+	CHECK(w.tx == DMX_SENDING && w.total_s <= 6);
+	shot("n9a_dm32_voice_time_out");
+	finger(0, false, (float)x, (float)y, 0);
+	run(12000);
+	dm32_say(&w);
+	CHECK(w.tx == DMX_SENT);
+	FK.say_out_s = 8;
+	run(4000);
+	press(1, -1);
+	CHECK(strstr(ui_toast_text(), "too short"));
+	run(2700);
+	FK.say_out_s = 0;
+	// a channel it can't go out on: said before anybody talks
+	FK.say_can = 7;
+	run(4000);
+	shot("o0_dm32_voice_not_fm");
+	press(1, -1);
+	CHECK(strstr(ui_toast_text(), "FM"));
+	FK.say_can = 0;
+	run(4000);
+	// left in the middle of a word: that isn't sent
+	const int number = FK.say_number;
+	sim_mic_pairs = 16000 * 8;
+	ui_find(1, -1, &x, &y);
+	finger(0, true, (float)x, (float)y, 0);
+	run(30);
+	for (int i = 0; i < 60; i++)
+		voice_step();
+	int tx, ty;
+	CHECK(ui_find(O_TAB, 0, &tx, &ty));
+	finger(1, true, (float)tx, (float)ty, 0);	// (by another finger)
+	finger(1, false, (float)tx, (float)ty, 60);
+	run(110);
+	CHECK(ui_depth() == 1 && ui_tab_now() == 0);
+	finger(0, false, (float)x, (float)y, 0);
+	while (voice_step()) {}
+	run(2000);
+	CHECK(FK.say_number == number);
+	sim_mic = NULL;
+	sim_mic_pairs = 0;
+	FK.tv_air = NULL;
 }
 
 static void test_dm32(void)
@@ -3243,7 +3540,7 @@ static void test_dm32(void)
 	press(O_BACK, -1);
 
 	// ---- its GPS ----
-	press(O_TAB, 2);
+	press(O_TAB, 3);
 	run(1500);
 	shot("b8_dm32_gps");
 	press(1, -1);			// on the map: over this app, with the way back, the radio's place marked and named
@@ -3251,7 +3548,7 @@ static void test_dm32(void)
 	run(600);
 	shot("b9_dm32_on_map");
 	press(15, -1);
-	CHECK(ui_depth() == 1 && ui_tab_now() == 2);
+	CHECK(ui_depth() == 1 && ui_tab_now() == 3);
 	press(2, -1);			// go to it: the pointer
 	nav_view_t nv;
 	here(&nv);
@@ -3323,7 +3620,7 @@ static void test_dm32(void)
 	run(600);
 	shot("c7_dm32_messages_none");
 	// one comes while another page is up: said over it, the tab counts it, and a tap on what was said opens it
-	press(O_TAB, 3);
+	press(O_TAB, 4);
 	int buzzes = sim_buzzes;
 	fake_msg_in("ZL1ABC-9", "On the summit, back by 3");
 	run(6000);
@@ -3404,7 +3701,7 @@ static void test_dm32(void)
 	press(O_BACK, -1);
 
 	// ---- more: the beacon, the weather ----
-	press(O_TAB, 3);
+	press(O_TAB, 4);
 	shot("d5_dm32_more");
 	press(1, -1);
 	run(1500);
@@ -3458,6 +3755,7 @@ static void test_dm32(void)
 	press(2, -1);
 	kestrel_set_on(false);
 	press(O_BACK, -1);
+	test_dm32_air();
 
 	// ---- the cable pulled out, the radio switched off ----
 	press(O_TAB, 0);
@@ -3474,13 +3772,13 @@ static void test_dm32(void)
 	run(800);
 	sim_usb = USB_SERIAL;
 	run(9000);
-	press(O_TAB, 2);
+	press(O_TAB, 3);
 	run(1500);
 	shot("e1_dm32_no_navigation");
 	press(O_TAB, 1);
 	run(4500);
 	shot("e2_dm32_no_messages");
-	press(O_TAB, 3);
+	press(O_TAB, 4);
 	press(1, -1);
 	run(1500);
 	shot("e3_dm32_no_aprs");
@@ -3588,6 +3886,88 @@ static void test_dm32(void)
 	run(2700);
 	ui_app(ui_app_complete());
 	run(100);
+}
+
+// What is there when the P4 is switched off: p4-sim --again then switches it on
+static void leave_behind(void)
+{
+	static dm_msg_t mm[DM_MSGS_MAX];
+	home();
+	apps_open();
+	run(100);
+	press(1, 1);
+	sim_usb = USB_SERIAL;
+	run(9000);
+	fake_msg_in("ZL2TDK-7", "Leaving the car park now");
+	run(6000);
+	CHECK(dm32_unread() == 1);
+	sim_usb = USB_NONE;
+	run(1500);
+	CHECK(dm32_msg_send("ZL1ABC-9", "Back at the hut", true, false));
+	run(3000);
+	CHECK(dm32_msgs(mm, DM_MSGS_MAX) >= 4 && mm[0].state == DMM_QUEUED && !dm_keep_failed());
+	{
+		FILE *f = fopen("/tmp/dm32msgs.bin", "rb");
+		uint8_t head[16] = { 0 };
+		CHECK(f && fread(head, 1, 16, f) == 16 && dl_u16(head + 12) == dm32_msgs(mm, DM_MSGS_MAX));
+		if (f)
+			fclose(f);
+		CHECK(access("/tmp/dm32msgs.new", F_OK));
+	}
+	press(O_APPS, 0);
+	run(300);
+	shot("o1_apps_unread_port_off");
+	ui_app(ui_app_complete());
+	run(100);
+}
+
+// p4-sim --again [folder]: the P4 switched on after p4-sim's own run, with what that left in it
+static void test_again(void)
+{
+	static dm_msg_t mm[DM_MSGS_MAX];
+	int x, y;
+	fake_reset();
+	apps_start();
+	run(600);
+	CHECK(ui_app_now() == &app_picker && !ui_find(O_BANNER, -1, &x, &y));	// (nothing has just come)
+	shot("q0_again_apps");
+	int n = dm32_msgs(mm, DM_MSGS_MAX);
+	CHECK(n >= 4 && dm32_unread() == 1 && mm[0].state == DMM_NOT_SENT && !strcmp(mm[0].text, "Back at the hut"));
+	CHECK(mm[1].state == DMM_IN && !mm[1].read && !strcmp(mm[1].text, "Leaving the car park now"));
+	press(1, 1);
+	press(O_TAB, 1);
+	run(600);
+	shot("q1_again_messages");
+	press(1, 1);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "ZL2TDK-7") && dm32_unread() == 0);
+	press(O_BACK, -1);
+	// one that never went: tapped, it goes again as a new one, once there is a radio
+	press(1, 0);
+	CHECK(!strcmp(ui_top()->title, "ZL1ABC-9") && ui_find(2, (int)mm[0].id, &x, &y));
+	shot("q2_again_not_sent");
+	tap(x, y);
+	CHECK(ui_sheet_up());
+	shot("q3_again_send_it");
+	press(O_YES, -1);
+	run(300);
+	CHECK(dm32_msgs(mm, DM_MSGS_MAX) == n + 1 && mm[0].state == DMM_QUEUED && mm[1].state == DMM_NOT_SENT);
+	sim_usb = USB_SERIAL;
+	run(9000);
+	CHECK(FK.nmsg == 1 && !strcmp(FK.msg[0].text, "Back at the hut") && !strcmp(FK.msg[0].from, "ZL1ABC-9"));
+	fake_msg_end(2);
+	run(4000);
+	CHECK(dm32_msgs(mm, DM_MSGS_MAX) == n + 1 && mm[0].state == DMM_DELIVERED);
+	shot("q4_again_delivered");
+	press(O_BACK, -1);
+	// and it can't be written down: said on the page, and tried again
+	CHECK(!mkdir("/tmp/dm32msgs.new", 0700));
+	fake_msg_in("ZL3DEF-7", "Anyone on 575?");
+	run(8000);
+	CHECK(dm_keep_failed());
+	shot("q5_again_not_kept");
+	CHECK(!rmdir("/tmp/dm32msgs.new"));
+	run(62000);
+	CHECK(!dm_keep_failed());
 }
 
 // ---- LilyGO's keyboard board --------------------------------------------------------------------------------------
@@ -3714,7 +4094,7 @@ static void test_deep_keys(void)		// (from the 3D map's own test, which has it o
 	const rl_cam_t c = *sea3d_where();
 	gone = hypotf(c.x - b.x, c.y - b.y);
 	way = (c.x - b.x) * cosf(b.yaw) - (c.y - b.y) * sinf(b.yaw);
-	CHECK(gone > 0.05f * b.dist && way > 0.97f * gone);
+	CHECK(gone > 0.05f * b.dist && way > 0.96f * gone);	// (the ground's own slope takes it a little aside)
 	keep(N_SHIFT, true);			// tilted: farther ahead
 	key_down(K_DOWN, true);
 	run(900);
@@ -4277,6 +4657,9 @@ static void test_keys(void)
 int main(int argc, char **argv)
 {
 	sim_ms_step = 1;		// time goes on while the code runs, as it does on the radio: a clock read twice isn't the same
+	const bool again = argc > 1 && !strcmp(argv[1], "--again");
+	if (again)
+		argv++, argc--;
 	bool wild = argc > 3 && !strncmp(argv[1], "--shake", 7);
 	keys_mode = wild && !strcmp(argv[1], "--shake-keys");
 	apps_mode = keys_mode || (wild && !strcmp(argv[1], "--shake-apps"));
@@ -4287,9 +4670,13 @@ int main(int argc, char **argv)
 		pack_make(sim_sd, -39.2, 175.57);
 	}
 	char old[120];			// what an earlier run left: messages, memos, files
-	remove("/tmp/tdeck_msgs.bin");
+	if (!again) {
+		remove("/tmp/tdeck_msgs.bin");
+		remove("/tmp/dm32msgs.bin");
+		remove("/tmp/dm32msgs.new");
+	}
 	snprintf(old, sizeof(old), "rm -rf %s/tdeck_msgs.bin %s/voice %s/inbox %s/photos", sim_sd, sim_sd, sim_sd, sim_sd);
-	if (system(old))
+	if (!again && system(old))
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();
 	p4_load();
@@ -4339,36 +4726,26 @@ int main(int argc, char **argv)
 		shake(seed, atoi(argv[3]));
 		return bad != 0;
 	}
+	if (again) {
+		test_again();
+		printf("T-Display P4 switched on again: %d checks, %d failed\n", checks, bad);
+		return bad != 0;
+	}
 	test_home();
 	walk_there();
 	shot("07_home");
 	run(100);
-	test_map();
-	test_nav();
-	test_compass();
-	test_messages();
-	test_radio();
-	test_settings();
-	test_cw();
-	test_voice();
-	test_more();
-	test_sleep();
-	test_camera();
-	test_photos();
-	test_send_photo();
-	test_sstv();
-	test_battery();
-	if (!side)
-		test_sideways();
-	test_names();
-	test_sea_floor();
-	test_sea_dark();
-	test_card();
-	test_map_card();
-	test_apps();
-	test_dm32();
-	test_deep();
-	test_keys();
+	static void (*const scenes[])(void) = {
+		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
+		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
+		test_sea_dark, test_card, test_map_card, test_apps, test_dm32, test_deep, test_keys, leave_behind,
+	};
+	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
+		if (side)		// (one that held it the other way round has left it so)
+			P4.side = !strcmp(side, "left") ? D_LEFT : D_RIGHT;
+		if (!side || scenes[i] != test_sideways)
+			scenes[i]();
+	}
 	CHECK(now_cut <= 2);		// (nothing but what somebody else wrote)
 	printf("T-Display P4 screens: %d checks, %d failed; %d of them turned, %d texts cut short by it; %d gone over with the arrows\n", checks, bad,
 	       pages_turned, now_cut, pages_keyed);

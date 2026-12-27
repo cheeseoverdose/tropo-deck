@@ -11,7 +11,7 @@ Ham radio and maps firmware for LilyGO's 70 cm radios, the third part of **Tropo
 | [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi) | A Raspberry Pi beside the DM-32UV, run from a phone, an iPad or a computer |
 | **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands, LINZ's aerial photos and a sea-floor map of the east Coromandel, navigation, APRS messages, voice memos, stations and weather |
 | **Tropo Beam** (this, another build) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`) |
-| **Tropo P4** (this, another build) | The LilyGO T-Display P4 (TFT screen, SX1262, 400-520 MHz): all of Tropo Deck on a 4-inch touch screen, with a camera whose photos go on the map and to other stations, a compass, a CW tone and an iambic keyer. It starts on a choice of apps: everything in one, or one each for the radio inside, for GPS and maps, and for a DM-32UV on its USB socket, the first of what Tropo Pi does with one. Held sideways every screen turns, and with LilyGO's keyboard board on it all of them work from the keys (`docs/t-display-p4.md`) |
+| **Tropo P4** (this, another build) | The LilyGO T-Display P4 (TFT screen, SX1262, 400-520 MHz): all of Tropo Deck on a 4-inch touch screen, with a camera whose photos go on the map and to other stations, a compass, a CW tone and an iambic keyer. It starts on a choice of apps: everything in one, or one each for the radio inside, for GPS and maps, and for a DM-32UV on its USB socket: messages, slow scan TV both ways, voice on FM, its GPS, waypoints and beacon. Held sideways every screen turns, and with LilyGO's keyboard board on it all of them work from the keys (`docs/t-display-p4.md`) |
 
 All of them share one 70 cm channel. A short **speed header** opens every transmission and says how fast the
 sender's radio can go, and the receiving radio picks the speed for the next one. So each pair runs as fast as both
@@ -36,7 +36,7 @@ ESP-IDF v5.5.7 without a warning, which `.github/workflows/build.yml` checks on 
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
 | Voice memos (T-Deck, T-Display P4) | hold the trackball down, or the button on the P4's screen, and talk: up to 30 s of speech goes to a station over the link as a small Codec2 file, and a radio with a speaker plays the one it gets (`docs/voice.md`). Store and forward, not a live channel; a T-Beam or a Tropo Pi keeps a memo as a file. The microphones and the speakers have not been tried on a real radio yet |
 | Photos (T-Display P4) | taken with the board's camera, with the time, the place and the callsign in the file; on the map, in the message threads, and sent to any station as an ordinary file, packed small enough for the link; other stations' JPEG files shown the same way (`docs/t-display-p4.md`). The camera hasn't been tried on a real board yet |
-| Slow scan TV (T-Display P4) | a photo sent as Martin 1, Scottie 1, PD 90 or Robot 36 for a receiver on upper sideband with an SSTV program; sending only. The tones pass their tests on a computer, not yet on a radio |
+| Slow scan TV (T-Display P4) | a photo sent as Martin 1, Scottie 1, PD 90 or Robot 36 for a receiver on upper sideband with an SSTV program; sending only. With a DM-32UV on the USB socket, on FM, both ways, in color, in eleven modes. The tones pass their tests on a computer, not yet on a radio |
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it or send it a voice memo; DM-32UVs marked as shared-level only |
 | Weather | the APRS weather stations heard, the nearest within 30 km (a Tropo Pi's Kestrel among them), on Home and the Weather page |
 | Kestrel (T-Deck, T-Display P4) | a Kestrel DROP read over Bluetooth every 15 s (`docs/bluetooth.md`) as the radio's own weather, and in its position beacon when you turn that on |
@@ -49,8 +49,8 @@ ESP-IDF v5.5.7 without a warning, which `.github/workflows/build.yml` checks on 
 
 Not yet: picking a file to send on the radio's own screen (the phone app sends them; the P4 has its photos there), mail
 over the link, the elevation page, CW's tone from the T-Deck's own speaker, live voice, voice on the phone page (which
-is what would give the T-Beam voice), SSTV from the T-Deck and the T-Beam. DMR and FM voice can't be done, nor can SSTV
-be received: the radio chip doesn't do FM audio, and gives no sound of what it hears.
+is what would give the T-Beam voice), SSTV from the T-Deck and the T-Beam. DMR and FM voice can't be done with these
+boards' own radio, nor can SSTV be received: the chip doesn't do FM audio, and gives no sound of what it hears.
 
 ## Flash it (Windows, Chrome or Edge)
 

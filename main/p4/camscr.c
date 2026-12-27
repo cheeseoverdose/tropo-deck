@@ -414,6 +414,7 @@ enum { G_PHOTO = 1, G_TAKE };
 #define CELLS 60
 static photo_id_t cell[CELLS];		// those on the screen as they were drawn: the list moves when one comes
 static char grid_for[TL_CALL_LEN], grid_title[40];
+static void (*grid_pick)(const photo_id_t *id);	// ... or one of them is wanted for this
 
 static void day_name(char *b, size_t n, uint32_t day, uint32_t today)
 {
@@ -503,7 +504,9 @@ static void grid_tap(scr_t *s, int id, int arg)
 	if (id == UI_ACT0 || id == G_TAKE) {
 		scr_camera_open(grid_for[0] ? grid_for : NULL);
 	} else if (id == G_PHOTO && arg < CELLS) {
-		if (grid_for[0])
+		if (grid_pick)
+			grid_pick(&cell[arg]);
+		else if (grid_for[0])
 			scr_photo_send(&cell[arg], grid_for);
 		else
 			scr_photo_open(&cell[arg]);
@@ -518,8 +521,17 @@ static void grid_tick(scr_t *s)
 
 static void grid_show(scr_t *s) { (void)s; photo_look(); }
 
+void scr_photos_pick(const char *title, void (*cb)(const photo_id_t *id))
+{
+	scr_photos_open(NULL);
+	snprintf(grid_title, sizeof(grid_title), "%s", title);
+	grid.title = grid_title;
+	grid_pick = cb;
+}
+
 void scr_photos_open(const char *to)
 {
+	grid_pick = NULL;
 	snprintf(grid_for, sizeof(grid_for), "%s", to ? to : "");
 	if (to)
 		snprintf(grid_title, sizeof(grid_title), "Photo for %s", to);
@@ -568,8 +580,8 @@ static void one_draw(scr_t *s)
 	}
 	// when and by whom, where, and how big
 	fmt_when(d, sizeof(d), p.when);
-	if (p.id.came)
-		snprintf(b, sizeof(b), "%s%s", p.i.who[0] ? "From " : "Received", p.i.who);
+	if (p.id.came)			// (slow scan TV doesn't say whose it is, but in the picture itself)
+		snprintf(b, sizeof(b), "%s%s", !strcmp(p.i.who, "SSTV") ? "Heard as " : p.i.who[0] ? "From " : "Received", p.i.who);
 	else
 		snprintf(b, sizeof(b), "Taken here");
 	d_text_fit(&f28, UI_SIDE, y, UI_W, p.when ? d : "No date", th.fg);
@@ -636,6 +648,28 @@ static void one_delete(void *c)
 	}
 }
 
+// As slow scan TV: by the P4's own radio, or by the DM-32UV when one answers on the cable
+static photo_id_t tv_pic;
+static void tv_by(int i, void *c)
+{
+	(void)c;
+	if (i)
+		scr_dmtv_send(&tv_pic);
+	else
+		scr_sstv_open(&tv_pic);
+}
+static void photo_as_tv(const photo_id_t *id)
+{
+	static const mitem_t it[2] = { { IC_STATIONS, "The P4's own radio", "70 cm, for receivers on upper sideband", 0 },
+				       { IC_HANDHELD, "The DM-32", "FM, on the channel it is on", 0 } };
+	if (!dm32_app_ready()) {
+		scr_sstv_open(id);
+		return;
+	}
+	tv_pic = *id;
+	ui_menu("Slow scan TV", "Which radio is to send it?", it, 2, tv_by, NULL);
+}
+
 static void one_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
@@ -645,7 +679,7 @@ static void one_tap(scr_t *s, int id, int arg)
 		return;
 	switch (id) {
 	case O_SEND: scr_photo_send(&pic, NULL); break;
-	case O_TV: scr_sstv_open(&pic); break;
+	case O_TV: photo_as_tv(&pic); break;
 	case O_MAP: scr_map_photo(&pic); break;
 	case O_GO:
 		app_lock();

@@ -4,12 +4,14 @@
 // The DM-32UV on its programming cable (main/dm32_link.c, main/dm32.c) against a radio made up here (fake_dm32.c):
 // the frames and their check, answers that come late, garbled, in pieces or not at all, and then the service: finding
 // the radio, what it says of itself, its waypoints by the hundred, the APRS messages to and fro, the beacon, the
-// weather, and the cable pulled out or the radio switched off in the middle of each.
+// weather, pictures (slow scan TV) and voice both sent and, for pictures, heard; and the cable pulled out or the radio
+// switched off in the middle of each.
 //
 //   test_dm32 [navSim]   navSim: Tropo's own tests/host/navSim, the radio's real navigation behind its real debug
 //                        link, on a pipe: the same client reads it, when its path is given
 #include "dm32.h"
 #include "fake_dm32.h"
+#include "tv_tone.h"
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +45,10 @@ static int p_read(void *c, uint8_t *b, int max, uint32_t wait)
 	int n = fake_take(b, max < chunk ? max : chunk);
 	if (!n)
 		tick(wait ? wait : 1);
+	static int part;
+	part += n;			// 115200 baud
+	tick((uint32_t)part / 11u);
+	part %= 11;
 	return n;
 }
 
@@ -566,7 +572,7 @@ static void test_msgs(void)
 		on += M[i].on_radio;
 	CHECK(n == before + 1 && on == FK.nmsg && M[0].state == DMM_SENT);
 	// more than this side keeps: the oldest go
-	for (int i = 0; i < 80; i++) {
+	for (int i = 0; i < DM_MSGS_MAX + 16; i++) {
 		char t[40];
 		snprintf(t, sizeof(t), "Flood %d", i);
 		fake_msg_in("ZL6MNO", t);
@@ -574,7 +580,7 @@ static void test_msgs(void)
 	}
 	run(5000);
 	n = dm32_msgs(M, DM_MSGS_MAX);
-	CHECK(n == DM_MSGS_MAX && !strcmp(M[0].text, "Flood 79") && !strcmp(M[DM_MSGS_MAX - 1].text, "Flood 16"));
+	CHECK(n == DM_MSGS_MAX && !strcmp(M[0].text, "Flood 215") && !strcmp(M[DM_MSGS_MAX - 1].text, "Flood 16"));
 	// eight of ours may wait, not nine
 	FK.msg_pending = true;
 	for (int i = 0; i < 8; i++)
@@ -718,6 +724,452 @@ static uint32_t rnd(void)
 {
 	rnd_state = rnd_state * 1664525u + 1013904223u;
 	return rnd_state >> 8;
+}
+
+// ---- Pictures -----------------------------------------------------------------------------------------------------
+static dm_tv_t P;
+static void see(void) { dm32_tv(&P); }
+static uint8_t shot[640 * 496 * 3];		// what is sent
+static double off_by(int m)		// how far what the radio took of it is from it: each scan's dots beside the picture's
+{
+	static const struct { uint8_t n; struct { uint8_t line; char what; uint16_t dots; } s[4]; uint8_t per; } lay[TV_MODES] = {
+		{ 2, { { 0, 'Y', 320 }, { 0, 'c', 160 } }, 1 }, { 3, { { 0, 'Y', 320 }, { 0, 'r', 160 }, { 0, 'b', 160 } }, 1 },
+		{ 3, { { 0, 'G', 320 }, { 0, 'B', 320 }, { 0, 'R', 320 } }, 1 }, { 3, { { 0, 'G', 240 }, { 0, 'B', 240 }, { 0, 'R', 240 } }, 1 },
+		{ 3, { { 0, 'G', 320 }, { 0, 'B', 320 }, { 0, 'R', 320 } }, 1 }, { 3, { { 0, 'G', 320 }, { 0, 'B', 320 }, { 0, 'R', 320 } }, 1 },
+		{ 3, { { 0, 'G', 320 }, { 0, 'B', 320 }, { 0, 'R', 320 } }, 1 },
+		{ 4, { { 0, 'Y', 320 }, { 0, 'r', 160 }, { 0, 'b', 160 }, { 1, 'Y', 320 } }, 2 },
+		{ 4, { { 0, 'Y', 320 }, { 0, 'r', 160 }, { 0, 'b', 160 }, { 1, 'Y', 320 } }, 2 },
+		{ 4, { { 0, 'Y', 480 }, { 0, 'r', 240 }, { 0, 'b', 240 }, { 1, 'Y', 480 } }, 2 },
+		{ 4, { { 0, 'Y', 640 }, { 0, 'r', 320 }, { 0, 'b', 320 }, { 1, 'Y', 640 } }, 2 },
+	};
+	const int w = tv_modes[m].w, h = tv_modes[m].h;
+	const uint8_t *g = FK.tv_got;
+	double all = 0;
+	long n = 0;
+	for (int p = 0; p * lay[m].per < h; p++)
+		for (int s = 0; s < lay[m].n; s++)
+			for (int i = 0; i < lay[m].s[s].dots; i++) {
+				const int k = i % 4, v = k == 0 ? g[0] >> 2 : k == 1 ? (g[0] & 3) << 4 | g[1] >> 4 : k == 2 ? (g[1] & 15) << 2 | g[2] >> 6 : g[2] & 63;
+				const int y = p * lay[m].per + lay[m].s[s].line, x = (i * 2 + 1) * w / (2 * lay[m].s[s].dots);
+				const int what = lay[m].s[s].what == 'c' ? (y & 1 ? 'b' : 'r') : lay[m].s[s].what;
+				all += fabs(v * 255.0 / 63 - part(shot, w, h, x, y, what));
+				n++;
+				g += k == 3 ? 3 : 0;
+			}
+	return g == FK.tv_got + FK.tv_total ? all / (double)n : 999;
+}
+static uint8_t *copy_of(const uint8_t *rgb, size_t n)
+{
+	uint8_t *c = malloc(n);
+	memcpy(c, rgb, n);
+	return c;
+}
+static bool send_shot(int m)
+{
+	return dm32_tv_send(copy_of(shot, (size_t)tv_modes[m].w * tv_modes[m].h * 3), m, "zl1tst-7");
+}
+static uint8_t *came;
+static int came_w, came_h, came_mode, ncame;
+static bool came_sent, came_whole;
+static void has_come(uint8_t *rgb, int w, int h, int mode, bool sent, bool whole)
+{
+	free(came);
+	came = rgb, came_w = w, came_h = h, came_mode = mode, came_sent = sent, came_whole = whole;
+	ncame++;
+}
+
+static void test_tv(void)
+{
+	fresh();
+	dm32_tv_got(has_come);
+	run(2500);
+	see();
+	CHECK(P.state == DMT_CLOSED && !P.coming && P.tx == DMX_NONE);
+	source(1, 320, 256, shot);
+	CHECK(!send_shot(TV_M1));		// (and what it was given is freed)
+	FK.tv_open = true;
+	run(2500);
+	see();
+	CHECK(P.state == DMT_OPEN && P.rx == 3);
+	int asked = FK.seen[DL_SSTV];
+	run(5000);
+	CHECK(FK.seen[DL_SSTV] - asked > 35 && FK.seen[DL_SSTV] - asked < 60);
+	// every mode: all of it is there in time, and it is the picture
+	for (int m = 0; m < TV_MODES; m++) {
+		const tv_mode_t *t = &tv_modes[m];
+		source(1, t->w, t->h, shot);
+		const uint32_t t0 = t_ms;
+		CHECK(send_shot(m) && !send_shot(m));
+		int views = FK.seen[DL_GET_VIEW] + FK.seen[DL_NAV], states = 0;
+		for (see(); dmx_going(P.tx) && t_ms - t0 < 400000; see()) {
+			states |= 1 << P.tx;
+			run(200);
+		}
+		CHECK(P.tx == DMX_SENT && !P.tx_why[0] && FK.tv_tx == 3 && FK.tv_grey == 0 && FK.tv_mode == m && !strcmp(FK.tv_call, "ZL1TST-7"));
+		CHECK(states & 1 << DMX_STARTING && states & 1 << DMX_SENDING && t_ms - t0 > t->ms && t_ms - t0 < t->ms + 9000);
+		CHECK(off_by(m) < 3.5);
+		CHECK(P.tx_line >= t->h - 4 && P.tx_lines == t->h);
+		CHECK(FK.seen[DL_GET_VIEW] + FK.seen[DL_NAV] - views > (int)(t->ms / 10000u));	// (and the radio was asked how it is meanwhile)
+		dm32_tv_seen();
+		see();
+		CHECK(P.tx == DMX_NONE);
+		run(3000);
+	}
+	// the radio is still busy with what it heard; then for good
+	source(1, 320, 240, shot);
+	FK.tv_busy = 4;
+	CHECK(send_shot(TV_R36));
+	run(3000);
+	see();
+	CHECK(P.tx == DMX_SENDING && FK.tv_tx == 2);
+	dm32_tv_cancel();
+	run(600);
+	see();
+	CHECK(P.tx == DMX_STOPPED && !strcmp(P.tx_why, "Stopped") && FK.tv_tx == 4);
+	FK.tv_busy = 1000;
+	CHECK(send_shot(TV_R36));
+	run(9000);
+	see();
+	CHECK(P.tx == DMX_FAILED && strstr(P.tx_why, "busy"));
+	// stopped before it has begun; and at once
+	CHECK(send_shot(TV_R36));
+	run(300);
+	dm32_tv_cancel();
+	run(300);
+	see();
+	CHECK(P.tx == DMX_STOPPED);
+	CHECK(send_shot(TV_R36));
+	dm32_tv_cancel();
+	see();
+	CHECK(P.tx == DMX_STOPPED);
+	FK.tv_busy = 0;
+	run(300);
+	// a channel it may not send on; one that isn't clear; PTT; its screen closed meanwhile
+	FK.tv_refuse = true;
+	CHECK(send_shot(TV_R36));
+	run(4000);
+	see();
+	CHECK(P.tx == DMX_FAILED && strstr(P.tx_why, "channel"));
+	FK.tv_refuse = false;
+	FK.tv_wait = true;
+	CHECK(send_shot(TV_R36));
+	run(6000);
+	see();
+	CHECK(P.tx == DMX_WAITING);
+	FK.tv_wait = false;
+	run(1000);
+	see();
+	CHECK(P.tx == DMX_SENDING);
+	fake_tv_ptt();
+	run(300);
+	see();
+	CHECK(P.tx == DMX_STOPPED && strstr(P.tx_why, "PTT"));
+	FK.tv_open = false;
+	CHECK(send_shot(TV_R36));
+	run(500);
+	see();
+	CHECK(P.tx == DMX_FAILED && strstr(P.tx_why, "Tools > SSTV"));
+	run(2500);
+	see();
+	CHECK(P.state == DMT_CLOSED && !send_shot(TV_R36));
+	FK.tv_open = true;
+	run(2500);
+	// answers lost and garbled on the way: some of it may go out grey, the rest is where it should be
+	source(1, 320, 256, shot);
+	CHECK(send_shot(TV_S2));
+	for (int i = 0; i < 12; i++) {
+		run(4000);
+		if (i % 3 == 0)
+			FK.garble = 1;
+		else if (i == 4)
+			FK.drop = 1;
+		else if (i == 7)
+			FK.stale = 1;
+	}
+	run(40000);
+	see();
+	CHECK(P.tx == DMX_SENT && FK.tv_tx == 3 && FK.tv_grey < 16 && off_by(TV_S2) < 4);
+	CHECK(!FK.tv_grey == !P.tx_why[0]);
+	// the cable is pulled out in the middle; the radio is switched off
+	for (int k = 0; k < 2; k++) {
+		CHECK(send_shot(TV_S2));
+		run(9000);
+		see();
+		CHECK(P.tx == DMX_SENDING);
+		if (k)
+			FK.on = false;
+		else
+			cable = DMC_NONE;
+		run(5000);
+		see();
+		CHECK(P.tx == DMX_FAILED && strstr(P.tx_why, "answering") && P.state == DMT_UNKNOWN);
+		CHECK(!send_shot(TV_S2));
+		FK.on = true;
+		FK.tv_host = false;
+		cable = DMC_SERIAL;
+		run(9000);
+		see();
+		CHECK(P.state == DMT_OPEN);
+	}
+
+	// heard: with all of the radio's other business going on, and a list of five hundred waypoints read
+	fake_wpts(500);
+	static const uint8_t hm[4] = { TV_M1, TV_R36, TV_PD120, TV_S2 };
+	for (int k = 0; k < 4; k++) {
+		const int m = hm[k], w = tv_modes[m].w, h = tv_modes[m].h;
+		static uint8_t live[320 * 256 * 3];
+		int lw = 0, lh = 0, saw = 0;
+		source(1, w, h, shot);
+		restart();
+		quiet(800, false);
+		picture(m, shot, h);
+		quiet(900, false);
+		const int before = ncame;
+		see();
+		const uint32_t begun = P.begun, done = P.pictures;
+		CHECK(!dm32_tv_live(live, &lw, &lh));
+		FK.tv_air = track;
+		FK.tv_air_n = ntrack;
+		FK.tv_air_ms = FK.ms;
+		FK.tv_air_sent = k == 1;
+		FK.tv_lost = 0;
+		dm32_lists_read();
+		dm32_watch(k & 1 ? DMW_TV : DMW_NONE);
+		for (uint32_t t = 0; t < ntrack / 4 + 3000; t += 100) {
+			run(100);
+			see();
+			if (P.coming && P.rx_line > h / 4 && !saw) {
+				saw = 1;
+				CHECK(P.rx_mode == m && P.rx_sent == (k == 1) && P.rx_lines == (m == TV_PD120 ? 248 : h) && P.begun == begun + 1);
+				CHECK(dm32_tv_live(live, &lw, &lh) && lw == 320 && lh == (m == TV_PD120 ? 248 : h));
+				double d = 0;
+				for (int i = 0; i < 320 * 40 * 3; i++)
+					d += m == TV_PD120 ? 0 : abs(live[i] - shot[i]);
+				CHECK(d / (320 * 40 * 3) < 6);
+			}
+		}
+		CHECK(saw && ncame == before + 1 && P.pictures == done + 1 && P.last_mode == m && !P.coming);
+		CHECK(FK.tv_lost == 0);
+		if (ncame == before + 1) {
+			double d = 0;
+			for (int i = 0; i < w * h * 3; i++)
+				d += abs(came[i] - shot[i]);
+			CHECK(came_w == w && came_h == h && came_mode == m && came_whole && came_sent == (k == 1) && d / (w * h * 3) < 4);
+		}
+		uint32_t ls;
+		CHECK(dm32_lists_state(&ls) == DML_READ);
+	}
+	// its screen is closed in the middle of one, or the cable comes out: what there was is kept
+	for (int k = 0; k < 2; k++) {
+		const int before = ncame;
+		source(1, 320, 256, shot);
+		restart();
+		picture(TV_PD50, shot, 256);
+		FK.tv_air_ms = FK.ms;
+		FK.tv_air = track;
+		FK.tv_air_n = ntrack;
+		run(30000);
+		if (k)
+			cable = DMC_NONE;
+		else
+			FK.tv_open = false;
+		run(1500);
+		CHECK(ncame == before + 1 && !came_whole && came_h > 120 && came_h < 170);
+		cable = DMC_SERIAL;
+		FK.tv_open = true;
+		FK.tv_air = NULL;
+		run(8000);
+	}
+	// nobody wants it any more in the middle of one; and it is wanted again
+	FK.tv_air_ms = FK.ms;
+	FK.tv_air = track;
+	run(20000);
+	dm32_want(false);
+	run(1000);
+	see();
+	CHECK(P.state == DMT_UNKNOWN && !P.coming);
+	FK.tv_air = NULL;
+	dm32_want(true);
+	run(6000);
+	see();
+	CHECK(P.state == DMT_OPEN);
+	// a firmware without it isn't asked again
+	FK.has_tv = false;
+	run(5000);
+	see();
+	asked = FK.seen[DL_SSTV];
+	run(20000);
+	CHECK(P.state == DMT_NONE && FK.seen[DL_SSTV] == asked);
+	dm32_want(false);
+	run(1000);
+	free(came);
+	came = NULL;
+	dm32_tv_got(NULL);
+}
+
+// ---- Voice --------------------------------------------------------------------------------------------------------
+static dm_say_t Y;
+static void hark(void) { dm32_say(&Y); }
+static int16_t plain[200000];
+static int unpack(const uint8_t *d, uint32_t n)	// as the radio does (its core/hostvoice/ima_adpcm.c)
+{
+	static const int16_t st[89] = { 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97,
+		107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166,
+		1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
+		10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767 };
+	static const int8_t ix[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
+	int p = 0, x = 0, o = 0;
+	for (uint32_t i = 0; i < 2 * n && o < (int)(sizeof(plain) / 2); i++) {
+		const int c = i & 1 ? d[i / 2] >> 4 : d[i / 2] & 15, s = st[x];
+		int e = s >> 3;
+		e += (c & 4 ? s : 0) + (c & 2 ? s >> 1 : 0) + (c & 1 ? s >> 2 : 0);
+		p += c & 8 ? -e : e;
+		p = p > 32767 ? 32767 : p < -32768 ? -32768 : p;
+		x += ix[c & 7];
+		x = x < 0 ? 0 : x > 88 ? 88 : x;
+		plain[o++] = (int16_t)p;
+	}
+	return o;
+}
+static double loud(int n, double hz, double rate)	// how much of that tone is in the middle of what came out
+{
+	double re = 0, im = 0;
+	const int a = n / 4, b = n * 3 / 4;
+	for (int i = a; i < b; i++) {
+		const double w = 0.5 - 0.5 * cos(6.2831853 * (i - a) / (b - a));
+		re += w * plain[i] * cos(6.2831853 * hz * i / rate);
+		im += w * plain[i] * sin(6.2831853 * hz * i / rate);
+	}
+	return hypot(re, im) / (b - a) * 4;
+}
+
+static void test_say(void)
+{
+	static int16_t pcm[8000 * 40];
+	// packed: a tone comes out as it went in, as loud as it may be; what 6 kHz can't carry doesn't come out as something else
+	for (int k = 0; k < 4; k++) {
+		static const double hz[4] = { 400, 1000, 2400, 3500 };
+		for (int i = 0; i < 16000; i++)
+			pcm[i] = (int16_t)(6000 * sin(6.2831853 * hz[k] * i / 8000) + (k == 3 ? 6000 * sin(6.2831853 * 1000.0 * i / 8000) : 0));
+		uint32_t n = 0;
+		uint8_t *d = dm32_say_pack(pcm, 16000, k == 1, &n);
+		CHECK(d && n == 6000);
+		const int m = d ? unpack(d, n) : 0;
+		int peak = 0;
+		for (int i = 0; i < m; i++)
+			peak = abs(plain[i]) > peak ? abs(plain[i]) : peak;
+		CHECK(m == 12000 && peak > (k == 1 ? 18000 : 26000) && peak < (k == 1 ? 21500 : 32768));
+		if (k < 3)
+			CHECK(loud(m, hz[k], 6000) > (k == 1 ? 14000 : 20000));
+		else
+			CHECK(loud(m, 1000, 6000) > 50 * loud(m, 2500, 6000));
+		free(d);
+	}
+	uint32_t n = 0;
+	CHECK(!dm32_say_pack(pcm, 0, false, &n));
+	memset(pcm, 0, sizeof(pcm));
+	uint8_t *d = dm32_say_pack(pcm, 8000, false, &n);	// (silence stays that)
+	CHECK(d && n == 3000 && unpack(d, n) == 6000 && abs(plain[3000]) < 8);
+	free(d);
+
+	fresh();
+	hark();
+	CHECK(!Y.known);			// (it is asked only while its page is up)
+	dm32_watch(DMW_SAY);
+	run(400);
+	hark();
+	CHECK(Y.known && Y.built && Y.can && !Y.busy && !Y.why[0] && !strcmp(Y.call, "ZL1TST") && Y.hz == 146300000 && Y.longest_s == 140);
+	srand(3);
+	for (int i = 0; i < (int)(sizeof(pcm) / 2); i++)
+		pcm[i] = (int16_t)((rand() % 9000 - 4500) * (0.6 + 0.4 * sin(i * 0.0012)));
+	d = dm32_say_pack(pcm, 8000 * 20, false, &n);
+	CHECK(d && n == 60000);
+	uint8_t *keep = copy_of(d, n);
+	const uint32_t t0 = t_ms;
+	CHECK(dm32_say_send(d, n) && !dm32_say_send(copy_of(keep, n), n));
+	int states = 0;
+	for (hark(); dmx_going(Y.tx) && t_ms - t0 < 60000; hark()) {
+		states |= 1 << Y.tx;
+		run(100);
+	}
+	CHECK(Y.tx == DMX_SENT && Y.total_s == 20 && Y.said_s == 20 && t_ms - t0 > 23000 && t_ms - t0 < 26500);
+	CHECK(states & 1 << DMX_SENDING && states & 1 << DMX_NAME && FK.say_state == 4 && FK.say_silent == 0 && !memcmp(FK.say_got, keep, n));
+	dm32_say_seen();
+	hark();
+	CHECK(Y.tx == DMX_NONE);
+	// stopped from here, at each stage; by PTT; not wanted by the radio, and why
+	for (int k = 0; k < 4; k++) {
+		CHECK(dm32_say_send(copy_of(keep, n), n));
+		run(k == 0 ? 0 : k == 1 ? 40 : 4000);
+		if (k == 3)
+			fake_tv_ptt();
+		else
+			dm32_say_cancel();
+		run(900);
+		hark();
+		CHECK(Y.tx == DMX_STOPPED && (k == 3 ? strstr(Y.tx_why, "PTT") != NULL : !strcmp(Y.tx_why, "Stopped")));
+		CHECK(!FK.say_host);
+	}
+	static const struct { int can, deny; const char *says; } no[4] = { { 7, 0, "FM" }, { 10, 0, "amateur" }, { 13, 14, "battery" },
+									   { 8, 0, "scanning" } };
+	for (int k = 0; k < 4; k++) {
+		FK.say_can = (uint8_t)no[k].can;
+		FK.say_deny = (uint8_t)no[k].deny;
+		run(3500);
+		hark();
+		CHECK(!Y.can && strstr(Y.why, no[k].says));
+		CHECK(dm32_say_send(copy_of(keep, n), n));
+		run(500);
+		hark();
+		CHECK(Y.tx == DMX_FAILED && strstr(Y.tx_why, no[k].says));
+	}
+	FK.say_can = FK.say_deny = 0;
+	FK.call[0] = 0;
+	CHECK(dm32_say_send(copy_of(keep, n), n));
+	run(500);
+	hark();
+	CHECK(Y.tx == DMX_FAILED && strstr(Y.tx_why, "callsign"));
+	snprintf(FK.call, sizeof(FK.call), "ZL1TST-7");
+	FK.say_out_s = 10;
+	run(3500);
+	hark();
+	CHECK(Y.longest_s == 4);
+	CHECK(dm32_say_send(copy_of(keep, n), n));
+	run(500);
+	hark();
+	CHECK(Y.tx == DMX_FAILED && strstr(Y.tx_why, "time-out"));
+	FK.say_out_s = 0;			// (none)
+	// it waits for a clear channel
+	FK.tv_wait = true;
+	run(3500);
+	hark();
+	CHECK(Y.can && Y.busy && Y.longest_s == 140);
+	CHECK(dm32_say_send(copy_of(keep, n), n));
+	run(5000);
+	hark();
+	CHECK(Y.tx == DMX_WAITING);
+	FK.tv_wait = false;
+	run(1000);
+	hark();
+	CHECK(Y.tx == DMX_SENDING);
+	// the cable comes out
+	cable = DMC_NONE;
+	run(1000);
+	hark();
+	CHECK(Y.tx == DMX_FAILED && !Y.known && !dm32_say_send(copy_of(keep, n), n));
+	cable = DMC_SERIAL;
+	FK.has_say = FK.say_host = false;
+	run(9000);
+	hark();
+	CHECK(Y.known && !Y.built && !Y.can);
+	CHECK(dm32_say_send(copy_of(keep, n), n));
+	run(500);
+	hark();
+	CHECK(Y.tx == DMX_FAILED && strstr(Y.tx_why, "firmware"));
+	dm32_watch(DMW_NONE);
+	dm32_want(false);
+	run(1000);
+	free(keep);
 }
 
 static void test_bad_cable(void)
@@ -903,14 +1355,161 @@ static void test_navsim(const char *path)
 	waitpid(sim_pid, NULL, 0);
 }
 
+// The messages over a restart of this side: as a file's bytes, and back
+static uint8_t kept[DM_KEEP_MAX + 100];
+static int nkept;
+static void off_and_on(void)
+{
+	nkept = dm32_msgs_keep(kept, DM_KEEP_MAX);
+	dm_hw_t hw = { .port = port, .cable = p_cable, .clock = p_clock, .changed = p_changed };
+	dm32_init(&hw);
+	CHECK(dm32_msgs(M, DM_MSGS_MAX) == 0);
+	CHECK(nkept > 0 && dm32_msgs_kept(kept, nkept));
+	dm32_want(true);
+}
+static void kept_sum(int n)		// its check made right again
+{
+	uint32_t h = 2166136261u;
+	for (int i = 12; i < n; i++)
+		h = (h ^ kept[i]) * 16777619u;
+	dl_p32(kept + 8, h);
+	dl_p32(kept + 4, (uint32_t)n);
+}
+static void test_kept(void)
+{
+	fresh();
+	off_and_on();			// none at all
+	CHECK(nkept == 20 && dm32_msgs(M, DM_MSGS_MAX) == 0);
+	run(3000);
+	fake_msg_in("ZL1ABC-9", "On the summit, back by 3");
+	run(5000);
+	dm32_msg_read("ZL1ABC-9");
+	fake_msg_in("ZL2TDK-7", "Where are you?");
+	run(5000);
+	CHECK(dm32_msg_send("ZL1ABC-9", "Copy that", true, false));
+	run(3000);
+	fake_msg_end(2);
+	run(3000);
+	CHECK(dm32_msg_send("ZL2TDK-7", "At the hut", true, false));
+	run(3000);			// (with the radio, which waits for its answer)
+	CHECK(dm32_msg_send("ZL3DEF-7", "Good evening", true, true));
+	run(1000);
+	fake_msg_in("ZL3DEF-7", "Not for keeping");
+	run(5000);
+	int n = dm32_msgs(M, DM_MSGS_MAX);
+	CHECK(n == 6);
+	cable = DMC_NONE;		// one is deleted with the radio away: it doesn't know
+	run(1000);
+	dm32_msg_delete(M[find_msg(n, "Not for keeping")].id);
+	const uint32_t when = M[find_msg(n, "Where are you?")].when;
+	off_and_on();
+	n = dm32_msgs(M, DM_MSGS_MAX);
+	CHECK(n == 5 && dm32_unread() == 1);
+	CHECK(M[0].state == DMM_NOT_SENT && !strcmp(M[0].call, "ZL3DEF-7") && !strcmp(M[0].text, "Good evening"));
+	CHECK(M[1].state == DMM_SENDING && !strcmp(M[1].text, "At the hut") && !M[1].on_radio);
+	CHECK(M[2].state == DMM_DELIVERED && M[3].state == DMM_IN && !M[3].read && M[3].when == when && M[4].read);
+	for (int i = 0; i < n; i++)
+		for (int k = 0; k < i; k++)
+			CHECK(M[i].id != M[k].id);
+	// the radio, on all the while, lists them still: each is known again, and the one deleted goes from there too
+	const int sent = FK.nmsg;
+	cable = DMC_SERIAL;
+	run(12000);
+	n = dm32_msgs(M, DM_MSGS_MAX);
+	CHECK(n == 5 && find_msg(n, "Not for keeping") < 0 && FK.nmsg == sent - 1);
+	CHECK(M[find_msg(n, "At the hut")].state == DMM_SENDING && M[find_msg(n, "At the hut")].on_radio);
+	CHECK(M[find_msg(n, "Good evening")].state == DMM_NOT_SENT);
+	fake_msg_end(2);
+	run(4000);
+	n = dm32_msgs(M, DM_MSGS_MAX);
+	CHECK(n == 5 && M[find_msg(n, "At the hut")].state == DMM_DELIVERED && dm32_unread() == 1);
+	// both of them off, one of ours on its way: how it went can't be known, and nothing comes twice
+	CHECK(dm32_msg_send("ZL2TDK-7", "On my way down", true, false));
+	run(3000);
+	off_and_on();
+	FK.nmsg = 0;
+	FK.ms = 5000;
+	FK.msg_pending = false;
+	run(15000);
+	n = dm32_msgs(M, DM_MSGS_MAX);
+	CHECK(n == 6 && M[0].state == DMM_SENT && !M[0].on_radio && dm32_unread() == 1);
+	// what isn't a whole file of these isn't read, and leaves the list empty
+	nkept = dm32_msgs_keep(kept, DM_KEEP_MAX);
+	CHECK(dm32_msgs_keep(kept, nkept - 1) == 0);
+	nkept = dm32_msgs_keep(kept, nkept);
+	int wrong = 0;
+	for (int k = 0; k < nkept; k++)
+		wrong += dm32_msgs_kept(kept, k);
+	for (int k = 0; k < nkept; k++) {
+		kept[k] ^= (uint8_t)(1 << k % 8);
+		wrong += (k < 16 || k > 19) && dm32_msgs_kept(kept, nkept);
+		kept[k] ^= (uint8_t)(1 << k % 8);
+	}
+	CHECK(wrong == 0 && dm32_msgs_kept(kept, nkept));
+	// ... nor one whose check is right and what is in it isn't: refused, or read as texts that end where they should
+	srand(7);
+	int took = 0;
+	static uint8_t was[DM_KEEP_MAX];
+	memcpy(was, kept, (size_t)nkept);
+	for (int k = 0; k < 20000; k++) {
+		int m = nkept;
+		memcpy(kept, was, (size_t)nkept);
+		for (int j = rand() % 4; j >= 0; j--)
+			kept[12 + rand() % (nkept - 12)] = (uint8_t)rand();
+		if (k % 3 == 0)
+			m = 20 + rand() % (nkept - 20);
+		kept_sum(m);
+		if (dm32_msgs_kept(kept, m)) {
+			took++;
+			const int c = dm32_msgs(M, DM_MSGS_MAX);
+			for (int i = 0; i < c; i++)
+				if (memchr(M[i].call, 0, sizeof(M[i].call)) == NULL || memchr(M[i].text, 0, sizeof(M[i].text)) == NULL)
+					wrong++;
+		} else if (dm32_msgs(M, DM_MSGS_MAX)) {
+			wrong++;
+		}
+	}
+	CHECK(wrong == 0 && took > 1000);
+	memcpy(kept, was, (size_t)nkept);
+	CHECK(dm32_msgs_kept(kept, nkept));
+	// as many as there is room for, each as long as they come: all of it fits in the file
+	char text[80];
+	run(3000);
+	for (int i = 0; i < DM_MSGS_MAX + 30; i++) {
+		snprintf(text, sizeof(text), "%03d", i);
+		memset(text + 3, 'w', 64);
+		text[67] = 0;
+		fake_msg_in("ZL1ABC-15", text);
+		run(1500);
+		if (i % 4 == 0)
+			run(3000);
+	}
+	run(6000);
+	n = dm32_msgs(M, DM_MSGS_MAX);
+	CHECK(n == DM_MSGS_MAX && !strncmp(M[0].text, "229", 3));
+	cable = DMC_NONE;
+	run(1000);
+	for (int i = 0; i < 8; i++)
+		dm32_msg_delete(M[i].id);
+	off_and_on();
+	CHECK(nkept > 15000 && dm32_msgs(M, DM_MSGS_MAX) == DM_MSGS_MAX - 8 && !strncmp(M[0].text, "221", 3));
+	cable = DMC_SERIAL;
+	run(15000);
+	CHECK(dm32_msgs(M, DM_MSGS_MAX) == DM_MSGS_MAX - 8 && FK.nmsg == 0);
+}
+
 int main(int argc, char **argv)
 {
 	test_link();
 	test_find();
 	test_lists();
 	test_msgs();
+	test_kept();
 	test_aprs();
+	test_tv();
+	test_say();
 	test_bad_cable();
+	free(track);
 	if (argc > 1)
 		test_navsim(argv[1]);
 	else
