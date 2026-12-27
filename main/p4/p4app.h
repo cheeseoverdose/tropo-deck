@@ -135,7 +135,6 @@ void card_poll(void);				// a card put in or taken out (settings.c)
 void card_text(char *t, size_t n, bool brief);	// what is in the slot, in a line
 void msgs_poll(void);
 void voice_poll(void);
-void phone_poll(void);
 void cw_poll(void);
 void kestrel_poll(void);
 

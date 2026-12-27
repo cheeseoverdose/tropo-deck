@@ -10,7 +10,8 @@ server (`main/web.c`) build for the ESP32-S3 and the ESP32-P4 without a warning,
 
 ## Open it
 
-- **T-Deck** and **T-Display P4:** Home > **Phone app**. **T-Beam:** Menu > **Wi-Fi: phone app**.
+- **T-Deck** and **T-Display P4:** Home > **Phone app**. **T-Beam:** Menu > **Wi-Fi: phone app**. On the T-Display P4 it
+  is also **Hotspot** on its Wi-Fi page.
 - The screen shows the Wi-Fi's name (Tropo- and your callsign), its password (eight digits, made up the first time
   and kept) and the address.
 - Join that Wi-Fi from the phone: on the T-Display P4, point the phone's camera at the code on its screen. The page
@@ -18,7 +19,8 @@ server (`main/web.c`) build for the ESP32-S3 and the ESP32-P4 without a warning,
   messages** at the top; the app itself is at http://192.168.4.1/app).
 - The Wi-Fi is on only while that screen is open. Leaving the screen turns it off, and it turns itself off 10 minutes
   after the page's last request. On the T-Display P4 it stays on when you leave the screen, for those 10 minutes (3 with
-  its battery saver on) or until you turn it off there. A file already handed to the radio keeps going either way.
+  its battery saver on) or until you turn it off there, and the P4 then goes back to the Wi-Fi network it was on, if it
+  was on one. A file already handed to the radio keeps going either way.
 
 ## Send a file
 

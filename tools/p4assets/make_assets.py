@@ -74,6 +74,8 @@ ICONS = [
     # packet radio, and what the stations that APRS tells of are
     ("terminal", "terminal-2"), ("plug", "plug-connected"), ("car", "car"), ("boat", "sailboat"), ("bike", "bike"),
     ("plane", "plane"), ("truck", "truck"),
+    # how well a network is heard
+    ("wifi1", "wifi-1"), ("wifi2", "wifi-2"),
 ]
 ICON_SIZES = (32, 48, 64)
 

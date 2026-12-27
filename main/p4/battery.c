@@ -10,6 +10,7 @@
 //   the saver         half the light and a screen that is off after 30 seconds, when the battery is low (or always)
 // The figures are what the battery's own gauge measures, so whether any of it helps can be seen here.
 #include "p4app.h"
+#include "wifi.h"
 #include "../kestrel.h"
 #include "../web.h"
 #include "../wspr_svc.h"
@@ -307,8 +308,12 @@ static void bat_draw(scr_t *s)
 	kes_dev_t d;
 	kestrel_dev(&d);
 	bool c6 = hw_c6_state() == C6_ON;
+	net_view_t net;
+	net_view(&net);
+	const bool sta = net.mode == NET_WIFI && net.state != NS_OFF;
 	ui_row(0, 0, &(row_t){ .icon = IC_WIFI, .label = "Wi-Fi chip", .sub = !c6 ? NULL : web_on() && d.on ?
-			      "For the phone app and the Kestrel" : web_on() ? "For the phone app" : d.on ? "For the Kestrel" :
+			      "For the phone app and the Kestrel" : web_on() ? "For the phone app" : sta && d.on ? "For the Wi-Fi and the Kestrel" :
+			      sta ? "For the Wi-Fi" : d.on ? "For the Kestrel" :
 			      "Off in a moment", .value = c6 ? "on" : "off", .flags = R_STILL });
 	ui_row(0, 0, &(row_t){ .icon = IC_VOLUME, .label = "Sound", .value = hw_sound_on() ? "on" : "off", .flags = R_STILL });
 	ui_row(0, 0, &(row_t){ .icon = IC_CAMERA, .label = "Camera", .value = hw_cam_state(NULL, 0) == CAM_OFF ? "off" : "on",

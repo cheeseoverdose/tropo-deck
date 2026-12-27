@@ -292,7 +292,7 @@ What nothing is using is off:
 |---|---|
 | Screen off | the panel and the touch chip are off, not only the light, and the processor runs at a quarter of its speed. The radio goes on listening, and a message still beeps |
 | GPS | rests with the screen off, unless something needs it: a target, position beacons, WSPR, the phone app. While a track is being recorded it rests only when the radio has lain still for five minutes, wakes when it is moved, and has a look every ten minutes |
-| Wi-Fi and Bluetooth chip | on only for the phone app or the Kestrel |
+| Wi-Fi and Bluetooth chip | on only for the Wi-Fi, the phone app's hotspot or the Kestrel. On a network, it goes off five minutes after the screen does |
 | Sound chip and amplifier | off four seconds after the last sound |
 | Compass, camera | on only while a page that needs them is open |
 | Radio | while nothing is coming in it is asked for news about 120 times a second instead of 1000 (on the shared and the LoRa calling levels); its oscillator stops when the radio is turned off |
@@ -333,11 +333,34 @@ connecting anything. The key only has to close to ground.
 The 3.5 mm socket is for headphones, not for a key. By LilyGO's drawing a plug in it takes the sound from the
 speaker; start with the volume low.
 
+## Wi-Fi: a network, or a hotspot
+
+The Wi-Fi sign at the top of the start screen, or Settings > **Wi-Fi and hotspot**. One of three, at the top of the page:
+
+- **Off.** It takes no power.
+- **Wi-Fi**: the P4 joins a network that is there already, at home or your phone's own hotspot, for the web browser
+  (still to come). Pick it from the list and type its password once; the P4 keeps eight networks and goes back to one by
+  itself whenever it finds it (**Join by itself** turns that off), also after it has been switched off. It then has the
+  time from the internet too, for when the GPS can't see the sky. A network whose password wasn't taken isn't tried
+  again until you ask, and one you left stays left.
+- **Hotspot**: the P4 makes a network of its own, which your phone, tablet or computer joins for the phone app
+  (`docs/companion.md`): files, messages, CW and the WSPR beacon. The page shows a code to point the phone's camera at,
+  the name and the password. It turns itself off 10 minutes after the phone's last request (3 with the battery saver
+  on), goes back to what was chosen before, and never comes on by itself.
+
+It is one or the other: opening the phone app while the P4 is on a network asks before it takes it off. The sign in the
+bar at the top is dim until the P4 is on a network. With the screen off and nothing using it, the Wi-Fi goes off after
+five minutes, and on again with the screen.
+
+What it won't join, and says so: networks protected the way they were before 2006 (WEP, the first WPA), which anybody near
+can break in minutes, and those that want a user name of their own for everybody, as a company's or a school's do. A
+network with no password asks first. The chip is 2.4 GHz only, so a network that is only on 5 GHz isn't in the list.
+
 ## Wi-Fi and Bluetooth: the second chip
 
-The ESP32-P4 has neither. A second chip, an ESP32-C6, has both, and Tropo P4 starts it the first time you turn on the
-phone app or the Kestrel. It needs **LilyGO's network adapter firmware** in it (version 2.12.3 is what this was
-built against). Some boards came with another one, and then the phone app says that the chip doesn't answer. All the
+The ESP32-P4 has neither. A second chip, an ESP32-C6, has both, and Tropo P4 starts it the first time the Wi-Fi, the
+phone app or the Kestrel is turned on. It needs **LilyGO's network adapter firmware** in it (version 2.12.3 is what this was
+built against). Some boards came with another one, and then the Wi-Fi's page says that the chip doesn't answer. All the
 rest works without it: the radio, maps, GPS, messages, voice.
 
 To put the right firmware in the C6, follow **Flashing the Coprocessor Network-Adapter Firmware** in LilyGO's
@@ -345,13 +368,10 @@ To put the right firmware in the C6, follow **Flashing the Coprocessor Network-A
 It takes a serial port with 3.3 V levels (a USB adapter, or a Raspberry Pi's own serial pins; never 5 V) on the small
 socket on top marked C6 UART, and LilyGO's helper firmware in the P4 for a moment; flash Tropo P4 again after.
 
-- **Phone app** (`docs/companion.md`): point the phone's camera at the code on the screen to join. The Wi-Fi stays on
-  when you leave the page, with a sign in the bar at the top, and turns itself off 10 minutes after the phone's last
-  request (3 with the battery saver on).
 - **Kestrel** (`docs/bluetooth.md`): as on the T-Deck. When it says **No Bluetooth**, turning the Kestrel off and on
   there tries the chip again.
-- With neither of them on, the chip is off. If it stops answering, the radio carries on without it and starts it afresh
-  the next time one of them is wanted.
+- With neither Wi-Fi nor the Kestrel on, the chip is off. If it stops answering, the radio carries on without it and
+  starts it afresh the next time one of them is wanted.
 
 ## The DM-32 app
 

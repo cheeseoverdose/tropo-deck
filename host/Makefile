@@ -234,7 +234,7 @@ $(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ..
 P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
-	apps.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c pkt.c pkmemo.c sats.c satcalc.c tvrx.c \
+	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c pkt.c pkmemo.c sats.c satcalc.c tvrx.c \
 	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c) \
 	$(DM32SRC) fake_dm32.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1

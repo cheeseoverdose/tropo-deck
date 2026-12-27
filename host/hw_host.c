@@ -202,10 +202,11 @@ void hw_spk_end(void)
 }
 #endif
 
-static struct { char key[16]; uint8_t data[8192]; size_t len; } kv[12];
+#define KV 40
+static struct { char key[16]; uint8_t data[8192]; size_t len; } kv[KV];
 bool hw_kv_get(const char *key, void *buf, size_t len)
 {
-	for (int i = 0; i < 12; i++)
+	for (int i = 0; i < KV; i++)
 		if (kv[i].len == len && strcmp(kv[i].key, key) == 0) {
 			memcpy(buf, kv[i].data, len);
 			return true;
@@ -214,7 +215,7 @@ bool hw_kv_get(const char *key, void *buf, size_t len)
 }
 bool hw_kv_set(const char *key, const void *buf, size_t len)
 {
-	for (int i = 0; i < 12; i++)
+	for (int i = 0; i < KV; i++)
 		if (kv[i].len == 0 || strcmp(kv[i].key, key) == 0) {
 			if (len > sizeof(kv[i].data))
 				return false;
@@ -224,4 +225,21 @@ bool hw_kv_set(const char *key, const void *buf, size_t len)
 			return true;
 		}
 	return false;
+}
+// One of them, for the next run of the program: kept in a file, and put back from it
+bool host_kv_file(const char *path, const char *key, bool put_back)
+{
+	FILE *f = fopen(path, put_back ? "rb" : "wb");
+	bool ok = false;
+	for (int i = 0; f && !put_back && i < KV; i++)
+		if (kv[i].len && !strcmp(kv[i].key, key))
+			ok = fwrite(kv[i].data, 1, kv[i].len, f) == kv[i].len;
+	if (f && put_back) {
+		static uint8_t b[sizeof(kv[0].data)];
+		const size_t n = fread(b, 1, sizeof(b), f);
+		ok = n && hw_kv_set(key, b, n);
+	}
+	if (f)
+		fclose(f);
+	return ok;
 }

@@ -105,4 +105,7 @@ void d_plate(const font_t *f, int x, int cy, const char *s, uint16_t c, uint16_t
 // In a picture that isn't the screen's: w x h of red, green and blue bytes. shade: 255 white letters, 0 black ones
 void d_letters(uint8_t *rgb, int w, int h, const font_t *f, int x, int y, const char *s, uint8_t shade);
 
+// Text from elsewhere (UTF-8, or Latin-1 when it isn't that) in the letters the screens have: a byte each, '?' for one they haven't
+void d_from_utf8(char *out, size_t max, const uint8_t *t, int n);
+
 #endif

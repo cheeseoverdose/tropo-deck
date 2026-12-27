@@ -32,6 +32,7 @@ static int max, mode, cur;
 static void (*tcb)(const char *, void *);
 static void *tctx;
 static bool sym, lock;
+#define WORDS (mode == ED_TEXT || mode == ED_PLAIN)
 static uint8_t shift;			// 1: the next letter only
 static uint32_t shift_ms;
 static key_t_ keys[48];
@@ -75,8 +76,12 @@ static bool places(void)		// true: they have changed
 
 static void auto_shift(void)		// a capital starts a sentence
 {
-	if (mode != ED_TEXT || lock)
+	if (!WORDS || lock)
 		return;
+	if (mode == ED_PLAIN) {
+		shift = 0;
+		return;
+	}
 	int i = cur;
 	while (i > 0 && txt[i - 1] == ' ')
 		i--;
@@ -92,7 +97,7 @@ static void put_keys(void)
 {
 	static const char *const low[4] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" };
 	static const char *const sm[4] = { "1234567890", "-/:;()&@\"'", ".,?!+=*%#$", "<>[]_^\\" };
-	bool caps = mode != ED_TEXT || shift || lock;
+	bool caps = !WORDS || shift || lock;
 	places();
 	nkey = 0;
 	if (at.real) {
@@ -104,19 +109,19 @@ static void put_keys(void)
 	const int pad = wide ? 3 * 80 : 0, x0 = at.kx, x1 = at.kx + at.kw - (wide ? pad + 20 : 0), all = x1 - x0;
 	int u = (all - 6) / 10, y = at.ky + 8;
 	for (int r = wide ? 1 : 0; r < 4; r++, y += at.kh) {
-		const char *s = sym && mode == ED_TEXT ? sm[r] : low[r];
+		const char *s = !sym || !WORDS ? low[r] : r == 3 && mode == ED_PLAIN && caps ? "{}|~`" : sm[r];
 		int n = (int)strlen(s), x = x0 + (all - n * u) / 2;
 		for (int i = 0; i < n; i++, x += u)
 			key(x, y, u, (uint8_t)(caps && !sym ? toupper((unsigned char)s[i]) : s[i]));
 	}
 	int y3 = y - at.kh, y4 = y, side = (all - 6 - 7 * u) / 2;
-	if (mode == ED_TEXT && !sym)
+	if (WORDS && (!sym || mode == ED_PLAIN))
 		key(x0 + 3, y3, side, KEY_SHIFT);
-	else if (mode != ED_TEXT)
+	else if (!WORDS)
 		key(x0 + 3, y3, side, '-');
 	key(x1 - 3 - side, y3, side, KEY_ERASE);
 	int x = x0 + 3;
-	if (mode == ED_TEXT) {
+	if (WORDS) {
 		key(x, y4, 96, KEY_SYM);
 		x += 96;
 		key(x, y4, 58, ',');
@@ -135,7 +140,7 @@ static void put_keys(void)
 		x = x1 + 20;
 		for (int i = 0; i < 9; i++)
 			key(x + i % 3 * 80, at.ky + 8 + i / 3 * at.kh, 80, (uint8_t)('1' + i));
-		if (mode == ED_TEXT) {
+		if (WORDS) {
 			key(x, y4, 80, '-');
 			key(x + 80, y4, 80, '0');
 			key(x + 160, y4, 80, '/');
@@ -256,7 +261,7 @@ static bool in_text(int c)		// the letters that the keyboard on the screen has: 
 }
 static bool takes(int c)
 {
-	return in_text(c) && (mode == ED_TEXT || isalnum(c) || c == '-' || (mode == ED_NAME && (c == ' ' || c == '.')));
+	return (mode == ED_PLAIN && c >= ' ' && c <= '~') || (in_text(c) && (mode == ED_TEXT || isalnum(c) || c == '-' || (mode == ED_NAME && (c == ' ' || c == '.'))));
 }
 const char *ui_types(const hw_key_t *k)
 {
@@ -310,7 +315,7 @@ static bool ed_key(scr_t *s, const hw_key_t *k)
 			break;
 		}
 		sym = false;
-		type((uint8_t)(mode == ED_TEXT ? k->key : toupper(k->key)));
+		type((uint8_t)(WORDS ? k->key : toupper(k->key)));
 		break;
 	}
 	put_keys();

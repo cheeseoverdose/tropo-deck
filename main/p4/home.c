@@ -5,6 +5,7 @@
 #include "p4app.h"
 #include "deep.h"
 #include "held.h"
+#include "wifi.h"
 #include "compass.h"
 #include "../companion.h"
 #include "../kestrel.h"
@@ -279,8 +280,10 @@ void app_status_bar(void)
 		d_icon(IC_HANDHELD, 32, x + 6, y, dm32_app_ready() ? th.barfg : th.bardim);
 		x += 54;
 	}
-	if (web_on())
-		d_icon(IC_WIFI, 32, x, y, th.barfg);
+	net_view_t net;
+	net_view(&net);
+	if (web_on() || net.mode == NET_WIFI)	// (dim until it is on a network)
+		d_icon(IC_WIFI, 32, x, y, web_on() || net.state == NS_ON ? th.barfg : th.bardim);
 	// ... and its right: the battery, the GPS
 	int right = D_W - 36, pct = hw_battery_pct();
 	if (pct >= 0) {
@@ -739,7 +742,7 @@ void p4_poll(void)
 	voice_poll();
 	photos_poll();
 	card_poll();
-	phone_poll();
+	net_poll();
 	cw_poll();
 	kestrel_poll();
 	voice_ui_poll();

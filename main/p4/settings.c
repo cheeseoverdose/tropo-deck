@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // The radio's page, the settings, what was found on the board, and About
 #include "p4app.h"
+#include "wifi.h"
 #include "../voice.h"
 #include "tcache.h"
 #include <stdio.h>
@@ -430,7 +431,7 @@ void card_poll(void)
 	was = i;
 }
 
-enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS, S_KEYS_LIGHT, S_KEYS };
+enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS, S_KEYS_LIGHT, S_KEYS, S_WIFI };
 static const char *const turn_names[TURNS_N] = { "With the radio", "Stays upright", "Stays sideways" };
 static const uint16_t sleeps[6] = { 30, 60, 120, 300, 600, 0 };
 static const char *const sleep_names[6] = { "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes", "Never" };
@@ -466,6 +467,10 @@ static void set_draw(scr_t *s)
 		ui_card_end();
 		ui_note("The keys are lit for half a minute after the last key or touch, and hardly at all in the night colors.");
 	}
+
+	ui_head("Wi-Fi");
+	net_line(b, sizeof(b));
+	ui_row(S_WIFI, 0, &(row_t){ .icon = IC_WIFI, .label = "Wi-Fi and hotspot", .sub = b, .flags = R_NEXT });
 
 	ui_head("When a message comes");
 	ui_card();
@@ -588,6 +593,7 @@ static void set_tap(scr_t *s, int id, int arg)
 	(void)arg;
 	switch (id) {
 	case S_KEYS: kbp_open(); break;
+	case S_WIFI: scr_wifi_open(); break;
 	case S_NIGHT:
 		S.night = !S.night;
 		d_theme(S.night);

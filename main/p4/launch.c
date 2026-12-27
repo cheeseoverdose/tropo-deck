@@ -11,6 +11,7 @@
 // The start screen here picks one. An app's own tabs have an Apps button at their left that comes back to it, and so
 // does a finger held on the bar at the very top, in any of them: Tropo complete has no button, so that it is unchanged.
 #include "p4app.h"
+#include "wifi.h"
 #include "../dm32.h"
 #include <stdio.h>
 #include <string.h>
@@ -123,6 +124,8 @@ static void pick_draw(scr_t *s)
 static void pick_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
+	if (id == UI_ACT1)
+		scr_wifi_open();
 	if (id != L_APP)
 		return;
 	switch (arg) {
@@ -144,7 +147,7 @@ static void pick_tick(scr_t *s)
 }
 
 static scr_t scr_pick = { .title = APP_NAME, .draw = pick_draw, .tap = pick_tap, .tick = pick_tick,
-			  .flags = SCR_PLAIN | SCR_NOTABS };
+			  .act = { 0, IC_WIFI }, .flags = SCR_PLAIN | SCR_NOTABS };
 static const ui_tabdef_t pick_tabs[1] = { { "Apps", IC_APPS, &scr_pick } };
 const ui_app_t app_picker = { .name = "Apps", .tabs = pick_tabs, .n = 1 };
 
@@ -155,4 +158,5 @@ void apps_start(void)
 	ui_apps_hook(apps_open);
 	apps_open();
 	dm32_app_boot();
+	net_boot();
 }

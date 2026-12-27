@@ -266,7 +266,7 @@ static void draw(scr_t *s)
 	}
 	ui_card();
 	ui_row(M_TO, 0, &(row_t){ .icon = IC_SEND, .label = "To", .value = cfg.to[0] ? cfg.to : "Anyone", .flags = R_NEXT });
-	snprintf(b, sizeof(b), "10 s of it is about %d s on the air", pm_air_s(cfg.shorter ? PM_SHORT : PM_CLEAR, 10000));
+	snprintf(b, sizeof(b), "10 s takes about %d s to send", pm_air_s(cfg.shorter ? PM_SHORT : PM_CLEAR, 10000));
 	ui_row(M_SOUND, 0, &(row_t){ .icon = IC_MIC, .label = "Sound", .value = cfg.shorter ? "Short" : "Clear", .sub = b, .flags = R_NEXT });
 	ui_card_end();
 	app_lock();

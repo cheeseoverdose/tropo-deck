@@ -205,7 +205,9 @@ void ui_sheet_close(void);
 const char *ui_toast_text(void);	// what is being said over everything at the moment, or ""
 
 // ---- The editors (keys.c) -----------------------------------------------------------------------------------------
-enum { ED_TEXT, ED_CALL, ED_NAME };	// any text; a callsign; a waypoint's name (capitals, figures, a few marks)
+// any text; a callsign; a waypoint's name (capitals, figures, a few marks); and any text just as it is typed, a password or a web
+// address: no capital by itself, and every mark there is
+enum { ED_TEXT, ED_CALL, ED_NAME, ED_PLAIN };
 void ui_edit_text(const char *title, const char *hint, const char *init, int max, int mode, const char *done,
 		  void (*cb)(const char *s, void *ctx), void *ctx);
 // A key that begins a text (a letter, a figure, a mark that may be in one), as that text: for a page where typing opens an

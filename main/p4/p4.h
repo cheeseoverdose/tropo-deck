@@ -168,6 +168,30 @@ void hw_c6_bt_off(void);		// ... once NimBLE's host has stopped
 void hw_c6_rest(void);			// ... and once all of NimBLE has: back into reset, if the Wi-Fi isn't on
 const char *hw_c6_version(void);	// its firmware's version, "" until it has answered
 
+// ... on a network that is there already (hw_p4_wifi.c; wifi.h has what is made of it), once hw_c6_start has said yes. Never
+// together with the hotspot (../web.h). None of these from the screens' task
+enum { WA_OPEN, WA_OPEN_SAFE, WA_WPA2, WA_WPA3, WA_OLD, WA_COMPANY };	// how one is protected: not at all; no password, but private
+							// (OWE); WPA2; WPA3; WEP or the first WPA; a user name for each
+typedef struct {
+	char ssid[33];
+	int8_t rssi;
+	uint8_t auth;			// WA_*
+} wifi_net_t;
+bool hw_sta_start(void);
+void hw_sta_stop(void);
+void hw_sta_look(void);			// begins to look for networks
+int hw_sta_nets(wifi_net_t *n, int max);	// those it found. Below 0: it is looking still
+void hw_sta_join(const char *ssid, const char *pw);	// begins to. pw "": it has none
+void hw_sta_leave(void);
+enum { WS_OFF, WS_JOINING, WS_ON, WS_WRONG, WS_GONE, WS_REFUSED, WS_NO_ADDRESS };	// WS_WRONG: the password; WS_GONE: it isn't heard
+typedef struct {
+	uint8_t state;			// WS_*
+	int8_t rssi;
+	char ip[16];
+} hw_sta_t;
+void hw_sta_state(hw_sta_t *s);
+bool hw_net_time(uint64_t *unix_ms);	// the time, from the network. Waits for it, some seconds at most
+
 // ---- What was found at start-up, for the Hardware page ------------------------------------------------------------
 #define HW_REPORT_N 15
 // Part i: its name, what is known of it, and whether it is all right. False: no such part

@@ -10,6 +10,8 @@
 #include "p4/jpgenc.h"
 #include "p4/sstv.h"
 #include "p4/tcache.h"
+#include "p4/wifi.h"
+#include "web.h"
 #include "p4/dmapp.h"
 #include "p4/dmtrk.h"
 #include "p4/sats.h"
@@ -3844,6 +3846,7 @@ static void test_dm32_sats(void)
 		run(1000);
 		dm32_sats(&q);
 	}
+	run(600);				// (it says so in the turn after the one it began in)
 	CHECK(q.tracking && q.norad == 25544 && sats_now() >= p.aos && sats_now() < p.aos + 20 && ui_find(O_BANNER, -1, &x, &y));
 	shot("ro_dm32_iss_is_up");
 	press(O_BANNER, -1);
@@ -4827,16 +4830,234 @@ static void leave_behind(void)
 	run(100);
 }
 
+// The Wi-Fi (p4/wifi.c): off, on a network that is there, a hotspot; one at a time
+extern wifi_net_t sim_nets[8];
+extern int sim_nnets, sim_joins;
+extern char sim_net_pw[65], sim_net_asked[65];
+extern bool sim_net_lost;
+extern uint64_t sim_net_time;
+bool sim_sta_up(void);
+bool host_kv_file(const char *path, const char *key, bool put_back);
+static bool reach_to(int id, int arg, int *x, int *y)	// scrolled to, and where it is then
+{
+	ui_scroll_to(0);
+	run(300);
+	for (int i = 0; i < 12 && (!ui_find(id, arg, x, y) || *y > ui_low() - 30); i++)
+		drag_at(270, 900, 270, 560, 260);
+	rest();
+	return ui_find(id, arg, x, y);
+}
+static bool row_of(const char *ssid, int *x, int *y)	// a network's row in the list as it is now
+{
+	static net_seen_t n[40];
+	const int k = net_list(n, 40);
+	for (int i = 0; i < k; i++)
+		if (!strcmp(n[i].ssid, ssid))
+			return reach_to(6, i, x, y);
+	return false;
+}
+static void tap_net(const char *ssid)
+{
+	int x, y;
+	const bool there = row_of(ssid, &x, &y);
+	CHECK(there);
+	if (there)
+		tap(x, y);
+	run(200);
+}
+
+static void test_wifi(void)
+{
+	static const wifi_net_t around[6] = {
+		{ "Hill Road", -52, WA_WPA2 }, { "Neighbours 24", -78, WA_WPA3 }, { "Coffee Cart", -66, WA_OPEN }, { "Old Router", -70, WA_OLD },
+		{ "Campus", -74, WA_COMPANY }, { "K\xC4\x81k\xC4\x81 Hut", -81, WA_WPA2 },
+	};
+	net_view_t v;
+	int x, y;
+	memcpy(sim_nets, around, sizeof(around));
+	sim_nnets = 6;
+	sim_joins = 0;
+	snprintf(sim_net_pw, sizeof(sim_net_pw), "hamilton2468");
+	apps_open();
+	run(400);
+	shot("w0_apps_wifi");
+	press(UI_ACT1, -1);
+	run(300);
+	net_view(&v);
+	CHECK(!strcmp(ui_top()->title, "Wi-Fi") && v.mode == NET_OFF && v.state == NS_OFF && !net_up() && hw_c6_state() == C6_OFF);
+	shot("w1_wifi_off");
+	press(2, -1);		// on a network that is there
+	run(1500);
+	net_view(&v);
+	CHECK(v.mode == NET_WIFI && v.state == NS_LOOKING && v.looking && hw_c6_state() == C6_ON && sim_sta_up() && !web_on());
+	run(1500);
+	net_view(&v);
+	CHECK(v.state == NS_NONE && !v.looking && !sim_joins);	// (it knows none yet)
+	shot("w2_wifi_networks");
+	// a password that isn't it, and then the same put right
+	tap_net("Hill Road");
+	type("hamilton2469");
+	shot("w3_wifi_password");
+	press_key_done();
+	run(600);
+	net_view(&v);
+	CHECK(v.state == NS_JOINING && !strcmp(v.ssid, "Hill Road") && sim_joins == 1);
+	shot("w4_wifi_joining");
+	run(2500);
+	net_view(&v);
+	CHECK(v.state == NS_NONE && strstr(v.why, "didn't take that password") && !net_up() && sim_joins == 1);
+	shot("w5_wifi_wrong");
+	tap_net("Hill Road");
+	CHECK(ui_find_key(8, &x, &y));	// (what was typed is there, to put right)
+	tap(x, y);
+	type("8");
+	press_key_done();
+	sim_net_time = 1798500000123ull;
+	run(3000);
+	net_view(&v);
+	CHECK(v.state == NS_ON && net_up() && !strcmp(sim_net_asked, "hamilton2468") && !strcmp(v.ip, "192.168.1.57") && v.rssi == -52 && !v.why[0]);
+	shot("w6_wifi_on");
+	press(5, -1);
+	run(200);
+	CHECK(ui_sheet_up());
+	shot("w7_wifi_now");
+	ui_sheet_close();
+	run(300);
+	// what it won't join, and one that anybody can
+	tap_net("Old Router");
+	CHECK(ui_sheet_up());
+	shot("w8_wifi_old");
+	ui_sheet_close();
+	run(200);
+	tap_net("Campus");
+	CHECK(ui_sheet_up() && sim_joins == 2);
+	ui_sheet_close();
+	run(200);
+	tap_net("Coffee Cart");
+	CHECK(ui_sheet_up());
+	shot("w9_wifi_open");
+	press(O_YES, -1);
+	run(3000);
+	net_view(&v);
+	CHECK(v.state == NS_ON && !strcmp(v.ssid, "Coffee Cart") && !sim_net_asked[0] && sim_joins == 3);
+	// it goes, and comes back: found again by itself, the stronger of the two it knows
+	sim_net_lost = true;
+	sim_nnets = 0;
+	run(9000);
+	net_view(&v);
+	CHECK(v.state == NS_NONE && !net_up() && strstr(v.why, "out of reach"));
+	shot("wa_wifi_gone");
+	sim_net_lost = false;
+	sim_nnets = 6;
+	run(25000);
+	net_view(&v);
+	CHECK(v.state == NS_ON && !strcmp(v.ssid, "Hill Road") && !strcmp(sim_net_asked, "hamilton2468"));
+	// left, it stays off it until it is asked for; forgotten, its password has gone
+	press(5, -1);
+	press(O_SHEET, 0);
+	run(30000);
+	net_view(&v);
+	CHECK(v.state == NS_NONE && !net_up());
+	tap_net("Hill Road");
+	CHECK(ui_sheet_up());
+	shot("wb_wifi_kept");
+	press(O_SHEET, 0);
+	run(3000);
+	CHECK(net_up());
+	tap_net("Coffee Cart");
+	press(O_SHEET, 2);
+	run(300);
+	static net_seen_t n[40];
+	const int k = net_list(n, 40);
+	int kept = 0;
+	for (int i = 0; i < k; i++)
+		kept += n[i].kept;
+	CHECK(kept == 1 && net_up());
+	// a hotspot in its place, and back to it after: here, and from the phone app's page
+	reach(3, -1);
+	run(1500);
+	net_view(&v);
+	CHECK(v.mode == NET_HOTSPOT && v.state == NS_ON && web_on() && !sim_sta_up() && !net_up());
+	shot("wc_wifi_hotspot");
+	reach(2, -1);
+	run(6000);
+	net_view(&v);
+	CHECK(v.mode == NET_WIFI && v.state == NS_ON && !web_on() && sim_sta_up() && !strcmp(v.ssid, "Hill Road"));
+	press(O_BACK, -1);
+	scr_phone_open();
+	run(500);
+	net_view(&v);
+	CHECK(!web_on() && v.mode == NET_WIFI && net_up());	// (it isn't taken off its network without being asked)
+	shot("wd_phone_on_wifi");
+	press(1, -1);
+	run(1500);
+	CHECK(web_on() && !net_up());
+	reach(2, -1);
+	run(7000);
+	CHECK(!web_on() && net_up());
+	press(O_BACK, -1);
+	// nobody uses the hotspot: it goes off, and the Wi-Fi is as it was
+	net_hotspot(true);
+	run(1500);
+	CHECK(web_on());
+	sim_ms += WEB_MIN * 60000u;
+	run(7000);
+	CHECK(!web_on() && net_up());
+	// with the screen off and nothing using it, it rests; and is there again with the screen
+	ui_sleep_after(30);
+	run(40000);
+	CHECK(ui_asleep() && net_up());
+	sim_ms += 280000u;
+	run(3000);
+	CHECK(ui_asleep() && !sim_sta_up() && !net_up() && hw_c6_state() == C6_OFF);
+	sim_button = HW_BTN_PRESS;
+	run(6000);
+	CHECK(!ui_asleep() && net_up());
+	ui_sleep_after(0);
+	// the settings say it too, and it can be turned off
+	scr_settings_open();
+	run(200);
+	reach(16, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Wi-Fi"));
+	reach(1, -1);
+	run(1000);
+	net_view(&v);
+	CHECK(v.mode == NET_OFF && v.state == NS_OFF && !sim_sta_up() && hw_c6_state() == C6_OFF);
+	// the chip doesn't answer
+	sim_c6 = false;
+	press(2, -1);
+	run(1000);
+	net_view(&v);
+	CHECK(v.state == NS_FAILED && v.why[0]);
+	shot("we_wifi_failed");
+	sim_c6 = true;
+	reach(9, -1);
+	run(7000);
+	CHECK(net_up());	// (and this is how it is left: on, for the next start)
+	run(100);
+	CHECK(host_kv_file("/tmp/p4nets.bin", "wifinets", false));
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+}
+
 // p4-sim --again [folder]: the P4 switched on after p4-sim's own run, with what that left in it
 static void test_again(void)
 {
 	static dm_msg_t mm[DM_MSGS_MAX];
 	int x, y;
 	fake_reset();
+	CHECK(host_kv_file("/tmp/p4nets.bin", "wifinets", true));
+	sim_nets[0] = (wifi_net_t){ "Hill Road", -63, WA_WPA2 };
+	sim_nnets = 1;
+	snprintf(sim_net_pw, sizeof(sim_net_pw), "hamilton2468");
 	apps_start();
 	run(600);
 	CHECK(ui_app_now() == &app_picker && !ui_find(O_BANNER, -1, &x, &y));	// (nothing has just come)
 	shot("q0_again_apps");
+	// it goes back to the network it was on, with the password it keeps
+	run(5000);
+	CHECK(net_up() && sim_joins == 1 && !strcmp(sim_net_asked, "hamilton2468"));
 	int n = dm32_msgs(mm, DM_MSGS_MAX);
 	CHECK(n >= 4 && dm32_unread() == 1 && mm[0].state == DMM_NOT_SENT && !strcmp(mm[0].text, "Back at the hut"));
 	CHECK(mm[1].state == DMM_IN && !mm[1].read && !strcmp(mm[1].text, "Leaving the car park now"));
@@ -5668,7 +5889,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_dm32, test_deep, test_keys, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_apps, test_wifi, test_dm32, test_deep, test_keys, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (side)		// (one that held it the other way round has left it so)

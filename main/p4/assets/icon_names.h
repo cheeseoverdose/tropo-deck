@@ -88,6 +88,8 @@ enum {
 	IC_BIKE,
 	IC_PLANE,
 	IC_TRUCK,
+	IC_WIFI1,
+	IC_WIFI2,
 	IC_COUNT,
 	IC_NONE = 255
 };

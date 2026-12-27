@@ -814,3 +814,40 @@ void d_letters(uint8_t *rgb, int w, int h, const font_t *f, int x, int y, const 
 		x += g->adv;
 	}
 }
+
+// What came from elsewhere in the screens' letters: UTF-8 when it is that, else Latin-1
+void d_from_utf8(char *out, size_t max, const uint8_t *t, int n)
+{
+	static const struct { uint16_t u; uint8_t c; } more[] = {
+		{ 0x101, 0x80 }, { 0x113, 0x81 }, { 0x12B, 0x82 }, { 0x14D, 0x83 }, { 0x16B, 0x84 }, { 0x100, 0x85 }, { 0x112, 0x86 }, { 0x12A, 0x87 },
+		{ 0x14C, 0x88 }, { 0x16A, 0x89 }, { 0x2018, '\'' }, { 0x2019, '\'' }, { 0x201C, '"' }, { 0x201D, '"' }, { 0x2013, '-' }, { 0x2014, '-' },
+	};
+	bool utf = true;
+	for (int i = 0; i < n && utf; i++) {
+		const int k = t[i] < 0x80 ? 0 : t[i] >= 0xF0 ? 3 : t[i] >= 0xE0 ? 2 : t[i] >= 0xC2 ? 1 : -1;
+		utf = k >= 0 && i + k < n;
+		for (int j = 0; j < k && utf; j++)
+			utf = (t[++i] & 0xC0) == 0x80;
+	}
+	size_t at = 0;
+	for (int i = 0; i < n && at + 1 < max; i++) {
+		uint32_t u = t[i];
+		const int k = !utf || u < 0x80 ? 0 : u >= 0xF0 ? 3 : u >= 0xE0 ? 2 : 1;
+		if (k)
+			u &= 0x3Fu >> k;
+		for (int j = 0; j < k; j++)
+			u = u << 6 | (t[++i] & 0x3Fu);
+		char c = '?';
+		if (u == '\n' || (u >= 0x20 && u < 0x7F) || (u >= 0xA0 && u <= 0xFF))
+			c = (char)u;
+		else if (u == '\t')
+			c = ' ';
+		else if (u < 0x20 || u == 0x7F)
+			continue;
+		for (size_t m = 0; u > 0xFF && m < sizeof(more) / sizeof(more[0]); m++)
+			if (more[m].u == u)
+				c = (char)more[m].c;
+		out[at++] = c;
+	}
+	out[at] = 0;
+}
