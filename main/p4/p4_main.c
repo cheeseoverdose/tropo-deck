@@ -162,6 +162,7 @@ void app_main(void)
 	xTaskCreatePinnedToCore(tiles_task, "tiles", 20480, NULL, 3, &tiles_task_h, 1);
 	photo_start(photo_wake);
 	xTaskCreatePinnedToCore(photo_task, "photos", 10240, NULL, 2, &photo_task_h, 1);
+	chat_boot();			// Tropo Chat: its board is there at once, the network when there is one
 	ui_sleep_after(p4_sleep_s());
 	scr_t *const tabs[TAB_N] = { &scr_home, &scr_map, &scr_nav, &scr_msgs, &scr_stas };
 	ui_start(tabs);			// Tropo complete's five tabs ..

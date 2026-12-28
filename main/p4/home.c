@@ -3,6 +3,7 @@
 // The Home tab, the bar at the top, this board's own settings, and what goes on behind whatever screen is up: a
 // message that comes, the clock chip, the compass
 #include "p4app.h"
+#include "../chat.h"
 #include "deep.h"
 #include "held.h"
 #include "wifi.h"
@@ -314,7 +315,7 @@ void app_status_bar(void)
 
 void app_tab_badges(int n[TAB_N])
 {
-	n[TAB_MSG] = msg_unread();
+	n[TAB_MSG] = msg_unread() + chat_unread();
 }
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
@@ -627,7 +628,7 @@ static void bar_poll(void)		// something the bar shows has changed
 	static uint32_t was;
 	uint32_t now = (uint32_t)R.state | (uint32_t)G.fix << 3 | (uint32_t)(G.sats & 63) << 4 |
 		(uint32_t)(hw_battery_pct() & 127) << 10 |
-		       (app_time() / 60u & 0x3FFu) << 17 | (uint32_t)web_on() << 27 | (uint32_t)(msg_unread() & 15) << 28;
+		       (app_time() / 60u & 0x3FFu) << 17 | (uint32_t)web_on() << 27 | (uint32_t)((msg_unread() + chat_unread()) & 15) << 28;
 	if (now != was) {
 		was = now;
 		ui_dirty();
@@ -720,7 +721,7 @@ static void kb_poll(void)
 		return;
 	if (hw_ms() - news_ms > 250u) {
 		news_ms = hw_ms();
-		news = msg_unread() + dm32_unread() > 0;
+		news = msg_unread() + dm32_unread() + chat_unread() > 0;
 	}
 	// The keys are lit for half a minute after the last of them, or a touch. At night a glimmer: they are white
 	int l = ui_asleep() || ui_idle_ms() > 30000u ? 0 : kb_light_set();
@@ -741,6 +742,7 @@ void p4_poll(void)
 	clock_poll();
 	declination_poll();
 	msgs_poll();
+	chat_poll();
 	voice_poll();
 	photos_poll();
 	card_poll();

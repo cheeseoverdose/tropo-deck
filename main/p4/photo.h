@@ -16,7 +16,8 @@
 #define PHOTOS_MAX	1000		// the newest of them; older ones stay on the card
 #define PHOTOS_FLASH	30		// without a card the radio keeps this many
 
-enum { PHOTO_OURS, PHOTO_CAME, PHOTO_WENT };	// in photos/; in inbox/, from another station; in sent/, as it went through a DM-32UV
+enum { PHOTO_OURS, PHOTO_CAME, PHOTO_WENT, PHOTO_CHAT };	// in photos/; in inbox/, from another station; in sent/, as it went through a
+						// DM-32UV; in chat/, on Tropo Chat's board (chatscr.c). The last two aren't in the list
 typedef struct {
 	uint8_t came;			// PHOTO_*
 	char name[INBOX_NAME + 8];
@@ -94,6 +95,9 @@ int photo_send(int k, const char *to, int *job);	// as companion_send_file: COMP
 // DM-32UV. It takes seconds: only the task that writes the photos may call it (from a photo_also). place: with when, where and by
 // whom. name: what to call it. NULL: it can't be
 uint8_t *photo_fit(const photo_id_t *id, uint32_t most, int widest, bool place, size_t *n, int *w, int *h, char *name, size_t max);
+// As a JPEG of at most so many bytes, and side dots on its longer side, from malloc: upright, and with nothing in it of when, where and by
+// whom. For Tropo Chat (../chat.h). It takes a second or two: as photo_fit, only for the task that writes the photos. NULL: it can't be
+uint8_t *photo_jpeg(const photo_id_t *id, uint32_t most, int side, size_t *n, int *w, int *h);
 // Where a picture that has been sent like that is kept, in the P4's own flash whatever card is in; false: nowhere
 bool photo_went_path(const char *name, char *p, size_t n);
 

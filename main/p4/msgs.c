@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // The Messages tab: who there are messages with, and the messages with one of them. And a banner when one comes
 #include "p4app.h"
+#include "../chat.h"
 #include "../companion.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,12 +50,21 @@ static void fmt_msg_time(char *b, int n, uint32_t t)	// "14:05", or how many day
 		app_fmt_time(t, b, n);
 }
 
-enum { ML_ROW = 1, ML_NEW };
+enum { ML_ROW = 1, ML_NEW, ML_CHAT };
 
 static void ml_draw(scr_t *s)
 {
 	(void)s;
 	list_peers();
+	char line[180], count[24];		// Tropo Chat's board first: it is there whether the radio is on or not
+	int unread;
+	chat_line(line, sizeof(line), &unread);
+	snprintf(count, sizeof(count), "%d new", unread);
+	ui_card();
+	ui_row(ML_CHAT, 0, &(row_t){ .icon = IC_WIFI, .label = "Tropo Chat", .sub = line, .value = unread ? count : NULL,
+				     .flags = (uint16_t)(unread ? R_BADGE | R_STRONG : R_NEXT) });
+	ui_card_end();
+	ui_space(14);
 	if (!npeers) {
 		ui_space(30);
 		ui_para("No messages yet. They go to any station on the channel: another Tropo radio, or a DM-32UV running Tropo.");
@@ -84,6 +94,8 @@ static void ml_tap(scr_t *s, int id, int arg)
 	(void)s;
 	if (id == ML_ROW && arg < npeers)
 		scr_thread_open(peers[arg].call);
+	else if (id == ML_CHAT)
+		scr_chat_open();
 	else if (id == ML_NEW || id == UI_ACT0)
 		scr_choose_station("Who is it to?", NULL, scr_compose);
 }

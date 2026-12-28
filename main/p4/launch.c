@@ -14,11 +14,12 @@
 // does a finger held on the bar at the very top, in any of them: Tropo complete has no button, so that it is unchanged.
 #include "p4app.h"
 #include "wifi.h"
+#include "../chat.h"
 #include "../dm32.h"
 #include <stdio.h>
 #include <string.h>
 
-static void radio_badges(int n[TAB_N]) { n[1] = msg_unread(); }
+static void radio_badges(int n[TAB_N]) { n[1] = msg_unread() + chat_unread(); }
 
 static const ui_tabdef_t radio_tabs[3] = {
 	{ "Radio", IC_STATIONS, &scr_radio_home },
@@ -53,7 +54,7 @@ static void app_line(int i, char *b, size_t n, bool *hot, char *where, size_t nw
 		} else {
 			char f[16];
 			fmt_freq_mhz(f, sizeof(f), S.freq_hz);
-			int unread = msg_unread();
+			int unread = msg_unread() + chat_unread();
 			if (unread)
 				snprintf(b, n, "%d new message%s", unread, unread == 1 ? "" : "s");
 			else

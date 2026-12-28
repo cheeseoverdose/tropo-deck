@@ -149,6 +149,12 @@ void photos_poll(void);
 void card_poll(void);				// a card put in or taken out (settings.c)
 void card_text(char *t, size_t n, bool brief);	// what is in the slot, in a line
 void msgs_poll(void);
+// Tropo Chat's board, for every Tropo device on the same Wi-Fi (chatscr.c, ../chat.h)
+void scr_chat_open(void);
+void chat_with(const photo_id_t *id);		// ... to put this photo on it
+void chat_line(char *b, size_t n, int *unread);	// its row in Messages
+void chat_boot(void);
+void chat_poll(void);
 void voice_poll(void);
 void cw_poll(void);
 void kestrel_poll(void);

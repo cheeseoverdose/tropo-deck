@@ -3,6 +3,7 @@
 //
 // The camera and its photos on the T-Display P4: taking one, all of them, one of them, and sending it to a station
 #include "p4app.h"
+#include "../chat.h"
 #include "deep.h"
 #include "tcache.h"
 #include "../companion.h"
@@ -670,13 +671,15 @@ static void photo_as_tv(const photo_id_t *id)
 	ui_menu("Slow scan TV", "Which radio is to send it?", it, 2, tv_by, NULL);
 }
 
-// ... and to send it as a file: with a DM-32UV's data on, that is a way too
-static uint8_t send_way[2 + DM_WAYS];
+// ... and to send it as a file: with a DM-32UV's data on, that is a way too, and on a Wi-Fi Tropo Chat is
+static uint8_t send_way[3 + DM_WAYS];
 static void send_by(int i, void *c)
 {
 	(void)c;
 	if (send_way[i] == 0)
 		scr_photo_send(&tv_pic, NULL);
+	else if (send_way[i] == 2 + DM_WAYS)
+		chat_with(&tv_pic);
 	else if (send_way[i] > DM_WAYS)
 		dm_mail_with(&tv_pic);
 	else
@@ -685,7 +688,7 @@ static void send_by(int i, void *c)
 static void photo_as_file(const photo_id_t *id)
 {
 	static char to[1 + DM_WAYS][40];
-	mitem_t it[2 + DM_WAYS];
+	mitem_t it[3 + DM_WAYS];
 	int n = 0;
 	send_way[n] = 0;
 	it[n++] = (mitem_t){ IC_STATIONS, "The P4's own radio", "To a station on its link", 0 };
@@ -699,6 +702,10 @@ static void photo_as_file(const photo_id_t *id)
 	if (dm_mail_photo(to[DM_WAYS], sizeof(to[0]))) {
 		send_way[n] = 1 + DM_WAYS;
 		it[n++] = (mitem_t){ IC_MAIL, "In an email", to[DM_WAYS], 0 };
+	}
+	if (chat_on()) {
+		send_way[n] = 2 + DM_WAYS;
+		it[n++] = (mitem_t){ IC_WIFI, "Tropo Chat", "To everyone on this Wi-Fi", 0 };
 	}
 	if (n == 1) {
 		scr_photo_send(id, NULL);

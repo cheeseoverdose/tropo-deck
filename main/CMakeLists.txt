@@ -31,6 +31,7 @@ elseif(CONFIG_KD_BOARD_TDP4)
               dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_dgram.c dm32_70cm.c dm32_power.c dm32_cps.c dm32_topo.c dm32_fw.c dm32_boot.c dm32_link.c
               p4/deep.c p4/sea3d.c p4/relief.c p4/rows.c p4/rows_p4.S p4/squares.c p4/sqpack.c p4/held.c
               p4/kbd.c p4/hw_p4_kb.c
+              p4/chatscr.c chat.c chatnet.c
               p4/webscr.c p4/webtask.c p4/webkeep.c p4/webload.c p4/webnet.c p4/webwire.c p4/httpc.c ../browser/api/webfix.c
               tiles.c names.c kestrel.c kestrel_parse.c kestrel_nimble.c voice.c)
     set(embed companion.html)

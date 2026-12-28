@@ -51,6 +51,10 @@ static bool path_of(const photo_id_t *id, char *p, size_t n)
 	const char *r = root();
 	if (id->came == PHOTO_WENT)
 		return photo_went_path(id->name, p, n);
+	if (id->came == PHOTO_CHAT) {
+		const int k = r && id->name[0] ? snprintf(p, n, "%s/chat/%s", r, id->name) : -1;
+		return k > 0 && (size_t)k < n;
+	}
 	if (id->came)
 		return inbox_path(r, id->name, p, (unsigned)n);
 	int k = r && id->name[0] ? snprintf(p, n, "%s/photos/%s", r, id->name) : -1;
@@ -1318,6 +1322,29 @@ uint8_t *photo_fit(const photo_id_t *id, uint32_t most, int widest, bool place, 
 		}
 	}
 	free(big);
+	fclose(f.f);
+	return out;
+}
+
+// ---- For Tropo Chat --------------------------------------------------------------------------------------------------
+uint8_t *photo_jpeg(const photo_id_t *id, uint32_t most, int side, size_t *n, int *w, int *h)
+{
+	static const uint8_t quality[] = { 82, 72, 60, 48, 36, 24 };
+	part_t f;
+	pic_info_t i = { 0 };
+	uint8_t *out = NULL, *rgb = NULL;
+	if (!part_open(id, &f))
+		return NULL;
+	if (info_of(id, &f, &i)) {
+		pic_fit(i.w, i.h, i.turn, side, side, false, w, h);
+		rgb = malloc((size_t)*w * (size_t)*h * 3);
+		const pic_to_t to = { .w = *w, .h = *h, .turn = i.turn, .rgb = rgb };
+		mem_pic_t m = { rgb, *w };
+		const bool ok = rgb && pic_draw(part_read, &f, &to, 1);
+		for (size_t q = 0; ok && !out && q < sizeof(quality); q++)
+			jpg_encode_mem((jpg_enc_t){ .w = *w, .h = *h, .quality = quality[q], .tight = true, .rows = mem_rows, .ctx = &m }, most, &out, n);
+	}
+	free(rgb);
 	fclose(f.f);
 	return out;
 }

@@ -50,6 +50,12 @@ jobs:
           make -C host -j"$(nproc)" test 2>&1 | tee "$RUNNER_TEMP/host.log"
           # (these two leave themselves out where they haven't what they need. Here they have)
           ! grep -q "^card: not run\|^webnet: not run" "$RUNNER_TEMP/host.log"
+      # (as it was when these were last made to agree. Root may send a packet to everybody on the computer's own network)
+      - name: Tropo Chat, the radios' and Tropo Pi's own on one network
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-pil
+          curl -sSfL -o "$RUNNER_TEMP/chat.py" https://raw.githubusercontent.com/cheeseoverdose/tropo-pi/edf01450a63b25a1fb4d5ddbbb7a706c0b839f4c/pi/chat.py
+          sudo python3 host/test_chat.py host/build/test_chat "$RUNNER_TEMP/chat.py"
       - name: The T-Beam's screens, every button press of host/tb_sim_main.c
         run: |
           make -C host build/tbeam-sim

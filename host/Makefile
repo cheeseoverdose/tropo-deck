@@ -32,7 +32,7 @@ endif
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_http $(BIN)/p4-sim $(CARD) $(WEBNET)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_chat $(BIN)/test_http $(BIN)/p4-sim $(CARD) $(WEBNET)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -45,6 +45,12 @@ $(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/tiles.h ../m
 $(BIN)/test_names: test_names.c ../main/names.c ../main/names.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main test_names.c ../main/names.c -lm -o $@
+
+# Tropo Chat: the board and its way over the network, several of them on one computer. Where CHATPY says where Tropo Pi's pi/chat.py is
+# (and root may send to everybody, as the CI's may), against that too
+$(BIN)/test_chat: test_chat.c ../main/chat.c ../main/chat.h ../main/chatnet.c ../main/chatnet.h ../main/inbox.c ../main/inbox.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-format-truncation -I../main test_chat.c ../main/chat.c ../main/chatnet.c ../main/inbox.c -o $@
 
 $(BIN)/test_inbox: test_inbox.c ../main/inbox.c ../main/inbox.h
 	@mkdir -p $(BIN)
@@ -86,6 +92,8 @@ test: all
 	@if [ -n "$(WEBNET)" ]; then $(BIN)/test_webnet $(BIN)/webnet; \
 	else echo "webnet: not run (it takes openssl, and ESP-IDF's mbedTLS: IDF_PATH or MBED says where that is)"; fi
 	$(BIN)/test_deep
+	rm -rf $(BIN)/chat && mkdir -p $(BIN)/chat && $(BIN)/test_chat $(BIN)/chat
+	if [ -n "$(CHATPY)" ]; then python3 test_chat.py $(BIN)/test_chat $(CHATPY); fi
 	$(BIN)/p4-sim
 	$(BIN)/p4-sim --again
 	SIDE=left $(BIN)/p4-sim
@@ -294,7 +302,7 @@ P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ..
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
 	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c webp.c pack.c launch.c dmscr.c dmair.c tvcard.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c dmdata.c dmmail.c dmmailscr.c dmcps.c dmcpsscr.c dmfw.c dmfwscr.c dmtopo.c maillink.c mailfmt.c json.c ddbox.c dmrdata.c linkdata.c pkt.c pkmemo.c sats.c satcalc.c tides.c tidecalc.c tvrx.c \
-	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c webscr.c webtask.c webkeep.c webload.c) \
+	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c webscr.c webtask.c webkeep.c webload.c chatscr.c) ../main/chat.c ../main/chatnet.c \
 	$(DM32SRC) fake_dm32.c fake_data.c fake_cps.c fake_stub.c fake_home.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1 -I../browser/api -I../browser/dec/libwebp/src
 

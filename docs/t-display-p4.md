@@ -397,6 +397,11 @@ What it won't join, and says so: networks protected the way they were before 200
 can break in minutes, and those that want a user name of their own for everybody, as a company's or a school's do. A
 network with no password asks first. The chip is 2.4 GHz only, so a network that is only on 5 GHz isn't in the list.
 
+### Tropo Chat
+
+**Messages > Tropo Chat** is a message board for every Tropo device on the same Wi-Fi, the Pi and the tablet among them: words
+and photos, with your name, and nothing of it on the air. It is there with the radio off too. [chat.md](chat.md) has all of it.
+
 ## Wi-Fi and Bluetooth: the second chip
 
 The ESP32-P4 has neither. A second chip, an ESP32-C6, has both, and Tropo P4 starts it the first time the Wi-Fi, the

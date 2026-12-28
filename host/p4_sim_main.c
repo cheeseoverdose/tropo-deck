@@ -39,6 +39,7 @@
 #include "p4_pack.h"
 #include "names.h"
 #include "tiles.h"
+#include "chat.h"
 #include "companion.h"
 #include "cw.h"
 #include "inbox.h"
@@ -157,6 +158,10 @@ static void run(int ms)			// the radio's loop, for that long
 			half = sim_ms;
 			aprs_poll();
 		}
+		static bool on_wifi;	// Tropo Chat's own task, but for its sockets
+		if (on_wifi != net_up())
+			chat_net(on_wifi = net_up());
+		(void)chat_step();
 		while (tc_work())
 			;
 		while (photo_work())
@@ -2358,11 +2363,12 @@ static void wild_mail(int what);
 static void wild_cps(void);
 static void wild_fw(void);
 static void wild_topo(void);
+static void wild_chat(void);
 
 static void any_app(void)
 {
 	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
-	switch (rnd(114)) {
+	switch (rnd(122)) {
 	case 0: case 1: apps_open(); break;
 	case 2: ui_app(&app_radio); break;
 	case 3: ui_app(&app_maps); break;
@@ -2501,6 +2507,7 @@ static void any_app(void)
 	case 98: case 99: case 100: case 101: case 102: case 103: wild_cps(); break;
 	case 104: case 105: case 106: case 107: case 108: case 109: wild_fw(); break;
 	case 110: case 111: case 112: case 113: wild_topo(); break;
+	case 114: case 115: case 116: case 117: case 118: case 119: case 120: case 121: wild_chat(); break;
 	case 75: P4.map_show ^= (uint8_t)(1u << rnd(6)); break;
 	case 76: sea3d_prefer(1u << 31 | (uint32_t)rnd(6) << 16 | (uint32_t)rnd(4) << 8 | rnd(256)); break;
 	case 44: case 45: ui_app(&app_tides); ui_tab((int)rnd(3)); break;
@@ -8435,6 +8442,254 @@ static void tap_net(const char *ssid)
 	run(200);
 }
 
+// Tropo Chat (p4/chatscr.c): the board under Messages, on a Wi-Fi with a tablet and a Pi. What they say is made here, as host/test_chat.c has it
+static uint8_t *le(uint8_t *o, uint64_t v, int n) { while (n--) { *o++ = (uint8_t)v; v >>= 8; } return o; }
+static uint8_t *named_(uint8_t *o, const char *s) { *o++ = (uint8_t)strlen(s); memcpy(o, s, strlen(s)); return o + strlen(s); }
+static uint8_t *chat_from(uint8_t *b, int what, int kind)
+{
+	memcpy(b, "TCh1", 4);
+	b[4] = (uint8_t)what;
+	b[5] = (uint8_t)kind;
+	memset(b + 6, 0x40 + kind, 6);
+	return b + 12;
+}
+static uint32_t chat_ip(int kind) { return 0x0001A8C0u | (uint32_t)(20 + kind) << 24; }
+static uint32_t chat_now(void) { return app_time() + 946684800u; }
+static void chat_hello(int kind, const char *name)
+{
+	uint8_t b[CHAT_PACKET], *o = chat_from(b, 1, kind);
+	o = le(le(le(le(o, (uint64_t)chat_count(), 1), 1, 1), chat_now(), 4), chat_digest(), 8);
+	chat_heard(b, (size_t)(named_(o, name) - b), chat_ip(kind), CHAT_PORT);
+}
+static void chat_says(int kind, uint64_t id, uint32_t ago, const char *who, const char *text, const uint8_t *jpg, size_t n, int w, int h)
+{
+	uint8_t b[CHAT_PACKET], *o = chat_from(b, 4, kind);
+	o = named_(named_(le(le(le(le(o, id, 8), 0, 1), (uint64_t)kind, 1), chat_now() - ago, 4), who), "");
+	o = le(o, strlen(text), 2);
+	memcpy(o, text, strlen(text));
+	o = le(le(le(le(o + strlen(text), n, 4), n ? (uint64_t)w : 0, 2), n ? (uint64_t)h : 0, 2), n ? crc32(0, jpg, (unsigned)n) : 0, 4);
+	chat_heard(b, (size_t)(o - b), chat_ip(kind), CHAT_PORT);
+}
+static void test_chat(void)
+{
+	int x, y, w = 0, h = 0;
+	chat_post_t p;
+	chat_ask_t ask;
+	photo_id_t id;
+	photo_t ph;
+	// ---- off the Wi-Fi: it is at the top of Messages all the same, and says so
+	net_mode(NET_OFF);
+	run(1500);
+	ui_app(ui_app_complete());
+	home();
+	press(O_TAB, TAB_MSG);
+	run(100);
+	CHECK(ui_find(3, 0, &x, &y) && y < 330 && chat_count() == 0 && !chat_on());
+	press(3, 0);
+	run(100);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Tropo Chat"));
+	shot("ch0_chat_no_wifi");
+	press(1, 0);
+	run(200);
+	CHECK(!strcmp(ui_top()->title, "Wi-Fi"));
+	sim_nets[0] = (wifi_net_t){ "Hill Road", -52, WA_WPA2 };		// (one it knows)
+	sim_nnets = 1;
+	net_mode(NET_WIFI);
+	run(7000);
+	CHECK(net_up() && chat_on());
+	press(O_BACK, -1);
+	run(100);
+	shot("ch1_chat_nobody");
+	// ---- who else is on it
+	chat_hello(CHAT_TABLET, "Kiri");
+	chat_hello(CHAT_PI, "");
+	run(200);
+	chat_there_t t[8];
+	CHECK(chat_there(t, 8) == 2);
+	// ---- the first message asks for a name to go with it; the board has it at once
+	press(3, 0);
+	run(100);
+	CHECK(ui_depth() == 3);
+	shot("ch2_chat_name");
+	type("Ana");
+	press_key_done();
+	run(100);
+	CHECK(ui_depth() == 3 && chat_count() == 0);
+	type("Kettle is on");
+	shot("ch3_chat_writing");
+	press_key_done();
+	run(100);
+	CHECK(ui_depth() == 2 && chat_count() == 1 && chat_get(0, &p) && !strcmp(p.text, "Kettle is on") && !strcmp(p.who, "Ana") && p.flags & CHAT_MINE && p.kind == CHAT_P4 && !chat_unread());
+	CHECK(p.t > chat_now() - 60 && p.t <= chat_now() + 1);
+	// ---- one of somebody else's while it is looked at is on it, and isn't new; elsewhere it is: a banner, a buzz, the badge
+	chat_says(CHAT_TABLET, 0x1111, 0, "Kiri", "Two sugars, thanks", NULL, 0, 0, 0);
+	run(200);
+	CHECK(chat_count() == 2 && !chat_unread());
+	home();
+	const int buzz = sim_buzzes;
+	chat_says(CHAT_PI, 0x2222, 0, "", "The Pi's own words, long enough to go over a line or two of the board: a front is due at about six, so the boat stays on the trailer.", NULL, 0, 0, 0);
+	run(100);
+	CHECK(sim_buzzes == buzz + 1 && chat_unread() == 1 && ui_find(O_BANNER, -1, &x, &y));
+	int badges[TAB_N] = { 0 };
+	app_tab_badges(badges);
+	CHECK(badges[TAB_MSG] == msg_unread() + 1);
+	shot("ch4_chat_banner");
+	press(O_BANNER, -1);
+	run(200);
+	CHECK(!strcmp(ui_top()->title, "Tropo Chat") && ui_depth() == 2 && ui_tab_now() == TAB_MSG && !chat_unread());
+	// ---- a photo of theirs: a place for it, the photo once it is here; by itself, and put with the P4's own
+	CHECK(photo_count() > 0);
+	for (int i = 0; i < photo_count(); i++)
+		if (photo_get(i, &ph) && ph.i.w)
+			id = ph.id;
+	size_t n = 0;
+	uint8_t *jpg = photo_jpeg(&id, CHAT_PHOTO, CHAT_SIDE, &n, &w, &h);
+	CHECK(jpg && n > 2000 && n <= CHAT_PHOTO && w <= CHAT_SIDE && h <= CHAT_SIDE && w > 100);
+	chat_says(CHAT_TABLET, 0x3333, 0, "Kiri", "Look at that", jpg, n, w, h);
+	run(300);
+	CHECK(chat_ask(&ask) && ask.id == 0x3333 && ask.n >= 1 && ask.ip[0] == chat_ip(CHAT_TABLET) && !chat_photo_here(0x3333));
+	shot("ch5_chat_photo_coming");
+	CHECK(chat_got(0x3333, jpg, (uint32_t)n));
+	run(600);
+	CHECK(chat_photo_here(0x3333));
+	shot("ch6_chat_photo");
+	press(5, chat_count() - 1);
+	run(600);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Photo"));
+	shot("ch7_chat_photo_alone");
+	const int had = photo_count();
+	press(UI_ACT0, -1);
+	run(400);
+	photo_look();
+	run(200);
+	CHECK(photo_count() == had + 1 && strstr(ui_toast_text(), "with your photos"));
+	press(O_BACK, -1);
+	run(200);
+	// ---- one from here: chosen, a few words with it, packed, on the board
+	press(4, 0);
+	run(300);
+	CHECK(ui_depth() == 3);
+	shot("ch8_chat_choose");
+	press(1, 0);
+	run(200);
+	CHECK(ui_depth() == 3);
+	run(3000);			// (what is said over the keys' foot goes)
+	type("From up here");
+	press_key_done();
+	run(1500);
+	const int k = chat_count();
+	CHECK(k == 5 && chat_get(k - 1, &p) && !strcmp(p.text, "From up here") && p.bytes > 1000 && p.w && p.h && chat_photo_here(p.id) && p.flags & CHAT_MINE);
+	run(600);
+	shot("ch9_chat_photo_sent");
+	// ... and from its own page, one of the ways to send it, with no words
+	home();
+	press(7, T_PHOTOS);
+	run(300);
+	press(1, 0);
+	run(300);
+	press(1, -1);
+	run(100);
+	CHECK(ui_sheet_up());
+	shot("chA_photo_ways");
+	int way = 0;
+	while (ui_find(O_SHEET, way + 1, &x, &y))
+		way++;
+	press(O_SHEET, way);
+	run(300);
+	CHECK(ui_depth() == 3 && ui_tab_now() == TAB_MSG);
+	press_key_done();
+	run(1500);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Tropo Chat") && chat_count() == k + 1 && chat_get(k, &p) && !p.text[0] && p.bytes && chat_photo_here(p.id));
+	// ---- a message of its own is taken down again, everywhere; nobody else's is touched by a finger on it
+	const uint64_t mine = p.id;
+	press(5, k);
+	run(300);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Photo"));
+	press(UI_ACT1, -1);
+	run(100);
+	CHECK(ui_sheet_up());
+	shot("chB_chat_take_down");
+	press(O_YES, -1);
+	run(200);
+	CHECK(ui_depth() == 2 && chat_count() == k && !chat_photo_here(mine) && chat_get(k - 1, &p) && p.id != mine);
+	int own = 0, all = 0, at = 0;	// (one with words: a finger on it)
+	for (int i = 0; i < chat_count(); i++) {
+		all += chat_get(i, &p) && p.flags & CHAT_MINE;
+		if (!strcmp(p.text, "Kettle is on"))
+			at = i;
+	}
+	reach(6, at);
+	run(200);
+	CHECK(ui_sheet_up());
+	press(O_NO, -1);
+	run(200);
+	CHECK(!ui_sheet_up() && chat_count() == k);
+	press(6, at);
+	run(200);
+	press(O_YES, -1);
+	run(200);
+	for (int i = 0; i < chat_count(); i++)
+		own += chat_get(i, &p) && p.flags & CHAT_MINE;
+	CHECK(chat_count() == k - 1 && own == all - 1);
+	// ---- the network goes, and what is on the board stays
+	net_mode(NET_OFF);
+	run(1500);
+	CHECK(!chat_on() && chat_count() == k - 1 && chat_there(t, 8) == 0);
+	shot("chC_chat_off_again");
+	CHECK(access("/tmp/chat.bin", F_OK) == 0);
+	free(jpg);
+	net_mode(NET_WIFI);
+	run(7000);
+	CHECK(net_up());
+	home();
+	apps_open();
+}
+
+static void wild_chat(void)			// others post, and take down, and say what isn't anything; photos come, or don't; and it is looked at
+{
+	static const char *const said[] = { "", "Kettle is on", "K\xC4\x81k\xC4\x81 at the hut", "A line\nand another\n\nand the last of them, which goes on for some way",
+					    "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" };
+	static const char *const by[] = { "", "Kiri", "A name of 24 bytes, whole", "\xF0\x9F\x91\x8D" };
+	uint8_t b[CHAT_PACKET + 40];
+	chat_ask_t a;
+	chat_post_t p;
+	const int kind = (int)rnd(CHAT_KINDS);
+	switch (rnd(9)) {
+	case 0: case 1: ui_app(ui_app_complete()); scr_chat_open(); break;
+	case 2: chat_hello(kind, by[rnd(4)]); break;
+	case 3: case 4: {
+		static uint8_t jpg[4096];		// (a few of them can be shown, most can't)
+		for (size_t i = 0; i < sizeof(jpg); i++)
+			jpg[i] = (uint8_t)rnd(256);
+		const size_t n = rnd(3) ? 0 : 20 + rnd(sizeof(jpg) - 20);
+		chat_says(kind, 1 + rnd(40), rnd(2) ? 0 : rnd(90000), by[rnd(4)], said[rnd(6)], jpg, n, 1 + (int)rnd(1280), 1 + (int)rnd(1280));
+		if (rnd(2) && chat_ask(&a))
+			(void)chat_got(a.id, rnd(3) ? jpg : NULL, (uint32_t)n);
+		break;
+	}
+	case 5:
+		for (size_t i = 0; i < sizeof(b); i++)
+			b[i] = (uint8_t)rnd(256);
+		if (rnd(4))
+			chat_from(b, (int)rnd(7), kind);
+		chat_heard(b, rnd(sizeof(b)), chat_ip(kind), CHAT_PORT);
+		break;
+	case 6:
+		if (photo_count()) {
+			photo_t ph;
+			if (photo_get((int)rnd((uint32_t)photo_count()), &ph))
+				chat_with(&ph.id);
+		}
+		break;
+	case 7: chat_post(said[rnd(6)], NULL, 0, 0, 0); break;
+	case 8:
+		if (chat_count() && chat_get((int)rnd((uint32_t)chat_count()), &p))
+			(void)chat_down(p.id);
+		break;
+	default: break;
+	}
+}
+
 // The tides' own app, and its page over GPS and maps
 static void test_tides(void)
 {
@@ -8851,6 +9106,9 @@ static void test_again(void)
 	// it goes back to the network it was on, with the password it keeps
 	run(5000);
 	CHECK(net_up() && sim_joins == 1 && !strcmp(sim_net_asked, "hamilton2468"));
+	char ana[CHAT_NAME + 1];		// (Tropo Chat's board, whose it is, and that all of it was read)
+	chat_post_t cp;
+	CHECK(chat_count() == 4 && chat_name(ana, sizeof(ana)) && !strcmp(ana, "Ana") && !chat_unread() && chat_get(0, &cp) && !strcmp(cp.text, "Two sugars, thanks"));
 	int n = dm32_msgs(mm, DM_MSGS_MAX);
 	CHECK(n >= 4 && dm32_unread() == 1 && mm[0].state == DMM_NOT_SENT && !strcmp(mm[0].text, "Back at the hut"));
 	CHECK(mm[1].state == DMM_IN && !mm[1].read && !strcmp(mm[1].text, "Leaving the car park now"));
@@ -9251,6 +9509,8 @@ static void test_keys(void)
 
 	// ---- a message: the letters open an answer, Enter sends it ----
 	hit(KB_F1 + 3);
+	CHECK(marked(3, 0));				// (Tropo Chat, and under it the stations)
+	hit(K_DOWN);
 	CHECK(marked(1, 0));
 	hit(K_ENTER);
 	CHECK(ui_depth() == 2 && marked(1, 0));		// (the messages with one station, and where an answer is written)
@@ -9698,7 +9958,7 @@ int main(int argc, char **argv)
 		sim_sd = "/tmp/p4-sdtest";
 		pack_make(sim_sd, -39.2, 175.57);
 	}
-	char old[200];			// what an earlier run left: messages, memos, files
+	char old[300];			// what an earlier run left: messages, memos, files
 	if (!again) {
 		remove("/tmp/tdeck_msgs.bin");
 		remove("/tmp/dm32msgs.bin");
@@ -9709,6 +9969,8 @@ int main(int argc, char **argv)
 		remove("/tmp/dm32mail.new");
 		remove("/tmp/dm32draft.bin");
 		remove("/tmp/dm32draft.new");
+		remove("/tmp/chat.bin");
+		remove("/tmp/chat.new");
 		remove("/tmp/web/marks");
 		remove("/tmp/web/past");
 		remove("/tmp/web/tabs");
@@ -9720,7 +9982,7 @@ int main(int argc, char **argv)
 			remove(m);
 		}
 	}
-	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/tropo /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/mail/*.m1 /tmp/cplug/*.cp /tmp/sent", sim_sd);
+	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat chat /tmp/chat /tmp/tropo /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/mail/*.m1 /tmp/cplug/*.cp /tmp/sent", sim_sd);
 	if (!again && system(old))
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();
@@ -9739,6 +10001,7 @@ int main(int argc, char **argv)
 	app_wx_sources();
 	tc_open(hw_sd_root());
 	photo_start(NULL);
+	chat_boot();
 	gps_start();
 	aprs_start();
 	radio_start();
@@ -9783,7 +10046,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_wifi, test_web, test_dm32, test_deep, test_keys, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_wifi, test_chat, test_web, test_dm32, test_deep, test_keys, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (side)		// (one that held it the other way round has left it so)
