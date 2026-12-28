@@ -105,6 +105,10 @@ uint32_t dm_ms(void) { return now_ms(); }
 bool dm_due(uint32_t at) { return due(at); }
 int dm_watched(void) { return watch; }
 void dm_pkt_soon(void) { next_pkt = now_ms(); }
+const dl_port_t *dm_port(void) { return &link.port; }
+dl_t *dm_link(void) { return &link; }
+bool dm_ping(void) { return dl_request(&link, DL_PING, (const uint8_t *)"tropo", 5, NULL, 0, NULL, REPLY_MS) == DL_OK; }
+void dm_look_in(uint32_t ms) { next_ping = now_ms() + ms; }
 
 static void note(const char *text)
 {
@@ -149,6 +153,8 @@ static void lost(int state)
 	dm_lk_lost();
 	dm_power_lost();
 	dm_cps_lost();
+	dm_topo_lost();
+	dm_fw_lost();
 	features[0] = 0;
 	misses = 0;
 	radio_serial_known = false;
@@ -189,6 +195,7 @@ static int ask(uint8_t cmd, const uint8_t *req, int n, uint8_t *reply, int max, 
 	return st;
 }
 
+void dm_radio_gone(void) { lost(DM_NO_ANSWER); }
 const dm_nav_t *dm_own_nav(void) { return &V.nav; }
 const char *dm_own_uid(void) { return V.uid[0] ? V.uid : "radio"; }
 int dm_ask(uint8_t cmd, const uint8_t *req, int n, uint8_t *reply, int max, int *got) { return ask(cmd, req, n, reply, max, got); }
@@ -309,6 +316,10 @@ static void find(void)
 	kv(text, "board", board, sizeof(board));
 	kv(text, "git", git, sizeof(git));
 	kv(text, "release", release, sizeof(release));
+	char codec[16] = "";
+	kv(text, "codec", codec, sizeof(codec));
+	if (!strcmp(codec, "absent") || !strcmp(codec, "none"))
+		codec[0] = 0;
 	static EXT_BSS char f[sizeof(features) - 2];
 	kv(text, "features", f, sizeof(f));
 	const int chip = ask(DL_INFO_CHIP, NULL, 0, r, DL_REPLY_MAX, &got);
@@ -330,11 +341,13 @@ static void find(void)
 	dm_lk_found();
 	dm_power_found(uid[0] ? uid : "radio");
 	dm_cps_found();
+	dm_fw_found(git);
 	lock();
 	snprintf(features, sizeof(features), ",%s,", f);
 	V.state = DM_READY;
 	snprintf(V.board, sizeof(V.board), "%s", board[0] ? board : "radio");
 	snprintf(V.firmware, sizeof(V.firmware), "%s", git);
+	snprintf(V.codec, sizeof(V.codec), "%s", codec);
 	snprintf(V.release, sizeof(V.release), "%s", release);
 	snprintf(V.uid, sizeof(V.uid), "%s", uid);
 	V.found_ms = now_ms() ? now_ms() : 1;
@@ -1332,6 +1345,7 @@ void dm32_init(const dm_hw_t *h)
 	reading.on = follow.on = false;
 	want = false;
 	watch = DMW_NONE;
+	dm_fw_new();
 	inited = true;
 }
 
@@ -1362,12 +1376,14 @@ uint32_t dm32_step(void)
 		unlock();
 		if (was)
 			lost(DM_OFF);
+		dm_fw_no_cable();
 		return 200;
 	}
 	char chip[sizeof(V.cable)] = "";
 	int c = hw.cable(chip, sizeof(chip));
 	if (c != DMC_SERIAL) {
 		lost(c == DMC_OTHER ? DM_NOT_SERIAL : DM_NO_CABLE);
+		dm_fw_no_cable();
 		return 300;
 	}
 	lock();
@@ -1378,14 +1394,27 @@ uint32_t dm32_step(void)
 		next_ping = now_ms();
 	}
 	unlock();
+	uint32_t wait = 100;
+	if (dm_fw_first() && dm_fw_step(&wait))
+		return wait;
 	if (state != DM_READY) {
-		if (due(next_ping))
+		if (!due(next_ping))
+			return 100;
+		if (!dm_fw_waits())	// (one that waits to be gone on with isn't asked for what it can't answer)
 			find();
+		else
+			next_ping = now_ms() + PING_MS;
+		lock();
+		state = V.state;
+		unlock();
+		if (state != DM_READY) {
+			dm_fw_not_back();
+			dm_fw_nobody();
+		}
 		return 100;
 	}
 	weather_step();
 	// what goes out on the air, or is heard on it, doesn't wait: it has the first turn at each step
-	uint32_t wait = 100;
 	if ((dm_cps_first() && dm_cps_step(&wait)) || dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait) || dm_power_step(&wait) || dm_pkt_step(&wait) || dm_dg_step(&wait) || dm_lk_step(&wait))
 		return wait < 5 ? wait : 5;
 	const uint32_t soon = wait < 20 ? wait : 20;
@@ -1462,7 +1491,7 @@ uint32_t dm32_step(void)
 	} else if (due(next_bat)) {
 		next_bat = now_ms() + BATTERY_MS;
 		read_battery();
-	} else if (dm_tv_busy() || dm_say_busy() || !dm_trk_step(&wait)) {
+	} else if (dm_tv_busy() || dm_say_busy() || dm_topo_step(&wait) || !dm_trk_step(&wait)) {
 		return wait;
 	}
 	return soon;

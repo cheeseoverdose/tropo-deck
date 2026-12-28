@@ -19,7 +19,7 @@
 // The commands this side uses
 enum {
 	DL_PING = 0x01, DL_VERSION = 0x02, DL_GET_VIEW = 0x09, DL_RADIO = 0x0A, DL_INFO_CHIP = 0x0B, DL_APRS = 0x11,
-	DL_CODEPLUG = 0x1C, DL_SATELLITE = 0x26, DL_NAV = 0x29, DL_SSTV = 0x2A, DL_PKT = 0x2B, DL_VOICE = 0x2C, DL_DGRAM = 0x2D, DL_LINK = 0x2F,
+	DL_STUB = 0x1A, DL_CODEPLUG = 0x1C, DL_SATELLITE = 0x26, DL_NAV = 0x29, DL_SSTV = 0x2A, DL_PKT = 0x2B, DL_VOICE = 0x2C, DL_DGRAM = 0x2D, DL_LINK = 0x2F,
 };
 
 // How a request went: the radio's own status (0 and up), or what the cable did (below 0)

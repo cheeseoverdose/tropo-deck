@@ -13,7 +13,7 @@
 // ---- Backups, the newest first -------------------------------------------------------------------------------------------
 #define CB_KEEP		30		// of each radio
 #define CB_MOST		60
-enum { CBR_FOUND, CBR_ASKED, CBR_BEFORE, CBR_AFTER, CBR_N };	// why it was made: the radio's had changed; somebody asked; before a write, and after it
+enum { CBR_FOUND, CBR_ASKED, CBR_BEFORE, CBR_AFTER, CBR_FIRMWARE, CBR_N };	// why it was made: the radio's had changed; somebody asked; before a write, and after it; before another Tropo was put on the radio
 typedef struct {
 	uint32_t id, utc;		// utc: seconds since 2000, 0 not known
 	uint32_t dmr_id;
@@ -45,7 +45,7 @@ void cps_edited(void);
 void cps_discard(void);
 
 // ---- What is done with the radio -----------------------------------------------------------------------------------------------
-enum { CJ_NONE, CJ_LOOK, CJ_READ, CJ_EDITS, CJ_BACKUP };	// LOOK: by itself, to see whether the radio's has changed
+enum { CJ_NONE, CJ_LOOK, CJ_READ, CJ_EDITS, CJ_BACKUP, CJ_FIRMWARE };	// LOOK: by itself, to see whether the radio's has changed
 typedef struct {
 	uint8_t what;			// CJ_*, or what the last was that somebody asked for
 	bool going, ok, ask;		// ask: the radio's has changed since the edits began, and nothing was written
@@ -58,6 +58,7 @@ const char *cps_can(void);		// NULL: the radio is there and can do it; or why no
 const char *cps_read(void);		// NULL, or why not; as the two after it
 const char *cps_write(bool anyway);	// the edits: anyway, though the radio's own has changed since they began
 const char *cps_restore(uint32_t id);	// a backup, whole
+const char *cps_before_firmware(void);	// it is read and kept, before another Tropo is put on the radio (dmfw.c)
 void cps_stop(void);
 void cps_said(void);			// it has been read: not shown any more
 

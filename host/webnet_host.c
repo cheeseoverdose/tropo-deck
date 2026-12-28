@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <strings.h>
 
 extern uint32_t sim_ms;
@@ -136,9 +137,11 @@ static void job_end(job_t *j)
 	free(j->lines);
 	memset(j, 0, sizeof(*j));
 }
+static void save_cut(void);
 void webnet_stop(void)
 {
 	on = false;
+	save_cut();
 	for (int i = 0; i < 12; i++)
 		job_end(&jobs[i]);
 	sim_web_excused = sim_web_near = by_hand_near = false;
@@ -283,10 +286,27 @@ void webnet_strict_forget(void) {}
 static web_save_t saving;
 static uint32_t save_ms;
 char sim_web_saved[400];
+// Files that are to be had: put there by a test (NULL: not any more). A test's are written where they are wanted, as they come
+static struct { char url[200]; const uint8_t *b; size_t n; } put_[6];
+static uint8_t *save_b;
+int sim_web_cut;			// it hangs up after so many bytes of the next one
+bool sim_web_stands;			// ... or nothing more of it comes
+void sim_web_put(const char *url, const void *b, size_t n)
+{
+	int at = -1;
+	for (int i = 0; i < 6; i++)
+		if (!strcmp(put_[i].url, url) || (at < 0 && !put_[i].url[0]))
+			at = i;
+	if (at < 0)
+		return;
+	snprintf(put_[at].url, sizeof(put_[at].url), "%s", b ? url : "");
+	put_[at].b = b;
+	put_[at].n = n;
+}
 bool webnet_save(const char *url, const char *head, const char *path, const char *name)
 {
 	(void)head;
-	if (saving.state == SAVE_GOING)
+	if (!on || saving.state == SAVE_GOING)
 		return false;
 	snprintf(sim_web_saved, sizeof(sim_web_saved), "%s", path);
 	memset(&saving, 0, sizeof(saving));
@@ -294,17 +314,52 @@ bool webnet_save(const char *url, const char *head, const char *path, const char
 	saving.state = strstr(url, "gone") ? SAVE_BROKE : SAVE_GOING;
 	saving.all = 2300000;
 	save_ms = sim_ms;
+	free(save_b);
+	save_b = NULL;
+	for (int i = 0; i < 6; i++)
+		if (put_[i].b && !strcmp(put_[i].url, url)) {	// (of its own: what is there may be another one before it has come)
+			save_b = malloc(put_[i].n + 1);
+			memcpy(save_b, put_[i].b, put_[i].n);
+			saving.all = (uint32_t)put_[i].n;
+		}
+	if (!save_b && strstr(url, "github.com/")) {
+		saving.state = SAVE_BROKE;
+		snprintf(saving.why, sizeof(saving.why), "The site says no (404).");
+	}
 	return true;
 }
 void webnet_saving(web_save_t *s)
 {
 	if (saving.state == SAVE_GOING) {
-		saving.have = (sim_ms - save_ms) * 1000u;
-		if (saving.have >= saving.all) {
+		saving.have = sim_web_stands ? 700 : (sim_ms - save_ms) * 1000u;
+		if (sim_web_cut && saving.have >= (uint32_t)sim_web_cut) {
+			sim_web_cut = 0;
+			saving.state = SAVE_BROKE;
+			snprintf(saving.why, sizeof(saving.why), "It hung up in the middle.");
+		} else if (saving.have >= saving.all) {
 			saving.have = saving.all;
 			saving.state = SAVE_DONE;
+			char part[300];
+			snprintf(part, sizeof(part), "%s.part", sim_web_saved);
+			FILE *f = save_b ? fopen(part, "wb") : NULL;
+			if (f) {
+				fwrite(save_b, 1, saving.all, f);
+				fclose(f);
+				(void)unlink(sim_web_saved);
+				if (rename(part, sim_web_saved)) {
+					saving.state = SAVE_BROKE;
+					snprintf(saving.why, sizeof(saving.why), "It couldn't be given its name.");
+				}
+			}
 		}
 	}
 	*s = saving;
 }
 void webnet_save_stop(void) { saving.state = SAVE_NONE; }
+static void save_cut(void)
+{
+	if (saving.state == SAVE_GOING) {
+		saving.state = SAVE_BROKE;
+		snprintf(saving.why, sizeof(saving.why), "The browser was closed.");
+	}
+}

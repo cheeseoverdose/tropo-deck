@@ -10,6 +10,11 @@
 #include "fake_data.h"
 #include "fake_home.h"
 #include "fake_cps.h"
+#include "fake_stub.h"
+#include "../main/p4/hrcodec.h"
+#include "../main/p4/kiss.h"
+#include "p4/dmfw.h"
+#include "p4/sha256.h"
 #include "../main/p4/dmcps.h"
 #include "p4/dmrdata.h"
 #include "p4/linkdata.h"
@@ -99,6 +104,8 @@ static void air(void)			// the radio's own task: what is waiting goes out, and n
 
 // The DM-32UV's cable has a task of its own on the radio: here it is stepped when it would have run
 extern int sim_usb, sim_usb_starts, sim_usb_stops;
+extern int sim_kiss_apps, sim_kiss_heard;
+extern bool (*sim_kiss_out)(const uint8_t *f, int n);
 extern uint32_t sim_usb_plugs;
 extern bool sim_usb_on;
 extern int sim_web_clients, sim_buzzes, sim_button, sim_frames, sim_tone, sim_ma, sim_locked;
@@ -107,6 +114,9 @@ extern int sim_nnets, sim_joins;
 extern int sim_web_asks, sim_web_late;
 extern char sim_web_last[1200], sim_web_head[4000], sim_web_body[2000], sim_web_saved[400];
 extern const char *webtask_try_fall;
+extern int sim_web_cut;
+extern bool sim_web_stands;
+void sim_web_put(const char *url, const void *b, size_t n);
 void dm32_task_start(void) {}
 static void cable(void)
 {
@@ -575,7 +585,10 @@ static void keyed(const char *name)
 				continue;		// (that would move it)
 			for (int again = 0, was = far[i]; again < 12; again++) {	// (where there is only text it goes by a piece at a time)
 				ui_try_key(to, mods);
-				if (ui_scrolled() == was || (ui_mark_at(&id, &arg, box) && (id != met[i].id || arg != met[i].arg)))
+				if (ui_scrolled() == was)
+					break;
+				// (with nothing to press on the screen the way back is marked, and the next one goes on from there)
+				if (ui_mark_at(&id, &arg, box) && (id != met[i].id || arg != met[i].arg) && !(to == K_DOWN && id == 10000))
 					break;
 				was = ui_scrolled();
 			}
@@ -2343,11 +2356,13 @@ static void wild_data(int what)
 
 static void wild_mail(int what);
 static void wild_cps(void);
+static void wild_fw(void);
+static void wild_topo(void);
 
 static void any_app(void)
 {
 	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
-	switch (rnd(104)) {
+	switch (rnd(114)) {
 	case 0: case 1: apps_open(); break;
 	case 2: ui_app(&app_radio); break;
 	case 3: ui_app(&app_maps); break;
@@ -2484,6 +2499,8 @@ static void any_app(void)
 	case 96: wild_mail(5); break;
 	case 97: wild_mail(6); break;
 	case 98: case 99: case 100: case 101: case 102: case 103: wild_cps(); break;
+	case 104: case 105: case 106: case 107: case 108: case 109: wild_fw(); break;
+	case 110: case 111: case 112: case 113: wild_topo(); break;
 	case 75: P4.map_show ^= (uint8_t)(1u << rnd(6)); break;
 	case 76: sea3d_prefer(1u << 31 | (uint32_t)rnd(6) << 16 | (uint32_t)rnd(4) << 8 | rnd(256)); break;
 	case 44: case 45: ui_app(&app_tides); ui_tab((int)rnd(3)); break;
@@ -2508,6 +2525,20 @@ static void any_app(void)
 		break;
 	case 56: webtask_try_fall = rnd(2) ? "fell" : "memory"; break;
 	case 57: sim_web_late = (int)rnd(3) * 700; break;
+	case 58: sim_kiss_apps = rnd(3) ? (int)rnd(KISS_APPS + 1) : 0; break;	// apps on the Wi-Fi come and go, and send what isn't always a packet
+	case 59:
+		for (int k = (int)rnd(8); k > 0 && sim_kiss_out; k--) {
+			uint8_t f[KISS_FRAME];
+			pk_frame_t g = { .control = PK_UI, .pid = 0xF0, .info = f, .len = (uint16_t)rnd(200), .command = true };
+			for (size_t i = 0; i < sizeof(f); i++)
+				f[i] = (uint8_t)rnd(256);
+			int n = KISS_LEAST + (int)rnd(KISS_FRAME - KISS_LEAST + 1);
+			static uint8_t made_[KISS_FRAME];
+			if (rnd(2) && ax25_addr_parse("CQ", 2, &g.dst) && ax25_addr_parse(who[rnd(4)], strlen(who[0]) - 2, &g.src) && (n = pk_encode(&g, made_, sizeof(made_))) >= KISS_LEAST)
+				memcpy(f, made_, (size_t)n);
+			(void)sim_kiss_out(f, n > 0 ? n : KISS_LEAST);
+		}
+		break;
 	case 46: case 47: fix(-34 - (double)rnd(140) / 10, 166 + (double)rnd(130) / 10, t_now(), 3, 0); break;	// anywhere round the country
 	default: break;
 	}
@@ -2576,6 +2607,8 @@ static void shake(unsigned seed, int steps)
 		run(200);
 		CHECK(!hw_kb_contacts());
 	}
+	CHECK(!FS.wrong);
+	CHECK(FS.wiped ? fake_loader_whole() : fake_stub_whole());	// (whatever was done: what starts the radio, and its codec, are as they were)
 	const char *in = ui_app_now()->name;
 	if (apps_mode) {		// out of whatever app it ended in: the DM-32's lets go of the USB port, unless its switch
 		ui_app(ui_app_complete());	// says otherwise, and of the P4's own radio: at once, or half a minute after the cable is out
@@ -3859,6 +3892,37 @@ static void test_dm32_air(void)
 	CHECK(t.tx == DMX_STOPPED && FK.tv_tx == 4);
 	shot("n3_dm32_picture_stopped");
 	press(O_BACK, -1);
+	// a test picture, without a photo: each of them, in a small mode and in the biggest; and one goes out
+	for (int k = 0; k < 4; k++) {
+		static const int in[4] = { TV_M1, TV_PD50, TV_R36, TV_PD120 };
+		char name[40];
+		run(300);
+		reach(5, -1);
+		run(300);
+		if (!k)
+			shot("n3a_dm32_test_pictures");
+		press(O_SHEET, k);
+		run(400);
+		CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Slow scan TV by DM-32"));
+		press(1, -1);
+		run(300);
+		if (k == 3)			// (the sharpest are at the end of that list)
+			drag_at(270, 1000, 270, 500, 200);
+		run(500);
+		press(O_SHEET, in[k]);
+		run(600);
+		snprintf(name, sizeof(name), "n3%c_dm32_test_picture", 'b' + k);
+		shot(name);
+		if (k == 1) {
+			press(2, -1);
+			run(12000);
+			dm32_tv(&t);
+			CHECK(t.tx == DMX_SENDING && FK.tv_mode == TV_PD50 && t.tx_line > 0);
+			press(3, -1);
+			run(900);
+		}
+		press(O_BACK, -1);
+	}
 	// from a photo's own page: which radio is to send it is asked
 	photo_get(1, &p);
 	scr_photo_open(&p.id);
@@ -4700,6 +4764,22 @@ static void test_dm32_packet(void)
 	type("CQ ZL2DIG-3");
 	press_key_done();
 	run(300);
+	// apps on the Wi-Fi: off at first, and then only while there is a Wi-Fi
+	net_view_t w;
+	net_view(&w);
+	const int mode = w.mode;
+	net_mode(NET_OFF);
+	run(3000);
+	reach(7, -1);
+	run(300);
+	CHECK(!kiss_up());
+	ui_scroll_to(5000);
+	run(200);
+	shot("sh1_dm32_packet_apps_no_wifi");
+	net_mode(NET_HOTSPOT);
+	for (int i = 0; i < 300 && !kiss_up(); i++)
+		run(100);
+	CHECK(kiss_up() && !kiss_count());
 	press(O_BACK, -1);
 	run(300);
 	// the radio is told at once when it is turned off
@@ -4708,6 +4788,45 @@ static void test_dm32_packet(void)
 	press(1, 0);
 	run(700);
 	CHECK(!FK.pkt_on);
+	run(3000);
+	// ... but an app has it on for itself: it gets what is heard, and what it sends goes out, and is in the monitor
+	sim_kiss_apps = 2;
+	run(4000);
+	CHECK(FK.pkt_on && dm32_pkt_wanted());
+	shot("sh2_dm32_packet_for_apps");
+	reach(6, -1);
+	run(300);
+	ui_scroll_to(5000);
+	run(200);
+	shot("sh3_dm32_packet_apps");
+	press(O_BACK, -1);
+	const int had = sim_kiss_heard, sent = (int)FK.pkt_sent;
+	CHECK(!pk_say(&far_, "hello out there"));
+	both(3000);
+	CHECK(sim_kiss_heard > had);
+	uint8_t f[80];
+	pk_frame_t g = { .control = PK_UI, .pid = 0xF0, .info = (const uint8_t *)">from an app", .len = 12, .command = true };
+	CHECK(ax25_addr_parse("APRS", 4, &g.dst) && ax25_addr_parse("ZL1TST-5", 8, &g.src));
+	const int n = pk_encode(&g, f, sizeof(f));
+	CHECK(n > 0 && sim_kiss_out(f, n));
+	both(4000);
+	CHECK((int)FK.pkt_sent == sent + 1);
+	reach(4, -1);
+	run(500);
+	shot("sh4_dm32_monitor_app");
+	press(O_BACK, -1);
+	run(300);
+	sim_kiss_apps = 0;			// they are gone: so is packet
+	run(2500);
+	CHECK(!FK.pkt_on && !dm32_pkt_wanted());
+	reach(6, -1);
+	run(300);
+	reach(7, -1);
+	run(300);
+	CHECK(!kiss_up());
+	press(O_BACK, -1);
+	run(300);
+	net_mode(mode);
 	run(3000);
 	press(O_BACK, -1);
 	FK.rx_hz = rx;
@@ -6038,6 +6157,880 @@ static void test_dm32_codeplug(void)
 	run(4000);
 }
 
+// ---- Tropo for the radio: builds fetched, taken from files, put on it; cut short, and gone on with --------------------------------------
+#define FROM_THERE "https://github.com/cheeseoverdose/tropo/releases/latest/download/"
+typedef struct { uint8_t *img; uint32_t n; char git[9], bin[40], js[44], says[900], sums[300]; } made_t;
+static made_t made[6];
+static void hex32(char *t, const void *b, size_t n)
+{
+	uint8_t s[32];
+	sha256_t h;
+	sha256_begin(&h);
+	sha256_add(&h, b, n);
+	sha256_end(&h, s);
+	for (int i = 0; i < 32; i++)
+		sprintf(t + 2 * i, "%02x", s[i]);
+}
+static made_t *make_build(int k, const char *git, uint32_t n, uint32_t when, const char *subject)	// ... as a release has it
+{
+	made_t *m = &made[k];
+	char a[65], b[65], bin[40], js[44];
+	free(m->img);
+	m->img = malloc(n);
+	m->n = n;
+	fake_stub_image(m->img, n, git, 40u + (uint32_t)k);
+	snprintf(m->git, sizeof(m->git), "%s", git);
+	snprintf(bin, sizeof(bin), "tropo-dm32-%.7s.bin", git);
+	snprintf(js, sizeof(js), "tropo-dm32-%.7s.json", git);
+	memcpy(m->bin, bin, sizeof(bin));
+	memcpy(m->js, js, sizeof(js));
+	hex32(a, m->img, n);
+	snprintf(m->says, sizeof(m->says), "{\n \"format\": \"rfoundry-release/1\",\n \"board\": \"dm32\",\n \"version\": \"tropo-20261228-%.7s\",\n \"git\": \"%s\",\n"
+		 " \"image\": {\"file\": \"%s\", \"size\": %u, \"sha256\": \"%s\", \"base\": 50380800},\n \"codec\": {\"included\": false, \"slot\": 51281920},\n"
+		 " \"tropo\": {\"tag\": \"tropo-20261228-%.7s\", \"subject\": \"%s\", \"committed\": %u}\n}\n", git, git, bin, (unsigned)n, a, git, subject, (unsigned)when);
+	hex32(b, m->says, strlen(m->says));
+	snprintf(m->sums, sizeof(m->sums), "%s  codeplug-editor-%.7s.tar.gz\n%s  %s\n%s  %s\n", b, git, a, bin, b, js);
+	return m;
+}
+static void release(const made_t *m)		// it is the newest there
+{
+	static made_t *was;
+	if (was) {
+		char url[200];
+		snprintf(url, sizeof(url), FROM_THERE "%s", was->bin);
+		sim_web_put(url, NULL, 0);
+		snprintf(url, sizeof(url), FROM_THERE "%s", was->js);
+		sim_web_put(url, NULL, 0);
+	}
+	was = (made_t *)m;
+	if (!m)
+		return;
+	char url[200];
+	sim_web_put(FROM_THERE "SHA256SUMS", m->sums, strlen(m->sums));
+	snprintf(url, sizeof(url), FROM_THERE "%s", m->bin);
+	sim_web_put(url, m->img, m->n);
+	snprintf(url, sizeof(url), FROM_THERE "%s", m->js);
+	sim_web_put(url, m->says, strlen(m->says));
+}
+static void in_inbox(const char *name, const void *b, size_t n)
+{
+	char p[300];
+	snprintf(p, sizeof(p), "%s/inbox", sim_sd);
+	mkdir(p, 0775);
+	snprintf(p, sizeof(p), "%s/inbox/%s", sim_sd, name);
+	FILE *f = fopen(p, "wb");
+	CHECK(f && fwrite(b, 1, n, f) == n);
+	if (f)
+		fclose(f);
+}
+static bool fw_for(int ms)			// until it is over
+{
+	for (; ms > 0 && fw_job()->going; ms -= 100)
+		run(100);
+	run(300);
+	return !fw_job()->going;
+}
+static bool fw_step_is(const char *step, int done, int ms)	// until it is at that
+{
+	for (; ms > 0 && fw_job()->going && !(strstr(fw_job()->step, step) && fw_job()->done >= done); ms -= 12)
+		run(12);
+	return fw_job()->going && strstr(fw_job()->step, step);
+}
+static void pick_file(const char *name)
+{
+	static inbox_ent_t in[80];
+	int at = -1, k = 0;
+	for (int i = 0, n = inbox_list(sim_sd, in, 80); i < n; i++) {
+		at = !strcmp(in[i].name, name) ? k : at;
+		k += !photo_is(in[i].name);
+	}
+	CHECK(at >= 0);
+	reach(1, at);
+}
+static void reach_more(int id)			// the app's last tab, and a page from it
+{
+	press(O_TAB, 4);
+	run(200);
+	reach(id, -1);
+	run(300);
+}
+static void test_dm32_firmware(void)
+{
+	int x, y;
+	fb_t f;
+	char git[9];
+	dm_fw_t r;
+	net_view_t nv;
+	bool newest;
+	reach_more(12);
+	run(400);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Firmware") && !fb_count() && !fw_can() && !fw_looked(&newest) && !strcmp(dm_now()->firmware, "bde55720"));
+	shot("z0_dm32_firmware");
+	// ---- fetched: without Wi-Fi it says so; then the newest there is ----
+	net_view(&nv);
+	const int mode = nv.mode;
+	net_mode(NET_OFF);
+	run(2500);
+	make_build(0, "7ec4012a", 517123, 1798441200, "GPS: the North Island\xE2\x80\x99s names, bigger");
+	make_build(1, "90c2d11b", 498700, 1798452000, "Satellites: Doppler every second");
+	release(&made[0]);
+	reach(2, -1);
+	run(200);
+	CHECK(!fw_job()->going && strstr(ui_toast_text(), "isn't on the internet"));
+	run(4000);
+	sim_nets[0] = (wifi_net_t){ "Hut", -66, WA_OPEN };
+	sim_nnets = 1;
+	net_mode(NET_WIFI);
+	net_join("Hut", "");
+	for (int i = 0; i < 300 && !net_up(); i++)
+		run(100);
+	CHECK(net_up());
+	reach(2, -1);
+	run(24);
+	CHECK(fw_job()->going && fw_job()->what == FJ_FETCH && ui_find(5, -1, &x, &y));
+	CHECK(fw_step_is("Fetching", 200, 20000));
+	shot("z1_dm32_fw_fetching");
+	CHECK(fw_for(60000) && fw_job()->ok && strstr(fw_job()->say, "7ec4012a") && fb_count() == 1 && fb_at(0, &f) && !strcmp(f.git, "7ec4012a") && !f.file && f.bytes == 517123);
+	CHECK(fw_looked(&newest) && newest);
+	shot("z2_dm32_fw_newer");
+	reach(2, -1);				// once more: there is nothing newer
+	CHECK(fw_for(20000) && fw_job()->ok && strstr(fw_job()->say, "nothing newer") && fb_count() == 1);
+	// what comes can be wrong: another radio's, spoilt, cut off, too big, nonsense
+	{
+		char *p;
+		for (int k = 0; k < 7; k++) {
+			made[5] = made[1];
+			made[5].img = malloc(made[5].n);
+			memcpy(made[5].img, made[1].img, made[5].n);
+			char a[65];
+			if (k == 0 && (p = strstr(made[5].says, "dm32\"")))
+				memcpy(p, "gd88", 4);
+			if (k == 1)
+				made[5].img[100000] ^= 1;
+			if (k == 2 && (p = strstr(made[5].says, "\"included\": false")))
+				memcpy(p + 12, "true ", 5);
+			if (k == 3)
+				snprintf(made[5].sums, sizeof(made[5].sums), "<html>No</html>");
+			if (k == 0 || k == 2 || k == 4) {	// (with the right checks all the same)
+				hex32(a, made[5].says, strlen(made[5].says));
+				p = strstr(made[5].sums, made[5].js);
+				if (p && k != 4)
+					memcpy(p - 66, a, 64);
+				else if (p)
+					p[-10] ^= 1;
+			}
+			release(&made[5]);
+			sim_web_cut = k == 5 ? 90000 : 0;
+			if (k == 6)
+				release(NULL), sim_web_put(FROM_THERE "SHA256SUMS", made[1].sums, strlen(made[1].sums));
+			CHECK(!fw_fetch() && fw_for(200000) && fw_job()->ok == (k == 5));
+			if (k != 5)
+				CHECK(fb_count() == 1 && fw_job()->say[0]);
+			if (k == 1)
+				shot("z3_dm32_fw_spoilt");
+			free(made[5].img);
+			made[5].img = NULL;
+			if (k == 5) {			// (cut off once it is fetched again, and there)
+				CHECK(fb_count() == 2 && fb_at(0, &f) && !strcmp(f.git, "90c2d11b"));
+				fb_delete("90c2d11b");
+				run(1000);
+				CHECK(fb_count() == 1);
+			}
+		}
+		release(&made[1]);
+		sim_web_stands = true;			// nothing more comes: it is stopped
+		CHECK(!fw_fetch());
+		run(1000);
+		CHECK(fw_job()->going && ui_find(5, -1, &x, &y));
+		press(5, -1);
+		CHECK(fw_for(3000) && !fw_job()->ok && strstr(fw_job()->say, "Stopped"));
+		sim_web_stands = false;
+	}
+	net_forget("Hut");
+	net_mode(mode);
+	run(4000);
+	sim_nnets = sim_joins = 0;
+	// ---- out of inbox/: with what goes with it ----
+	in_inbox(made[1].bin, made[1].img, made[1].n);
+	reach(3, -1);
+	run(700);
+	CHECK(!strcmp(ui_top()->title, "Which build?"));
+	shot("z4_dm32_fw_file");
+	pick_file(made[1].bin);
+	CHECK(fw_for(9000) && !fw_job()->ok && strstr(fw_job()->say, ".json") && fb_count() == 1);
+	run(300);
+	ui_scroll_to(0);
+	shot("z4_dm32_fw_no_json");
+	in_inbox(made[1].js, made[1].says, strlen(made[1].says));
+	reach(3, -1);
+	run(700);
+	pick_file(made[1].bin);
+	CHECK(fw_for(9000) && fw_job()->ok && fb_count() == 2 && fb_at(0, &f) && !strcmp(f.git, "90c2d11b") && f.file && ui_depth() == 2);
+	ui_scroll_to(0);
+	run(200);
+	shot("z5_dm32_fw_two");
+	// ---- the older one is put on it, from the list ----
+	reach(4, 1);
+	run(300);
+	shot("z6_dm32_fw_build");
+	press(O_SHEET, 0);
+	run(300);
+	shot("z7_dm32_fw_ask");
+	press(O_YES, -1);
+	run(24);
+	CHECK(fw_job()->going && fw_job()->what == FJ_INSTALL);
+	const int backups = cb_count();
+	bool kept = false;			// (that is over in no time when the radio's was just being looked at, and is as it was)
+	for (int i = 0; i < 400 && fw_job()->going && !kept && !strstr(fw_job()->step, "Making"); i++) {
+		kept = strstr(fw_job()->step, "codeplug") != NULL;
+		if (!kept)
+			run(24);
+	}
+	if (kept)
+		shot("z8_dm32_fw_backup");
+	CHECK(fw_step_is("Making", 3, 60000) && fw_holds());
+	run(100);
+	shot("z9_dm32_fw_loading");
+	CHECK(fw_step_is("Writing", 40, 60000) && dm_now()->state != DM_READY && !ui_find(5, -1, &x, &y) && fw_half(git) && !strcmp(git, "7ec4012a"));
+	run(200);
+	shot("za_dm32_fw_writing");
+	// the page is left, and the app: it goes on, and the port stays on until it is over
+	press(O_TAB, 0);
+	run(700);
+	shot("zb_dm32_fw_meanwhile");
+	press(O_TAB, 1);
+	run(500);
+	apps_open();
+	run(1500);
+	CHECK(!dm32_app_up() && dm32_app_linked() && sim_usb_on && fw_job()->going);
+	shot("zc_apps_meanwhile");
+	CHECK(fw_for(200000) && fw_job()->ok && !fw_job()->warn && !strcmp(FK.git, "7ec4012a") && fake_stub_whole() && !FS.wrong && !FS.hasty && FS.starts == 1);
+	run(3000);
+	CHECK(!dm32_app_linked() && !sim_usb_on && !fw_half(git));
+	press(1, 1);
+	run(6000);
+	CHECK(dm32_app_ready() && !strcmp(dm_now()->firmware, "7ec4012a"));
+	CHECK(cb_count() >= backups);
+	reach_more(12);
+	run(300);
+	CHECK(fw_job()->ok && strstr(fw_job()->say, "The radio runs 7ec4012a now"));
+	shot("zd_dm32_fw_done");
+	// ---- the newest, by its button; stopped before anything is written; then whole ----
+	reach(1, -1);
+	run(200);
+	press(O_YES, -1);
+	CHECK(fw_step_is("Making", 2, 60000));
+	press(5, -1);
+	CHECK(fw_for(60000) && !fw_job()->ok && strstr(fw_job()->say, "Stopped") && !strcmp(FK.git, "7ec4012a"));
+	run(3000);
+	// (its codeplug is as the newest backup already: none more is kept)
+	FK.bat_pct = 12;
+	run(70000);
+	reach(1, -1);
+	run(200);
+	CHECK(!fw_job()->going && strstr(ui_toast_text(), "Charge the radio first"));
+	FK.bat_pct = 76;
+	run(70000);
+	// ---- cut short: the cable is out for longer than it waits. The radio waits, and says so wherever a radio is looked for ----
+	reach(1, -1);
+	run(200);
+	press(O_YES, -1);
+	CHECK(fw_step_is("Writing", 30, 90000));
+	sim_usb = USB_NONE;
+	run(20000);
+	CHECK(fw_job()->going && fw_job()->quiet);
+	shot("ze_dm32_fw_quiet");
+	CHECK(fw_for(200000) && !fw_job()->ok && FS.in);
+	run(200);
+	shot("zf_dm32_fw_cut");
+	sim_usb = USB_SERIAL;
+	run(12000);
+	CHECK(fw_waits() && fw_half(git) && !strcmp(git, "90c2d11b") && dm_now()->state != DM_READY);
+	press(O_BACK, -1);
+	reach_more(12);
+	run(300);
+	shot("zg_dm32_fw_waits");
+	press(O_TAB, 0);
+	run(300);
+	shot("zh_dm32_waits");
+	reach_more(12);
+	run(300);
+	press(7, -1);
+	run(300);
+	shot("zi_dm32_fw_go_on");
+	press(O_YES, -1);
+	CHECK(fw_for(200000) && fw_job()->ok && !strcmp(FK.git, "90c2d11b") && fake_stub_whole() && !FS.wrong && !FS.hasty && !fw_half(git) && !fw_waits());
+	run(300);
+	shot("zj_dm32_fw_newest");
+	// ---- an old Tropo that can't give its codeplug, and one that can't be left ----
+	press(O_BACK, -1);
+	{
+		char *p = strstr(FK.features, "CPS_FAST,");
+		CHECK(p != NULL);
+		if (p)
+			memcpy(p, "CPS_SLOW", 8);
+		sim_usb = USB_NONE;
+		run(1500);
+		sim_usb = USB_SERIAL;
+		run(9000);
+		CHECK(dm32_app_ready() && !dm32_cps_can());
+		reach_more(12);
+		run(300);
+		CHECK(!fw_install("7ec4012a") && fw_for(200000) && fw_job()->ok && !strcmp(FK.git, "7ec4012a"));
+		FS.none = true;
+		CHECK(!fw_install("90c2d11b") && fw_for(60000) && !fw_job()->ok && strstr(fw_job()->say, "update mode"));
+		run(300);
+		ui_scroll_to(0);
+		shot("zk_dm32_fw_cannot");
+		FS.none = false;
+		p = strstr(FK.features, "CPS_SLOW,");
+		if (p)
+			memcpy(p, "CPS_FAST", 8);
+	}
+	// ---- three stay ----
+	for (int k = 2; k < 5; k++) {
+		const char *const g[3] = { "aaaa1111", "bbbb2222", "cccc3333" };
+		make_build(k, g[k - 2], 70000, 1798460000u + 60u * (uint32_t)k, "Another");
+		in_inbox(made[k].bin, made[k].img, made[k].n);
+		in_inbox(made[k].js, made[k].says, strlen(made[k].says));
+		CHECK(!fw_take(made[k].bin) && fw_for(9000) && fw_job()->ok && fb_count() <= FB_KEEP);
+	}
+	CHECK(fb_count() == 3 && fb_get("7ec4012a", NULL) && fb_get("cccc3333", NULL) && fb_get("bbbb2222", NULL) && !fb_get("90c2d11b", NULL));	// (the radio's own stays)
+	reach(4, 1);
+	run(200);
+	press(O_SHEET, 1);
+	run(200);
+	press(O_YES, -1);
+	run(1500);
+	CHECK(fb_count() == 2 && !fb_get("bbbb2222", NULL));
+	// ---- and the P4 is switched off in the middle of one: what is left is gone on with after that (more in --again) ----
+	CHECK(!fw_install("cccc3333") && fw_step_is("Writing", 5, 90000));
+	sim_usb = USB_NONE;
+	CHECK(fw_for(200000) && !fw_job()->ok);
+	dm32_fw(&r);
+	CHECK(FS.in && fw_half(git) && !strcmp(git, "cccc3333") && r.left == DMFL_WAITS);
+	CHECK(host_kv_file("/tmp/p4fw.bin", "dmfw", false));	// (for the next start)
+	sim_usb = USB_SERIAL;
+	run(12000);
+	CHECK(fw_waits());
+	reach(8, -1);
+	run(300);
+	shot("zl_dm32_fw_as_it_is");
+	press(O_NO, -1);
+	run(200);
+	reach(7, -1);
+	run(200);
+	press(O_YES, -1);
+	CHECK(fw_for(200000) && fw_job()->ok && !strcmp(FK.git, "cccc3333") && fake_stub_whole() && !FS.wrong && !FS.hasty);
+	snprintf(FK.git, sizeof(FK.git), "bde55720");
+	press(O_BACK, -1);
+	release(NULL);
+	for (int k = 0; k < 6; k++) {
+		free(made[k].img);
+		made[k].img = NULL;
+	}
+}
+
+// ---- Its contour map: fetched, loaded, cut short and gone on with, taken off --------------------------------------------------------------
+static uint8_t *a_topo(uint32_t n, uint32_t s)		// a small one, as Tropo's tools/gen_topo.py makes them: from malloc
+{
+	uint8_t *b = malloc(n);
+	for (uint32_t i = 0; i < n; i++) {
+		s = s * 1103515245u + 12345u;
+		b[i] = (uint8_t)(i % 7 ? i >> 6 : s >> 16);
+	}
+	memset(b, 0, 64);
+	memcpy(b, "TNTP\x01\x0A", 6);
+	b[20] = b[21] = 3;
+	dl_p32(b + 24, n);
+	dl_p32(b + 32, 0x9000);
+	memcpy(b + 0x9000, "TNTP still here.", 16);
+	dl_p32(b + 40, cp_crc(b, 64 + 36));
+	dl_p32(b + 28, cp_crc(b, n));
+	return b;
+}
+static bool topo_for(int ms)			// until it is over
+{
+	for (; ms > 0 && (dm_topo_busy() || ui_find(5, -1, &(int){ 0 }, &(int){ 0 })); ms -= 100)
+		run(100);
+	run(400);
+	return !dm_topo_busy();
+}
+static void test_dm32_topo(void)
+{
+	static const char *const url = "https://raw.githubusercontent.com/cheeseoverdose/tropo-pi/main/pi/maps/north-island.topo";
+	const uint32_t n = 40 * 4096 - 900;
+	uint8_t *const m = a_topo(n, 3), *const old = a_topo(n, 4);
+	char p[300];
+	int x, y;
+	dm_topo_t t;
+	net_view_t nv;
+	snprintf(p, sizeof(p), "%s/maps/north-island.topo", sim_sd);
+	remove(p);
+	reach_more(13);
+	run(700);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Contour map") && !dm_topo_busy() && ui_find(2, -1, &x, &y) && !ui_find(30, -1, &x, &y));
+	shot("zm_dm32_topo_none");
+	// fetched: what comes may be spoilt, and is the right one then
+	net_view(&nv);
+	sim_nets[0] = (wifi_net_t){ "Hut", -66, WA_OPEN };
+	sim_nnets = 1;
+	net_mode(NET_WIFI);
+	net_join("Hut", "");
+	for (int i = 0; i < 300 && !net_up(); i++)
+		run(100);
+	m[70000] ^= 1;
+	sim_web_put(url, m, n);
+	reach(2, -1);
+	CHECK(topo_for(60000));
+	run(3000);
+	shot("zn_dm32_topo_spoilt");
+	CHECK(!ui_find(30, -1, &x, &y) && access(p, F_OK));
+	m[70000] ^= 1;
+	reach(2, -1);
+	CHECK(topo_for(60000));
+	run(3000);
+	CHECK(ui_find(30, -1, &x, &y) && ui_find(31, -1, &x, &y) && !access(p, F_OK));
+	// again: the new one takes the old one's place (a FAT card's rename doesn't do that by itself). It hangs up once on the way; Tropo for
+	// the radio isn't fetched at the same time, and can be after it
+	sim_web_cut = 60000;
+	reach(2, -1);
+	run(100);
+	const char *const no = fw_fetch();
+	CHECK(dm_topo_fetches() && webtask_lent() && no && strstr(no, "contour map"));
+	CHECK(topo_for(60000));
+	run(3000);
+	CHECK(!dm_topo_fetches() && !webtask_lent() && ui_find(30, -1, &x, &y) && !access(p, F_OK) && !sim_web_cut);
+	// stopped on the way: the one that is there stays
+	sim_web_stands = true;
+	reach(2, -1);
+	run(300);
+	shot("zna_dm32_topo_fetching");
+	reach(5, -1);
+	CHECK(topo_for(5000) && !webtask_lent());
+	sim_web_stands = false;
+	shot("znb_dm32_topo_stopped");
+	run(1000);
+	CHECK(ui_find(30, -1, &x, &y) && !access(p, F_OK));
+	sim_web_put(url, NULL, 0);
+	net_forget("Hut");
+	net_mode(nv.mode);
+	run(3000);
+	sim_nnets = sim_joins = 0;
+	// what does the radio have? Then it is loaded; other things go on meanwhile, and the page and the app can be left
+	reach(30, -1);
+	CHECK(topo_for(60000));
+	dm32_topo(&t);
+	CHECK(t.state == DMTPS_DONE && t.on_radio == DMTPM_NONE && t.blocks == 40);
+	shot("zo_dm32_topo_looked");
+	reach(31, -1);
+	run(200);
+	shot("zp_dm32_topo_ask");
+	press(O_YES, -1);
+	for (int i = 0; i < 4000 && (dm32_topo(&t), !(t.blocks && t.done >= 12 && t.done < 40)); i++)
+		run(24);
+	run(100);
+	shot("zq_dm32_topo_loading");
+	CHECK(dm_topo_busy() && cps_can() && fw_can());
+	press(O_TAB, 4);
+	run(300);
+	shot("zr_dm32_more_topo");
+	press(O_TAB, 0);
+	run(1500);
+	CHECK(dm32_app_ready() && dm_topo_busy());
+	apps_open();
+	run(3000);
+	CHECK(!dm32_app_up() && dm32_app_linked() && sim_usb_on && dm_topo_busy());
+	// the cable comes out; then it goes on from there
+	sim_usb = USB_NONE;
+	run(4000);
+	dm32_topo(&t);
+	CHECK(!dm_topo_busy() && t.state == DMTPS_FAILED && !dm32_app_linked() && memcmp(FC.img + 0xB0000, "TNTP", 4));
+	CHECK(t.on_radio == DMTPM_PART && t.have >= 12 && t.have < 40);
+	sim_usb = USB_SERIAL;
+	press(1, 1);
+	run(9000);
+	reach_more(13);
+	run(700);
+	shot("zs_dm32_topo_cut");
+	const int blocks = FC.blocks;
+	reach(31, -1);
+	run(200);
+	press(O_YES, -1);
+	CHECK(topo_for(200000));
+	dm32_topo(&t);
+	CHECK(t.state == DMTPS_DONE && t.on_radio == DMTPM_WHOLE && !memcmp(FC.img + 0xB0000, m, n) && FC.blocks - blocks < 32);
+	ui_scroll_to(0);
+	run(200);
+	shot("zt_dm32_topo_done");
+	// another map in the radio, and callsigns that need the room: not without being asked
+	memcpy(FC.img + 0xB0000, old, n);
+	memcpy(FC.img + 0x50000, "IdC\0\x01", 5);
+	dl_p32(FC.img + 0x50008, 212345);
+	dl_p32(FC.img + 0x5000C, 0x200000);
+	reach(31, -1);
+	run(200);
+	press(O_YES, -1);
+	CHECK(topo_for(200000));
+	dm32_topo(&t);
+	CHECK(t.state == DMTPS_FAILED && t.database && !memcmp(FC.img + 0xB0000, old, n));
+	ui_scroll_to(0);
+	run(200);
+	shot("zu_dm32_topo_database");
+	press(6, -1);
+	run(200);
+	press(O_YES, -1);
+	CHECK(topo_for(200000) && !memcmp(FC.img + 0xB0000, m, n));
+	reach(4, -1);
+	run(200);
+	press(O_YES, -1);
+	CHECK(topo_for(60000));
+	dm32_topo(&t);
+	CHECK(t.state == DMTPS_DONE && t.on_radio == DMTPM_NONE && memcmp(FC.img + 0xB0000, "TNTP", 4));
+	memset(FC.img + 0x50000, 0xFF, 64);
+	run(200);
+	ui_scroll_to(0);
+	run(200);
+	shot("zv_dm32_topo_off");
+	// stopped (only the map's head is gone from it: without the rest it would be over at once)
+	memset(FC.img + 0xB0000, 0xFF, n);
+	reach(31, -1);
+	run(200);
+	press(O_YES, -1);
+	for (int i = 0; i < 4000 && (dm32_topo(&t), !(t.state == DMTPS_GOES && t.blocks && t.done >= 1)); i++)
+		run(24);
+	reach(5, -1);
+	CHECK(topo_for(5000));
+	dm32_topo(&t);
+	CHECK(t.state == DMTPS_FAILED && strstr(t.why, "Stopped"));
+	press(O_BACK, -1);
+	free(m);
+	free(old);
+}
+
+// ---- In its update mode: a radio that doesn't start is given all of it, its codec too --------------------------------------------------------
+static bool keys_until(bool (*so)(void), int ms)	// somebody has the radio in his hands meanwhile, and does what the page says
+{
+	static int again = -1;
+	static uint32_t at;
+	for (; ms > 0 && !so(); ms -= 24) {
+		run(24);
+		const int k = fw_keys();
+		if (k < 0)
+			again = -1;
+		else if (k != again) {
+			again = k;
+			FK.on = FS.loader = false;
+			at = FK.ms + 4000;
+		}
+		if (at && FK.ms >= at && sim_usb == USB_SERIAL) {
+			at = 0;
+			fake_loader_on();
+		}
+	}
+	return so();
+}
+static bool so_over(void) { return !fw_job()->going; }
+static bool so_writes(void) { return fw_job()->step && strstr(fw_job()->step, "Writing") && fw_job()->done > 300; }
+static bool so_wipes(void) { return fw_job()->step && strstr(fw_job()->step, "Making room"); }
+static bool so_again(void) { return fw_keys() > 0; }
+static void test_dm32_keys(void)
+{
+	int x, y;
+	uint32_t n;
+	fw_codec_t c;
+	fb_t f;
+	char git[9];
+	reach_more(12);
+	run(700);
+	// what the installations before this one have left: a copy of the radio's codec
+	CHECK(fw_codec(&c) && c.radio && c.tag == 49 && c.n == 95748);
+	reach(9, -1);
+	run(500);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "In its update mode") && ui_find(12, -1, &x, &y) && ui_find(10, -1, &x, &y));
+	shot("zw_dm32_keys");
+	reach(10, -1);
+	run(300);
+	CHECK(fb_at(1, &f));
+	press(O_SHEET, 1);
+	run(300);
+	// the radio doesn't start: something is wrong in its program
+	fake_stub_whole();
+	FS.flash[FS_APP + 0x5000] ^= 4;
+	FK.on = FK.tropo = false;
+	run(9000);
+	reach(12, -1);
+	run(300);
+	shot("zwa_dm32_keys_ask");
+	press(O_YES, -1);
+	run(9000);
+	CHECK(fw_job()->going && fw_job()->what == FJ_UPDATE && !fw_keys() && ui_find(5, -1, &x, &y) && fw_holds());
+	shot("zwb_dm32_keys_waits");
+	press(5, -1);				// stopped: nothing has changed
+	CHECK(fw_for(9000) && !fw_job()->ok && strstr(fw_job()->say, "Stopped") && !FS.wiped && !fw_half(git));
+	reach(12, -1);
+	run(300);
+	press(O_YES, -1);
+	CHECK(keys_until(so_wipes, 60000) && fw_half(git) && !strcmp(git, f.git));
+	shot("zwc_dm32_keys_wipes");
+	CHECK(keys_until(so_writes, 90000) && !ui_find(5, -1, &x, &y));
+	shot("zwd_dm32_keys_writes");
+	press(O_TAB, 0);
+	run(500);
+	shot("zwe_dm32_keys_meanwhile");
+	// the cable comes out: it has to be done once more, and the page says so
+	sim_usb = USB_NONE;
+	run(3000);
+	press(O_TAB, 4);
+	run(500);
+	sim_usb = USB_SERIAL;
+	run(3000);
+	CHECK(so_again());
+	shot("zwf_dm32_keys_more");
+	reach(12, -1);
+	run(300);
+	reach(9, -1);
+	run(300);
+	ui_scroll_to(0);
+	run(200);
+	shot("zwg_dm32_keys_again");
+	press(O_TAB, 0);
+	run(300);
+	shot("zwh_dm32_keys_radio");
+	// given up: the radio has no whole program now, and that is said wherever a radio is looked for, after the P4's next start too
+	fw_stop();
+	run(700);
+	CHECK(!fw_job()->going && fw_empty() && fw_half(git));
+	dm_fw_start();				// (what is kept says so too)
+	CHECK(fw_empty() && fw_half(git));
+	shot("zwi_dm32_empty");
+	reach_more(12);
+	run(500);
+	shot("zwj_dm32_fw_empty");
+	press(9, -1);
+	run(500);
+	reach(12, -1);
+	run(300);
+	press(O_YES, -1);
+	CHECK(keys_until(so_over, 400000) && fw_job()->ok && !fw_job()->warn && strstr(fw_job()->say, f.git) && strstr(fw_job()->say, "dm32-049") && strstr(fw_job()->say, "is right"));
+	CHECK(!strcmp(FK.git, f.git) && fake_loader_whole() && !fw_empty() && !fw_half(git) && !strcmp(fake_stub_codec(), "dm32-049"));
+	ui_scroll_to(0);
+	run(300);
+	shot("zwk_dm32_keys_done");
+	// its maker's file: one that isn't, one that isn't known, and one that is. A radio without a codec says so, and is given that one
+	n = 700000;
+	uint8_t *const b = calloc(1, n);
+	memcpy(b, "MZ", 2);
+	in_inbox("setup.bin", b, n);
+	reach(11, -1);
+	run(700);
+	CHECK(!strcmp(ui_top()->title, "Which file?"));
+	shot("zwl_dm32_codec_file");
+	pick_file("setup.bin");
+	CHECK(fw_for(9000) && !fw_job()->ok && strstr(fw_job()->say, "isn't a firmware file") && fw_codec(&c) && c.radio);
+	memcpy(b, "BFUV32-V2", 9);
+	in_inbox("DM32.01.01.077.bin", b, n);
+	reach(11, -1);
+	run(700);
+	pick_file("DM32.01.01.077.bin");
+	CHECK(fw_for(9000) && !fw_job()->ok && strstr(fw_job()->say, "not one that Tropo knows"));
+	run(200);
+	ui_scroll_to(0);
+	shot("zwm_dm32_codec_unknown");
+	free(b);
+	const uint8_t *const m = fake_maker_file(47, 12, &n);
+	in_inbox("DM32.01.01.047.bin", m, n);
+	reach(11, -1);
+	run(700);
+	pick_file("DM32.01.01.047.bin");
+	CHECK(fw_for(9000) && fw_job()->ok && fw_codec(&c) && !c.radio && c.tag == 47 && strstr(c.name, "047"));
+	run(200);
+	ui_scroll_to(0);
+	shot("zwn_dm32_codec_there");
+	press(O_BACK, -1);
+	memset(FS.flash + FS_CODEC, 0xFF, 4096);
+	sim_usb = USB_NONE;
+	run(1500);
+	sim_usb = USB_SERIAL;
+	run(9000);
+	CHECK(dm32_app_ready() && !dm_now()->codec[0]);
+	ui_scroll_to(0);
+	run(200);
+	shot("zwo_dm32_no_codec");
+	reach(9, -1);
+	run(500);
+	reach(12, -1);
+	run(300);
+	shot("zwp_dm32_keys_ask_ready");
+	press(O_YES, -1);
+	CHECK(keys_until(so_over, 400000) && fw_job()->ok && !fw_job()->warn && !strcmp(fake_stub_codec(), "dm32-047") && !strcmp(dm_now()->codec, "dm32-047"));
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	hrc_also = NULL;
+}
+
+// ... and in the random runs: builds that come and go, on a cable that loses things, with a radio that is switched off in the middle
+static void wild_topo(void)			// ... and its contour map
+{
+	static const char *const url = "https://raw.githubusercontent.com/cheeseoverdose/tropo-pi/main/pi/maps/north-island.topo";
+	static uint8_t *m;
+	static uint32_t n;
+	char p[300];
+	snprintf(p, sizeof(p), "%s/maps/north-island.topo", sim_sd);
+	switch (rnd(9)) {
+	case 0: case 1: case 2:			// onto its page, with the radio there or not
+		ui_app(&app_dm32);
+		if (rnd(4)) {
+			FK.on = FK.tropo = true;
+			sim_usb = USB_SERIAL;
+		}
+		run(rnd(2) ? 9000 : 300);
+		dm_show(dm_topo_open);
+		break;
+	case 3: case 4: {			// the file on the card: another one, a spoilt one, half of one, or none
+		free(m);
+		n = 0xA000u + rnd(rnd(4) ? 0x20000u : 0x200000u);
+		m = a_topo(n, rnd(4));
+		if (rnd(6) == 0)
+			m[rnd(n)] ^= 8;
+		sim_web_put(url, rnd(5) ? m : NULL, n);
+		remove(p);
+		FILE *f = rnd(4) ? fopen(p, "wb") : NULL;
+		if (f) {
+			fwrite(m, 1, rnd(6) ? n : rnd(n), f);
+			fclose(f);
+		}
+		break;
+	}
+	case 5:					// what the radio has: nothing, some of it, another one, and callsigns beside it
+		if (!FC.img)
+			break;
+		if (rnd(3) == 0)
+			memset(FC.img + 0xB0000, 0xFF, 0x640000);
+		if (m && n < 0x640000 && rnd(3) == 0)
+			memcpy(FC.img + 0xB0000, m, rnd(2) ? n : rnd(n));
+		memset(FC.img + 0x50000, 0xFF, 64);
+		if (rnd(3) == 0) {
+			memcpy(FC.img + 0x50000, "IdC\0\x01", 5);
+			dl_p32(FC.img + 0x50008, rnd(300000));
+			dl_p32(FC.img + 0x5000C, rnd(2) ? 0x20000 : 0x200000);
+		} else if (rnd(3) == 0) {
+			memcpy(FC.img + 0x50000, "IdN", 3);
+			FC.img[0x50003] = (uint8_t)(0x4B + rnd(60));
+			dl_p32(FC.img + 0x50008, rnd(60000));
+		}
+		break;
+	case 6:					// what is on it is pressed, whatever it is
+	case 7:
+		if (ui_top() && !strcmp(ui_top()->title, "Contour map")) {
+			static const int id[] = { 2, 30, 31, 31, 31, 4, 5, 6 };
+			const int k = id[rnd(8)];
+			int x, y;
+			ui_scroll_to(0);
+			run(60);
+			if (ui_find(k, -1, &x, &y)) {
+				press(k, -1);
+				run(100);
+				if (ui_find(O_YES, -1, &x, &y))
+					press(O_YES, -1);
+				run((int)rnd(rnd(3) ? 60000 : 2000));
+			}
+		}
+		break;
+	default:
+		sim_web_cut = rnd(5) ? 0 : 1 + (int)rnd(100000);
+		sim_web_stands = rnd(9) == 0;
+		break;
+	}
+}
+static void wild_fw(void)
+{
+	static made_t *m;
+	char g[9];
+	fb_t b;
+	switch (rnd(13)) {
+	case 0: case 1: case 2:			// onto its page, with the radio there or not
+		ui_app(&app_dm32);
+		if (rnd(3)) {
+			FK.on = FK.tropo = true;
+			FS.deaf = false;
+			sim_usb = USB_SERIAL;
+		}
+		run(rnd(2) ? 9000 : 300);
+		dm_show(dm_fw_open);
+		break;
+	case 3: case 4:				// a build in inbox/, or what somebody takes for one
+		snprintf(g, sizeof(g), "%08x", (unsigned)(0x10000000u + rnd(0xE000000u)));
+		m = make_build((int)rnd(3), g, 0x10000u + rnd(rnd(2) ? 0x6000u : 0xCC000u), 1798441200u + rnd(900000), rnd(3) ? "Something new, and rather more of it than fits on one line here" : "");
+		if (rnd(6) == 0)
+			m->img[rnd(m->n)] ^= 4;
+		if (rnd(6) == 0)
+			m->says[rnd((unsigned)strlen(m->says))] = (char)(1 + rnd(255));
+		in_inbox(m->bin, m->img, rnd(9) ? m->n : rnd(m->n));
+		in_inbox(m->js, m->says, strlen(m->says));
+		(void)fw_take(m->bin);
+		run((int)rnd(2000));
+		break;
+	case 5:					// ... or it is the newest there is
+		if (m && m->img)
+			release(rnd(9) ? m : NULL);
+		sim_web_cut = rnd(5) ? 0 : 1 + (int)rnd(600000);
+		sim_web_stands = rnd(9) == 0;
+		(void)fw_fetch();
+		run((int)rnd(rnd(2) ? 5000 : 200));
+		break;
+	case 6: case 7:
+		if (fb_count() && fb_at((int)rnd((unsigned)fb_count()), &b)) {
+			if (rnd(3)) {
+				(void)fw_install(b.git);
+			} else {			// in its update mode, with somebody who does as he is told, or doesn't
+				FS.lost = FS.spoilt = rnd(3) ? 0 : (int)rnd(5);
+				(void)fw_update(b.git);
+				run((int)rnd(9000));
+				if (rnd(4))
+					fake_loader_on();
+				FS.twice = (int)rnd(3);
+				FS.shut = rnd(9) == 0;
+				FS.who = rnd(9) ? NULL : "BF1801-V1";
+			}
+		}
+		run((int)rnd(rnd(3) ? 30000 : 3000));
+		break;
+	case 8:
+		FS.lost = rnd(3) ? 0 : (int)rnd(300);
+		FS.spoilt = rnd(3) ? 0 : (int)rnd(300);
+		FS.bad_writes = rnd(4) ? 0 : (int)rnd(5);
+		FS.no = (uint8_t)(rnd(9) ? 0 : 0x0B + rnd(5));
+		FS.none = rnd(12) == 0;
+		FS.drops = rnd(9) == 0;
+		FS.busy = rnd(5) ? 0 : (int)rnd(40);
+		FS.dark = rnd(20) == 0;
+		FS.echo = rnd(20) == 0;
+		FS.deaf = rnd(9) == 0;
+		break;
+	case 9:
+		if (fw_keys() >= 0 && rnd(3))
+			fake_loader_on();
+		else if (rnd(4) == 0)
+			(void)fw_codec_take(m ? m->bin : "none.bin");
+		else
+			rnd(2) ? fw_stop() : (void)fw_restart();
+		run((int)rnd(rnd(3) ? 3000 : 60000));
+		break;
+	case 10:				// it is switched off and on: the small program is gone, and so may be the big one
+		FS.in = FS.dark = FS.deaf = FS.none = FS.loader = false;
+		if (rnd(4) == 0)
+			FS.in = true;		// (or it waits, and nobody knows since when)
+		FK.on = FK.tropo = true;
+		run((int)rnd(9000));
+		break;
+	case 11:
+		if (fb_count() && fb_at((int)rnd((unsigned)fb_count()), &b))
+			fb_delete(b.git);
+		break;
+	default: dm32_fw_look(rnd(2)); fw_said(); break;
+	}
+}
 // ... and in the random runs: its pages, with somebody at the radio's keys, the radio in every state, and jobs begun at any moment
 static void wild_cps(void)
 {
@@ -6589,6 +7582,9 @@ static void test_dm32(void)
 	test_dm32_data();
 	test_dm32_mail();
 	test_dm32_codeplug();
+	test_dm32_firmware();
+	test_dm32_topo();
+	test_dm32_keys();
 
 	// ---- the cable pulled out, the radio switched off ----
 	press(O_TAB, 0);
@@ -7816,6 +8812,8 @@ static void test_again(void)
 	CHECK(host_kv_file("/tmp/p4nets.bin", "wifinets", true));
 	CHECK(host_kv_file("/tmp/p4tides.bin", "tides", true));
 	CHECK(host_kv_file("/tmp/p4mail.bin", "dmmail", true));
+	CHECK(host_kv_file("/tmp/p4fw.bin", "dmfw", true));
+	(void)remove("/tmp/dm32mail.bin");
 	CHECK(!rename("/tmp/dm32mail.was", "/tmp/dm32mail.bin"));	// (the list, as it was before the last email came)
 	sim_nets[0] = (wifi_net_t){ "Hill Road", -63, WA_WPA2 };
 	sim_nnets = 1;
@@ -7825,6 +8823,31 @@ static void test_again(void)
 	CHECK(ui_app_now() == &app_picker && !ui_find(O_BANNER, -1, &x, &y));	// (nothing has just come)
 	CHECK(tides_say(", Whitianga") || tides_say("Waiting for the time"));	// (no fix yet: whose tides they were last)
 	shot("q0_again_apps");
+	// it was switched off while it put Tropo on the radio, which has waited since: that is said, and it is gone on with
+	{
+		char git[9];
+		fake_stub_whole();
+		FS.in = true;
+		sim_usb = USB_SERIAL;
+		press(1, 1);
+		run(12000);
+		CHECK(fw_waits() && fw_half(git) && !strcmp(git, "cccc3333") && fb_count() == 2 && fb_get("cccc3333", NULL) && dm_now()->state != DM_READY);
+		shot("q0_again_waits");
+		press(O_TAB, 4);
+		reach(12, -1);
+		run(400);
+		press(7, -1);
+		run(200);
+		press(O_YES, -1);
+		CHECK(fw_for(200000) && fw_job()->ok && !strcmp(FK.git, "cccc3333") && fake_stub_whole() && !FS.wrong && !FS.hasty && !fw_half(git));
+		run(300);
+		shot("q0_again_went_on");
+		fake_reset();
+		sim_usb = USB_NONE;
+		press(O_TAB, 0);
+		apps_open();
+		run(600);
+	}
 	// it goes back to the network it was on, with the password it keeps
 	run(5000);
 	CHECK(net_up() && sim_joins == 1 && !strcmp(sim_net_asked, "hamilton2468"));
@@ -7858,7 +8881,7 @@ static void test_again(void)
 	press(O_BACK, -1);
 	// the mailbox is as it was left
 	press(O_TAB, 4);
-	press(7, -1);
+	reach(7, -1);
 	run(400);
 	CHECK(!strcmp(ui_top()->title, "Packet radio") && !dm32_pkt_wanted());
 	press(5, -1);
@@ -8697,7 +9720,7 @@ int main(int argc, char **argv)
 			remove(m);
 		}
 	}
-	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/mail/*.m1 /tmp/cplug/*.cp /tmp/sent", sim_sd);
+	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/tropo /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/mail/*.m1 /tmp/cplug/*.cp /tmp/sent", sim_sd);
 	if (!again && system(old))
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();

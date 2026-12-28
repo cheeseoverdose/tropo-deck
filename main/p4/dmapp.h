@@ -14,6 +14,7 @@ const dm_view_t *dm_now(void);		// what the cable's task knew at the last turn o
 bool dm_trouble(bool whole);		// says why there is no radio to talk to, when there isn't. True: there is one
 // A card that says something: an icon, a line in bold, and what there is to know about it under that
 void dm_notice(int icon, const char *title, const char *text, bool warn);
+void dm_job_notice(bool ok, bool warn, const char *no, const char *say);	// ... what became of something that was asked for: no: its title if it didn't work
 void dm_mhz_text(char *b, size_t n, uint32_t hz);
 
 // ---- dmair.c ------------------------------------------------------------------------------------------------------
@@ -97,6 +98,19 @@ void dm_cps_start(void);
 void dm_cps_poll(void);
 void dm_cps_row(int id);
 void dm_cps_open(void);
+// ... and Tropo for the radio (dmfw.c, dmfwscr.c)
+void dm_fw_start(void);
+void dm_fw_poll(void);
+void dm_fw_row(int id);
+void dm_fw_open(void);
+// ... its contour map (dmtopo.c)
+void dm_topo_start(void);
+void dm_topo_poll(void);
+void dm_topo_row(int id);
+void dm_topo_open(void);
+bool dm_topo_busy(void);		// something is being done with the radio's: the port has to stay on, and its codeplug and firmware wait
+bool dm_topo_fetches(void);		// it is coming over Wi-Fi
+bool dm_fw_notice(void);		// Tropo is being put on the radio, or the radio waits for that: says so. True: it did
 void dm_mail_show(void);		// ... from whatever app is up
 int dm_mail_new(void);
 // How the radio is, each time it has been asked: from the cable's task, without the lock

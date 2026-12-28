@@ -467,7 +467,7 @@ void cps_said(void)
 const char *cps_can(void)
 {
 	const dm_view_t *v = dm_now();
-	return v->state != DM_READY ? "There is no DM-32 on the cable" : !dm32_cps_can() ? "The radio's firmware can't give its codeplug this way: update Tropo on it" : NULL;
+	return v->state != DM_READY ? "There is no DM-32 on the cable" : dm_topo_busy() ? "The radio's contour map is being loaded: once that is done" : !dm32_cps_can() ? "The radio's firmware can't give its codeplug this way: update Tropo on it" : NULL;
 }
 static void step(int s, const char *what)
 {
@@ -527,6 +527,7 @@ static const char *begin(int what, uint32_t id, bool anyway)
 	return NULL;
 }
 const char *cps_read(void) { return begin(CJ_READ, 0, false); }
+const char *cps_before_firmware(void) { return begin(CJ_FIRMWARE, 0, false); }
 const char *cps_write(bool anyway)
 {
 	const dm_view_t *v = dm_now();
@@ -684,7 +685,7 @@ static void run(void)			// the next step, once the one before it is over
 				st.done = st.due = false;
 				changed();
 			} else {
-				const int k = keep_radio(go.step == S_AFTER ? CBR_AFTER : go.what >= CJ_EDITS ? CBR_BEFORE : go.what == CJ_READ ? CBR_ASKED : CBR_FOUND);
+				const int k = keep_radio(go.step == S_AFTER ? CBR_AFTER : go.what == CJ_FIRMWARE ? CBR_FIRMWARE : go.what >= CJ_EDITS ? CBR_BEFORE : go.what == CJ_READ ? CBR_ASKED : CBR_FOUND);
 				if (k == K_BUSY)
 					return;
 				ok = k == K_SAME;
@@ -700,7 +701,7 @@ static void run(void)			// the next step, once the one before it is over
 		}
 		if (go.step == S_AFTER) {
 			over(true, "The radio has it now");
-		} else if (go.what == CJ_LOOK || go.what == CJ_READ) {
+		} else if (go.what == CJ_LOOK || go.what == CJ_READ || go.what == CJ_FIRMWARE) {
 			over(true, "It is as it is in the radio, and kept");
 		} else if (go.what == CJ_EDITS) {
 			if (!N.d.all) {
@@ -841,6 +842,8 @@ void cps_poll(void)
 		return;
 	}
 	came();
+	if (ld.done && ((ld.whose == LD_KEEP && go.step != S_KEEP && go.step != S_AFTER) || (ld.whose == LD_JOB && go.step != S_LOAD)))
+		fetched();			// (the job that wanted it is over: the cable was pulled out)
 	cb_t b;
 	if (ld.due || ld.done) {
 		;
@@ -872,7 +875,7 @@ void cps_poll(void)
 			N.live = live;
 			changed();
 		}
-		if (!go.what && !ld.due && !ld.done && !want_edits && (looked ? hw_ms() - looked_ms > LOOK_MS : hw_ms() - found_ms > LOOK_AFTER_MS) && dm32_cps_can() && room()) {
+		if (!go.what && !ld.due && !ld.done && !want_edits && (looked ? hw_ms() - looked_ms > LOOK_MS : hw_ms() - found_ms > LOOK_AFTER_MS) && dm32_cps_can() && !dm_topo_busy() && room()) {
 			go.what = CJ_LOOK;
 			go.again = 0;
 			read_();

@@ -7,6 +7,9 @@
 // let go of, with its callsign in Morse after it
 #include "dmapp.h"
 #include "tvrx.h"
+#include "tvcard.h"
+#include "dmtrk.h"
+#include "navigate/nav_nz.h"
 #include "../voice.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,7 +65,7 @@ static void channel_text(char *b, size_t n)	// "Hamilton 690, 146.300 MHz": wher
 }
 
 // ---- Pictures -----------------------------------------------------------------------------------------------------
-enum { P_SEND = 1, P_ALL, P_LAST, P_GOING };
+enum { P_SEND = 1, P_ALL, P_LAST, P_GOING, P_CARD };
 #define FRAME_H (TV_SHOW_H + 32)
 #define FRAME (th_night ? th.card : RGB(14, 18, 20))	// what a picture is on
 #define FRAME_INK (th_night ? th.dim : RGB(150, 160, 156))
@@ -143,10 +146,14 @@ static void pics_draw(scr_t *s)
 	static const char *const what[2] = { "Send a photo", "All photos" };
 	static const uint8_t ic[2] = { IC_SEND, IC_PHOTO };
 	ui_buttons(P_SEND, what, ic, 2, 0);
+	ui_card();
+	ui_row(P_CARD, 0, &(row_t){ .icon = IC_TV, .label = "Send a test picture", .sub = "To see how one comes out", .flags = R_NEXT });
+	ui_card_end();
 	ui_note("Pictures heard are kept with your photos, on the card if there is one. They come in while you are in another app "
 		"too, if the USB port is left on.");
 }
 
+static void card_send(int i, void *c);
 static void pics_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
@@ -160,6 +167,13 @@ static void pics_tap(scr_t *s, int id, int arg)
 			scr_photo_open(&last);
 		break;
 	case P_GOING: scr_dmtv_send(NULL); break;
+	case P_CARD: {
+		mitem_t it[TC_ALL - 1];
+		for (int i = 1; i < TC_ALL; i++)
+			it[i - 1] = (mitem_t){ IC_TV, tv_card_name[i], NULL, 0 };
+		ui_menu("Which test picture?", NULL, it, TC_ALL - 1, card_send, NULL);
+		break;
+	}
 	default: break;
 	}
 }
@@ -189,6 +203,27 @@ scr_t dm_pics = { .title = "Pictures", .draw = pics_draw, .tap = pics_tap, .tick
 static scr_t tx;
 static photo_id_t pic;
 static char line[64], call[TL_CALL_LEN];
+static uint8_t card;			// a test picture instead (tvcard.h),
+static struct { uint8_t *rgb; int w, h; } made;	// ... as it was last drawn
+static const uint8_t *shown(int w, int h)	// what goes out. NULL: it isn't there yet
+{
+	if (!card)
+		return photo_tv(&pic, w, h, line);
+	if (!made.rgb || made.w != w || made.h != h) {
+		free(made.rgb);
+		made.rgb = malloc((size_t)w * (size_t)h * 3);
+		made.w = w;
+		made.h = h;
+		if (made.rgb)
+			tv_card(made.rgb, w, h, card, call, line);
+	}
+	return made.rgb;
+}
+static void unmade(void)
+{
+	free(made.rgb);
+	made.rgb = NULL;
+}
 enum { X_MODE = 1, X_GO, X_STOP, X_WHERE };
 
 static void tx_draw(scr_t *s)
@@ -199,7 +234,7 @@ static void tx_draw(scr_t *s)
 	char b[96], c[64];
 	const int y = ui_y(), h = m->h * TV_SHOW_W / m->w, top = y + 16 + (TV_SHOW_H - h) / 2;
 	d_round(UI_SIDE, y, UI_W, FRAME_H, 20, FRAME);
-	const uint8_t *rgb = photo_tv(&pic, m->w, m->h, line);
+	const uint8_t *rgb = shown(m->w, m->h);
 	if (rgb)
 		tv_show(UI_MID - TV_SHOW_W / 2, top, rgb, m->w, m->h, rgb);
 	else
@@ -247,13 +282,13 @@ static void tx_foot(scr_t *s, int y)
 		       3, false, true);
 	const tv_mode_t *m = &tv_modes[cfg.mode];
 	ui_button(X_GO, 0, UI_SIDE + UI_W - w, y + 14, w, 84, IC_SEND, said ? "Again" : "Send it", B_MAIN,
-		  !photo_tv(&pic, m->w, m->h, line) || T.state != DMT_OPEN);
+		  !shown(m->w, m->h) || T.state != DMT_OPEN);
 }
 
 static void go(void)
 {
 	const tv_mode_t *m = &tv_modes[cfg.mode];
-	const uint8_t *rgb = photo_tv(&pic, m->w, m->h, line);
+	const uint8_t *rgb = shown(m->w, m->h);
 	const size_t n = (size_t)m->w * m->h * 3;
 	uint8_t *own = rgb ? malloc(n) : NULL;
 	if (!rgb)
@@ -313,6 +348,7 @@ static void tx_close(scr_t *s)
 	(void)s;
 	(void)photo_tv(NULL, 0, 0, "");
 	tv_show_done();
+	unmade();
 	dm32_tv_seen();
 }
 static void tx_show(scr_t *s) { (void)s; dm32_watch(DMW_TV); }
@@ -321,6 +357,7 @@ void scr_dmtv_send(const photo_id_t *id)	// NULL: back to the one that is going
 {
 	cfg_load();
 	if (id) {
+		card = TC_NONE;
 		pic = *id;
 		whose(call);
 		tv_text(line, sizeof(line), id, call, 308);
@@ -329,6 +366,23 @@ void scr_dmtv_send(const photo_id_t *id)	// NULL: back to the one that is going
 	tx = (scr_t){ .title = "Slow scan TV by DM-32", .draw = tx_draw, .tap = tx_tap, .tick = tx_tick, .show = tx_show, .close = tx_close,
 		      .foot_h = 112, .foot = tx_foot };
 	ui_push(&tx);
+}
+
+static void card_send(int i, void *c)
+{
+	(void)c;
+	const uint32_t t = app_time();
+	int y, m, d;
+	whose(call);
+	line[0] = 0;
+	if (t) {
+		const uint32_t here = t + (uint32_t)(nav_nz_utc_q(t) * 900);
+		trk_ymd(here / 86400u, &y, &m, &d);
+		snprintf(line, sizeof(line), "%d-%02d-%02d %02u:%02u", y, m, d, (unsigned)(here / 3600u % 24u), (unsigned)(here / 60u % 60u));
+	}
+	card = (uint8_t)(i + 1);
+	unmade();
+	scr_dmtv_send(NULL);
 }
 
 // ---- Voice --------------------------------------------------------------------------------------------------------

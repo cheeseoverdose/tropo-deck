@@ -815,6 +815,31 @@ void webtask_rest(bool on)
 }
 uint32_t webtask_serial(void) { return serial; }
 uint32_t webtask_painted(void) { return painted; }
+static const void *lent;			// (the screens' task alone)
+bool webtask_lent(void) { return lent != NULL; }
+bool webtask_lend(const void *to, bool on)
+{
+	web_save_t s;
+	if (lent ? lent != to : !on)
+		return false;
+	if (!lent) {
+		webnet_saving(&s);
+		if (s.state == SAVE_GOING)
+			return false;
+	}
+	lent = on ? to : NULL;
+	lock_up();
+	LOCK();
+	const bool its_own = wanted || V.state == WT_UP || V.state == WT_OPENING;
+	UNLOCK();
+	if (its_own)
+		return on;
+	if (on)
+		webnet_start(AGENT);
+	else
+		webnet_stop();
+	return on;
+}
 void webtask_view(web_view_t *v)
 {
 	lock_up();

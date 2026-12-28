@@ -660,8 +660,11 @@ static void save_over(job_t *j, const char *why)
 		close(j->fd);
 	j->fd = -1;
 	snprintf(part, sizeof(part), "%s.part", j->path);
-	if (!why && rename(part, j->path) != 0)
-		why = "It couldn't be given its name.";
+	if (!why) {
+		(void)unlink(j->path);		// (a FAT card renames onto nothing that is there)
+		if (rename(part, j->path) != 0)
+			why = "It couldn't be given its name.";
+	}
 	if (why)
 		(void)unlink(part);
 	LOCK();

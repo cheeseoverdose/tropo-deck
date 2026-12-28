@@ -4,8 +4,8 @@
 // The DM-32's app: the DM-32UV on the T-Display P4's USB socket through its programming cable, laid out as Tropo Pi's
 // panel is. The cable's own task (../dm32.c) talks to the radio; these screens show what it knows and tell it what is
 // wanted: the radio and its channel, its GPS with its waypoints and courses, the APRS beacon and messages, a Kestrel's
-// weather sent on to it; and in dmair.c the pictures and the voice it sends, and the pictures it hears. The rest of what
-// the Pi does is listed under More, still to come.
+// weather sent on to it; and in dmair.c the pictures and the voice it sends, and the pictures it hears. The rest is under
+// More, each in a file of its own.
 //
 // The USB port and the cable's task run while the app is up, and stop when it is left, unless the switch at the top of
 // its first page says to leave them on: then the radio's messages come over whatever app is up, and the port starts
@@ -14,6 +14,7 @@
 // 5 W on the same band a cable's length away. It comes back 30 s after the cable has gone, not at once: a DM-32UV that
 // sends can put the cable out for as long as it sends. A switch on the P4's own radio's page lets it listen instead.
 #include "dmapp.h"
+#include "dmfw.h"
 #include "../kestrel.h"
 #include "navigate/nav_geo.h"
 #include "navigate/nav_nz.h"
@@ -121,7 +122,7 @@ static void closed(void)
 {
 	up = false;
 	dm32_watch(DMW_NONE);
-	if (cfg.keep)			// left on: the cable's task goes on, and the P4's own radio stays as it is
+	if (cfg.keep || fw_holds() || dm_topo_busy())	// left on: the cable's task goes on, and the P4's own radio stays as it is
 		return;
 	bool was = radio_parked();
 	link_set(false);
@@ -151,6 +152,8 @@ void dm32_app_boot(void)
 	dm_data_start();
 	dm_mail_start();
 	dm_cps_start();
+	dm_fw_start();
+	dm_topo_start();
 	cfg_load();
 	if (cfg.keep)
 		link_set(true);
@@ -166,7 +169,10 @@ void dm32_app_line(char *b, size_t n, bool *hot)
 	b[0] = 0;
 	*hot = false;
 	const int unread = dm32_unread() + dm_data_new() + dm_pkt_new() + dm_memo_new(), mail = dm_mail_new(), pics = dm_pics_new();
-	if (unread || mail || pics) {
+	if (fw_holds()) {		// (so that nobody pulls out the cable who doesn't know)
+		snprintf(b, n, "Tropo is being put on it");
+		*hot = true;
+	} else if (unread || mail || pics) {
 		if (unread && mail)
 			snprintf(b, n, "%d new message%s, %d email%s", unread, unread == 1 ? "" : "s", mail, mail == 1 ? "" : "s");
 		else if (unread || mail)
@@ -207,6 +213,17 @@ void dm_mhz_text(char *b, size_t n, uint32_t hz)
 }
 
 // A card that says something: an icon, a line in bold, and what there is to know about it under that
+void dm_job_notice(bool ok, bool warn, const char *no, const char *say)
+{
+	static const char stop[] = "Stopped";
+	if (!strncmp(say, stop, sizeof(stop) - 1)) {	// (that was asked for: nothing went wrong)
+		say += sizeof(stop) - 1;
+		say += strspn(say, ". ");
+		dm_notice(IC_STOP, stop, say[0] ? say : NULL, false);
+	} else {
+		dm_notice(ok && !warn ? IC_CHECK : IC_WARN, ok ? "Done" : no, say, !ok || warn);
+	}
+}
 void dm_notice(int icon, const char *title, const char *text, bool warn)
 {
 	int x = UI_SIDE, y = ui_y(), tw = UI_W - 108;
@@ -232,8 +249,11 @@ bool dm_trouble(bool whole)
 {
 	char t[120];
 	hw_usb_t u;
+	if (V.state == DM_READY)
+		return true;
+	if (dm_fw_notice())
+		return false;
 	switch (V.state) {
-	case DM_READY: return true;
 	case DM_NO_CABLE:
 	case DM_OFF:
 		hw_usb_info(&u);
@@ -1082,7 +1102,7 @@ static void co_show(scr_t *s)
 }
 
 // ---- More: the rest, each a page of its own ------------------------------------------------------------------------
-enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY, MO_SATS, MO_PKT, MO_MEMO, MO_DATA, MO_MAIL, MO_CPS };
+enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_SAY = 5, MO_SATS, MO_PKT, MO_MEMO, MO_DATA, MO_MAIL, MO_CPS, MO_FW, MO_TOPO };
 
 static void more_draw(scr_t *s)
 {
@@ -1104,19 +1124,11 @@ static void more_draw(scr_t *s)
 	ui_head("Radio");
 	ui_card();
 	dm_cps_row(MO_CPS);
+	dm_fw_row(MO_FW);
+	dm_topo_row(MO_TOPO);
 	ui_row(MO_CABLE, 0, &(row_t){ .icon = IC_USB, .label = "The cable and the radio", .flags = R_NEXT });
 	own_radio_row();
 	ui_card_end();
-	ui_head("Still to come");
-	static const struct { uint8_t icon; const char *name, *what; } later[] = {
-		{ IC_DOWNLOAD, "Firmware", "Installing Tropo on the radio" },
-	};
-	ui_card();
-	for (size_t i = 0; i < sizeof(later) / sizeof(later[0]); i++)
-		ui_row(MO_LATER, (int)i, &(row_t){ .icon = later[i].icon, .label = later[i].name, .sub = later[i].what,
-						   .flags = R_STILL | R_OFF });
-	ui_card_end();
-	ui_note("Tropo Pi has this for the DM-32UV. It isn't in this app yet.");
 }
 
 static void more_tap(scr_t *s, int id, int arg)
@@ -1128,6 +1140,8 @@ static void more_tap(scr_t *s, int id, int arg)
 	case MO_DATA: dm_data_open(arg); break;
 	case MO_MAIL: dm_mail_open(); break;
 	case MO_CPS: dm_cps_open(); break;
+	case MO_FW: dm_fw_open(); break;
+	case MO_TOPO: dm_topo_open(); break;
 	case MO_SATS: dm_sats_open(); break;
 	case MO_SAY: dm_say_open(); break;
 	case MO_APRS: ui_push(&d_aprs); break;
@@ -1417,10 +1431,14 @@ void dm32_app_poll(void)
 	dm_data_poll();
 	dm_mail_poll();
 	dm_cps_poll();
+	dm_fw_poll();
+	dm_topo_poll();
 	if (here && V.uid[0] && strcmp(V.uid, last_uid)) {	// (whose track is shown when there is no radio)
 		snprintf(last_uid, sizeof(last_uid), "%s", V.uid);
 		hw_kv_set("dm32id", last_uid, sizeof(last_uid));
 	}
+	if (linked && !up && !cfg.keep && !fw_holds() && !dm_topo_busy())	// (it was only left on for one of those, and that is over)
+		closed();
 	if (!linked)
 		return;
 	protect();

@@ -95,7 +95,7 @@ static void job_card(void)
 		ui_bar(UI_SIDE + 20, ui_y(), UI_W - 40, 14, j->of ? j->done * 100 / j->of : 0, th.acc);
 		ui_space(28);
 	} else if (j->say[0]) {
-		dm_notice(j->ok ? IC_CHECK : IC_WARN, j->ok ? "Done" : j->ask ? "Not written" : "It didn't work", j->say, !j->ok);
+		dm_job_notice(j->ok, false, j->ask ? "Not written" : "It didn't work", j->say);
 		if (j->ask) {
 			static const char *const w[2] = { "Write anyway", "Leave it" };
 			static const uint8_t ic[2] = { IC_UP, IC_CLOSE };
@@ -1282,7 +1282,7 @@ static void lists_close(scr_t *s) { (void)s; want[0] = 0; }
 
 // ---- Backups -------------------------------------------------------------------------------------------------------------------------------------------
 static uint32_t b_id;
-static const char *const reasons[CBR_N] = { "Kept by itself", "You asked for it", "Before a write", "After a write" };
+static const char *const reasons[CBR_N] = { "Kept by itself", "You asked for it", "Before a write", "After a write", "Before its Tropo was changed" };
 static void backups_draw(scr_t *s)
 {
 	(void)s;
@@ -1296,7 +1296,7 @@ static void backups_draw(scr_t *s)
 	for (int i = 0; cb_at(i, &b); i++) {
 		when_text(t, sizeof(t), b.utc);
 		snprintf(u, sizeof(u), "%s, %u %s", b.name[0] ? b.name : "No name", b.channels, plural(b.channels, "channel", "channels"));
-		ui_row(1, (int)b.id, &(row_t){ .icon = b.reason == CBR_BEFORE ? IC_UNDO : b.reason == CBR_AFTER ? IC_UP : IC_HISTORY, .label = t[0] ? t : "Time not known", .sub = u, .flags = R_NEXT });
+		ui_row(1, (int)b.id, &(row_t){ .icon = b.reason == CBR_BEFORE || b.reason == CBR_FIRMWARE ? IC_UNDO : b.reason == CBR_AFTER ? IC_UP : IC_HISTORY, .label = t[0] ? t : "Time not known", .sub = u, .flags = R_NEXT });
 	}
 	ui_card_end();
 	ui_note("The newest 30 of each radio stay.");

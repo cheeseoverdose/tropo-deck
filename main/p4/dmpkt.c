@@ -8,6 +8,9 @@
 #include "dmapp.h"
 #include "pkmemo.h"
 #include "maillink.h"
+#include "kiss.h"
+#include "wifi.h"
+#include "../web.h"
 #include "dmtrk.h"
 #include "photo.h"
 #include "navigate/nav_nz.h"
@@ -22,7 +25,8 @@ static scr_t main_, term, mon, boxes, letter, setup;
 #define RECENT 4
 static struct {
 	uint16_t version, beacon_min;
-	uint8_t term_ssid, box_ssid, box_off, spare;
+	uint8_t term_ssid, box_ssid, box_off;
+	uint8_t kiss;			// apps on the Wi-Fi may have the radio as their modem (kiss.h)
 	char to[PK_CALL], via[64], beacon[PK_TEXT + 1];
 	char recent[RECENT][48];	// whom the terminal has been to: "ZL2BBS-1 via ZL2DIG", the last one first
 } cfg;
@@ -255,9 +259,27 @@ static void heard(const uint8_t *f, int n)
 	app_lock();
 	pk_receive(&E, f, n);
 	app_unlock();
+	kiss_heard(f, n);
+}
+static bool from_app(const uint8_t *f, int n)	// one of an app's, from the task that has them. (The radio sends only what is from its own callsign)
+{
+	if (!dm32_app_ready())
+		return false;
+	app_lock();
+	const bool ok = dm32_pkt_send(f, n, DMK_APP);
+	app_unlock();
+	return ok;
 }
 static void gone(const uint8_t *f, int n, int whose, const char *why)
 {
+	if (whose == DMK_APP && !why) {
+		pk_frame_t g;
+		app_lock();
+		if (pk_decode(f, n, &g))
+			io_frame(NULL, true, &g, f, n);
+		app_unlock();
+		return;
+	}
 	if (whose == DMK_MEMO || whose == DMK_MAIL) {
 		pk_frame_t g;
 		app_lock();
@@ -277,7 +299,7 @@ static void gone(const uint8_t *f, int n, int whose, const char *why)
 		char t[140];
 		snprintf(refused_why, sizeof(refused_why), "%s", why);
 		refused_ms = hw_ms();
-		add(&T, PKL_SYS, t, snprintf(t, sizeof(t), "*** Not sent: %s", why), false);
+		add(&T, PKL_SYS, t, snprintf(t, sizeof(t), "*** Not sent%s: %s", whose == DMK_APP ? " for an app" : "", why), false);
 	}
 	app_unlock();
 }
@@ -319,12 +341,12 @@ static void power(bool on)
 	app_unlock();
 	dm_pkt_want();
 }
-void dm_pkt_want(void)			// packet mode is on for its owner, for a voice memo that is going, or for mail
+void dm_pkt_want(void)			// packet mode is on for its owner, for an app on the Wi-Fi, for a voice memo that is going, or for mail
 {
 	app_lock();
 	const bool memo = dm_memo_busy(), mail = dm_mail_wants(ML_FM);
 	app_unlock();
-	dm32_pkt_on(want || memo || mail);
+	dm32_pkt_on(want || memo || mail || kiss_count() > 0);
 }
 
 // ---- What is kept: the mailbox; and the terminal as a text file, when that is asked for ------------------------------
@@ -450,6 +472,19 @@ void dm_pkt_poll(void)
 		dm_memo_call(call);
 		app_unlock();
 	}
+	net_view_t w;
+	net_view(&w);
+	kiss_want(cfg.kiss && dm32_app_linked() && w.mode != NET_OFF && w.state == NS_ON, from_app);
+	static int apps;
+	if (kiss_count()) {
+		net_use();
+		web_hit();
+	}
+	if (kiss_count() != apps) {
+		apps = kiss_count();
+		dm_pkt_want();
+		ui_dirty();
+	}
 	if (dm32_pkt_wanted() != want)		// (on for a memo alone: off again once that is over)
 		dm_pkt_want();
 	if (box.serial != box_seen) {		// written down a moment after it changes, however much it keeps changing
@@ -527,6 +562,8 @@ static void state_card(void)
 		dm_notice(IC_WARN, "This radio's firmware has no packet radio", "Update Tropo on the DM-32UV.", true);
 	} else if (p->kiss) {
 		dm_notice(IC_WARN, "KISS on USB is on in the radio", "Turn it off in its Tools > APRS: it holds the cable for another program.", true);
+	} else if (!want && kiss_count()) {
+		dm_notice(IC_WIFI, "On for an app", "The radio is a modem for it: it gets every packet that is heard, and the radio sends its own. The terminal and the mailbox here are off.", false);
 	} else if (!want) {
 		dm_notice(IC_STATIONS, "Packet is off", "On, the radio is a 1200 baud modem on the FM channel it is on: it hands over every packet it hears, "
 			  "and sends yours. Its own APRS goes on as before.", false);
@@ -1090,7 +1127,7 @@ static void letter_tap(scr_t *s, int id, int arg)
 }
 
 // ---- Setup --------------------------------------------------------------------------------------------------------
-enum { U_TERM = 1, U_BOX, U_TO, U_VIA, U_BEACON, U_EVERY };
+enum { U_TERM = 1, U_BOX, U_TO, U_VIA, U_BEACON, U_EVERY, U_KISS };
 static const uint16_t EVERY[] = { 0, 10, 20, 30, 60 };
 
 static void setup_draw(scr_t *s)
@@ -1120,6 +1157,21 @@ static void setup_draw(scr_t *s)
 	ui_row(U_BEACON, 0, &(row_t){ .icon = IC_EDIT, .label = "What it says", .sub = cfg.beacon[0] ? cfg.beacon : "Nothing yet", .flags = R_NEXT });
 	ui_card_end();
 	ui_note("While packet is on. For a station that others are to find, like a mailbox: most have no need of one.");
+	ui_head("Apps on the Wi-Fi");
+	ui_card();
+	ui_row(U_KISS, 0, &(row_t){ .icon = IC_WIFI, .label = "Let apps use the radio", .sub = "KISS over TCP", .flags = (uint16_t)(R_SWITCH | (cfg.kiss ? R_ON : 0)) });
+	if (cfg.kiss) {
+		net_view_t w;
+		char at[40];
+		net_view(&w);
+		snprintf(at, sizeof(at), "%s, port %u", w.mode == NET_HOTSPOT || !w.ip[0] ? "192.168.4.1" : w.ip, kiss_port);	// (its hotspot is always at that one)
+		snprintf(c, sizeof(c), "%d now", kiss_count());
+		ui_row(0, 0, &(row_t){ .icon = IC_PHONE, .label = "They connect to", .sub = kiss_up() ? at : w.mode == NET_OFF ? "The P4's Wi-Fi is off" : "Its Wi-Fi isn't up yet",
+				       .value = kiss_up() ? c : NULL, .flags = R_STILL });
+	}
+	ui_card_end();
+	ui_note("For APRSdroid, PinPoint, YAAC, Xastir and others on a phone or a laptop, on the P4's hotspot or on the same Wi-Fi. Packet stays on while one is connected. "
+		"The radio sends only what is from its own callsign. Anyone on that Wi-Fi can use it while this is on.");
 }
 
 static int which;
@@ -1181,7 +1233,11 @@ static void setup_tap(scr_t *s, int id, int arg)
 	(void)s;
 	(void)arg;
 	which = id;
-	if (id == U_TERM || id == U_BOX) {
+	if (id == U_KISS) {
+		cfg.kiss = !cfg.kiss;
+		cfg_save();
+		ui_dirty();
+	} else if (id == U_TERM || id == U_BOX) {
 		static char name[16][24];
 		mitem_t it[16];
 		const char *call = dm_now()->pkt.call[0] ? dm_now()->pkt.call : "ZL1ABC";

@@ -417,7 +417,8 @@ bool hw_usb_write(const uint8_t *b, int n)
 		return false;
 	xSemaphoreTake(gate, portMAX_DELAY);
 	cdc_acm_dev_hdl_t h = dev;
-	bool ok = h && cdc_acm_host_data_tx_blocking(h, b, (size_t)n, 300) == ESP_OK;
+	// (a long one takes its time: some 11 bytes a millisecond)
+	bool ok = h && cdc_acm_host_data_tx_blocking(h, b, (size_t)n, 300u + (uint32_t)n / 8u) == ESP_OK;
 	xSemaphoreGive(gate);
 	return ok;
 }

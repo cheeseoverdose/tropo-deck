@@ -101,6 +101,7 @@ void cp_diffs(const uint8_t *was, const uint8_t *now, cp_diffs_t *d);	// what wa
 
 // ---- How a block travels: as an LZ4 block, with its CRC-32 ----
 uint32_t cp_crc(const uint8_t *b, uint32_t n);
+uint32_t cp_crc_on(uint32_t so_far, const uint8_t *b, uint32_t n);	// ... of what comes after what that is the check of
 #define CP_LZ_MOST	(CP_BLOCK + CP_BLOCK / 255 + 16)
 int cp_lz_pack(uint8_t *out, const uint8_t block[CP_BLOCK]);	// how long it is, CP_LZ_MOST at the most
 bool cp_lz_open(uint8_t block[CP_BLOCK], const uint8_t *b, int n);	// false: damaged

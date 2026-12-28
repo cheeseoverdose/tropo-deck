@@ -52,7 +52,8 @@ CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE=n
 # (its commands for a console: nobody types any here)
 CONFIG_ESP_HOSTED_CLI_ENABLED=n
 CONFIG_ESP_WIFI_NVS_ENABLED=n
-CONFIG_LWIP_MAX_SOCKETS=12
+# (the phone app's pages take ten of them, apps that use the DM-32UV as their modem five more: main/p4/kiss.c)
+CONFIG_LWIP_MAX_SOCKETS=20
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 # The web browser: TLS 1.3 as well, the certificates of all the authorities there are, their dates checked, and what a
 # connection takes in the PSRAM: several are open at a time

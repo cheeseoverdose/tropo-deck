@@ -50,6 +50,9 @@ typedef struct {
 
 void webtask_start(const web_shape_t *s);	// the engine is brought in, if it isn't there
 void webtask_end(void);			// ... and its memory is given back
+bool webtask_lend(const void *to, bool on);	// what fetches (webnet.h), for something else than the browser: whether it has it. One at a time, and not while
+				// the browser fetches a file. With the browser up it is its own, and stays there
+bool webtask_lent(void);		// ... somebody has it: the file that comes isn't the browser's
 void webtask_shape(const web_shape_t *s);
 void webtask_rest(bool on);		// nobody is looking: a page that is coming in is let come, and that is all
 uint32_t webtask_serial(void);		// moves when anything in the view has changed,

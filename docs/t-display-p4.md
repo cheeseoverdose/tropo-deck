@@ -459,9 +459,9 @@ A very long page stops short when the memory for it is used up, and says that it
 ## The DM-32 app
 
 A DM-32UV running Tropo, on its programming cable in the P4's wide USB socket: what Tropo Pi does with the radio
-(its `pi/README.md`), on the P4's screen. **It isn't all of it yet**, and like the rest of Tropo P4 it has not been
-run on the board: the cable's side has been run against parts of Tropo's own code and a made-up radio, and the USB
-port's side against a made-up port with each kind of cable in it (**How it is built**).
+(its `pi/README.md`), on the P4's screen. Like the rest of Tropo P4 it **has not been run on the board**: the cable's
+side has been run against parts of Tropo's own code and a made-up radio, and the USB port's side against a made-up
+port with each kind of cable in it (**How it is built**).
 
 **The USB socket only has power while the P4 is fed from outside**: through one of its USB-C sockets, by a charger,
 a power bank or LilyGO's battery pack. On its own battery alone, or the keyboard's, the socket has no 5 V, the cable's
@@ -486,11 +486,13 @@ a CH343) are known. Any other is named on the page, with its USB numbers, as not
 |---|---|
 | **Radio** | The cable and the radio found on it; the radio's channel, frequency, mode and power, **RX** or **TX** as it happens, its battery. Then where each thing below stands |
 | **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. One that didn't get there goes again at a tap. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
-| **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**; **All photos**. See below |
+| **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**, or a test picture; **All photos**. See below |
 | **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; **Its track by the day**: see below; its trip computer |
-| **More** | **Mail**: email through your home station: see below. **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **DMR data** and **70 cm link**: messages, photos and files: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **Codeplug**: its channels, zones, contacts and RX groups, backed up, changed and written: see below. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
+| **More** | **Mail**: email through your home station: see below. **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **DMR data** and **70 cm link**: messages, photos and files: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **Codeplug**: its channels, zones, contacts and RX groups, backed up, changed and written: see below. **Firmware**: a newer Tropo fetched, and put on the radio: see below. **Contour map**: what the radio draws contour lines from, loaded into it: see below. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
 
-**Still to come**, listed on More: installing Tropo on the radio. Tropo Pi has that.
+With that it does what Tropo Pi does with one radio down its cable. Still the Pi's alone: being the mail's home
+station, several radios at once, and RadioFoundry's own Codeplug Editor (CSV and CHIRP files). NZART's repeater maps and
+band plans, which the Pi keeps as well, aren't on the P4 either.
 
 Good to know:
 
@@ -520,6 +522,8 @@ Open **Tools > SSTV** on the DM-32UV: it only hears and sends pictures with that
   it goes out on. The radio waits for the channel to be clear, does its own checks and uses its own power; **Stop** here
   or PTT on the radio ends it. It goes on when you leave the page, and the Pictures tab leads back to it. Your callsign
   and the time are along the top of the picture, and the callsign after it.
+- **Send a test picture** has four that need no photo: color bars, gray steps, a grid with a circle (a picture that leans shows there)
+  and a test card, with your callsign on them. They are to see how a picture comes out at the other end.
 - It is ordinary SSTV on FM: any FM receiver with an SSTV program beside it draws it, and so does another DM-32UV with
   Tropo.
 
@@ -583,7 +587,12 @@ seconds when the cable comes out or the USB port goes off.
   and hides them.
 - **Monitor** is each packet as it went by, yours in color.
 - **Setup**: the numbers after your callsign for the terminal and the mailbox, where what you say to everyone goes and
-  through which digipeaters, and an identification beacon (off unless you set one).
+  through which digipeaters, an identification beacon (off unless you set one), and apps on the Wi-Fi.
+- **Apps on the Wi-Fi**: with **Let apps use the radio** on, the radio is a KISS TNC for APRSdroid, PinPoint, YAAC, Xastir and others on a
+  phone or a laptop. In the app choose KISS over TCP: `192.168.4.1` on the P4's hotspot, or the P4's address on your Wi-Fi, which the page
+  says, and port 8001. Each app gets every packet that is heard and sends its own; up to four at a time. Packet stays on while one is
+  connected, with the terminal and the mailbox off unless you have it on yourself. It is off at first: anyone on the same Wi-Fi could use
+  it, though the radio sends nothing that isn't from its own callsign.
 
 Connected mode is AX.25 2.2 (modulo 8, 128 bytes a packet, two of them out at a time, which fits the radio's queue), the
 same as Tropo Pi's, so it works with it and with FBB, BPQ and JNOS BBSs and nodes. Every packet carries your callsign: the
@@ -760,6 +769,61 @@ What this doesn't show (APRS settings, locations, talker alias, quick keys) stay
 in there for itself, but for a backup that goes back whole. The radio needs a Tropo with the fast codeplug protocol; the page says so
 when it is too old.
 
+### Tropo on the radio
+
+More > **Firmware** puts a build of Tropo on the DM-32UV down its cable, with the radio on and running Tropo: no key has to be held, and
+it takes a minute or two. The radio's codeplug, settings and codec stay. It is Tropo Pi's **Firmware** page.
+
+- **Look for a newer build** goes to the page on GitHub where each change of Tropo that builds is released, over Wi-Fi, and fetches the
+  newest if it isn't here. **Take one from a file** takes one out of `inbox/`: a build's `.bin` with the `.json` of the same name beside
+  it. A build is only taken when that says it is for the DM-32UV and its SHA-256 is right. The newest three stay in the P4's own memory,
+  and the one that the radio runs.
+- **Install** first keeps the radio's codeplug as a backup. The Tropo on the radio then makes way for a small program, RadioFoundry's,
+  that says what is in the radio's memory; only what differs is written, 4 KB at a time, each read back at once and all of it again at the
+  end. Then the radio starts again, and the page says which Tropo it has come back with. What starts the radio and its codec are never
+  written.
+- **Stop** works until the first of it is written: the radio is then started again as it was. After that it goes on to the end. The page
+  can be left, and so can the app: the USB port stays on until it is over.
+- **Cut short?** The cable pulled out, or the P4 switched off: the radio waits for as long as it is on. Put the cable back in, open the
+  page and **Go on with it**. Don't switch the radio off in between: it may have half of each, and then doesn't start.
+- **A radio that doesn't start**, or that has its maker's firmware, takes Tropo only in its update mode: see below.
+- The first time, a copy of the radio's codec is read out of it and kept here, for that. It takes nine seconds more.
+- It isn't begun with the radio's battery under 20 %, while the codeplug is being written or the contour map loaded, or while a mail
+  check-in goes on.
+
+### A radio that doesn't start
+
+More > Firmware > **If the radio doesn't start** puts Tropo on a DM-32UV in its update mode: one that was switched off in the middle of
+an installation, that has its maker's firmware, or that has lost its codec. Its maker's own loader takes it, which is there whatever has
+become of the rest of the radio.
+
+- The page says what to do with the radio: switch it off, hold **PTT and the side key just below it**, and switch it on with both held. The
+  green light comes on and the screen stays dark. The P4 sees that by itself, and goes on.
+- That wipes the radio's whole program, its codec too, and writes both again. It takes about three minutes. Its codeplug and settings are
+  kept somewhere else and stay. When the radio has started, all of its program is looked at once more, as with an ordinary installation.
+- **The codec** is what DMR voice needs. It is the maker's, and in no build of Tropo. When Tropo has been put on the radio from here before,
+  a copy of the radio's own is here. Otherwise **Take the codec from a file** takes it out of the maker's firmware file, put into `inbox/`:
+  `DM32.01.01.049.bin` or any other that Tropo's own tools know, by its SHA-256.
+- **Cut short?** The page asks for the radio to be switched off and on again with the keys held, and begins anew. Until it has been done to
+  the end the radio doesn't start, and the P4 says so wherever it looks for the radio, also after it was switched off itself.
+- **Stop** works while the radio is waited for, not while it is being written.
+
+### The radio's contour map
+
+More > **Contour map** loads what Tropo draws contour lines on the radio's own map from: heights of the North Island, 6.5 MB, in the same
+file that Tropo Pi has for it.
+
+- **Fetch the map** gets that file from Tropo Pi's page on GitHub, over Wi-Fi, and puts it on the card as `maps/north-island.topo`. It can
+  as well be copied there on a computer (it is `pi/maps/north-island.topo` in Tropo Pi). It is only used when its own checksums are right.
+- **Load it** takes about 20 minutes. The page and the app can be left, and everything else with the radio goes on meanwhile; the USB port
+  stays on until it is over. Only what the radio hasn't already is sent, 4 KB at a time, and all of it is checked at the end. The piece by
+  which the radio knows that it has a map goes last, so it has the whole of one or none.
+- **Stop** it, pull the cable out or switch the P4 off, and what the radio has got so far stays in it: **Go on** loads the rest.
+- **Look at it** says what the radio has: this map, so much of it, another one, or none. **Take it off the radio** is over in a moment.
+- It lies where the second part of the radio's DMR ID database goes, the callsigns that it shows for DMR IDs. About 17,000 of them fit
+  beside it. With more than that in the radio nothing is loaded until you have said that they may go.
+- Putting another Tropo on the radio leaves it there. The radio's Navigation settings > **Contour lines** switches the lines off and on.
+
 ### The P4's own radio, and a 5 W radio beside it
 
 A DM-32UV sends 5 W. A cable's length from the P4, on 70 cm, that puts more into the P4's receiver than the +10 dBm
@@ -874,6 +938,8 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
   `NAVSIM=` the radio's own navigation code gives its track, and deletes a part of it.
 - Its packet radio: `p4/pkt.c` is the protocol, Tropo Pi's `packet.py` in C, which knows neither the radio nor the screens;
   `dm32_pkt.c` moves the frames, `p4/dmpkt.c` has the pages and the mailbox's file, and `p4/dmheard.c` the stations.
+  `p4/kiss.c` has the apps on the Wi-Fi: `host/test_kiss.c` connects to it as they do, with frames in pieces, nonsense, one that
+  reads nothing and one too many.
   `host/test_pkt.c` has two of the engines talk to each other, and use each other's mailbox, over a channel that loses up
   to 30 of 100 frames and repeats some. The same was done with Tropo Pi's own engine at either end, and 60,000 made-up
   frames, good and bad, read alike by both. Voice memos are `p4/pkmemo.c` and `p4/dmmemo.c`; `host/test_pkmemo.c` sends 400
@@ -900,6 +966,26 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
   codeplug changed meanwhile, and the cable pulled out after each request of a write in turn; edits of every kind on both sides are
   merged 400 times and each record looked at. With `CPSSIM=` the path of Tropo's own `tests/host/cpsSim`, the radio's real code is read
   and written as well. Random edits, some 12,000, made by Tropo Pi's editor and by this one left the same codeplug, byte for byte.
+- Tropo for it: `dm32_fw.c` puts it on the radio as RadioFoundry's `stub/stubtool.py` does. `dm32_stub.h` is the small program from there,
+  byte for byte (MIT, the RadioFoundry Authors): Tropo's stub entry takes it into the radio's memory, and from then on it is talked to in
+  its own frames. `p4/dmfw.c` fetches the builds with the web browser's own way to the internet (`p4/webnet.c`: over HTTPS and nothing
+  else), checks and keeps them, and writes down that one was begun before anything is sent; `p4/dmfwscr.c` is the page. `host/test_fw.c` puts
+  builds on a made-up radio that keeps count of what is written where (`host/fake_stub.c`): over cables that lose or spoil up to 300 of 1000
+  frames, with the cable pulled out at either end after each request in turn, the P4 switched off in the middle and gone on with, and a
+  memory that doesn't keep what it is given. The same code put 54 images on the simulated radio in RadioFoundry's own tool, each in the
+  right place and nothing beside it.
+- In its update mode: `dm32_boot.c` speaks to the maker's loader (RadioFoundry's `docs/spec/hardware-dm32.md` 13.2) as their
+  `tools/serial_loader.py` does, and `p4/hrcodec.c` makes the codec's place behind Tropo out of the maker's file, or knows a right one, as their
+  `tools/hrc7000_codec.py` does. Nothing of the codec is in here: what is known of the maker's files is where in them it is, and their
+  SHA-256. `host/test_fw.c` has a made-up loader: with things lost and spoilt on the way, the cable pulled out before each of the first things
+  it is told and at many later ones, and one that takes a piece twice. The same code gave 40 images to the pretend loader in RadioFoundry's
+  own tool, which refused some of the blocks the first time; and the codec's place came out the same as theirs, byte for byte, for all 13 of
+  the files that they know, with made-up contents.
+- Its contour map: `dm32_topo.c` is the way down the cable, the codeplug's protocol straight into the radio's memory, as Tropo's
+  `tools/topo_write.py` loads it; `p4/dmtopo.c` has the file and the page. `host/test_topo.c` loads made-up maps into the made-up radio
+  that the codeplug's test has: over cables that lose or spoil what they carry, with the cable pulled out after request after request and
+  gone on with, beside DMR ID databases of both kinds that fit and don't. With `TOPOSIM=` the path of Tropo's own `cpsSim`, built with
+  its contour map (`CONFIG_NAV_TOPO=y`), the radio's real code takes it as well.
 - Its satellites: `p4/satcalc.c` is Tropo Pi's sums in C (SGP4), `p4/sats.c` keeps the elements and works the passes out a
   piece at a time in the task that writes the photos, `p4/satlist.inc` is Tropo Pi's list (`tools/satlist.py` makes it),
   `dm32_sat.c` is the radio's side and `p4/dmsat.c` the pages. `host/test_sat.c` checks the sums against two references that

@@ -308,6 +308,13 @@ static void places(void)
 	pw = D_W - 2 * px;
 }
 static bool start_up(void) { return !step() && !V.busy && to.what == TO_NONE; }
+static void my_file(web_save_t *f)		// the file that the browser fetches: what comes for somebody else isn't its own
+{
+	if (webtask_lent())
+		memset(f, 0, sizeof(*f));
+	else
+		webnet_saving(f);
+}
 // (while something is typed that bar stays, as it says where that goes; but for sideways, where it takes too much of what is left)
 static float away(void) { return !kb ? hid : ui_wide() ? (float)BAR : 0; }
 static int bar_y(void) { return UI_STATUS - (int)(away() + 0.5f); }			// the address's bar,
@@ -724,7 +731,7 @@ static void page_tick(scr_t *s)
 	if (t - slow > (V.busy || to.what != TO_NONE ? 90u : 1000u)) {	// (the line that says it is coming; and what a file has got to)
 		slow = t;
 		web_save_t f;
-		webnet_saving(&f);
+		my_file(&f);
 		if (V.busy || to.what != TO_NONE || f.state == SAVE_GOING || webtask_stuck() > 8000u || start_up())
 			ui_dirty_page();
 	}
@@ -873,7 +880,7 @@ static int strip_say(char *b, size_t n, const char **what)
 	*what = NULL;
 	if (put_by_page != V.pages)
 		put_by = 0;
-	webnet_saving(&f);
+	my_file(&f);
 	if (V.state != WT_UP)
 		return SAY_NOTHING;
 	if (webtask_stuck() > 10000u) {
@@ -1292,9 +1299,17 @@ static void hold_menu(void)
 
 // ---- Files --------------------------------------------------------------------------------------------------------------------
 static char file_url[1100], file_name[INBOX_NAME + 1];
+static bool lent_out(void)
+{
+	if (webtask_lent())
+		ui_toast("The DM-32's app is fetching something: once that is done");
+	return webtask_lent();
+}
 static void save_yes(void *ctx)
 {
 	(void)ctx;
+	if (lent_out())
+		return;
 	const bool card = hw_sd_ok();
 	const char *const root = card ? hw_sd_root() : hw_flash_root();
 	char path[240];
@@ -1338,11 +1353,13 @@ static void save_as(const char *url, const char *name)
 	}
 	(void)inbox_safe_name(name, file_name);
 	web_save_t f;
-	webnet_saving(&f);
+	my_file(&f);
 	if (f.state == SAVE_GOING) {
 		ui_toast("One file is being fetched already");
 		return;
 	}
+	if (lent_out())
+		return;
 	if (V.file_n > 0 && !strncmp(V.file, url, strlen(url)))
 		snprintf(b, sizeof(b), "Save %s, %.1f MB? It goes in the inbox folder on the %s.", file_name, (double)V.file_n / 1e6 < 0.1 ? 0.1 : (double)V.file_n / 1e6, hw_sd_ok() ? "card" : "P4 itself, which holds little");
 	else

@@ -5,11 +5,11 @@
 #ifndef WEB_HTTP_H
 #define WEB_HTTP_H
 
+#include "web.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include "esp_http_server.h"
 
-void web_hit(void);					// a request came: the Wi-Fi stays on WEB_MIN more minutes
 esp_err_t web_send_json(httpd_req_t *r, const char *s);	// s as the answer, never cached
 // An answer of {"ok":false,"error":"..."} with an HTTP status ("400 Bad Request"); msg has no quotes in it
 esp_err_t web_refuse(httpd_req_t *r, const char *status, const char *msg);

@@ -22,5 +22,6 @@ bool web_on(void);
 const char *web_ssid(void);
 int web_clients(void);			// phones joined now
 uint32_t web_left_s(void);		// until it turns itself off; 0: it should be off now
+void web_hit(void);			// a request came, or something else uses it: it stays on for WEB_MIN more minutes
 
 #endif

@@ -4,6 +4,7 @@
 #include "fake_dm32.h"
 #include "fake_data.h"
 #include "fake_cps.h"
+#include "fake_stub.h"
 #include "dm32_link.h"
 #include "p4/satcalc.h"
 #include <math.h>
@@ -20,8 +21,16 @@ static uint8_t last_seq;
 void fake_drop(void) { nout = 0; }
 int fake_waiting(void) { return nout; }
 
+void fake_say(const uint8_t *b, int n)
+{
+	if (nout + n > (int)sizeof(out))
+		return;
+	memcpy(out + nout, b, (size_t)n);
+	nout += n;
+}
 int fake_take(uint8_t *b, int max)
 {
+	fake_stub_time();
 	int n = nout < max ? nout : max;
 	memcpy(b, out, (size_t)n);
 	memmove(out, out + n, (size_t)(nout - n));
@@ -205,6 +214,7 @@ void fake_reset(void)
 	FK.ms = 754321;
 	fake_data_reset();
 	fake_cps_reset();
+	fake_stub_reset();
 	snprintf(FK.state, sizeof(FK.state), "idle");
 	snprintf(FK.mode, sizeof(FK.mode), "fm");
 	snprintf(FK.zone, sizeof(FK.zone), "Waikato");
@@ -1323,10 +1333,10 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 		break;
 	case DL_VERSION:
 		n = 1 + snprintf((char *)p + 1, DL_REPLY_MAX - 1, "proto=1\nview=6\ngit=%s\ngit_time=1798000000\n%s%s%s"
-				 "source=official\nrepo=cheeseoverdose/tropo\nboard=%s\nfeatures=%s\ncodec=dm32-049\n"
+				 "source=official\nrepo=cheeseoverdose/tropo\nboard=%s\nfeatures=%s\ncodec=%s\n"
 				 "display=160x128x16\ninset=0,0,0,0\nuptime_ms=%u\nreq_max=64\nreply_max=1024\n"
 				 "inject_max_ms=10000\nstart=en\npreset=tropo\noff=\n", FK.git, FK.release[0] ? "release=" : "",
-				 FK.release, FK.release[0] ? "\n" : "", FK.board, FK.features, (unsigned)FK.ms);
+				 FK.release, FK.release[0] ? "\n" : "", FK.board, FK.features, fake_stub_codec(), (unsigned)FK.ms);
 		n = n > DL_REPLY_MAX ? DL_REPLY_MAX : n;
 		break;
 	case DL_INFO_CHIP:		// the HR_C7000's: the UID alone
@@ -1354,6 +1364,7 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 	case DL_DGRAM: n = fake_dgram(q, len, p); break;
 	case DL_LINK: n = fake_link(q, len, p); break;
 	case DL_CODEPLUG: n = fake_cps(q, len, p); break;
+	case DL_STUB: n = fake_stub_enter(q, len, p); break;
 	default:
 		p[0] = DL_UNKNOWN;
 		break;
@@ -1365,7 +1376,7 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 // sentence), as its host port takes them
 void fake_feed(const uint8_t *b, int n)
 {
-	if (!FK.on)
+	if (fake_stub_feed(b, n) || !FK.on)
 		return;
 	for (int i = 0; i < n; i++) {
 		if (nin < (int)sizeof(in))

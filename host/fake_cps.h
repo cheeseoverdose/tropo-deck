@@ -8,7 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define FC_SIZE 0xB0000u
+#define FC_SIZE 0x700000u		// as far as its flash image goes: the codeplug, and what is behind it
 typedef struct {
 	uint8_t *img;			// the codeplug, by the radio's own addresses; NULL: it is made at the first request
 	bool no_staging, locked, waiting;	// locked: its memory can't be written. waiting: an earlier write isn't in yet

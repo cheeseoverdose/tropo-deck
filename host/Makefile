@@ -32,7 +32,7 @@ endif
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_http $(BIN)/p4-sim $(CARD) $(WEBNET)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_http $(BIN)/p4-sim $(CARD) $(WEBNET)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -72,12 +72,15 @@ test: all
 	$(BIN)/test_dmdata
 	$(BIN)/test_mail
 	$(BIN)/test_cps $(CPSSIM)
+	$(BIN)/test_fw
+	$(BIN)/test_topo $(TOPOSIM)
 	rm -rf $(BIN)/dmtrk && $(BIN)/test_dmtrk $(BIN)/dmtrk
 	$(BIN)/test_sat
 	$(BIN)/test_sats $(BIN)/sats
 	$(BIN)/test_tides
 	$(BIN)/test_pkt
 	$(BIN)/test_pkmemo
+	$(BIN)/test_kiss
 	$(BIN)/test_photo $(BIN)/photo-state.json
 	$(BIN)/test_http
 	@if [ -n "$(WEBNET)" ]; then $(BIN)/test_webnet $(BIN)/webnet; \
@@ -179,9 +182,9 @@ tbeam-shots: $(BIN)/tbeam-sim
 # The DM-32UV on its programming cable, against a radio made up here (fake_dm32.c). With NAVSIM=<Tropo's own
 # tests/host/navSim> it also reads the radio's real navigation behind its real debug link; and with SATSIM=<sat_sim.c built,
 # which says how> after that it gives the radio's real store satellites
-DM32SRC = $(addprefix ../main/, dm32.c dm32_link.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_dgram.c dm32_70cm.c dm32_power.c dm32_cps.c p4/cplug.c)
-FAKERADIO = fake_dm32.c fake_data.c fake_cps.c $(addprefix ../main/p4/, tvrx.c satcalc.c)
-RADIOHDR = fake_dm32.h fake_data.h fake_cps.h ../main/p4/cplug.h ../main/p4/satcalc.h ../main/p4/tvrx.h $(wildcard ../main/dm32*.h)
+DM32SRC = $(addprefix ../main/, dm32.c dm32_link.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_dgram.c dm32_70cm.c dm32_power.c dm32_cps.c dm32_topo.c dm32_fw.c dm32_boot.c p4/cplug.c p4/hrcodec.c p4/sha256.c)
+FAKERADIO = fake_dm32.c fake_data.c fake_cps.c fake_stub.c $(addprefix ../main/p4/, tvrx.c satcalc.c)
+RADIOHDR = ../main/p4/hrcodec.h ../main/p4/sha256.h fake_dm32.h fake_data.h fake_cps.h fake_stub.h ../main/p4/cplug.h ../main/p4/satcalc.h ../main/p4/tvrx.h $(wildcard ../main/dm32*.h)
 $(BIN)/test_dmtrk: test_dmtrk.c ../main/p4/dmtrk.c ../main/p4/dmtrk.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_dmtrk.c ../main/p4/dmtrk.c $(FAKERADIO) $(DM32SRC) \
@@ -201,6 +204,12 @@ $(BIN)/test_mail: test_mail.c fake_home.c fake_home.h $(FAKERADIO) $(DM32SRC) $(
 $(BIN)/test_cps: test_cps.c $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_cps.c $(FAKERADIO) $(DM32SRC) -lm -o $@
+$(BIN)/test_fw: test_fw.c ../main/dm32_stub.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
+	@mkdir -p $(BIN)
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_fw.c $(FAKERADIO) $(DM32SRC) -lm -o $@
+$(BIN)/test_topo: test_topo.c $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
+	@mkdir -p $(BIN)
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_topo.c $(FAKERADIO) $(DM32SRC) -lm -o $@
 $(BIN)/test_dm32: test_dm32.c tv_tone.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Wshadow -Wno-format-truncation -I../main -I../main/p4 test_dm32.c $(FAKERADIO) $(DM32SRC) -lm -o $@
@@ -220,6 +229,9 @@ $(BIN)/test_pkt: test_pkt.c ../main/p4/pkt.c ../main/p4/pkt.h ../components/tnb/
 $(BIN)/test_pkmemo: test_pkmemo.c $(addprefix ../main/p4/, pkmemo.c pkmemo.h pkt.c pkt.h) ../components/tnb/aprs/ax25.c $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Werror -Wshadow -I../main/p4 -I../components/tnb -I../components/codec2/include test_pkmemo.c ../main/p4/pkmemo.c ../main/p4/pkt.c ../components/tnb/aprs/ax25.c $(BIN)/libcodec2.a -lm -o $@
+$(BIN)/test_kiss: test_kiss.c ../main/p4/kiss.c ../main/p4/kiss.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Werror -Wshadow -I../main test_kiss.c ../main/p4/kiss.c -lpthread -o $@
 $(BIN)/test_sats: test_sats.c $(addprefix ../main/p4/, sats.c sats.h satlist.inc satcalc.c satcalc.h)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_sats.c ../main/p4/sats.c ../main/p4/satcalc.c -lm -o $@
@@ -264,7 +276,7 @@ $(WEBPOBJ): $(BIN)/webp/%.o: %.c
 $(BIN)/libwebp.a: $(WEBPOBJ)
 	@rm -f $@
 	@$(AR) rcs $@ $^
-$(BIN)/test_photo: test_photo.c p4_host.c ../main/p4/kbd.c fake_dm32.c fake_data.c fake_cps.c ../main/p4/cplug.c ../main/p4/satcalc.c ../main/p4/sats.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a $(wildcard ../main/p4/*.h)
+$(BIN)/test_photo: test_photo.c p4_host.c ../main/p4/kbd.c fake_dm32.c fake_data.c fake_cps.c fake_stub.c ../main/p4/cplug.c ../main/p4/hrcodec.c ../main/p4/sha256.c ../main/p4/satcalc.c ../main/p4/sats.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lm -o $@
 
@@ -281,9 +293,9 @@ $(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ..
 P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
-	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c webp.c pack.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c dmdata.c dmmail.c dmmailscr.c dmcps.c dmcpsscr.c maillink.c mailfmt.c json.c ddbox.c dmrdata.c linkdata.c pkt.c pkmemo.c sats.c satcalc.c tides.c tidecalc.c tvrx.c \
+	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c webp.c pack.c launch.c dmscr.c dmair.c tvcard.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c dmdata.c dmmail.c dmmailscr.c dmcps.c dmcpsscr.c dmfw.c dmfwscr.c dmtopo.c maillink.c mailfmt.c json.c ddbox.c dmrdata.c linkdata.c pkt.c pkmemo.c sats.c satcalc.c tides.c tidecalc.c tvrx.c \
 	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c webscr.c webtask.c webkeep.c webload.c) \
-	$(DM32SRC) fake_dm32.c fake_data.c fake_cps.c fake_home.c ../components/tjpgd/tjpgd.c
+	$(DM32SRC) fake_dm32.c fake_data.c fake_cps.c fake_stub.c fake_home.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1 -I../browser/api -I../browser/dec/libwebp/src
 
 # What its web browser fetches. HTTP itself takes nothing but zlib
@@ -298,8 +310,8 @@ $(BIN)/mbed/%.o: $(MBED)/library/%.c
 $(BIN)/libmbed.a: $(patsubst $(MBED)/library/%.c,$(BIN)/mbed/%.o,$(wildcard $(MBED)/library/*.c))
 	@rm -f $@
 	@$(AR) rcs $@ $^
-$(BIN)/test_webnet: test_webnet.c ../main/p4/webnet.c ../main/p4/webwire.c ../main/p4/httpc.c $(BIN)/libmbed.a $(WEBHDR)
-	$(CC) $(SIMFLAGS) -DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD -I../browser/api -I$(MBED)/include -Werror \
+$(BIN)/test_webnet: test_webnet.c fat_name.c ../main/p4/webnet.c ../main/p4/webwire.c ../main/p4/httpc.c $(BIN)/libmbed.a $(WEBHDR)
+	$(CC) $(SIMFLAGS) -DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD -I../browser/api -I$(MBED)/include -Werror -Drename=fat_rename \
 		$(filter-out %.h,$^) -lz -lpthread -o $@
 
 # (the simulator brings the browser's engine in when the browser is opened, as the P4 does: its own Makefile knows what is to be made)
@@ -308,9 +320,9 @@ WEBENGINE = ../browser/build/host/libweb.so
 engine:
 	$(MAKE) -C ../browser -s CC="$(firstword $(CC))" all
 $(BIN)/p4-sim: | engine
-$(BIN)/p4-sim: p4_sim_main.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c webnet_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a p4_pack.h quad_jpeg.h fake_dm32.h fake_data.h fake_cps.h fake_home.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
+$(BIN)/p4-sim: p4_sim_main.c fat_name.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c webnet_host.c kiss_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a p4_pack.h quad_jpeg.h fake_dm32.h fake_data.h fake_cps.h fake_stub.h fake_home.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror $(filter-out %.h %.inc,$^) -lz -lm -ldl -o $@
+	$(CC) $(P4FLAGS) -Werror -Drename=fat_rename $(filter-out %.h %.inc,$^) -lz -lm -ldl -o $@
 
 p4-shots: $(BIN)/p4-sim sdtest
 	mkdir -p $(BIN)/p4-shots

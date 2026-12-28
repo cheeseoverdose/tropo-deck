@@ -23,6 +23,7 @@ void web_stop(void) { on = false; }
 bool web_on(void) { return on; }
 const char *web_ssid(void) { return ssid; }
 int web_clients(void) { return sim_web_clients; }
+void web_hit(void) { since = sim_ms; }
 uint32_t web_left_s(void)
 {
 	uint32_t idle = (sim_ms - since) / 1000u;

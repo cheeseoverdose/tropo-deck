@@ -47,6 +47,35 @@ bool dm_dg_step(uint32_t *wait);
 bool dm_lk_step(uint32_t *wait);
 bool dm_power_step(uint32_t *wait);
 bool dm_cps_step(uint32_t *wait);
+const dl_port_t *dm_port(void);		// the cable itself, for what isn't a request of Tropo's (dm32_fw.c),
+dl_t *dm_link(void);			// ... and its requests without what their troubles mean
+bool dm_ping(void);			// does Tropo answer?
+void dm_radio_gone(void);		// it doesn't for now
+void dm_look_in(uint32_t ms);		// it is looked for then
+bool dm_fw_first(void);			// its firmware is being written: nothing else goes down the cable
+bool dm_fw_step(uint32_t *wait);
+void dm_fw_nobody(void);		// (nobody has answered as Tropo does)
+void dm_fw_not_back(void);
+void dm_fw_no_cable(void);
+bool dm_fw_waits(void);
+// Its maker's loader, in its update mode (dm32_boot.c): the firmware's other way in, for a radio that doesn't start
+enum { DBT_WAITS, DBT_WIPES, DBT_WRITES, DBT_OVER, DBT_FAILED };	// for it to be switched on so; its memory is being wiped; so many kilobytes are in; all; never
+typedef struct {
+	const uint8_t *img;
+	uint32_t n, at, of;		// its bytes; kilobytes that are in, of how many
+	uint8_t state;			// DBT_*
+	bool erased;			// it has no program from then on, until all of this one is in
+	bool asked, half;
+	int again, tries;		// again: it had to be begun with once more: the radio has to be switched off and on for that
+	uint32_t sent_ms, since_ms;	// since: it has been waited for since then
+	char name[40], why[150];
+	uint8_t out[1032];
+} dm_boot_t;
+void dm_boot_begin(dm_boot_t *b, const uint8_t *img, uint32_t n, const char *name);
+void dm_boot_again(dm_boot_t *b);	// it is to be begun with once more
+void dm_boot_step(dm_boot_t *b);
+bool dm_topo_step(uint32_t *wait);
+void dm_topo_lost(void);
 bool dm_cps_first(void);		// the codeplug is being written: that goes before everything, and is over soon
 bool dm_tv_busy(void);
 bool dm_say_busy(void);
@@ -75,5 +104,8 @@ void dm_power_found(const char *number);
 void dm_power_lost(void);
 void dm_cps_found(void);
 void dm_cps_lost(void);
+void dm_fw_new(void);			// the P4 has just been switched on
+void dm_fw_found(const char *git);
+void dm_fw_lost(void);
 
 #endif

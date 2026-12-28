@@ -110,6 +110,7 @@ typedef struct {
 	uint8_t state;			// DM_*
 	char cable[16];			// the cable's chip
 	char board[20], firmware[24], release[16];
+	char codec[16];			// what it has for DMR's voice, "dm32-049"; "": none that is right, or it doesn't say
 	char uid[26];
 	uint32_t found_ms;
 	dm_radio_t radio;
@@ -296,7 +297,7 @@ uint8_t *dm32_say_pack(const int16_t *pcm, uint32_t n, bool narrow, uint32_t *by
 
 // ---- Packet radio: the radio as a modem, on the FM channel it is on (dm32_pkt.c); p4/dmpkt.c has what is said by it --------
 #define DM_PKT_FRAME	328		// a frame at the most, without its check sum
-enum { DMK_TALK, DMK_MEMO, DMK_MAIL };	// whose one of ours is
+enum { DMK_TALK, DMK_MEMO, DMK_MAIL, DMK_APP };	// whose one of ours is
 typedef struct {			// called from the cable's task, without the lock:
 	void (*got)(const uint8_t *f, int n);		// one that the radio has heard
 	void (*gone)(const uint8_t *f, int n, int whose, const char *why);	// it has taken one of ours, or (why) won't
@@ -420,6 +421,61 @@ const char *dm32_cps_read(uint8_t *img, bool known);	// known: it has an earlier
 const char *dm32_cps_write(const uint8_t *want, const uint8_t *has);	// has: as it was read just before
 void dm32_cps_stop(void);		// a reading, or a write that isn't with the radio whole yet
 void dm32_cps(dm_cps_t *c);
+
+// ---- Its contour map (dm32_topo.c): the height grids it draws its contour lines from ------------------------------------------------
+// The file of them (Tropo Pi's maps/north-island.topo), whole and in memory: the caller's, and the cable's until it is over. Loading all
+// of it takes some 20 minutes; everything else with the radio goes on meanwhile
+enum { DMTP_NONE, DMTP_LOOK, DMTP_LOAD, DMTP_REMOVE };	// LOOK: what of it does the radio have
+enum { DMTPS_NONE, DMTPS_GOES, DMTPS_DONE, DMTPS_FAILED };
+enum { DMTPM_UNKNOWN, DMTPM_NONE, DMTPM_PART, DMTPM_WHOLE, DMTPM_OTHER };
+typedef struct {
+	uint8_t what, state;		// DMTP_*, DMTPS_*
+	uint8_t on_radio;		// DMTPM_*: OTHER is another map, or an older one
+	bool database;			// it failed because the radio's DMR ID database needs the room: "anyway" writes over that
+	bool db_known, db_fits;		// ... what is known of that: it fits beside the map
+	bool checks;			// all of it is in, and is looked at once more
+	uint16_t done, of;		// blocks of 4 KB, looked at or written
+	uint16_t have, blocks;		// of the map: those that the radio has
+	uint32_t db_count;		// callsigns in it, 0 there is none
+	char why[170];
+} dm_topo_t;
+const char *dm32_topo_go(int what, const uint8_t *map, uint32_t n, bool anyway);	// NULL: it has begun
+void dm32_topo_stop(void);
+void dm32_topo(dm_topo_t *t);
+
+// ---- Its firmware (dm32_fw.c): Tropo put on it while it is on, with no key to hold --------------------------------------------
+// The radio is given a small program that reads and writes its memory; while that is there it is nothing else, and doesn't answer as
+// a radio (its state is DM_NO_ANSWER). Once some of it has been written it has to be gone on with: it waits for that for as long as it is on
+enum { DMFW_NONE, DMFW_ENTER, DMFW_LOOK, DMFW_WRITE, DMFW_CHECK, DMFW_RESTART, DMFW_DONE, DMFW_FAILED, DMFW_KEYS, DMFW_WIPE, DMFW_CODEC };	// KEYS and WIPE only in its update mode
+enum { DMFL_SAME, DMFL_WAITS, DMFL_GONE, DMFL_OTHER, DMFL_EMPTY };	// how a radio was left: as it was; waiting to be gone on with; it hasn't been seen since; with another build; without one
+typedef struct {
+	uint8_t stage, left;		// DMFW_*; DMFL_*, once it is over
+	bool waits;			// a radio is on the cable that waits in the middle of one
+	bool quiet;			// it doesn't answer at the moment
+	uint16_t done, of;		// of that stage: bytes, then pieces of 4 KB
+	uint16_t pieces, same;		// of 4 KB: all of it; and those that didn't have to be written
+	char why[200];			// DMFW_FAILED; DMFW_DONE: what is still to be done, or ""
+	char git[24];			// what the radio said last that it runs
+} dm_fw_t;
+void dm32_fw(dm_fw_t *f);
+bool dm32_fw_going(void);
+const char *dm32_fw_can(void);		// NULL: there is a radio for it on the cable; or why not
+// The image, as a release has it: n bytes from the application's beginning, without the codec. It is the caller's, and has to stay until
+// it is over. git: what the radio is to say when it is back, "" anything. NULL: it has begun
+const char *dm32_fw_install(const uint8_t *img, uint32_t n, const char *git);
+const char *dm32_fw_restart(void);	// one that waits is started as it is
+// ... and in its update mode, for a radio that doesn't start: with its codec behind it (hrcodec.h), as all of the program's place is wiped.
+// It waits until the radio is switched on so (DMFW_KEYS; done: so many times it had to be begun with again)
+const char *dm32_fw_update(const uint8_t *img, uint32_t n, const char *git);
+#define DM_FW_CODEC	0xDC000u	// where that is in the image, from the application's beginning
+#define DM_FW_MOST	0xF4000u	// ... and how long that is at the most, with it
+void dm32_fw_stop(void);		// only until it is being written
+// The radio's codec, as it was read out of it before anything was written (not in its update mode): *n bytes, right by their own check. It is
+// there until it is taken. NULL: none, or it is the one that is known already, by that check (0: none is)
+void dm32_fw_codec_known(uint32_t check);
+const uint8_t *dm32_fw_codec(uint32_t *n);
+void dm32_fw_codec_taken(void);
+void dm32_fw_look(bool on);		// a radio that doesn't answer is asked whether it waits
 
 // ---- Satellites: the ones it holds, and having it follow one (dm32_sat.c) ------------------------------------------
 #define DM_SATS_MAX	10

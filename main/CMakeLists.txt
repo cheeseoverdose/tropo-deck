@@ -27,8 +27,8 @@ elseif(CONFIG_KD_BOARD_TDP4)
               p4/draw.c p4/ui.c p4/keys.c p4/home.c p4/map.c p4/tcache.c p4/nav.c p4/compass.c p4/msgs.c p4/stations.c
               p4/settings.c p4/cwscr.c p4/keyer.c p4/apps.c p4/wifi.c p4/phone.c p4/qr.c p4/battery.c
               p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c p4/webp.c p4/pack.c
-              p4/launch.c p4/dmscr.c p4/dmair.c p4/dmkeep.c p4/dmtrk.c p4/dmdays.c p4/dmsat.c p4/dmpkt.c p4/dmheard.c p4/dmmemo.c p4/dmdata.c p4/dmmail.c p4/dmmailscr.c p4/dmcps.c p4/dmcpsscr.c p4/cplug.c p4/maillink.c p4/mailfmt.c p4/json.c p4/ddbox.c p4/dmrdata.c p4/linkdata.c p4/pkt.c p4/pkmemo.c p4/sats.c p4/satcalc.c p4/tides.c p4/tidecalc.c p4/tvrx.c p4/hw_p4_usb.c
-              dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_dgram.c dm32_70cm.c dm32_power.c dm32_cps.c dm32_link.c
+              p4/launch.c p4/dmscr.c p4/dmair.c p4/tvcard.c p4/dmkeep.c p4/dmtrk.c p4/dmdays.c p4/dmsat.c p4/dmpkt.c p4/kiss.c p4/dmheard.c p4/dmmemo.c p4/dmdata.c p4/dmmail.c p4/dmmailscr.c p4/dmcps.c p4/dmcpsscr.c p4/dmfw.c p4/dmfwscr.c p4/dmtopo.c p4/sha256.c p4/cplug.c p4/hrcodec.c p4/maillink.c p4/mailfmt.c p4/json.c p4/ddbox.c p4/dmrdata.c p4/linkdata.c p4/pkt.c p4/pkmemo.c p4/sats.c p4/satcalc.c p4/tides.c p4/tidecalc.c p4/tvrx.c p4/hw_p4_usb.c
+              dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_dgram.c dm32_70cm.c dm32_power.c dm32_cps.c dm32_topo.c dm32_fw.c dm32_boot.c dm32_link.c
               p4/deep.c p4/sea3d.c p4/relief.c p4/rows.c p4/rows_p4.S p4/squares.c p4/sqpack.c p4/held.c
               p4/kbd.c p4/hw_p4_kb.c
               p4/webscr.c p4/webtask.c p4/webkeep.c p4/webload.c p4/webnet.c p4/webwire.c p4/httpc.c ../browser/api/webfix.c

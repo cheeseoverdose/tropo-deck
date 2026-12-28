@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -529,6 +530,16 @@ static void files(const char *dir)
 	OK(same && n == 700000 && access(q, F_OK) != 0, "what is in it: %zu", n);
 	if (f)
 		fclose(f);
+	// again: it takes the old one's place, and one that doesn't come leaves that as it is (the rename here is a FAT card's: fat_name.c)
+	struct stat st;
+	webnet_save_stop();
+	OK(webnet_save("http://good.test:8080/big?n=300000", "", p, "a file.bin"), "begun again");
+	s = saved();
+	OK(s.state == SAVE_DONE && !stat(p, &st) && st.st_size == 300000 && access(q, F_OK) != 0, "again: %d, %s, %ld", s.state, s.why, (long)st.st_size);
+	webnet_save_stop();
+	OK(webnet_save("https://good.test/cut", "", p, "a file.bin"), "begun once more");
+	s = saved();
+	OK(s.state == SAVE_BROKE && !stat(p, &st) && st.st_size == 300000 && access(q, F_OK) != 0, "the old one is gone: %d, %s", s.state, s.why);
 	unlink(p);
 	static const struct { const char *url, *word; } bad[] = {
 		{ "https://good.test/no", "says no (404)" }, { "https://good.test/cut", "came" }, { "https://old.test/hello", "ran out" }, { "http://192.168.1.1/hello", "network" },
