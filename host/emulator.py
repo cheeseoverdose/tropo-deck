@@ -6,8 +6,8 @@ processors is. The emulator has no radio, no Wi-Fi, no screen and no GPS: the fi
 
     python3 host/emulator.py <build folder> [seconds]
 
-The folder is one of idf.py's, built with CONFIG_ESPTOOLPY_FLASHMODE_DIO=y (the emulator's flash can't be read on four wires) and
-merge-bin. .github/workflows/build.yml does all of that."""
+The folder is one of idf.py's, built with emulator.defaults on top of the board's own, and merge-bin. .github/workflows/build.yml does
+all of that."""
 import os
 import re
 import socket

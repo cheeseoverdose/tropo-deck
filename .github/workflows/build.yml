@@ -157,8 +157,7 @@ jobs:
         shell: bash
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
-          echo "CONFIG_ESPTOOLPY_FLASHMODE_DIO=y" > "$RUNNER_TEMP/emulator.defaults"
-          args=(-B build-emulator -D SDKCONFIG=build-emulator/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.supreme;$RUNNER_TEMP/emulator.defaults")
+          args=(-B build-emulator -D SDKCONFIG=build-emulator/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.supreme;host/emulator.defaults")
           idf.py "${args[@]}" build > build.log 2>&1 || { tail -40 build.log; exit 1; }
           idf.py "${args[@]}" merge-bin > /dev/null
       - name: Two starts of it on one flash
