@@ -100,7 +100,8 @@ bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong 
 `make -C host san` runs all of them again under the compiler's checks for misused memory and undefined behavior.
 GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, twice,
 and the T-Beams' screens, then each board's firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
-and its parts with their SHA-256 sums. It also runs the map builder's own tests
+and its parts with their SHA-256 sums. The T-Beam Supreme's is also started in Espressif's emulator, twice on one flash
+(`host/emulator.py`). It also runs the map builder's own tests
 (`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ) on Windows and Linux.
 
 | Folder | |

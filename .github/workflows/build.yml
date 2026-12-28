@@ -6,7 +6,7 @@
 # voice memos, and everything that takes bytes from outside given wrong ones by the thousand) and
 # the T-Beams' screens driven through on the computer, all of it a second time under the compiler's checks for
 # misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with no compiler
-# warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
+# warnings, the T-Beam Supreme's started in Espressif's emulator, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
 # (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too, where
 # it's mostly run
@@ -141,7 +141,6 @@ jobs:
   starts:
     name: The T-Beam Supreme's firmware starts in Espressif's emulator
     needs: host
-    continue-on-error: true
     runs-on: ubuntu-24.04
     container: espressif/idf:v5.5.7
     env:
