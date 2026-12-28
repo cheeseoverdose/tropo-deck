@@ -341,11 +341,11 @@ bool cw_set(const char *key, const char *value, char *why, size_t n)
 			for (p++; *p >= '0' && *p <= '9'; p++, scale /= 10)
 				frac += (uint32_t)(*p - '0') * scale;
 		uint32_t hz = mhz * 1000000u + frac;
-		if (ok && *p == 0 && mhz < 4000 && hz >= 430000000u && hz <= 440000000u) {
+		if (ok && *p == 0 && mhz < 4000 && freq_ok(hz)) {
 			CW.hz = hz;
 			return true;
 		}
-		snprintf(why, n, "A frequency from 430 to 440 MHz");
+		snprintf(why, n, "A frequency from " FREQ_RANGE_TEXT);
 	} else {
 		snprintf(why, n, "No such setting");
 	}

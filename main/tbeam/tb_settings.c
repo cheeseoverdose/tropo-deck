@@ -22,6 +22,9 @@ static void defaults(void)
 	T.screen_off = TB_OFF_1M;
 	T.contrast = TB_CONTRAST_MID;
 	T.blink = true;
+#if KD_SUPREME
+	T.beacon_wx = true;
+#endif
 	for (int i = 0; i < TB_REPLIES; i++)
 		snprintf(T.replies[i], sizeof(T.replies[i]), "%s", default_replies[i]);
 }
@@ -113,9 +116,15 @@ void tb_clean_text(const char *in, char *out, int max)
 // ---- Changing a setting -------------------------------------------------------------------------------------------
 const uint8_t tb_beacon_mins[5] = { 0, 2, 5, 10, 30 };
 const char *const tb_beacon_names[5] = { "Off", "Every 2 min", "Every 5 min", "Every 10 min", "Every 30 min" };
+#if KD_SUPREME
+const int8_t tb_powers[7] = { 22, 20, 17, 14, 10, 5, 0 };	// the SX1262 by itself
+const char *const tb_power_names[7] = { "160 mW (22 dBm)", "100 mW (20 dBm)", "50 mW (17 dBm)", "25 mW (14 dBm)",
+					"10 mW (10 dBm)", "3 mW (5 dBm)", "1 mW (0 dBm)" };
+#else
 const int8_t tb_powers[7] = { 32, 30, 27, 24, 20, 17, 10 };
 const char *const tb_power_names[7] = { "1.6 W (32 dBm)", "1 W (30 dBm)", "500 mW (27 dBm)", "250 mW (24 dBm)",
 					"100 mW (20 dBm)", "50 mW (17 dBm)", "10 mW (10 dBm)" };
+#endif
 
 static void saved(bool reconfigure)
 {
@@ -147,7 +156,7 @@ void tb_set_ssid(int ssid)
 
 bool tb_set_freq(uint32_t hz)
 {
-	if (hz < TB_FREQ_MIN || hz > TB_FREQ_MAX)
+	if (!freq_ok(hz))
 		return false;
 	app_lock();
 	S.freq_hz = hz;
@@ -170,7 +179,7 @@ void tb_set_power(int dbm)
 
 bool tb_set_calling(uint8_t level)
 {
-	if (!tl_calling_ok(level))
+	if (calling_levels[calling_index(level)] != level)
 		return false;
 	app_lock();
 	S.calling = level;

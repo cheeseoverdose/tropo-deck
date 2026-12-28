@@ -6,5 +6,6 @@
 #define CONFIG_H
 #define CONFIG_NAVIGATE 1
 #define CONFIG_NAV_NZ 1
+#define CONFIG_NAV_FORGET 1	// a day of the track deleted when a tablet that keeps a copy asks (main/cable.c)
 #define CONFIG_WEATHER 1
 #endif

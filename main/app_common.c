@@ -6,6 +6,9 @@
 #if !KD_TBEAM1W
 #include "kestrel.h"
 #endif
+#if HAS_CABLE
+#include "cable.h"
+#endif
 #if !KD_TBEAM1W && !KD_TDP4
 #include "ui/gfx.h"
 #else
@@ -23,15 +26,15 @@ static void settings_defaults(void)
 {
 	memset(&S, 0, sizeof(S));
 	S.version = SETTINGS_VERSION;
-	S.freq_hz = 432650000u;		// the 70 cm data channel from the data radio design
-#if KD_TBEAM1W
+	S.freq_hz = FREQ_DEFAULT_HZ;	// 70 cm: the data channel from the data radio design
+#if KD_TBEAM1W && !KD_SUPREME
 	S.power_dbm = 30;		// 1 W out of the amplifier (it goes to 32 dBm)
 #else
 	S.power_dbm = 22;
 #endif
-	S.calling = TL_L_SHARED;
+	S.calling = CALLING_DEFAULT;
 	S.top = TL_L_FSK15K;
-	S.band = BAND_433;
+	S.band = KD_SUPREME ? BAND_868 : BAND_433;
 	S.radio_on = true;
 	S.beacon_min = 0;
 #if KD_TBEAM1W
@@ -53,8 +56,12 @@ void settings_load(void)
 	settings_t s;
 	if (hw_kv_get("settings", &s, sizeof(s)) && s.version == SETTINGS_VERSION)
 		S = s;
-	if (!tl_calling_ok(S.calling))
-		S.calling = TL_L_SHARED;
+	if (calling_levels[calling_index(S.calling)] != S.calling)
+		S.calling = CALLING_DEFAULT;
+#if KD_TBEAM1W
+	if (!freq_ok(S.freq_hz))
+		S.freq_hz = FREQ_DEFAULT_HZ;
+#endif
 	if (!tl_top_ok(S.top))	// a top level is one of the fast ones
 		S.top = TL_L_FSK15K;
 	if (S.power_dbm < hw_rf_min_dbm())
@@ -86,6 +93,16 @@ uint8_t app_wx_mode(void)
 bool app_bench(void) { return S.band != BAND_433 && S.freq_hz < 600000000u; }
 
 // ---- The link's channel and calling level -------------------------------------------------------------------------
+#if KD_SUPREME
+// 864 to 868 MHz has no plan. The 33 cm band has (NZART's): 925 to 926 MHz is for narrow modes, 926 to 927 for links
+const freq_spot_t freq_spots[FREQ_SPOTS] = {
+	{ FREQ_DEFAULT_HZ, "licence-free (default)", "default" },
+	{ 866000000u, "licence-free, a second", "licence-free" },
+	{ 867000000u, "licence-free, a third", "licence-free" },
+	{ 925900000u, "33 cm ham band, narrow", "ham, narrow" },
+	{ 926500000u, "33 cm ham band, wide", "ham, wide" },
+};
+#else
 // New Zealand's band plan for 70 cm (NZART, the 2 m / 70 cm band plan): the frequencies it keeps for this kind of use
 const freq_spot_t freq_spots[FREQ_SPOTS] = {
 	{ FREQ_DEFAULT_HZ, "packet, data (default)", "default" },
@@ -94,6 +111,7 @@ const freq_spot_t freq_spots[FREQ_SPOTS] = {
 	{ 432450000u, "experimental (wide)", "experimental" },
 	{ 432500000u, "300k level (FM calling)", "300k center" },
 };
+#endif
 
 const freq_spot_t *freq_spot(uint32_t hz)
 {
@@ -124,8 +142,12 @@ const char *top_note(uint8_t level)
 	return NULL;
 }
 
-const uint8_t calling_levels[CALLING_N] = { TL_L_SHARED, TL_L_LORA7, TL_L_LORA11, TL_L_LORA12, TL_L_LORA12N,
-					    TL_L_FSK100K };
+const uint8_t calling_levels[CALLING_N] = {
+#if BAND_HAS_DM32
+	TL_L_SHARED,
+#endif
+	TL_L_LORA7, TL_L_LORA11, TL_L_LORA12, TL_L_LORA12N, TL_L_FSK100K
+};
 
 int calling_index(uint8_t level)
 {
@@ -137,23 +159,34 @@ int calling_index(uint8_t level)
 
 const char *calling_name(uint8_t level)
 {
+#if !BAND_HAS_DM32
+	static const char *const n[CALLING_N] = { "LoRa SF7 (the usual one)", "Weak signal: LoRa SF11", "Weaker: LoRa SF12",
+						  "Weakest: SF12 narrow", "Fast: 100k, close range" };
+#else
 	static const char *const n[CALLING_N] = {
 		"Shared (works with DM-32UVs)", "LoRa SF7 (farther, no DM-32UV)", "Weak signal: LoRa SF11 (no DM-32UV)",
 		"Weaker: LoRa SF12 (no DM-32UV)", "Weakest: SF12 narrow (no DM-32UV)",
 		"Fast: 100k, close range (no DM-32UV)" };
+#endif
 	return n[calling_index(level)];
 }
 
 const char *calling_short(uint8_t level)
 {
-	static const char *const n[CALLING_N] = { "Shared (DM-32UV)", "LoRa 7 (far)", "LoRa 11 (weak)", "LoRa 12 (weak)",
-						   "LoRa 12 narrow", "100k (fast)" };
+	static const char *const n[CALLING_N] = {
+#if BAND_HAS_DM32
+		"Shared (DM-32UV)",
+#endif
+		BAND_HAS_DM32 ? "LoRa 7 (far)" : "LoRa 7 (usual)", "LoRa 11 (weak)", "LoRa 12 (weak)", "LoRa 12 narrow", "100k (fast)" };
 	return n[calling_index(level)];
 }
 
 void app_wx_sources(void)
 {
-#if KD_TBEAM1W
+#if HAS_CABLE
+	// A weather meter's readings come down the cable, from the tablet or computer it talks to
+	weather_set_sources(true, app_wx_mode(), S.call);
+#elif KD_TBEAM1W
 	// No weather meter of its own: the APRS weather stations heard, the nearest (a Tropo Pi's Kestrel among them)
 	weather_set_sources(false, app_wx_mode(), S.call);
 #else
@@ -166,7 +199,9 @@ void app_wx_sources(void)
 
 bool app_send_wx(void)
 {
-#if KD_TBEAM1W
+#if HAS_CABLE
+	return board_beacon_wx();
+#elif KD_TBEAM1W
 	return false;
 #else
 	return kestrel_send_wx();

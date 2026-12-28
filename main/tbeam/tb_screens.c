@@ -2,9 +2,10 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The T-Beam's screens. Five pages in a row (Home, Map, Pointer, Messages, Stations): IO17 goes to the next, BOOT to
-// the one before; holding IO17 does the page's own thing (Home: the menu; Map: the zoom; Pointer: go to; Messages
-// and Stations: the whole list); holding BOOT goes back, and from a page to Home. Everything the T-Deck types is a
+// The T-Beams' screens. Five pages in a row (Home, Map, Pointer, Messages, Stations): the first button (BTN_A: the 1W's
+// IO17, the Supreme's BOOT) goes to the next, the other (BTN_B: BOOT, PWR) to
+// the one before; holding the first does the page's own thing (Home: the menu; Map: the zoom; Pointer: go to; Messages
+// and Stations: the whole list); holding the other goes back, and from a page to Home. Everything the T-Deck types is a
 // pick from a list here, or a character at a time; the Wi-Fi page is the easy way to set things.
 #include "tb_ui.h"
 #include "tb_settings.h"
@@ -412,7 +413,7 @@ static void st_details(void)
 	app_fmt_ago(st_cur.ms, age, sizeof(age));
 	int o = snprintf(t, sizeof(t), "Heard %s at %d dBm.\n", age, st_cur.rssi);
 	o += snprintf(t + o, sizeof(t) - (size_t)o, "%s.\n",
-		      st_cur.top == TL_L_SHARED ? "A DM-32UV (shared level only)" : "A LoRa radio");
+		      st_cur.top != TL_L_SHARED ? "A LoRa radio" : BAND_HAS_DM32 ? "A DM-32UV (shared level only)" : "Has only the FM level");
 	if (st_cur.pos) {
 		fmt_latlon(ll, sizeof(ll), st_cur.lat, st_cur.lon);
 		o += snprintf(t + o, sizeof(t) - (size_t)o, "%s\n", ll);
@@ -488,7 +489,7 @@ static void mview_draw(tscreen_t *s)
 	o_text_r(&O5, OLED_W, TB_BODY_Y, age, C_ON);
 	o_hline(0, TB_BODY_Y + 9, OLED_W, C_ON);
 	mview_lines = o_wrap(&O5, 0, TB_BODY_Y + 11, OLED_W - 3, mview_skip, 4, m_cur.text, C_ON);
-	const char *st = (m_cur.flags & MSG_IN) ? "Hold IO17: reply"
+	const char *st = (m_cur.flags & MSG_IN) ? "Hold " BTN_A ": reply"
 			 : (m_cur.flags & MSG_ACKED) ? "Delivered"
 			 : (m_cur.flags & (MSG_FAILED | MSG_REJ)) ? "Not delivered"
 			 : "Sending...";
@@ -621,7 +622,7 @@ static void home_draw(tscreen_t *s)
 	} else if (!S.call[0]) {
 		hint("Set your callsign: menu");
 	} else {
-		hint("Hold IO17 for the menu");
+		hint("Hold " BTN_A " for the menu");
 	}
 }
 
@@ -639,7 +640,7 @@ static tscreen_t pg_home = { .title = "Tropo Beam", .draw = home_draw, .key = ho
 
 // ---- Page: Map (breadcrumbs) --------------------------------------------------------------------------------------
 // North up: the track, waypoints, the way to the target, stations heard. Auto fits the whole track, where the radio is
-// and the target onto the screen; holding IO17 steps through fixed scales round where the radio is, then back to auto
+// and the target onto the screen; holding BTN_A steps through fixed scales round where the radio is, then back to auto
 #define MAP_PTS 1500
 #define MAP_CX (OLED_W / 2)
 #define MAP_CY (TB_BAR + (OLED_H - TB_BAR) / 2)
@@ -952,7 +953,7 @@ static void ptr_draw(tscreen_t *s)
 		o_printf(&O5, 0, 39, C_ON, "Up %lu m, down %lu m", (unsigned long)v.trip.ascent_m, (unsigned long)v.trip.descent_m);
 		sun_line(&v, b, sizeof(b));
 		o_text(&O5, 0, 48, b, C_ON);
-		hint("Hold IO17: go to");
+		hint("Hold " BTN_A ": go to");
 		return;
 	}
 	char name[16];
@@ -1020,7 +1021,7 @@ static void msgp_draw(tscreen_t *s)
 	msg_t m;
 	if (!msg_copy(0, &m)) {
 		o_text_c(&O5, OLED_W / 2, 24, "No messages", C_ON);
-		hint("Hold IO17: new message");
+		hint("Hold " BTN_A ": new message");
 		return;
 	}
 	if ((m.flags & MSG_IN) && !(m.flags & MSG_READ))
@@ -1032,7 +1033,7 @@ static void msgp_draw(tscreen_t *s)
 	o_hline(0, TB_BODY_Y + 9, OLED_W, C_ON);
 	o_wrap(&O5, 0, TB_BODY_Y + 11, OLED_W, 0, 4, m.text, C_ON);
 	if (m.flags & MSG_IN)
-		hint("Hold IO17: all, reply");
+		hint("Hold " BTN_A ": all, reply");
 	else
 		hint((m.flags & MSG_ACKED) ? "Delivered" : (m.flags & (MSG_FAILED | MSG_REJ)) ? "Not delivered" : "Sending...");
 }
@@ -1075,9 +1076,9 @@ static void stp_draw(tscreen_t *s)
 	o_text(&O5, 0, 29, b, C_ON);
 	app_fmt_ago(st.ms, age, sizeof(age));
 	o_printf(&O5, 0, 38, C_ON, "Heard %s", age);
-	o_printf(&O5, 0, 47, C_ON, "%s, %d dBm", st.top == TL_L_SHARED ? "DM-32UV" : "LoRa", st.rssi);
+	o_printf(&O5, 0, 47, C_ON, "%s, %d dBm", st.top != TL_L_SHARED ? "LoRa" : BAND_HAS_DM32 ? "DM-32UV" : "FM level", st.rssi);
 	int n = sta_count();
-	snprintf(b, sizeof(b), "%d heard. Hold IO17: all", n);
+	snprintf(b, sizeof(b), "%d heard. Hold " BTN_A ": all", n);
 	hint(b);
 }
 
@@ -1139,14 +1140,16 @@ static void rl_row(void *c, int i, trow_t *r)
 
 static void e_call(const char *t, void *c) { (void)c; if (!tb_set_call(t)) tb_toast("A callsign is 3 to 6 letters and digits"); }
 static void e_ssid(int32_t v, void *c) { (void)c; tb_set_ssid((int)v); }
-static void e_freq(int32_t v, void *c) { (void)c; if (!tb_set_freq((uint32_t)v * 100u)) tb_toast("430 to 440 MHz"); }
+static void e_freq(int32_t v, void *c) { (void)c; if (!tb_set_freq((uint32_t)v * 100u)) tb_toast(FREQ_RANGE_TAG); }
 static void e_power(int i, void *c) { (void)c; tb_set_power(tb_powers[i]); }
 static void e_calling(int i, void *c)
 {
 	(void)c;
 	if (i < 0 || i >= CALLING_N || !tb_set_calling(calling_levels[i]))
 		return;
-	if (S.calling != TL_L_SHARED)	// a reminder each time one of them is chosen
+	if (!BAND_HAS_DM32)
+		tb_toast(tl_wide(S.calling) ? "150 kHz wide" : "The same on every radio");
+	else if (S.calling != TL_L_SHARED)	// a reminder each time one of them is chosen
 		tb_toast(tl_wide(S.calling) ? "No DM-32UV; 150 kHz wide" : "No DM-32UV hears this");
 }
 static void e_top(int i, void *c)
@@ -1164,7 +1167,7 @@ static void e_freq_pick(int i, void *c)
 	if (i >= 0 && i < FREQ_SPOTS)
 		e_freq((int32_t)(freq_spots[i].hz / 100u), NULL);
 	else if (i == FREQ_SPOTS)
-		tb_edit_num("Frequency", (int32_t)(S.freq_hz / 100), TB_FREQ_MIN / 100, TB_FREQ_MAX / 100, 4, "MHz", e_freq, NULL);
+		tb_edit_num("Frequency", (int32_t)(S.freq_hz / 100), FREQ_MIN / 100, FREQ_MAX / 100, 4, "MHz", e_freq, NULL);
 }
 static void e_beacon(int i, void *c) { (void)c; tb_set_beacon(tb_beacon_mins[i]); }
 static void e_btext(const char *t, void *c) { (void)c; tb_set_beacon_text(t); }
@@ -1381,7 +1384,7 @@ static void trip_draw(tscreen_t *s)
 	o_printf(&O5, 0, 28, C_ON, "Stopped   %s", c2);
 	o_printf(&O5, 0, 37, C_ON, "Top speed %u km/h", v.trip.max_kmh);
 	o_printf(&O5, 0, 46, C_ON, "Up %lu m, down %lu m", (unsigned long)v.trip.ascent_m, (unsigned long)v.trip.descent_m);
-	hint("Hold IO17: set to zero");
+	hint("Hold " BTN_A ": set to zero");
 }
 static void trip_reset(void *c) { (void)c; navigate_trip_reset(); tb_toast("Trip set to zero"); }
 static bool trip_key(tscreen_t *s, int k)
@@ -1410,7 +1413,7 @@ static void about_open(void)
 	char call[TL_CALL_LEN];
 	app_mycall(call);
 	int mv = hw_battery_mv(), temp = hw_pa_temp_c10();
-	int o = snprintf(t, sizeof(t), "%s %s for the LilyGO T-Beam 1W (433 MHz).\n", APP_NAME, APP_VERSION);
+	int o = snprintf(t, sizeof(t), "%s %s for the " TB_BOARD " (" TB_RADIO ").\n", APP_NAME, APP_VERSION);
 	o += snprintf(t + o, sizeof(t) - (size_t)o, "Callsign: %s\n", call[0] ? call : "not set");
 	if (mv > 0)
 		o += snprintf(t + o, sizeof(t) - (size_t)o, "Battery: %d.%02d V\n", mv / 1000, mv % 1000 / 10);
@@ -1419,11 +1422,17 @@ static void about_open(void)
 	if (temp != INT16_MIN)
 		o += snprintf(t + o, sizeof(t) - (size_t)o, "Amplifier: %d C\n", temp / 10);
 	o += snprintf(t + o, sizeof(t) - (size_t)o, "GPS: %s\n", G.present ? (G.fix ? "fix" : "looking") : "none");
+#if KD_SUPREME
+	if (hw_gps_name()[0])
+		o += snprintf(t + o, sizeof(t) - (size_t)o, "It is a %s%s\n", hw_gps_name(),
+			      hw_gps_southpan() ? ", with SouthPAN's corrections" : "");
+#endif
 	snprintf(t + o, sizeof(t) - (size_t)o,
-		 "Keys: IO17 next, hold for OK. BOOT back a row, hold to go back.\nMIT licence. Maps: none (breadcrumbs).");
+		 "Keys: " BTN_A " next, hold for OK. " BTN_B " back a row, hold to go back.\nMIT licence. Maps: none (breadcrumbs).");
 	tb_info("About", t);
 }
 
+#if HAS_WSPR
 // ---- WSPR beacon (docs/wspr.md): sending only; the same rows as the T-Deck's screen ------------------------------------
 static tlist_t wsl;
 static int ws_count(void *c) { (void)c; return WSPR_ROW_N; }
@@ -1475,10 +1484,11 @@ static void wspr_open(void)
 	wsl.s.tick = ws_tick;
 	tlist_open(&wsl);
 }
+#endif
 
 // ---- CW (docs/cw.md): on while this screen is open ------------------------------------------------------------------
-// IO17 is the Morse key here (the radio task reads its pin itself), so its presses do nothing else; BOOT changes
-// the speed, holding BOOT leaves. The rest of CW's settings are on the phone page.
+// BTN_A is the Morse key here (the radio task reads its pin itself), so its presses do nothing else; BTN_B changes
+// the speed, holding BTN_B leaves. The rest of CW's settings are on the phone page.
 static tscreen_t cws;
 static void cws_draw(tscreen_t *s)
 {
@@ -1495,12 +1505,12 @@ static void cws_draw(tscreen_t *s)
 	if (strlen(t) > 25)
 		o_text(&O5, 0, 29, t + 25, C_ON);
 	o_printf(&O5, 0, 40, C_ON, ">%.24s", kn > 24 ? k + kn - 24 : k);
-	hint(cw_note()[0] ? cw_note() : "IO17 key  BOOT speed");
+	hint(cw_note()[0] ? cw_note() : BTN_A " key  " BTN_B " speed");
 }
 static bool cws_key(tscreen_t *s, int k)
 {
 	(void)s;
-	if (k == K_PREV) {	// BOOT: the next speed
+	if (k == K_PREV) {	// BTN_B: the next speed
 		char v[8], why_not[48];
 		static const uint8_t speeds[] = { 10, 13, 15, 18, 20, 25 };
 		unsigned i = 0;
@@ -1551,7 +1561,7 @@ static void wifi_draw(tscreen_t *s)
 	(void)s;
 	if (!tb_web_on()) {
 		o_text(&O5, 0, TB_BODY_Y + 1, "The Wi-Fi didn't start.", C_ON);
-		hint("Hold BOOT to go back");
+		hint("Hold " BTN_B " to go back");
 		return;
 	}
 	o_text(&O5, 0, TB_BODY_Y, "Join this Wi-Fi:", C_ON);
@@ -1561,7 +1571,7 @@ static void wifi_draw(tscreen_t *s)
 	int n = tb_web_clients();
 	o_text(&O5, 0, 46, n ? "Phone joined" : "No phone yet", C_ON);
 	uint32_t left = tb_web_left_s();
-	o_printf(&O5, 0, 56, C_ON, "Off in %lu:%02lu (hold BOOT)", (unsigned long)(left / 60), (unsigned long)(left % 60));
+	o_printf(&O5, 0, 56, C_ON, "Off in %lu:%02lu (hold " BTN_B ")", (unsigned long)(left / 60), (unsigned long)(left % 60));
 }
 static void wifi_tick(tscreen_t *s)
 {
@@ -1590,14 +1600,27 @@ static void wifi_open(void)
 
 // ---- The menu -----------------------------------------------------------------------------------------------------
 static tlist_t menu;
-enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_CW, M_N };
-static int menu_count(void *c) { (void)c; return M_N; }
+enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_CW, M_OFF, M_N };
+// Its rows on this board, from the top. The T-Beam 1W is turned off by its slide switch
+static const uint8_t m_rows[] = {
+	M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT,
+#if HAS_WSPR
+	M_WSPR,
+#endif
+	M_CW,
+#if KD_SUPREME
+	M_OFF,
+#endif
+};
+static void switch_off(void *c) { (void)c; hw_power_off(); }
+static int menu_count(void *c) { (void)c; return (int)sizeof(m_rows); }
 static void menu_row(void *c, int i, trow_t *r)
 {
 	(void)c;
 	static const char *const n[M_N] = { "Mark waypoint", "Go to", "Send position", "New message", "Record track",
 					    "Wi-Fi: phone app", "Radio", "Screen", "Replies", "Track, waypoints",
-					    "Trip computer", "About", "WSPR beacon", "CW" };
+					    "Trip computer", "About", "WSPR beacon", "CW", "Switch off" };
+	i = m_rows[i];
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	if (i == M_LOG) {
 		nav_view_t v;
@@ -1608,7 +1631,7 @@ static void menu_row(void *c, int i, trow_t *r)
 static void menu_act(void *c, int i)
 {
 	(void)c;
-	switch (i) {
+	switch (m_rows[i]) {
 	case M_MARK: mark_here(); break;
 	case M_GOTO: goto_open(); break;
 	case M_SEND: {
@@ -1639,8 +1662,11 @@ static void menu_act(void *c, int i)
 	case M_TRACK: track_open(); break;
 	case M_TRIP: trip_open(); break;
 	case M_ABOUT: about_open(); break;
+#if HAS_WSPR
 	case M_WSPR: wspr_open(); break;
+#endif
 	case M_CW: cw_open(); break;
+	case M_OFF: tb_confirm("Switch it off? " BTN_B " turns it on again.", "Switch off", switch_off, NULL); break;
 	}
 }
 static void menu_open(void)

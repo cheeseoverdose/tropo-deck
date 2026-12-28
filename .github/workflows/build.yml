@@ -5,7 +5,7 @@
 # Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox,
 # voice memos, everything that takes bytes from outside given wrong ones by the thousand, the T-Display P4's
 # screens worked with a finger, its web browser against pretend sites, and its card handling under the firmware's own file
-# system code against cards of 32 GB to 2 TB made by other programs) and the T-Beam's screens driven through on the
+# system code against cards of 32 GB to 2 TB made by other programs) and the T-Beams' screens driven through on the
 # computer, all of it a second time under the compiler's checks for misused memory and undefined behavior, as is the
 # program that reads the browser's pages, by itself; then the firmware for each board with ESP-IDF, with
 # no compiler warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts,
@@ -56,10 +56,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-pil
           curl -sSfL -o "$RUNNER_TEMP/chat.py" https://raw.githubusercontent.com/cheeseoverdose/tropo-pi/edf01450a63b25a1fb4d5ddbbb7a706c0b839f4c/pi/chat.py
           sudo python3 host/test_chat.py host/build/test_chat "$RUNNER_TEMP/chat.py"
-      - name: The T-Beam's screens, every button press of host/tb_sim_main.c
+      - name: The T-Beams' screens, every button press of host/tb_sim_main.c
         run: |
-          make -C host build/tbeam-sim
-          cd host && ./build/tbeam-sim > /dev/null
+          make -C host build/tbeam-sim build/supreme-sim
+          cd host && ./build/tbeam-sim > /dev/null && ./build/supreme-sim > /dev/null
       - name: All of that again under the checks for misused memory and undefined behavior
         run: make -C host -j"$(nproc)" san
 
@@ -120,6 +120,10 @@ jobs:
             image: tropo-p4
             dir: build-tdp4
             args: -B build-tdp4 -D IDF_TARGET=esp32p4 -D SDKCONFIG=build-tdp4/sdkconfig -D SDKCONFIG_DEFAULTS=sdkconfig.defaults.tdp4
+          - name: T-Beam Supreme
+            image: tropo-supreme
+            dir: build-supreme
+            args: -B build-supreme -D SDKCONFIG=build-supreme/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.supreme"
     env:
       # Nothing from the component registry: the project's components and ESP-IDF's own are all it uses
       IDF_COMPONENT_MANAGER: "0"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Copyright (c) 2026 The Tropo Deck Authors
-// The T-Beam 1W's start-up: the hardware, the stored settings and data, the services, then the screens on this task.
+// The T-Beams' start-up: the hardware, the stored settings and data, the services, then the screens on this task.
 // The same services as the T-Deck (the link, APRS messages and stations, texts and files from the link, navigation),
 // without the topo maps.
 #include "app.h"
@@ -10,6 +10,9 @@
 #include "tb_ui.h"
 #include "tb_settings.h"
 #include "tb_web.h"
+#if HAS_CABLE
+#include "cable.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -32,7 +35,7 @@ static void splash(const char *line)
 	o_noclip();
 	o_clear();
 	o_text_c(&O8, OLED_W / 2, 6, "Tropo Beam", C_ON);
-	o_text_c(&O5, OLED_W / 2, 26, "for the T-Beam 1W", C_ON);
+	o_text_c(&O5, OLED_W / 2, 26, "for the " TB_BOARD_SHORT, C_ON);
 	o_text_c(&O5, OLED_W / 2, 40, line, C_ON);
 	o_text_c(&O5, OLED_W / 2, 55, "v" APP_VERSION, C_ON);
 	hw_oled_flush();
@@ -54,15 +57,22 @@ void app_main(void)
 	gps_start();
 	aprs_start();
 	radio_start();
+#if HAS_WSPR
 	wspr_start();
+#endif
 	cw_start();
+#if HAS_CABLE
+	cable_usb_start();
+#endif
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	tb_screens_start();
 	uint32_t last = 0;
 	for (;;) {
 		tb_ui_run_once();
 		tb_screens_poll();
+#if HAS_WSPR
 		wspr_poll();
+#endif
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

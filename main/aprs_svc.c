@@ -10,6 +10,9 @@
 #include "aprs/aprs_fmt.h"
 #include "inbox.h"
 #include "companion.h"
+#if HAS_CABLE
+#include "cable.h"
+#endif
 #if !KD_TBEAM1W
 #include "voice.h"
 #endif
@@ -25,6 +28,7 @@ static int nsta;
 static uint16_t msgno_next = 1;
 static uint32_t beacon_ms;
 static bool dirty_msgs;
+beacon_state_t BCN;
 
 int msg_count(void) { return nmsg; }
 const msg_t *msg_at(int i) { return i >= 0 && i < nmsg ? &msgs[i] : NULL; }
@@ -104,6 +108,23 @@ void msg_delete_all(void)
 	app_unlock();
 }
 
+void msg_mark_one(int i)
+{
+	if (i < 0 || i >= nmsg || (msgs[i].flags & MSG_READ))
+		return;
+	msgs[i].flags |= MSG_READ;
+	dirty_msgs = true;
+}
+
+void msg_delete_one(int i)
+{
+	if (i < 0 || i >= nmsg)
+		return;
+	nmsg--;
+	memmove(&msgs[i], &msgs[i + 1], sizeof(msg_t) * (size_t)(nmsg - i));
+	dirty_msgs = true;
+}
+
 static msg_t *msg_new(void)
 {
 	if (nmsg < MSG_MAX)
@@ -116,12 +137,12 @@ static msg_t *msg_new(void)
 	return &msgs[0];
 }
 
-static void send_info(const char *info, size_t n)
+static int send_info(const char *info, size_t n)	// the link's handle, or -1
 {
 	char me[TL_CALL_LEN];
 	app_mycall(me);
 	if (!me[0])
-		return;
+		return -1;
 	ax25_frame_t f;
 	memset(&f, 0, sizeof(f));
 	ax25_addr_parse(TOCALL, strlen(TOCALL), &f.dst);
@@ -132,8 +153,7 @@ static void send_info(const char *info, size_t n)
 	f.info_len = (uint16_t)n;
 	uint8_t buf[300];
 	size_t len = ax25_encode(&f, buf, sizeof(buf));
-	if (len)
-		radio_send(TL_CALL_ALL, TL_PT_AX25, buf, (uint32_t)len, false);
+	return len ? radio_send(TL_CALL_ALL, TL_PT_AX25, buf, (uint32_t)len, false) : -1;
 }
 
 static void tx_message(msg_t *m)
@@ -235,7 +255,7 @@ static void note_in(void *ctx, const char *src, const char *line)
 	msg_t *m = msg_new();
 	snprintf(m->peer, sizeof(m->peer), "%s", src);
 	snprintf(m->text, sizeof(m->text), "%s", line);
-	m->flags = MSG_IN;
+	m->flags = MSG_IN | MSG_NOTE;
 	app_unlock();
 }
 
@@ -272,6 +292,9 @@ void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint
 {
 	(void)dst;
 	(void)level;
+#if HAS_CABLE
+	cable_on_deliver(src, dst, ptype, data, len, level, rssi);	// a tablet on the cable has it too
+#endif
 	if (ptype == TL_PT_TEXT || ptype == TL_PT_FILE) {
 		link_message(src, ptype, data, len);
 		return;
@@ -379,10 +402,20 @@ void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint
 void aprs_on_status(int handle, int state, uint32_t done, uint32_t total, uint8_t level)
 {
 	companion_on_status(handle, state, done, total, level);
+	if (handle == BCN.handle && handle > 0 && state != TL_ST_QUEUED && state != TL_ST_SENDING) {
+		if (state == TL_ST_SENT)
+			BCN.sent++;
+		else
+			BCN.failed++;
+		BCN.handle = 0;
+	}
+#if HAS_CABLE
+	cable_on_status(handle, state, done, total, level);
+#endif
 }
 
 // ---- Position beacons ---------------------------------------------------------------------------------------------
-void aprs_beacon_now(void)
+static void beacon(bool timer)
 {
 	nav_view_t v;
 	app_lock();
@@ -415,10 +448,23 @@ void aprs_beacon_now(void)
 	}
 	char info[120];
 	size_t n = aprs_build_position(&r, info, sizeof(info));
-	if (n)
-		send_info(info, n);
+	if (n) {
+		app_lock();
+		int h = send_info(info, n);
+		if (h > 0) {
+			BCN.ms = hw_ms();
+			BCN.handle = h;
+			BCN.timer = timer;
+			snprintf(BCN.info, sizeof(BCN.info), "%.*s", (int)n, info);
+		} else {
+			BCN.failed++;
+		}
+		app_unlock();
+	}
 	beacon_ms = hw_ms();
 }
+
+void aprs_beacon_now(void) { beacon(false); }
 
 void aprs_start(void)
 {
@@ -453,5 +499,5 @@ void aprs_poll(void)
 	if (save)
 		msgs_save();
 	if (S.beacon_min && now - beacon_ms > S.beacon_min * 60000u)
-		aprs_beacon_now();
+		beacon(true);
 }

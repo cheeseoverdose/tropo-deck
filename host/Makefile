@@ -32,7 +32,8 @@ endif
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_chat $(BIN)/test_http $(BIN)/p4-sim $(CARD) $(WEBNET)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_chat $(BIN)/test_http $(BIN)/p4-sim \
+	$(BIN)/test_ublox $(BIN)/test_cable $(BIN)/supreme-sim $(CARD) $(WEBNET)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -71,6 +72,9 @@ test: all
 	$(BIN)/test_voice_ui
 	$(BIN)/test_map_ui
 	$(BIN)/test_random
+	$(BIN)/test_ublox
+	$(BIN)/test_cable
+	cd $(BIN)/.. && $(abspath $(BIN))/supreme-sim > /dev/null
 	$(BIN)/test_p4
 	$(BIN)/test_kb
 	$(BIN)/test_tvrx
@@ -336,6 +340,27 @@ p4-shots: $(BIN)/p4-sim sdtest
 	mkdir -p $(BIN)/p4-shots
 	./$(BIN)/p4-sim $(BIN)/p4-shots
 	python3 ppm2png.py $(BIN)/p4-shots
+# The T-Beam Supreme's: the same screens on its own band, its talk with the u-blox, and the USB cable (../main/cable.c)
+SUPFLAGS = $(TBFLAGS) -DKD_SUPREME=1
+$(BIN)/supreme-sim: tb_sim_main.c hw_host.c radio_host.c tb_web_host.c cable_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(SUPFLAGS) -Werror $^ -lm -o $@
+$(BIN)/test_cable: test_cable.c hw_host.c radio_host.c tb_web_host.c cable_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(SUPFLAGS) -Werror $^ -lm -o $@
+# A T-Beam Supreme that a tablet's or a Pi's own programs can plug into: its firmware's cable, link and settings on this
+# computer, a serial port for them to open, and a network for the air between two of them (cable_sim.c). It takes cJSON,
+# which is ESP-IDF's: IDF_PATH, or CJSON, says where that is
+CJSON ?= $(IDF_PATH)/components/json/cJSON
+$(BIN)/cable-sim: cable_sim.c radio_air.c hw_host.c tb_web_host.c ../main/cable.c ../main/tbeam/tb_json.c $(CJSON)/cJSON.c $(TBSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(SUPFLAGS) -I$(CJSON) -DSIM_CLOCK=1 $^ -lm -o $@
+supreme-shots: $(BIN)/supreme-sim
+	cd $(BIN)/.. && ./build/supreme-sim
+	python3 ppm2png.py $(BIN)/supreme-shots
+$(BIN)/test_ublox: test_ublox.c ../main/tbeam/ublox.c ../main/tbeam/ublox.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Wshadow test_ublox.c ../main/tbeam/ublox.c -o $@
 
 # Every test again, and the T-Beam's screens, under the compiler's checks for misused memory (overruns, use after
 # free, leaks) and undefined behavior, in a folder of its own. Anything they find stops the run
@@ -346,4 +371,4 @@ san:
 
 clean:
 	rm -rf $(BIN) build-san
-.PHONY: all test san clean shots tbeam-shots p4-shots sdtest
+.PHONY: all test san clean shots tbeam-shots supreme-shots p4-shots sdtest

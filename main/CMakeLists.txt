@@ -2,9 +2,9 @@
 # Copyright (c) 2026 The Kerchunk Deck Authors
 # Copyright (c) 2026 The Tropo Deck Authors
 #
-# One firmware, three boards (main/Kconfig.projbuild): the services, the radio and the link are shared; each board has
+# One firmware for each board (main/Kconfig.projbuild): the services, the radio and the link are shared; each board has
 # its own hardware layer and screens. The requirements go by the chip, as ESP-IDF reads them before it reads the board
-# choice: the ESP32-S3 of the T-Deck and the T-Beam 1W, or the ESP32-P4 of the T-Display P4.
+# choice: the ESP32-S3 of the T-Deck and the T-Beams, or the ESP32-P4 of the T-Display P4.
 # web.c and companion.c: the radio's own Wi-Fi and the companion app's page on it (docs/companion.md), on both
 # wspr.c and wspr_svc.c: the WSPR beacon (docs/wspr.md); cw.c: CW (docs/cw.md)
 # voice.c: voice memos (docs/voice.md) on the boards with a microphone and a speaker, the T-Deck and the T-Display P4;
@@ -12,7 +12,7 @@
 set(shared radio.c tnb_glue.c app_common.c gps.c aprs_svc.c inbox.c companion.c web.c wspr.c wspr_svc.c cw.c)
 if(CONFIG_KD_BOARD_TBEAM1W)
     # The T-Beam 1W: the 128 x 64 OLED and two buttons, a breadcrumb map, settings on the buttons or over its own Wi-Fi
-    set(board tbeam/tb_main.c tbeam/hw_tbeam1w.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c tbeam/tb_edit.c
+    set(board tbeam/tb_main.c tbeam/hw_tbeam1w.c tbeam/sh1106.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c tbeam/tb_edit.c
               tbeam/tb_settings.c tbeam/tb_json.c tbeam/tb_web.c)
     set(embed tbeam/settings.html companion.html)
     set(board_def KD_TBEAM1W=1)
@@ -37,6 +37,13 @@ elseif(CONFIG_KD_BOARD_TDP4)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0 KD_TDP4=1)
     set(board_include ../browser/api)
+elseif(CONFIG_KD_BOARD_SUPREME)
+    # The T-Beam Supreme with the 868/915 MHz radio: the 1W's screens on another board. cable.c: what a tablet or a
+    # computer on its USB socket asks of it (docs/cable.md)
+    set(board cable.c cable_usb.c tbeam/tb_main.c tbeam/hw_supreme.c tbeam/ublox.c tbeam/sh1106.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c
+              tbeam/tb_edit.c tbeam/tb_settings.c tbeam/tb_json.c tbeam/tb_web.c)
+    set(embed tbeam/settings.html companion.html)
+    set(board_def KD_TBEAM1W=1 KD_SUPREME=1)
 else()
     # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md), the T-Deck's only Bluetooth device
     set(board app_main.c hw_tdeck.c tiles.c names.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c
@@ -51,7 +58,7 @@ if(target STREQUAL "esp32p4")
                       esp_driver_cam esp_driver_isp esp_driver_ppa esp_pm esp_mm mbedtls
                       usb usb_host_cdc_acm usb_host_ch34x_vcp usb_host_cp210x_vcp usb_host_ftdi_vcp webp zlib)
 else()
-    set(chip_requires esp_driver_sdspi)
+    set(chip_requires esp_driver_sdspi esp_driver_usb_serial_jtag)
 endif()
 
 idf_component_register(
@@ -60,7 +67,7 @@ idf_component_register(
     EMBED_TXTFILES ${embed}
     REQUIRES tlink tnb esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_i2s
              ${chip_requires} esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition esp_rom vfs log wear_levelling
-             bt esp_hw_support esp_wifi esp_netif esp_event esp_http_server lwip json tjpgd codec2)
+             bt esp_hw_support esp_app_format esp_wifi esp_netif esp_event esp_http_server lwip json tjpgd codec2)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${board_def})
 if(CONFIG_KD_BOARD_TDP4)

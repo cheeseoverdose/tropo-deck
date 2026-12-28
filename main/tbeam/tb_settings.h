@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "hw.h"
 
 #define TB_REPLIES 8
 #define TB_REPLY_LEN 40		// an APRS message carries 67; a reply stays short enough to read on the screen
@@ -23,6 +24,10 @@ typedef struct {
 	bool blink;			// the LED blinks while a message is unread
 	char replies[TB_REPLIES][TB_REPLY_LEN + 1];
 	char wifi_pw[9];		// eight digits, made up the first time the Wi-Fi goes on
+#if KD_SUPREME
+	bool usb_charge;		// its 18650 is charged by a tablet on the cable too (from a charger it always is)
+	bool beacon_wx;			// the weather a tablet's Kestrel sends down the cable goes in the position beacons
+#endif
 } tb_settings_t;
 
 extern tb_settings_t T;
@@ -41,8 +46,15 @@ bool tb_clean_call(const char *in, char out[8]);
 void tb_clean_text(const char *in, char *out, int max);
 
 // ---- Changing a setting: the same checks from the buttons and from the Wi-Fi page; each saves and applies it ----
-#define TB_FREQ_MIN 430000000u	// the 70 cm band, as the T-Deck 433 keeps to
-#define TB_FREQ_MAX 440000000u
+#if KD_SUPREME
+#define TB_BOARD "LilyGO T-Beam Supreme"
+#define TB_BOARD_SHORT "T-Beam Supreme"
+#define TB_RADIO "SX1262, 865 MHz"
+#else
+#define TB_BOARD "LilyGO T-Beam 1W"
+#define TB_BOARD_SHORT "T-Beam 1W"
+#define TB_RADIO "433 MHz"
+#endif
 #define TB_TRIM_MAX 2000	// 0.01 ppm: +-20 ppm
 extern const uint8_t tb_beacon_mins[5];
 extern const char *const tb_beacon_names[5];
@@ -50,7 +62,7 @@ extern const int8_t tb_powers[7];
 extern const char *const tb_power_names[7];
 bool tb_set_call(const char *call);	// false: not a callsign (letters and digits, 3 to 6)
 void tb_set_ssid(int ssid);		// 0 .. 15
-bool tb_set_freq(uint32_t hz);		// false: outside the band
+bool tb_set_freq(uint32_t hz);		// false: outside the band (freq_ok, app.h)
 void tb_set_power(int dbm);		// kept within what the board does
 bool tb_set_calling(uint8_t level);	// one of calling_levels: the shared level (DM-32UVs), LoRa SF7, a weak-signal one
 bool tb_set_top(int level);		// one of the fast levels (tl_ladder from TL_LADDER_FAST)

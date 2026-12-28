@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Tropo Deck Authors
+#
+# The T-Beam Supreme build, on top of sdkconfig.defaults (README.md, Build it):
+#   idf.py -B build-supreme -D SDKCONFIG=build-supreme/sdkconfig \
+#          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.supreme" build
+CONFIG_KD_BOARD_SUPREME=y
+# An ESP32-S3FN8: 8 MB of flash, laid out as the T-Beam 1W's. Its 8 MB of PSRAM is on four wires, not eight (the pins the
+# other four would take are the microSD's)
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-tbeam1w.csv"
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+# No Bluetooth: nothing in its build uses it
+CONFIG_BT_ENABLED=n
+# The USB socket is the tablet's (docs/cable.md). The console is on the pin header's TX and RX, and on USB only for what
+# comes before the firmware runs or after it has crashed
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y

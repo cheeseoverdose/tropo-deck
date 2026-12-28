@@ -15,6 +15,7 @@
 //   the fan on 41; the LED on 18 (lit high)
 #include "hw.h"
 #include "hw_bus.h"
+#include "sh1106.h"
 #include <string.h>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -66,9 +67,6 @@ static const char *TAG = "hw";
 
 spi_host_device_t hw_spi_host = SPI2_HOST;
 static i2c_master_bus_handle_t i2c_bus;
-static i2c_master_dev_handle_t oled;
-static bool oled_ok, oled_awake = true;
-static uint8_t fb[OLED_W * OLED_H];
 static adc_oneshot_unit_handle_t adc1, adc2;
 static adc_cali_handle_t cal1, cal2;
 static bool flash_ok, gps_ok;
@@ -85,87 +83,6 @@ uint32_t hw_rand(void) { return esp_random(); }
 void hw_delay_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms ? ms : 1)); }
 void app_lock(void) { xSemaphoreTakeRecursive(app_mutex, portMAX_DELAY); }
 void app_unlock(void) { xSemaphoreGiveRecursive(app_mutex); }
-
-// ---- OLED ---------------------------------------------------------------------------------------------------------
-static void oled_cmd(const uint8_t *c, int n)
-{
-	uint8_t b[32];
-	b[0] = 0x00;	// commands follow
-	memcpy(b + 1, c, (size_t)n);
-	i2c_master_transmit(oled, b, (size_t)n + 1, 50);
-}
-
-static void oled_init(void)
-{
-	i2c_device_config_t dc = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = OLED_ADDR,
-				   .scl_speed_hz = 400000 };
-	oled_ok = i2c_master_probe(i2c_bus, OLED_ADDR, 50) == ESP_OK &&
-		  i2c_master_bus_add_device(i2c_bus, &dc, &oled) == ESP_OK;
-	ESP_LOGI(TAG, "OLED: %s", oled_ok ? "found" : "none");
-	if (!oled_ok)
-		return;
-	// display off; clock; 64 rows; no offset; start line 0; its DC-DC on; segments and rows the panel's way round;
-	// the row wiring; contrast; precharge; VCOM; show the RAM; not inverted
-	static const uint8_t init[] = { 0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8, 0xDA, 0x12,
-					0x81, 0x60, 0xD9, 0x22, 0xDB, 0x35, 0xA4, 0xA6 };
-	oled_cmd(init, sizeof(init));
-	memset(fb, 0, sizeof(fb));
-	hw_oled_flush();
-	static const uint8_t disp_on[] = { 0xAF };
-	oled_cmd(disp_on, 1);
-}
-
-uint8_t *hw_oled_fb(void) { return fb; }
-bool hw_oled_is_on(void) { return oled_awake; }
-
-void hw_oled_flush(void)
-{
-	if (!oled_ok || !oled_awake)
-		return;
-	uint8_t buf[1 + OLED_W];
-	for (int p = 0; p < OLED_H / 8; p++) {
-		const uint8_t c[3] = { (uint8_t)(0xB0 | p), 0x02, 0x10 };	// page p, column 2
-		oled_cmd(c, 3);
-		buf[0] = 0x40;	// data follows
-		const uint8_t *row = fb + p * 8 * OLED_W;
-		for (int x = 0; x < OLED_W; x++) {
-			uint8_t v = 0;
-			for (int b = 0; b < 8; b++)
-				if (row[b * OLED_W + x])
-					v |= (uint8_t)(1u << b);
-			buf[1 + x] = v;
-		}
-		i2c_master_transmit(oled, buf, sizeof(buf), 50);
-	}
-}
-
-void hw_oled_on(bool on)
-{
-	if (!oled_ok)
-		return;
-	oled_awake = on;
-	const uint8_t c[1] = { (uint8_t)(on ? 0xAF : 0xAE) };
-	if (on)
-		hw_oled_flush();	// what was drawn while it slept
-	oled_cmd(c, 1);
-}
-
-void hw_oled_contrast(uint8_t level)
-{
-	if (!oled_ok)
-		return;
-	const uint8_t c[2] = { 0x81, level };
-	oled_cmd(c, 2);
-}
-
-void hw_oled_flip(bool flip)
-{
-	if (!oled_ok)
-		return;
-	const uint8_t c[2] = { (uint8_t)(flip ? 0xA0 : 0xA1), (uint8_t)(flip ? 0xC0 : 0xC8) };
-	oled_cmd(c, 2);
-	hw_oled_flush();
-}
 
 // ---- Buttons ------------------------------------------------------------------------------------------------------
 static void input_task(void *arg)
@@ -469,7 +386,7 @@ void hw_init(void)
 				       .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
 				       .flags.enable_internal_pullup = true };
 	if (i2c_new_master_bus(&ic, &i2c_bus) == ESP_OK)
-		oled_init();
+		sh1106_start(i2c_bus, OLED_ADDR);
 
 	esp_err_t e = nvs_flash_init();
 	if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {

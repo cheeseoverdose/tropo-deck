@@ -9,8 +9,8 @@ choice KD_BOARD
 	default KD_BOARD_TDECK
 	help
 		The radio this firmware is built for. The T-Deck build is the default (idf.py build); the T-Beam 1W build
-		takes sdkconfig.defaults.tbeam1w on top, and the T-Display P4 build has sdkconfig.defaults.tdp4 to itself
-		(README.md, Build it).
+		takes sdkconfig.defaults.tbeam1w on top, the T-Beam Supreme's sdkconfig.defaults.supreme, and the T-Display P4
+		build has sdkconfig.defaults.tdp4 to itself (README.md, Build it).
 
 config KD_BOARD_TDECK
 	depends on IDF_TARGET_ESP32S3
@@ -19,6 +19,10 @@ config KD_BOARD_TDECK
 config KD_BOARD_TBEAM1W
 	depends on IDF_TARGET_ESP32S3
 	bool "LilyGO T-Beam 1W (433 MHz)"
+
+config KD_BOARD_SUPREME
+	depends on IDF_TARGET_ESP32S3
+	bool "LilyGO T-Beam Supreme, SX1262 (868/915 MHz)"
 
 config KD_BOARD_TDP4
 	depends on IDF_TARGET_ESP32P4

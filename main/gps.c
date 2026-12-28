@@ -103,4 +103,8 @@ void gps_poll(void)
 		navigate_fix(NULL, told);
 		app_unlock();
 	}
+#if KD_SUPREME
+	if (!G.last_ms)		// it is looked for after the start (hw_supreme.c)
+		G.present = hw_gps_present();
+#endif
 }
