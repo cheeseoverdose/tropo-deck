@@ -201,6 +201,9 @@ page: the coast from Cape Colville to White Island and the sea off it. It goes o
   chosen and it lies on it. What lies behind an island is hidden by it.
 - **Going somewhere**: a line on the water from you to there in magenta, a ring where it is, and along the top how far, which
   way and how long, as on the flat map.
+- **What is written on it**: a spot depth over 50 m, and a pinnacle or a reef whose top is deeper than 60 m, only when it is looked at
+  from right in (some 650 m across the glass held upright; **Go closer** on a depth's card is as near). There were too many to see the
+  ground for them.
 - **How it is drawn**: the seabed's colors and shading, depth lines, spot depths, names, the no-fishing area; dark, bright, or
   high contrast for the sun; and the **depth stretch**: the ground is drawn twice as tall as it is, or as it is, or up to
   five times. The depths it says stay as they are.

@@ -89,11 +89,20 @@ int deep_card(const char *root)			// -> how many squares, or 0
 		fclose(i_);
 	}
 	// what goes over it
-	enum { NAMES = 5, SHORE = 48, SPOTS = 200, TIDES = 40 };
+	enum { NAMES = 7, SHORE = 48, SPOTS = 200, TIDES = 40 };
 	static s3_name_t nm[NAMES];
-	static const struct { const char *n, *s; float x, y, d, st; char k; int r; } name_[NAMES] = {
+	static struct { const char *n, *s; float x, y, d, st; char k; int r; } name_[NAMES] = {
+		{ "Low Top", "", 0, 0, 60.9f, 20, 'p', 1 }, { "Deep Top", "", 0, 0, 61.1f, 20, 'p', 1 },
 		{ "Test Island", "Motu", 0, 0, 0, 0, 'i', 0 }, { "Test Reef", "", 1500, 900, 12, 45, 'p', 0 }, { "Long Bay", "", -300, -650, 0, 0, 'w', 1 },
 		{ "Old Kate wreck", "1902", 700, -1500, 0, 0, 't', 1 }, { "Test Reserve", "No fishing", -600, 1500, 0, 0, 'x', 0 } };
+	for (int k = 0; k < 2; k++) {			// (those two: south-east of the island, where the ground is that deep)
+		const float a = k ? -0.75f : -0.35f;
+		float r = 600;
+		while (ground(r * cosf(a), r * sinf(a)) > -name_[k].d)
+			r += 0.5f;
+		name_[k].x = r * cosf(a);
+		name_[k].y = r * sinf(a);
+	}
 	for (int k = 0; k < NAMES; k++) {
 		nm[k] = (s3_name_t){ .x = name_[k].x, .y = name_[k].y, .depth = name_[k].d, .stands = name_[k].st, .kind = (uint8_t)name_[k].k, .rank = (uint8_t)name_[k].r, .known = 1 };
 		text(nm[k].name, sizeof(nm[k].name), name_[k].n);

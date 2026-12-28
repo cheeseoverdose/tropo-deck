@@ -110,6 +110,7 @@ void sea3d_hue(int k);
 const rl_cam_t *sea3d_where(void);
 extern int s3_ms_moving, s3_ms_still;			// how long the last picture of each kind took
 extern int sea3d_labels;				// how many names and numbers are on it
+bool sea3d_shows(const char *what);			// that name is one of them
 extern int s3_laid, s3_trail;				// how many of the track's heights the last picture at rest had found again; about how many dots of it the last picture had
 
 enum { S3_SHIP = 1, S3_LASER, S3_LAND, S3_CLOSED, S3_GUESS, S3_GRID, S3_ISLET, S3_LAKE, S3_ROUGH, S3_SWATH, S3_OCEAN, S3_LANE = 254 };	// (254: ship sonar with a depth every 20 m, the shipping lane's)

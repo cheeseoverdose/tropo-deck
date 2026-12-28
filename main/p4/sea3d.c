@@ -942,8 +942,21 @@ static bool seen(float sx, float sy, float w) { return rl_seen(&V, sx, sy, w); }
 
 static struct { float x, y; const s3_name_t *n; } shown[48];
 static int nshown;
+bool sea3d_shows(const char *what)
+{
+	for (int i = 0; i < nshown; i++)
+		if (!strcmp(shown[i].n->name, what))
+			return true;
+	return false;
+}
+// Not all the numbers there are, or the ground isn't to be seen for them: a sounding of more than 50 m, and a pinnacle or a reef whose top is
+// deeper than 60, only from right in, a metre or so to a dot (some 650 m across the glass held upright)
+#define DEPTHS		510			// decimetres: 50.9 m is still written "50"
+#define TOPS		61.0f			// ... and 60.9 m "60 m"
+#define RIGHT_IN	1.2f
 static void names(int bottom, bool moving)
 {
+	const bool all = cam.dist / FOCAL < RIGHT_IN;
 	static const float near[4] = { 40000, 9000, 6500, 2600 };
 	static struct { float x, y, w; int i; } c[128];
 	const float far = V.end * 1.1f;			// (a name goes with the ground under it, where that is fading; none farther off than this can be in view before then)
@@ -961,6 +974,8 @@ static void names(int bottom, bool moving)
 			continue;
 		// (nor is one farther along the ground than anything as near as that can be from the eye and still in view)
 		if (!q->spare && fmaxf(fabsf(q->x - A.eye[0]), fabsf(q->y - A.eye[1])) > 1.5f * near[q->rank & 3])
+			continue;
+		if (!all && (q->kind == 'p' ? q->depth >= TOPS : (q->kind == 'r' || q->kind == 's') && base_of(i, moving) <= -TOPS))
 			continue;
 		if (!on_screen(q->x, q->y, base_of(i, moving), &x, &y, &w) || w > (q->spare ? 1e9f : near[q->rank & 3]) || rl_fades(&V, w) > 0.4f || x < 2 || y < 0 || x > (float)M.w - 3 || y > (float)bottom + 50)
 			continue;
@@ -1050,7 +1065,7 @@ static void names(int bottom, bool moving)
 				continue;
 			}
 		}
-		if (ex > reach || ex < -reach || ey > reach || ey < -reach)
+		if (ex > reach || ex < -reach || ey > reach || ey < -reach || (!all && spot[i].dm >= DEPTHS))
 			continue;
 		if (!on_screen(sx, sy, -d, &x, &y, &w) || size * FOCAL / w < 92 || rl_fades(&V, w) > 0.4f || x < 8 || x > (float)M.w - 8 || y < 14 || y > (float)bottom - 8)
 			continue;

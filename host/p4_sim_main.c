@@ -3566,6 +3566,29 @@ static void test_deep(void)
 	}
 	if (!real)
 		CHECK(!s3_radio.ground(9000, 9000, &h, &kind));
+	// a sounding of more than 50 m, and a top deeper than 60, are written only from right in
+	if (!real) {
+		const rl_cam_t from = *sea3d_where();
+		for (int k = 0; k < 3; k++) {	// (the two tops there are for it: deep_card.c)
+			const float way_ = k ? -0.75f : -0.35f, depth = k ? 61.1f : 60.9f;
+			float r = 600;
+			while (deep_card_ground(r * cosf(way_), r * sinf(way_)) > -depth)
+				r += 0.5f;
+			deep_from(r * cosf(way_), r * sinf(way_), k == 2 ? 900 : 3000, 0, 0.3f);
+			CHECK(sea3d_shows(k ? "Deep Top" : "Low Top") == (k != 1));
+		}
+		deep_from(2900, -2900, 2600, 0, 0.3f);
+		CHECK(!sea3d_labels);
+		int numbers = 0;
+		for (int k = 0; k < 9; k++) {
+			deep_from(2900 + 500 * (float)(k % 3 - 1), -2900 + 500 * (float)(k / 3 - 1), 900, 0, 0.3f);
+			numbers += sea3d_labels;
+		}
+		CHECK(numbers > 5);
+		sea3d_cam(&from);
+		sea3d_follow(true);
+		CHECK(deep_rests(9000));
+	}
 	// a finger moves it, two turn it; it is drawn small meanwhile and whole when it rests
 	memcpy(was, sim_glass(), sizeof(was));
 	const rl_cam_t c0 = *sea3d_where();
