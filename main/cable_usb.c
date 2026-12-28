@@ -13,9 +13,13 @@
 #include "esp_app_desc.h"
 #include "esp_log.h"
 
-static bool up;
-
 const char *board_build(void) { return esp_app_get_description()->version; }
+
+#if CONFIG_KD_EMULATOR
+static void nowhere(const uint8_t *p, size_t n) { (void)p; (void)n; }
+void cable_usb_start(void) { cable_init(nowhere); }
+#else
+static bool up;
 
 static void usb_write(const uint8_t *p, size_t n)
 {
@@ -74,3 +78,4 @@ void cable_usb_start(void)
 	esp_log_set_vprintf(log_line);
 	xTaskCreatePinnedToCore(usb_task, "cable", 8192, NULL, 5, NULL, 0);
 }
+#endif

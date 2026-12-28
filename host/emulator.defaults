@@ -2,6 +2,7 @@
 # Copyright (c) 2026 The Tropo Deck Authors
 #
 # What a T-Beam Supreme's build needs to run in Espressif's emulator (host/emulator.py), on top of its own defaults: the emulated
-# flash can't be read on four wires, and the emulated USB socket never comes up, which the start of the system waits for
+# flash can't be read on four wires, and there is no USB socket
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_KD_EMULATOR=y
