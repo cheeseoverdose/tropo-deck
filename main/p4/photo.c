@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 #include "photo.h"
+#include "webp.h"
 #include "draw.h"
 #include "jpgenc.h"
 #include "../app.h"
@@ -8,6 +9,7 @@
 #include "navigate/nav_nz.h"
 #include <ctype.h>
 #include <dirent.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,9 +39,18 @@ static void wake(void)
 // ---- Files ---------------------------------------------------------------------------------------------------------
 static const char *root(void) { return hw_sd_ok() ? hw_sd_root() : hw_flash_root(); }
 
+bool photo_went_path(const char *name, char *p, size_t n)
+{
+	const char *r = hw_flash_root();
+	const int k = r && name[0] && !strpbrk(name, "/\\") ? snprintf(p, n, "%s/sent/%s", r, name) : -1;
+	return k > 0 && (size_t)k < n;
+}
+
 static bool path_of(const photo_id_t *id, char *p, size_t n)
 {
 	const char *r = root();
+	if (id->came == PHOTO_WENT)
+		return photo_went_path(id->name, p, n);
 	if (id->came)
 		return inbox_path(r, id->name, p, (unsigned)n);
 	int k = r && id->name[0] ? snprintf(p, n, "%s/photos/%s", r, id->name) : -1;
@@ -79,7 +90,7 @@ bool photo_same(const photo_id_t *a, const photo_id_t *b) { return a->came == b-
 bool photo_is(const char *s)
 {
 	const char *d = strrchr(s, '.');
-	return d && (!strcasecmp(d, ".jpg") || !strcasecmp(d, ".jpeg"));
+	return d && (!strcasecmp(d, ".jpg") || !strcasecmp(d, ".jpeg") || !strcasecmp(d, ".webp"));
 }
 
 // ---- Dates ---------------------------------------------------------------------------------------------------------
@@ -184,7 +195,7 @@ static int newer(const void *a, const void *b)
 	return c ? c : (int)p->id.came - (int)q->id.came;
 }
 
-static int scan_dir(const char *dir, bool came, photo_t *out, int n)
+static int scan_dir(const char *dir, uint8_t came, photo_t *out, int n)
 {
 	char p[100];
 	if (snprintf(p, sizeof(p), "%s/%s", root() ? root() : ".", dir) >= (int)sizeof(p))
@@ -218,6 +229,7 @@ static int scan_dir(const char *dir, bool came, photo_t *out, int n)
 	return n;
 }
 
+static void thumbs_again(void);
 static bool scan(void)
 {
 	if (!scan_want)
@@ -241,6 +253,7 @@ static bool scan(void)
 	memcpy(list, t, sizeof(*t) * (size_t)n);
 	nlist = n;
 	scanned = look_want = true;
+	thumbs_again();
 	serial++;
 	UNLOCK();
 	free(t);
@@ -798,6 +811,13 @@ static void thumbs_forget(const photo_id_t *id)	// (locked) it has changed, or i
 			thumb_drop(&thumbs[i]);
 }
 
+static void thumbs_again(void)			// (locked) those that couldn't be made: another card, or a file that has come since
+{
+	for (int i = 0; i < THUMBS; i++)
+		if (thumbs[i].state == T_NONE)
+			thumb_drop(&thumbs[i]);
+}
+
 // The picture in f, or the small copy in it when that is enough, w x h of it (after its turn) into px or rgb
 static bool draw_from(part_t *f, const pic_info_t *i, const pic_to_t *to, bool small_ok)
 {
@@ -1107,6 +1127,9 @@ static bool make_packs(void)
 		snprintf(name, sizeof(name), "%s", id.name);
 	else
 		snprintf(name, sizeof(name), "%s_%s", S.call, id.name);
+	if (i.webp)			// (it goes as a JPEG)
+		snprintf(name, sizeof(name), "%.*s.jpg", (int)(strrchr(id.name, '.') - id.name) > INBOX_NAME - 4 ? INBOX_NAME - 4 :
+			 (int)(strrchr(id.name, '.') - id.name), id.name);
 	LOCK();
 	bool mine = gen == pack.gen;
 	if (mine) {
@@ -1132,7 +1155,7 @@ static bool make_packs(void)
 						    .app1 = marked ? mark : NULL, .app1_n = marked, .rows = mem_rows, .ctx = &m },
 				       COMP_FILE_MAX, &jpg, &bytes);
 		// a photo that was packed smaller already, at this very size, goes as it is
-		if (jpg && to[k].w == i.w && to[k].h == i.h && place && id.came && f.n < bytes) {
+		if (jpg && to[k].w == i.w && to[k].h == i.h && place && id.came && f.n < bytes && !i.webp) {
 			uint8_t *own = malloc(f.n);
 			if (own && part_read(&f, 0, own, f.n) == f.n) {
 				free(jpg);
@@ -1177,6 +1200,126 @@ int photo_send(int k, const char *to, int *job)
 	}
 	UNLOCK();
 	return e;
+}
+
+// ---- For data through a DM-32UV ------------------------------------------------------------------------------------
+static uint8_t *scaled(const uint8_t *big, int bw, int bh, int w, int h)
+{
+	uint8_t *rgb = malloc((size_t)w * (size_t)h * 3);
+	const pic_to_t to = { .w = w, .h = h, .rgb = rgb };
+	pic_scale_t *s = rgb ? pic_scale_new(bw, bh, &to) : NULL;
+	for (int y = 0; s && y < bh; y++)
+		pic_scale_row(s, big + (size_t)y * (size_t)bw * 3);
+	if (!s) {
+		free(rgb);
+		rgb = NULL;
+	}
+	pic_scale_free(s);
+	return rgb;
+}
+
+static uint8_t *finer(uint8_t *best, const uint8_t *big, int w, int h, int quality, uint32_t most, const uint8_t *exif, size_t nexif, size_t *n)
+{
+	for (int q = quality + 18; q <= 90 && *n < most * 3 / 4; q += 16) {
+		size_t k;
+		uint8_t *got = webp_pack(big, w, h, q, true, exif, nexif, &k);
+		if (!got || k > most) {
+			free(got);
+			break;
+		}
+		free(best);
+		best = got;
+		*n = k;
+	}
+	return best;
+}
+
+// The size that fits is found by trying: what a photo comes to goes about with how many dots it has, and how much with what is in it
+#define FIT_LEAST 160			// no narrower than this while a coarser picture would do
+static uint8_t *fit(const uint8_t *big, int bw, int bh, uint32_t most, const uint8_t *exif, size_t nexif, size_t *n, int *w, int *h)
+{
+	static const uint8_t quality[] = { 42, 32, 24, 14, 5 };
+	const float full = (float)bw * (float)bh, least = bw < FIT_LEAST ? (float)bw : FIT_LEAST;
+	const uint32_t room = most - (nexif ? (uint32_t)nexif + 28u : 0u);
+	float wide = sqrtf((float)room * 13.0f / full) * (float)bw;	// (a photo of outdoors comes to some 0.6 bits a dot)
+	for (size_t q = 0; q < sizeof(quality); q++) {
+		uint8_t *best = NULL;
+		for (int i = 0; i < 6; i++) {
+			wide = wide > (float)bw ? (float)bw : wide < least ? least : wide;
+			const int tw = (int)(wide + 0.5f), th = (int)((float)bh * (float)tw / (float)bw + 0.5f) > 0 ? (int)((float)bh * (float)tw / (float)bw + 0.5f) : 1;
+			uint8_t *rgb = tw == bw ? NULL : scaled(big, bw, bh, tw, th);
+			size_t k = 0;
+			uint8_t *got = rgb || tw == bw ? webp_pack(rgb ? rgb : big, tw, th, quality[q], true, exif, nexif, &k) : NULL;
+			free(rgb);
+			if (!got)
+				break;
+			const float pic = (float)k - (float)(most - room);
+			if (k <= most) {
+				free(best);
+				best = got;
+				*n = k;
+				*w = tw;
+				*h = th;
+				if (tw == bw)		// all of it, and room to spare: finer, then
+					return finer(best, big, bw, bh, quality[q], most, exif, nexif, n);
+				if (k > most - most / 8)	// near enough
+					return best;
+				wide = (float)tw * sqrtf((float)room * 0.95f / pic);
+				if (wide < (float)tw * 1.05f)
+					return best;
+			} else {
+				free(got);
+				if (best || (float)tw <= least)
+					break;
+				const float less = (float)tw * sqrtf((float)room * 0.93f / pic);
+				wide = less < (float)tw * 0.96f ? less : (float)tw * 0.96f;
+			}
+		}
+		if (best)
+			return best;
+		wide = least;
+	}
+	return NULL;
+}
+
+uint8_t *photo_fit(const photo_id_t *id, uint32_t most, int widest, bool place, size_t *n, int *w, int *h, char *name, size_t max)
+{
+	part_t f;
+	pic_info_t i = { 0 };
+	uint8_t *out = NULL, *big = NULL, mark[PIC_MARK_MAX];
+	const char *dot = strrchr(id->name, '.');
+	if (!part_open(id, &f))
+		return NULL;
+	snprintf(name, max, "%.*s.webp", dot ? (int)(dot - id->name) : (int)strlen(id->name), id->name);
+	if (info_of(id, &f, &i)) {
+		if (i.webp && !i.turn && f.n <= most && i.w <= widest && i.h <= 2 * widest) {	// it is one already: each making takes something from it
+			out = malloc(f.n);
+			if (out && part_read(&f, 0, out, f.n) != f.n) {
+				free(out);
+				out = NULL;
+			}
+			*n = f.n;
+			*w = i.w;
+			*h = i.h;
+			fclose(f.f);
+			return out;
+		}
+		int bw, bh;
+		pic_fit(i.w, i.h, i.turn, widest, 2 * widest, false, &bw, &bh);
+		big = malloc((size_t)bw * (size_t)bh * 3);
+		const pic_to_t to = { .w = bw, .h = bh, .turn = i.turn, .rgb = big };
+		if (big && pic_draw(part_read, &f, &to, 1)) {
+			i.turn = 0;		// (it has been turned)
+			size_t marked = place && (i.year || i.pos || i.who[0]) ? pic_mark(&i, true, NULL, 0, mark, sizeof(mark)) : 0;
+			const size_t head = 10;	// what a JPEG has before it: the segment's kind and length, "Exif\0\0"
+			if (marked <= head || marked > most / 4)
+				marked = 0;
+			out = fit(big, bw, bh, most, marked ? mark + head : NULL, marked ? marked - head : 0, n, w, h);
+		}
+	}
+	free(big);
+	fclose(f.f);
+	return out;
 }
 
 // ---- For SSTV ------------------------------------------------------------------------------------------------------
@@ -1268,8 +1411,15 @@ static bool make_tv(void)
 // ---- Changing one --------------------------------------------------------------------------------------------------
 static struct { bool on; photo_id_t id; } turning;
 
+bool photo_turns(const photo_id_t *id)	// (a WebP is shown as it came)
+{
+	const char *d = strrchr(id->name, '.');
+	return !d || strcasecmp(d, ".webp");
+}
 void photo_turn(const photo_id_t *id)
 {
+	if (!photo_turns(id))
+		return;
 	LOCK();
 	if (!turning.on) {
 		turning.id = *id;
@@ -1407,7 +1557,7 @@ void photo_trim(void)
 	UNLOCK();
 }
 
-#define ALSO 8
+#define ALSO 12
 static bool (*also[ALSO])(void);
 void photo_also(bool (*work)(void))
 {

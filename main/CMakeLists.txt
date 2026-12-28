@@ -26,9 +26,9 @@ elseif(CONFIG_KD_BOARD_TDP4)
               p4/hw_p4_cam.c p4/hw_p4_power.c p4/hw_p4_sd.c p4/sdcard.c
               p4/draw.c p4/ui.c p4/keys.c p4/home.c p4/map.c p4/tcache.c p4/nav.c p4/compass.c p4/msgs.c p4/stations.c
               p4/settings.c p4/cwscr.c p4/keyer.c p4/apps.c p4/wifi.c p4/phone.c p4/qr.c p4/battery.c
-              p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c
-              p4/launch.c p4/dmscr.c p4/dmair.c p4/dmkeep.c p4/dmtrk.c p4/dmdays.c p4/dmsat.c p4/dmpkt.c p4/dmheard.c p4/dmmemo.c p4/pkt.c p4/pkmemo.c p4/sats.c p4/satcalc.c p4/tides.c p4/tidecalc.c p4/tvrx.c p4/hw_p4_usb.c
-              dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_link.c
+              p4/camscr.c p4/sstvscr.c p4/photo.c p4/picture.c p4/jpgenc.c p4/jpgdec.c p4/camtune.c p4/sstv.c p4/webp.c p4/pack.c
+              p4/launch.c p4/dmscr.c p4/dmair.c p4/dmkeep.c p4/dmtrk.c p4/dmdays.c p4/dmsat.c p4/dmpkt.c p4/dmheard.c p4/dmmemo.c p4/dmdata.c p4/ddbox.c p4/dmrdata.c p4/linkdata.c p4/pkt.c p4/pkmemo.c p4/sats.c p4/satcalc.c p4/tides.c p4/tidecalc.c p4/tvrx.c p4/hw_p4_usb.c
+              dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_dgram.c dm32_70cm.c dm32_link.c
               p4/deep.c p4/sea3d.c p4/relief.c p4/rows.c p4/rows_p4.S p4/squares.c p4/sqpack.c p4/held.c
               p4/kbd.c p4/hw_p4_kb.c
               p4/webscr.c p4/webtask.c p4/webkeep.c p4/webload.c p4/webnet.c p4/webwire.c p4/httpc.c ../browser/api/webfix.c
@@ -48,7 +48,7 @@ idf_build_get_property(target IDF_TARGET)
 if(target STREQUAL "esp32p4")
     set(chip_requires esp_driver_sdmmc esp_driver_ledc esp_lcd esp_psram esp_hosted
                       esp_driver_cam esp_driver_isp esp_driver_ppa esp_pm esp_mm mbedtls
-                      usb usb_host_cdc_acm usb_host_ch34x_vcp usb_host_cp210x_vcp usb_host_ftdi_vcp)
+                      usb usb_host_cdc_acm usb_host_ch34x_vcp usb_host_cp210x_vcp usb_host_ftdi_vcp webp zlib)
 else()
     set(chip_requires esp_driver_sdspi)
 endif()

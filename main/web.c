@@ -34,6 +34,7 @@
 #include "cw.h"
 #include "app.h"
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
@@ -382,7 +383,8 @@ static esp_err_t h_photo(httpd_req_t *r)
 			fclose(f);
 		return web_refuse(r, "404 Not Found", "No such photo");
 	}
-	httpd_resp_set_type(r, "image/jpeg");
+	const char *dot = strrchr(id.name, '.');
+	httpd_resp_set_type(r, dot && !strcasecmp(dot, ".webp") ? "image/webp" : "image/jpeg");
 	// The page's address for it changes when the file does (its v), so the phone needn't fetch it twice
 	httpd_resp_set_hdr(r, "Cache-Control", "private, max-age=604800");
 	if (save[0] == '1') {

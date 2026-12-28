@@ -42,6 +42,8 @@ bool dm_say_step(uint32_t *wait);
 bool dm_trk_step(uint32_t *wait);	// (this one only while none of the above is at anything: its answers are long ones)
 bool dm_sat_step(uint32_t *wait);
 bool dm_pkt_step(uint32_t *wait);
+bool dm_dg_step(uint32_t *wait);
+bool dm_lk_step(uint32_t *wait);
 bool dm_tv_busy(void);
 bool dm_say_busy(void);
 void dm_sat_view(bool on, int index, int status);	// what its view says it follows
@@ -61,5 +63,9 @@ void dm_sat_found(void);
 void dm_sat_lost(void);
 void dm_pkt_found(void);
 void dm_pkt_lost(void);
+void dm_dg_found(void);
+void dm_dg_lost(void);
+void dm_lk_found(void);
+void dm_lk_lost(void);
 
 #endif

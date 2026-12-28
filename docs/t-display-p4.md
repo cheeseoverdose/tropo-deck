@@ -485,10 +485,10 @@ a CH343) are known. Any other is named on the page, with its USB numbers, as not
 | **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. One that didn't get there goes again at a tap. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
 | **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**; **All photos**. See below |
 | **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; **Its track by the day**: see below; its trip computer |
-| **More** | **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
+| **More** | **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **DMR data** and **70 cm link**: messages, photos and files: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
 
-**Still to come**, listed on More: mail, DMR data, the 70 cm link through the DM-32UV, and installing firmware and the
-codeplug's backups and editor. Tropo Pi has all of these.
+**Still to come**, listed on More: mail, and installing firmware and the codeplug's backups and editor. Tropo Pi has both of
+these.
 
 Good to know:
 
@@ -603,6 +603,45 @@ either hears the other. **Say your callsign in it.** Packet comes on for it by i
 
 This isn't **Voice on FM**, which any FM radio hears as it is.
 
+### Messages, photos and files as data
+
+There are two ways, each with a row of its own under **More**, a switch that is off each time the P4 is switched on, and one
+list of all that was said, with the photos in it. Another P4 has both, and so has a Tropo Pi with its radio.
+
+- **DMR data** is to one other station's DM-32UV, as DMR's own data. Both radios have to be on the same DMR channel: simplex, in an
+  amateur band, without a privacy key. Each needs your callsign (its **Tools > APRS**) and a DMR ID of its own. **The other
+  station** is that radio's DMR ID, with a name to call it by.
+- **70 cm link** is to any station on the link: a Tropo Pi with its radio, a T-Deck, a T-Beam, another P4's own radio. The
+  DM-32UV has to be on the link's channel (FM, 25 kHz wide); the page says which that is, and **Channel** sets it in the radio.
+  This radio has the slow level of the link alone.
+
+Write on the line at the foot of the list; the button with the picture sends a photo, the one beside it a file from `inbox/`.
+**Send** on a photo's own page asks which way too, while one of these is on.
+
+| | DMR data | 70 cm link |
+|---|---|---|
+| A message | 500 letters | 600 letters, to one station or to everyone |
+| A photo: small, medium, large | 4, 8 or 16 KB: about 30 s, 1 min, 2 min | 2, 5 or 10 KB: about 35 s, 1 min 15 s, 2 min 30 s |
+| A file | 16 KB once it is packed, which makes a GPX file or a text many times smaller | 10 KB |
+
+The times are worked out from how fast each goes when nothing is lost. **Test the link**, on DMR data's page, sends a short piece
+to see whether the other radio is there, or 5.5 KB to see how fast it really is.
+
+- **A photo is made to fit first**, as sharp as so many bytes let it be, which takes some seconds. It goes as a WebP: that small,
+  a JPEG is hardly a picture any more. With **Time and place** on it says when, where and by whom it was taken. Photos that come
+  are among the P4's own, and can be sent on; they can't be turned.
+- **What is said under each of yours**: *waiting to go*; *going*, with how much of it has; *received*, when all of it is there.
+  Over DMR there is a step before that, *the radio there has it*: the other radio has acknowledged every piece, and the P4 or the
+  Pi behind it hasn't answered. It may be off, or have its switch off, or be a station of another callsign, which doesn't answer.
+  *Not delivered*: tap it for why, and to send it again.
+- A piece that doesn't get there goes again by itself. Nothing of yours is on the air for more than two and a half minutes, that
+  included: what doesn't fit in it stops, and says so.
+- What comes is said over whatever is up, and counted on More. The newest 120, both ways together, are kept in the P4's own
+  memory. What was still waiting when the P4 was switched off isn't sent later by itself.
+- Every piece begins with your callsign in plain text, and nothing is encrypted: the radio sends no data on a channel with a
+  privacy key. What each piece says, and how files are packed, is written down for anyone to read: DMR data in Tropo Pi's guide
+  (its `pi/README.md`), the link in `docs/air-link.md`.
+
 ### Satellites
 
 **More > Satellites** is Tropo Pi's page of the amateur satellites: the 70 or so it lists, with what each has on the air,
@@ -676,7 +715,7 @@ distances, not by measurement). On 2 m there is far less to worry about. So:
 
 Ethernet isn't used, nor are the other radios on LilyGO's keyboard. The camera takes photos, not video. A file that isn't
 a photo is picked in the phone app, as on the T-Deck. FM voice, DMR and receiving SSTV can't be done with the radio
-chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket.
+chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the USB socket.
 
 ## How it is built
 
@@ -758,6 +797,13 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
   to 30 of 100 frames and repeats some. The same was done with Tropo Pi's own engine at either end, and 60,000 made-up
   frames, good and bad, read alike by both. Voice memos are `p4/pkmemo.c` and `p4/dmmemo.c`; `host/test_pkmemo.c` sends 400
   of them over such a channel, and they too were sent to Tropo Pi's own code and back.
+- Its data: `p4/dmrdata.c` and `p4/linkdata.c` are Tropo Pi's `dmr_link.py` and `tlink.py` in C, which know neither the radio nor
+  the screens; `dm32_dgram.c` and `dm32_70cm.c` move what they make to the radio and back, `p4/ddbox.c` is the list, and
+  `p4/dmdata.c` has the pages and the files. `p4/webp.c` makes and reads WebP with libwebp, `p4/pack.c` packs files with zlib
+  (both in `components_p4/`). `host/test_dmdata.c` has another of the same engines at the far end of a made-up radio
+  (`host/fake_data.c`), with pieces lost, the radio full, silent, off its channel and pulled out in the middle, and 200,000
+  damaged pieces. Each engine was also run against Tropo Pi's own code at either end, some 700 times, over radios that lost up to
+  60 of 100 pieces: whatever was said to be there was there, to the byte.
 - Its satellites: `p4/satcalc.c` is Tropo Pi's sums in C (SGP4), `p4/sats.c` keeps the elements and works the passes out a
   piece at a time in the task that writes the photos, `p4/satlist.inc` is Tropo Pi's list (`tools/satlist.py` makes it),
   `dm32_sat.c` is the radio's side and `p4/dmsat.c` the pages. `host/test_sat.c` checks the sums against two references that

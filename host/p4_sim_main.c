@@ -7,6 +7,11 @@
 #include "p4/p4app.h"
 #include "dm32.h"
 #include "fake_dm32.h"
+#include "fake_data.h"
+#include "p4/dmrdata.h"
+#include "p4/linkdata.h"
+#include "p4/pack.h"
+#include "p4/webp.h"
 #include "p4/jpgenc.h"
 #include "p4/sstv.h"
 #include "p4/tcache.h"
@@ -2231,10 +2236,111 @@ static void on_air(int mode, const uint8_t *rgb, int lines)	// what the radio he
 	FK.tv_air_ms = FK.ms;
 }
 
+// Somebody at the other end of the DM-32UV's data, in the random runs: they answer most of the time, with something
+static size_t a_picture(uint8_t *out, size_t max, int w, int h, int quality);
+static void wild_dg(uint32_t dst, const uint8_t *b, int n, bool confirmed)
+{
+	char line[80] = "", call[12], kind[4] = "", t[60];
+	unsigned num = 0, i = 0, all = 0;
+	(void)confirmed;
+	memcpy(line, b, (size_t)(n < 79 ? n : 79));
+	if (sscanf(line, "%11s TP1 %3s %u %u %u", call, kind, &num, &i, &all) < 3 || rnd(4) == 0)
+		return;
+	if (kind[0] == 'M')
+		snprintf(t, sizeof(t), "%s TP1 R %u M", rnd(8) ? "ZL1TST" : "ZL9XYZ", num);
+	else if (kind[0] == 'F' && i + 1 == all)
+		snprintf(t, sizeof(t), rnd(3) ? "ZL1TST TP1 R %u F ok" : rnd(2) ? "ZL1TST TP1 R %u F bad" : "ZL1TST TP1 R %u F miss 2", num);
+	else if (kind[0] == 'T' && i + 1 == all)
+		snprintf(t, sizeof(t), "ZL1TST TP1 R %u T %u", num, 1 + rnd(all));
+	else
+		return;
+	fake_dg_hear(dst, (const uint8_t *)t, (int)strlen(t));
+}
+static void wild_lk(int kind, int no, int flags, int nblk, int blen, const char *dst, const uint8_t *stage)
+{
+	(void)flags;
+	(void)blen;
+	(void)stage;
+	if (kind == 1 && rnd(5))
+		fake_lk_header(3, (int)rnd(7), 0, 0, no, 0, rnd(4) ? (1 << nblk) - 1 : (int)rnd(16), dst, FK.call);
+}
+static void wild_data(int what)
+{
+	static const char *const call[] = { "ZL1TST", "ZL1TST-7", "ZL2TDK-7", "ZL9XYZ" };
+	static uint8_t file[9000], msg[9200];
+	static unsigned num = 1;
+	const char *who = call[rnd(4)];
+	size_t n = rnd(3) ? a_picture(file, sizeof(file), 160 + (int)rnd(200), 90 + (int)rnd(200), 30) : 1 + rnd(3000);
+	const bool pic = file[0] == 'R' && n > 1000;
+	FD.dg_air = wild_dg;
+	FD.lk_air = wild_lk;
+	switch (what) {
+	case 0: {				// a text, or a file in its pieces, some of them lost
+		char line[700];
+		num = num % 60000 + 1;
+		if (rnd(2)) {
+			const int k = snprintf(line, sizeof(line), "%s TP1 M %u\n%.*s", who, num, (int)rnd(90), "Some of what is to be said, w\xC4\x81hine m\xC4\x81, as far as it goes before it is cut short");
+			fake_dg_hear(5300102 + rnd(3), (const uint8_t *)line, k);
+			break;
+		}
+		const int all = (int)(n + 479) / 480;
+		for (int i = 0; i < all; i++) {
+			int k = snprintf(line, sizeof(line), i ? "%s TP1 F %u %d %d %zu %08x" : "%s TP1 F %u %d %d %zu %08x %c %s", who, num, i, all, n, (unsigned)inbox_crc32(file, (uint32_t)n),
+					 pic && rnd(5) ? 'P' : rnd(2) ? 'B' : 'Z', rnd(2) ? "one of these.webp" : "\xC4\x81 thing/with\\anything in it.gpx");
+			line[k++] = '\n';
+			const int m = i < all - 1 ? 480 : (int)n - i * 480;
+			memcpy(line + k, file + i * 480, (size_t)m);
+			if (rnd(30))
+				fake_dg_hear(5300102, (const uint8_t *)line, k + m);
+			run(600);
+		}
+		break;
+	}
+	case 1: {				// the same on the link
+		const char *const dst = rnd(4) ? FK.call : "QST";
+		int all, type = LKP_TEXT;
+		if (rnd(2)) {
+			all = snprintf((char *)msg, sizeof(msg), "%.*s", 1 + (int)rnd(300), "A longer one than a block has room for, so that it comes in two or three of them, or in one when it is cut short: "
+				       "it says nothing in particular, and says it at some length, with an \xC4\x81 in it, and a line\nor two that end where they like, until there is no more of it to be said.");
+		} else {
+			type = rnd(6) ? LKP_FILE : 1 + (int)rnd(5);
+			all = (int)inbox_file_begin(rnd(2) ? "hill.webp" : "notes.txt", msg);
+			memcpy(msg + all, file, n);
+			inbox_file_end(msg, (uint32_t)n);
+			all += (int)n;
+			if (rnd(6) == 0)
+				msg[all / 2] ^= 4;
+		}
+		num++;
+		for (int at = 0; at < all; at += 400) {
+			const int k = (all - at + 99) / 100;
+			(void)fake_lk_burst(who, dst, (int)num + at / 400, (int)num & 255, type, msg, all, at, k < 4 ? k : 4, rnd(20) ? 0 : (int)rnd(16));
+			run(400);
+		}
+		break;
+	}
+	case 2: FD.dg_deny = (uint8_t)(rnd(2) ? 0 : rnd(6)); FD.dg_away = rnd(3) ? 0 : (int)rnd(12) - 1; FD.dg_full = (int)rnd(3); FD.dg_silent = rnd(6) == 0;
+		FD.dg_budget = rnd(4) ? 150000 : (int32_t)rnd(20000) - 9000; FD.own_id = rnd(6) ? 5300101 : 0; break;
+	case 3: FD.lk_on_channel = rnd(4) != 0; FD.lk_busy = (int)rnd(4); FD.has_dg = rnd(6) != 0; FD.has_lk = rnd(6) != 0; break;
+	default:				// onto their pages, with the radio there
+		ui_app(&app_dm32);
+		FK.on = FK.tropo = FD.has_dg = FD.has_lk = true;
+		sim_usb = USB_SERIAL;
+		run(3000);
+		if (what == 4)
+			dm_data_open((int)rnd(2));
+		else if (rnd(2))
+			dm_data_dmr();
+		else
+			dm_data_link();
+		break;
+	}
+}
+
 static void any_app(void)
 {
 	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
-	switch (rnd(77)) {
+	switch (rnd(87)) {
 	case 0: case 1: apps_open(); break;
 	case 2: ui_app(&app_radio); break;
 	case 3: ui_app(&app_maps); break;
@@ -2357,6 +2463,12 @@ static void any_app(void)
 		break;
 	}
 	case 74: navigate_stop(); dm_heard_clear(); break;
+	case 77: case 78: wild_data(0); break;
+	case 79: case 80: wild_data(1); break;
+	case 81: wild_data(2); break;
+	case 82: wild_data(3); break;
+	case 83: case 84: wild_data(4); break;
+	case 85: case 86: wild_data(5); break;
 	case 75: P4.map_show ^= (uint8_t)(1u << rnd(6)); break;
 	case 76: sea3d_prefer(1u << 31 | (uint32_t)rnd(6) << 16 | (uint32_t)rnd(4) << 8 | rnd(256)); break;
 	case 44: case 45: ui_app(&app_tides); ui_tab((int)rnd(3)); break;
@@ -4675,6 +4787,382 @@ static void test_dm32_memo(void)
 	FK.pkt_air = NULL;
 }
 
+// ---- Messages, photos and files as data ----------------------------------------------------------------------------
+// The other station on DMR: another engine, whose radio is the fake's callback. What it is to send or keep it has in memory
+static dg_t yon;
+static dd_box_t yon_box;
+static struct { int n; uint8_t b[DG_PAYLOAD]; } yon_q[6];
+static int yon_n, yon_files;
+static uint8_t yon_got[60000], yon_file[DG_FILE];
+static size_t yon_got_n;
+static int yon_file_n;
+static char yon_k;
+static uint32_t yon_at;
+static uint32_t yon_ms(void) { return sim_ms; }
+static uint32_t yon_utc(void) { return app_time(); }
+static void yon_hears(uint32_t dst, const uint8_t *b, int n, bool confirmed)
+{
+	CHECK(dst == 5300102 && confirmed);
+	if (yon_n < 6) {
+		yon_q[yon_n].n = n;
+		memcpy(yon_q[yon_n++].b, b, (size_t)n);
+	}
+}
+static void yonder(int ms)		// the P4 and that station, for so long
+{
+	static dg_out_t o;
+	for (int t = 0; t < ms; t += 100) {
+		run(100);
+		fake_data_time();
+		for (int i = 0; i < yon_n; i++)
+			dg_receive(&yon, FD.own_id, DG_PORT, DG_PORT, yon_q[i].b, yon_q[i].n);
+		yon_n = 0;
+		dg_tick(&yon);
+		if (dg_wants(&yon))
+			dg_file(&yon, dg_wants(&yon), yon_k, yon_file, yon_file_n);
+		const int i = dg_came(&yon);
+		if (i >= 0) {
+			size_t n = yon.in[i].size;
+			uint8_t *own = yon.in[i].k == 'Z' ? pack_open(yon.in[i].b, n, NULL, 0, sizeof(yon_got), &n) : NULL;
+			CHECK(yon.in[i].k != 'Z' || own);
+			memcpy(yon_got, own ? own : yon.in[i].b, n);
+			free(own);
+			yon_got_n = n;
+			yon_files++;
+			dg_kept(&yon, i, "", (uint32_t)n, 0, 0, NULL);
+		}
+		if ((int32_t)(sim_ms - yon_at) >= 0 && dg_next(&yon, &o)) {
+			dg_handed(&yon, &o.ref, o.n);
+			fake_dg_hear(5300102, o.b, o.n);
+			dg_ended(&yon, &o.ref, DG_DELIVERED, 0);
+			yon_at = sim_ms + 2200u;
+		}
+	}
+}
+static dd_msg_t *yon_says(int kind, const char *text)
+{
+	dd_msg_t *m = dd_add(&yon_box, DDW_DMR, true, kind, DDS_QUEUED, app_time(), sim_ms);
+	m->peer = FD.own_id;
+	snprintf(m->text, sizeof(m->text), "%s", text);
+	return m;
+}
+static size_t a_picture(uint8_t *out, size_t max, int w, int h, int quality)	// a hill under a sky, as WebP
+{
+	uint8_t *rgb = malloc((size_t)(w * h * 3));
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			const float hill = (float)h * (0.55f - 0.28f * expf(-powf(((float)x / (float)w - 0.6f) * 3.2f, 2)) + 0.02f * sinf((float)x * 0.09f));
+			uint8_t *p = rgb + (y * w + x) * 3;
+			const int g = (x * 7 + y * 13) % 11;
+			p[0] = (uint8_t)((float)y < hill ? 110 + y / 3 : 60 + g);
+			p[1] = (uint8_t)((float)y < hill ? 160 + y / 4 : 110 + g * 2);
+			p[2] = (uint8_t)((float)y < hill ? 220 : 50 + g);
+		}
+	size_t n = 0;
+	uint8_t *b = webp_pack(rgb, w, h, quality, true, NULL, 0, &n);
+	CHECK(b && n < max);
+	memcpy(out, b, n);
+	free(b);
+	free(rgb);
+	return n;
+}
+// The link's other station: it acknowledges what is sent to it, but for so many blocks
+static int kin_lose, kin_bursts;
+static uint8_t kin_got[LK_MESSAGE + 200];
+static int kin_n;
+static void kin_hears(int kind, int no, int flags, int nblk, int blen, const char *dst, const uint8_t *stage)
+{
+	(void)flags;
+	(void)blen;
+	int bm = 0;
+	kin_bursts++;
+	for (int i = 0; i < nblk; i++) {
+		const uint8_t *s = stage + i * 112;
+		const int off = s[3] | s[4] << 8 | s[5] << 16;
+		if (kin_lose > 0) {
+			kin_lose--;
+			continue;
+		}
+		bm |= 1 << i;
+		kin_n = s[6] | s[7] << 8 | s[8] << 16;
+		memcpy(kin_got + off, s + 10, s[9]);
+	}
+	if (kind == 1 && !strcmp(dst, "ZL2TDK-7"))
+		fake_lk_header(3, 6, 0, 0, no, 0, bm, "ZL2TDK-7", FK.call);
+}
+static void talk_write(const char *t)
+{
+	press(1, -1);
+	run(200);
+	type(t);
+	press_key_done();
+	run(200);
+}
+
+static void test_dm32_data(void)
+{
+	static const dg_io_t io = { yon_ms, yon_utc, NULL };
+	const uint32_t rx = FK.rx_hz, tx = FK.tx_hz;
+	char call[12], mode[8], path[200];
+	int x, y;
+	memcpy(call, FK.call, sizeof(call));
+	memcpy(mode, FK.mode, sizeof(mode));
+	memset(&yon_box, 0, sizeof(yon_box));
+	dg_init(&yon, &io, &yon_box, 500);
+	dg_radio(&yon, "ZL1TST", 5300102, 4, 10);
+	dg_on(&yon, true);
+	FD.dg_air = yon_hears;
+	FD.lk_air = kin_hears;
+	run(5000);
+	ui_scroll_to(0);
+	run(300);
+	shot("u0_dm32_more");
+	// ---- DMR data: off, on a channel that can't, on one that can ----
+	reach(9, 0);
+	run(2500);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "DMR data") && !FD.dg_on);
+	shot("u1_dm32_dmr_off");
+	FD.dg_deny = 1;
+	press(1, 0);
+	run(2500);
+	CHECK(FD.dg_on);
+	shot("u2_dm32_dmr_fm");
+	FD.dg_deny = 0;
+	snprintf(FK.mode, sizeof(FK.mode), "dmr");
+	FK.rx_hz = FK.tx_hz = 433550000;
+	run(3000);
+	shot("u3_dm32_dmr_on");
+	// whom it is for: a number, and what to call it
+	press(3, -1);
+	run(300);
+	type("5300102");
+	shot("u4_dm32_dmr_id");
+	press_key_done();
+	run(300);
+	type("Hut");
+	press_key_done();
+	run(500);
+	press(2, -1);
+	run(500);
+	CHECK(ui_depth() == 3);
+	shot("u5_dm32_talk_none");
+	// a message there and one back
+	talk_write("At the bridge. River is low");
+	shot("u6_dm32_talk_going");
+	yonder(12000);
+	CHECK(yon_box.n == 1 && !strcmp(yon_box.m[0].text, "At the bridge. River is low"));
+	(void)yon_says(DDK_TEXT, "Good. T\xC4\x81wh\xC4\xAB is on the stove, and the forecast has the rain holding off until after four.");
+	yonder(8000);
+	CHECK(dm_data_new() == 0);			// (it is on the screen: it has been seen)
+	shot("u7_dm32_talk");
+	// a photo: which, how big. It is made to fit, and goes a piece at a time
+	press(2, -1);
+	run(900);
+	press(1, 0);
+	run(500);
+	CHECK(ui_sheet_up());
+	shot("u8_dm32_photo_size");
+	press(O_SHEET, 1);
+	run(400);
+	CHECK(ui_depth() == 3);
+	yonder(16000);
+	shot("u9_dm32_photo_going");
+	for (int i = 0; i < 200 && !yon_files; i++)
+		yonder(1000);
+	int w, h;
+	CHECK(yon_files == 1 && yon_got_n <= 8000 && yon_got_n > 1000 && webp_head(yon_got, yon_got_n, &w, &h) && w >= 320 && h >= 180);
+	yonder(5000);
+	shot("ua_dm32_photo_there");
+	CHECK(ui_find(4, -1, &x, &y));
+	// one that comes, with something else on the screen: it is told of, and is among the photos
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	yon_file_n = (int)a_picture(yon_file, sizeof(yon_file), 480, 270, 40);
+	yon_k = 'P';
+	const int photos = photo_count();
+	(void)yon_says(DDK_PHOTO, "20261228-181500.webp");
+	for (int i = 0; i < 100 && !ui_find(O_BANNER, -1, &x, &y); i++)
+		yonder(500);
+	CHECK(ui_find(O_BANNER, -1, &x, &y) && dm_data_new() == 1);
+	shot("ub_dm32_photo_banner");
+	press(O_BANNER, -1);
+	run(1500);
+	CHECK(dm_data_new() == 0 && photo_count() == photos + 1);
+	shot("uc_dm32_photo_came");
+	CHECK(ui_find(4, -1, &x, &y));
+	press(4, -1);					// (the last of them)
+	run(400);
+	CHECK(ui_sheet_up());
+	shot("ud_dm32_photo_sheet");
+	press(O_SHEET, 0);				// looked at
+	run(1500);
+	CHECK(!ui_sheet_up() && !strncmp(ui_top()->title, "Photo ", 6));
+	shot("ue_dm32_photo_open");
+	press(1, -1);					// ... and from there it can go this way too
+	run(300);
+	CHECK(ui_sheet_up());
+	shot("ue_dm32_photo_ways");
+	press(O_SHEET, 1);
+	run(300);
+	CHECK(ui_sheet_up());
+	press(O_SHEET, 0);
+	run(500);
+	CHECK(!strcmp(ui_top()->title, "DMR data"));
+	for (int i = 0; i < 100 && yon_files < 2; i++)
+		yonder(1000);
+	CHECK(yon_files == 2 && yon_got_n < 4000);
+	yonder(3000);
+	// ours, as it went
+	press(4, -1);
+	run(400);
+	press(O_SHEET, 0);
+	run(1500);
+	CHECK(!strcmp(ui_top()->title, "As it went"));
+	shot("uf_dm32_photo_as_it_went");
+	press(O_BACK, -1);
+	run(400);
+	// a file: a day of the radio's track, which packs well
+	snprintf(path, sizeof(path), "%s/inbox/a walk.gpx", sim_sd);
+	FILE *f = fopen(path, "wb");
+	for (int i = 0; f && i < 900; i++)
+		fprintf(f, "<trkpt lat=\"-37.%06d\" lon=\"175.%06d\"><ele>%d</ele></trkpt>\n", 600000 + i * 37 % 999, 160000 + i * 53 % 999, 200 + i % 90);
+	if (f)
+		fclose(f);
+	press(3, -1);
+	run(700);
+	shot("ug_dm32_files");
+	static inbox_ent_t in[60];
+	int at = -1, k = 0;
+	for (int i = 0, n = inbox_list(sim_sd, in, 60); i < n; i++) {
+		at = !strcmp(in[i].name, "a walk.gpx") ? k : at;
+		k += !photo_is(in[i].name);
+	}
+	CHECK(at >= 0);
+	reach(1, at);
+	run(300);
+	CHECK(ui_sheet_up());
+	shot("uh_dm32_file_ask");
+	press(O_YES, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "DMR data"));
+	for (int i = 0; i < 100 && yon_files < 3; i++)
+		yonder(1000);
+	CHECK(yon_files == 3 && yon_got_n > 50000 && !memcmp(yon_got, "<trkpt lat=", 11));
+	yonder(3000);
+	shot("ui_dm32_file_sent");
+	// nobody there: it isn't delivered, and is sent again
+	FD.dg_away = -1;
+	talk_write("Are you there");
+	yonder(20000);
+	shot("uj_dm32_not_delivered");
+	press(4, -1);
+	run(400);
+	shot("uk_dm32_not_delivered_why");
+	FD.dg_away = 0;
+	press(O_SHEET, 0);
+	yonder(12000);
+	CHECK(!strcmp(yon_box.m[yon_box.n - 1].text, "Are you there"));
+	shot("ul_dm32_sent_again");
+	press(O_BACK, -1);
+	reach(9, 0);
+	run(500);
+	// the link is tried
+	press(4, -1);
+	run(700);
+	shot("um_dm32_test");
+	press(1, -1);
+	yonder(9000);
+	shot("un_dm32_test_works");
+	press(2, -1);
+	yonder(15000);
+	shot("uo_dm32_test_speed");
+	yonder(60000);
+	shot("up_dm32_test_speed_done");
+	press(O_BACK, -1);
+	press(1, 0);
+	run(700);
+	CHECK(!FD.dg_on);
+	press(O_BACK, -1);
+	// ---- the 70 cm link ----
+	snprintf(FK.mode, sizeof(FK.mode), "fm");
+	FD.lk_on_channel = false;
+	reach(9, 1);
+	run(2500);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "70 cm link") && !FD.lk_on);
+	shot("v0_dm32_link_off");
+	press(1, 0);
+	run(2500);
+	CHECK(FD.lk_on);
+	shot("v1_dm32_link_off_channel");
+	press(6, -1);
+	run(300);
+	shot("v2_dm32_link_channel");
+	press(O_SHEET, 1);
+	run(3000);
+	CHECK(FD.lk_hz == 432575000);
+	FK.rx_hz = FK.tx_hz = 432575000;
+	FD.lk_on_channel = true;
+	run(3000);
+	shot("v3_dm32_link_on");
+	press(5, -1);
+	run(300);
+	shot("v4_dm32_link_nobody");
+	fake_lk_header(2, 6, 1, 60, 3, 0, 0, "ZL2TDK-7", "QST");
+	fake_lk_header(2, 0, 1, 60, 4, 0, 0, "ZL2DIG-3", "QST");
+	run(1500);
+	shot("v5_dm32_link_heard");
+	press(1, 1);					// written to
+	run(500);
+	CHECK(!strcmp(ui_top()->title, "70 cm link") && ui_depth() == 4);
+	talk_write("Kia ora. Anyone on the ridge");
+	run(6000);
+	CHECK(kin_n == 28 && !memcmp(kin_got, "Kia ora. Anyone on the ridge", 28));
+	static const char back[] = "On it now. It blows a bit, and you can see all the way to the coast from the trig, so I am going to stay here a while.";
+	(void)fake_lk_burst("ZL2TDK-7", FK.call, 9, 77, LKP_TEXT, (const uint8_t *)back, (int)strlen(back), 0, 2, 0);
+	run(2000);
+	CHECK(dm_data_new() == 0);
+	kin_lose = 5;
+	press(2, -1);
+	run(900);
+	press(1, 0);
+	run(500);
+	shot("v6_dm32_link_photo_size");
+	press(O_SHEET, 0);
+	run(16000);
+	shot("v7_dm32_link_photo_going");
+	run(50000);
+	CHECK(kin_n > 600 && kin_n < 2500 && kin_got[0] == 1 && !kin_lose);
+	shot("v8_dm32_link_talk");
+	// to everyone: a text, and no photo
+	press(UI_ACT0, -1);
+	run(300);
+	press(O_SHEET, 0);
+	run(300);
+	shot("v9_dm32_link_who");
+	press(O_SHEET, 0);
+	run(300);
+	press(2, -1);
+	run(300);
+	CHECK(strstr(ui_toast_text(), "one station"));
+	run(4000);
+	talk_write("Net at eight");
+	run(6000);
+	shot("va_dm32_link_everyone");
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	press(1, 0);
+	run(700);
+	CHECK(!FD.lk_on);
+	press(O_BACK, -1);
+	FD.dg_air = NULL;
+	FD.lk_air = NULL;
+	memcpy(FK.mode, mode, sizeof(FK.mode));
+	memcpy(FK.call, call, sizeof(FK.call));
+	FK.rx_hz = rx;
+	FK.tx_hz = tx;
+	run(2500);
+}
+
 static void test_dm32(void)
 {
 	int x, y;
@@ -5050,6 +5538,7 @@ static void test_dm32(void)
 	test_dm32_sats();
 	test_dm32_packet();
 	test_dm32_memo();
+	test_dm32_data();
 
 	// ---- the cable pulled out, the radio switched off ----
 	press(O_TAB, 0);
@@ -6330,6 +6819,19 @@ static void test_again(void)
 	reach(8, -1);
 	run(400);
 	CHECK(!strcmp(ui_top()->title, "Voice memos") && dm_memo_new() == 0 && ui_find(3, 2, &x, &y));
+	press(O_BACK, -1);
+	// what went as data is there too, both ways'; the radio isn't put into data mode again by itself
+	for (int way = 0; way < 2; way++) {
+		reach(9, way);
+		run(400);
+		CHECK(!strcmp(ui_top()->title, way ? "70 cm link" : "DMR data") && dm_data_new() == 0 && !dm32_dg_wanted() && !dm32_lk_wanted());
+		press(2, -1);
+		run(1500);
+		CHECK(ui_depth() == 3 && ui_find(4, -1, &x, &y));
+		shot(way ? "q4_again_link" : "q4_again_dmr_data");
+		press(O_BACK, -1);
+		press(O_BACK, -1);
+	}
 	press(O_TAB, 1);
 	press(1, 0);
 	press(O_BACK, -1);
@@ -7098,7 +7600,7 @@ int main(int argc, char **argv)
 			remove(m);
 		}
 	}
-	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new", sim_sd);
+	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/sent", sim_sd);
 	if (!again && system(old))
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// JPEG files as the T-Display P4 reads and marks them: what a photo says about itself beside the picture (EXIF: when,
+// JPEG files (and WebP ones, to look at) as the T-Display P4 reads and marks them: what a photo says about itself beside the picture (EXIF: when,
 // where, whose, which way up, a small copy of itself), and the picture at whatever size it is wanted. A file can come
 // from anybody, over the air or on a card, so nothing in it is taken for granted. Nothing here knows of the screen, the
 // camera or the card: a file is read through a function, and all of it runs in the host tests (host/test_photo.c).
@@ -23,6 +23,7 @@ typedef size_t (*pic_read_t)(void *ctx, uint32_t at, uint8_t *buf, size_t n);
 typedef struct {
 	uint16_t w, h;			// its sides as it is packed, before any turn
 	bool plain;			// baseline, one or three colors: a kind pic_draw can unpack
+	bool webp;			// not a JPEG but a WebP (webp.h)
 	// when it was taken, by the clock where that was; year 0: it doesn't say
 	int16_t year;
 	uint8_t mon, day, hour, min, sec;
@@ -37,7 +38,7 @@ typedef struct {
 	uint32_t thumb_at, thumb_n;	// the small copy: where in the file, and its bytes (0: none)
 } pic_info_t;
 
-// False: not a JPEG, or one with no picture in it
+// False: neither a JPEG nor a WebP, or one with no picture in it
 bool pic_info(pic_read_t read, void *ctx, pic_info_t *i);
 
 // The segment with all that, to go in front of a picture (jpgenc.h), into out. lean: for a copy that goes over the air,

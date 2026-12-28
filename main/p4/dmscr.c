@@ -148,6 +148,7 @@ void dm32_app_boot(void)
 	dm_sats_start();
 	dm_memo_start();
 	dm_pkt_start();
+	dm_data_start();
 	cfg_load();
 	if (cfg.keep)
 		link_set(true);
@@ -1077,7 +1078,7 @@ static void co_show(scr_t *s)
 }
 
 // ---- More: the rest, each a page of its own ------------------------------------------------------------------------
-enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY, MO_SATS, MO_PKT, MO_MEMO };
+enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY, MO_SATS, MO_PKT, MO_MEMO, MO_DATA };
 
 static void more_draw(scr_t *s)
 {
@@ -1086,6 +1087,8 @@ static void more_draw(scr_t *s)
 	ui_card();
 	dm_pkt_row(MO_PKT);
 	dm_memo_row(MO_MEMO);
+	dm_data_row(MO_DATA, 0);
+	dm_data_row(MO_DATA, 1);
 	dm_sats_row(MO_SATS);
 	ui_row(MO_SAY, 0, &(row_t){ .icon = IC_MIC, .label = "Voice on FM", .flags = R_NEXT });
 	ui_row(MO_APRS, 0, &(row_t){ .icon = IC_SEND, .label = "APRS beacon",
@@ -1101,8 +1104,6 @@ static void more_draw(scr_t *s)
 	ui_head("Still to come");
 	static const struct { uint8_t icon; const char *name, *what; } later[] = {
 		{ IC_MAIL, "Mail", "Check-ins, inbox and outbox" },
-		{ IC_MESSAGE, "DMR data", "Messages and files on DMR" },
-		{ IC_ANTENNA, "70 cm link", "To other Tropo radios" },
 		{ IC_DOWNLOAD, "Firmware and codeplug", "Installing, backups, editing" },
 	};
 	ui_card();
@@ -1116,10 +1117,10 @@ static void more_draw(scr_t *s)
 static void more_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
-	(void)arg;
 	switch (id) {
 	case MO_PKT: dm_pkt_open(); break;
 	case MO_MEMO: dm_memo_open(); break;
+	case MO_DATA: dm_data_open(arg); break;
 	case MO_SATS: dm_sats_open(); break;
 	case MO_SAY: dm_say_open(); break;
 	case MO_APRS: ui_push(&d_aprs); break;
@@ -1406,6 +1407,7 @@ void dm32_app_poll(void)
 	dm_sats_poll();
 	dm_memo_poll();
 	dm_pkt_poll();
+	dm_data_poll();
 	if (here && V.uid[0] && strcmp(V.uid, last_uid)) {	// (whose track is shown when there is no radio)
 		snprintf(last_uid, sizeof(last_uid), "%s", V.uid);
 		hw_kv_set("dm32id", last_uid, sizeof(last_uid));
@@ -1456,7 +1458,7 @@ static void badges(int n[TAB_N])
 {
 	n[1] = dm32_unread();
 	n[2] = dm_pics_new();
-	n[4] = dm_pkt_new() + dm_memo_new();
+	n[4] = dm_pkt_new() + dm_memo_new() + dm_data_new();
 }
 
 static scr_t d_sum = { .title = "DM-32", .draw = sum_draw, .tap = sum_tap, .tick = each_second, .show = sum_show };

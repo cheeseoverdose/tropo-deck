@@ -108,6 +108,9 @@ void scr_photo_for(const char *to);		// a sheet: take one, or choose one, for a 
 void scr_photo_send(const photo_id_t *id, const char *to);
 void scr_sstv_open(const photo_id_t *id);	// slow scan TV by the P4's own radio
 void scr_dmtv_send(const photo_id_t *id);	// ... and by the DM-32UV on its cable (dmair.c)
+#define DM_WAYS 2				// ... and as data through it (dmdata.c): over DMR, over the 70 cm link
+const char *dm_data_way(int way, char *to, size_t n);	// what that is called, and to whom it goes; NULL: it isn't on
+void scr_dmdata_send(int way, const photo_id_t *id);
 // Its picture on a page: rgb, w x h of it (w 320 or 640), 400 wide. key: another one is another picture, NULL: draw it anew
 #define TV_SHOW_W 400
 #define TV_SHOW_H 320

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // A DM-32UV running Tropo, as far as its programming cable goes (fake_dm32.h)
 #include "fake_dm32.h"
+#include "fake_data.h"
 #include "dm32_link.h"
 #include "p4/satcalc.h"
 #include <math.h>
@@ -199,8 +200,9 @@ void fake_reset(void)
 	snprintf(FK.git, sizeof(FK.git), "bde55720");
 	snprintf(FK.release, sizeof(FK.release), "v26.12");
 	snprintf(FK.features, sizeof(FK.features), "FM,SUBTONE,DMR,APRS,PACKET,NAVIGATE,NAV_FORGET,SSTV,HOST_VOICE,CPS_FAST,"
-		 "HOSTLINK,DEBUGLINK,SATELLITE_TLE,SATELLITE_HOST_TRACK");
+		 "HOSTLINK,DEBUGLINK,SATELLITE_TLE,SATELLITE_HOST_TRACK,HOST_DGRAM,LINK_DATA");
 	FK.ms = 754321;
+	fake_data_reset();
 	snprintf(FK.state, sizeof(FK.state), "idle");
 	snprintf(FK.mode, sizeof(FK.mode), "fm");
 	snprintf(FK.zone, sizeof(FK.zone), "Waikato");
@@ -972,6 +974,8 @@ static int aprs(const uint8_t *q, int len, uint8_t *p)
 			FK.aprs_hz = 144575000;
 		else if (q[1] == 3 && v <= 15)
 			FK.ssid = (int)v;
+		else if (q[1] == 29 && v >= 430000000u && v <= 440000000u)
+			fake_link_hz(v);
 		else
 			p[0] = DL_BAD_ARG;
 	} else {
@@ -1317,6 +1321,8 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 	case DL_SSTV: n = sstv(q, len, p); break;
 	case DL_VOICE: n = voice(q, len, p); break;
 	case DL_SATELLITE: n = satellite(q, len, p); break;
+	case DL_DGRAM: n = fake_dgram(q, len, p); break;
+	case DL_LINK: n = fake_link(q, len, p); break;
 	default:
 		p[0] = DL_UNKNOWN;
 		break;

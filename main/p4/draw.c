@@ -853,3 +853,24 @@ void d_from_utf8(char *out, size_t max, const uint8_t *t, int n)
 	}
 	out[at] = 0;
 }
+
+size_t d_to_utf8(char *out, size_t max, const char *t)
+{
+	static const uint16_t bar[10] = { 0x101, 0x113, 0x12B, 0x14D, 0x16B, 0x100, 0x112, 0x12A, 0x14C, 0x16A };
+	static const char sign[7] = "-'.^v-";	// 0x8A to 0x8F: the screens' own signs, as near as plain letters come
+	size_t n = 0;
+	for (; *t; t++) {
+		const uint8_t c = (uint8_t)*t;
+		const uint16_t u = c >= 0x80 && c < 0x8A ? bar[c - 0x80] : c >= 0x8A && c < 0x90 ? (uint8_t)sign[c - 0x8A] : c;
+		if (n + (u >= 0x80 ? 2 : 1) >= max)
+			break;
+		if (u >= 0x80) {
+			out[n++] = (char)(0xC0 | u >> 6);
+			out[n++] = (char)(0x80 | (u & 0x3F));
+		} else {
+			out[n++] = (char)u;
+		}
+	}
+	out[n] = 0;
+	return n;
+}

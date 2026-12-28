@@ -670,6 +670,38 @@ static void photo_as_tv(const photo_id_t *id)
 	ui_menu("Slow scan TV", "Which radio is to send it?", it, 2, tv_by, NULL);
 }
 
+// ... and to send it as a file: with a DM-32UV's data on, that is a way too
+static uint8_t send_way[1 + DM_WAYS];
+static void send_by(int i, void *c)
+{
+	(void)c;
+	if (send_way[i] == 0)
+		scr_photo_send(&tv_pic, NULL);
+	else
+		scr_dmdata_send(send_way[i] - 1, &tv_pic);
+}
+static void photo_as_file(const photo_id_t *id)
+{
+	static char to[DM_WAYS][40];
+	mitem_t it[1 + DM_WAYS];
+	int n = 0;
+	send_way[n] = 0;
+	it[n++] = (mitem_t){ IC_STATIONS, "The P4's own radio", "To a station on its link", 0 };
+	for (int w = 0; w < DM_WAYS && dm32_app_ready(); w++) {
+		const char *name = dm_data_way(w, to[w], sizeof(to[w]));
+		if (!name)
+			continue;
+		send_way[n] = (uint8_t)(1 + w);
+		it[n++] = (mitem_t){ IC_HANDHELD, name, to[w], 0 };
+	}
+	if (n == 1) {
+		scr_photo_send(id, NULL);
+		return;
+	}
+	tv_pic = *id;
+	ui_menu("Send the photo", "Which way is it to go?", it, n, send_by, NULL);
+}
+
 static void one_tap(scr_t *s, int id, int arg)
 {
 	(void)s;
@@ -678,7 +710,7 @@ static void one_tap(scr_t *s, int id, int arg)
 	if (!photo_get(photo_find(&pic), &p))
 		return;
 	switch (id) {
-	case O_SEND: scr_photo_send(&pic, NULL); break;
+	case O_SEND: photo_as_file(&pic); break;
 	case O_TV: photo_as_tv(&pic); break;
 	case O_MAP: scr_map_photo(&pic); break;
 	case O_GO:
@@ -687,7 +719,12 @@ static void one_tap(scr_t *s, int id, int arg)
 		app_unlock();
 		scr_pointer_open();
 		break;
-	case UI_ACT0: photo_turn(&pic); break;
+	case UI_ACT0:
+		if (photo_turns(&pic))
+			photo_turn(&pic);
+		else
+			ui_toast("A photo that came like this one can't be turned");
+		break;
 	case UI_ACT1:
 		ui_confirm(p.id.came ? "Delete this photo from the radio?" : "Delete this photo?", "Delete", true, one_delete, NULL);
 		break;

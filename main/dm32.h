@@ -8,8 +8,8 @@
 //
 // The radio and its channel, its GPS and what its navigation holds, its APRS (the beacon and the text messages), the
 // weather sentences a Kestrel's readings go down the cable as; pictures by slow scan TV both ways (dm32_tv.c),
-// recordings sent on FM (dm32_say.c), its track copied (dm32_trk.c), its satellites (dm32_sat.c), and packet radio with it
-// as the modem (dm32_pkt.c).
+// recordings sent on FM (dm32_say.c), its track copied (dm32_trk.c), its satellites (dm32_sat.c), packet radio with it
+// as the modem (dm32_pkt.c), and messages and files as DMR data (dm32_dgram.c) and over the 70 cm link (dm32_70cm.c).
 #ifndef DM32_H
 #define DM32_H
 
@@ -131,7 +131,7 @@ uint32_t dm32_step(void);
 void dm32_view(dm_view_t *v);
 bool dm32_has(const char *feature);	// the radio's firmware says it has it (VERSION's features)
 // What a screen is showing, so that is asked for more often: a page's number, 0 none
-enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY, DMW_SATS, DMW_PKT };
+enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY, DMW_SATS, DMW_PKT, DMW_DG, DMW_LK };
 void dm32_watch(int what);
 
 // ---- Weather ------------------------------------------------------------------------------------------------------
@@ -310,6 +310,71 @@ bool dm32_pkt_wanted(void);
 bool dm32_pkt_send(const uint8_t *f, int n, int whose);
 void dm32_pkt_drop(int whose);		// ... and those of one that are still waiting don't go
 int dm32_pkt_waiting(void);
+
+// ---- DMR data: the radio as a data modem on the DMR channel it is on (dm32_dgram.c); p4/dmrdata.c has what is said by it -----
+enum { DMDG_OK, DMDG_NOT_DMR, DMDG_NOT_SIMPLEX, DMDG_NOT_AMATEUR, DMDG_TX_DENIED, DMDG_PRIVACY };	// why its channel takes none
+typedef struct {
+	bool known, built;		// the radio has said; its firmware has it
+	bool on, can;			// data mode is on; its channel takes data
+	uint8_t deny;			// DMDG_*
+	uint8_t tries, block;		// how often it tries a datagram; the bytes of one a block of its carries
+	uint8_t queued, ends;		// ours it still has; how ours ended that hasn't been read
+	uint32_t own_id, rx_hz, tx_hz;
+	uint32_t heard, lost, taken, delivered, failed, air_ms;	// since the radio was switched on
+	int32_t budget_ms;		// what it may still send in a while
+	char call[12];
+} dm_dg_t;
+void dm32_dg(dm_dg_t *d);
+struct dg_out;
+struct dg_ref;
+typedef struct {			// called from the cable's task, without the lock:
+	void (*radio)(const dm_dg_t *d);		// how it is, each time it has been asked
+	bool (*busy)(void);				// there is something to send, or may be
+	bool (*soon)(void);				// it is to be asked now, not when its turn comes
+	bool (*next)(struct dg_out *o);			// what goes to it next (p4/dmrdata.h); then one of these two
+	void (*handed)(const struct dg_ref *r, int n);
+	void (*refused)(const struct dg_ref *r, const char *why);
+	void (*ended)(const struct dg_ref *r, int how, int detail);	// ... and once it has, how that one ended
+	void (*heard)(uint32_t src, uint16_t sport, uint16_t dport, const uint8_t *b, int n);
+	void (*over)(const char *why);			// what was going won't: data mode is off, or the radio has gone
+	void (*tick)(void);				// at every step, with a radio on the cable
+} dm_dg_io_t;
+void dm32_dg_io(const dm_dg_io_t *io);	// before the first step
+void dm32_dg_on(bool on);
+bool dm32_dg_wanted(void);
+const char *dm32_dg_why(int deny);	// in words
+
+// ---- The 70 cm link's data, through the radio on the link's channel (dm32_70cm.c); p4/linkdata.c has what is said by it --------
+typedef struct {
+	bool known, built;
+	bool on, hears, on_channel;	// data mode is on; it listens to the link; the radio is on the link's channel
+	bool queued;			// a burst of ours hasn't ended
+	uint8_t last, serial, blocks, top;
+	uint32_t hz;			// the link's channel, as the radio has it
+	uint32_t headers, heard, bad, sent, taken, acks, lost;	// blocks heard, and those past repair; bursts sent, and bursts of others' for it ..
+	char call[12];
+} dm_lk_t;
+void dm32_lk(dm_lk_t *d);
+struct lk_burst;
+struct lk_head;
+struct lk_block;
+typedef struct {
+	void (*radio)(const dm_lk_t *d);
+	bool (*busy)(void);				// something goes, or waits to
+	bool (*coming)(void);
+	bool (*next)(struct lk_burst *b);		// the burst for it now, the same until one of these two
+	void (*taken)(void);
+	void (*refused)(const char *why);
+	void (*ended)(bool sent);
+	void (*header)(const struct lk_head *h);
+	void (*block)(const struct lk_block *b);
+	void (*over)(const char *why);
+	void (*tick)(void);
+} dm_lk_io_t;
+void dm32_lk_io(const dm_lk_io_t *io);
+void dm32_lk_on(bool on);
+bool dm32_lk_wanted(void);
+void dm32_lk_hz(uint32_t hz);		// the link's channel, for the radio: at the next chance
 
 // ---- Satellites: the ones it holds, and having it follow one (dm32_sat.c) ------------------------------------------
 #define DM_SATS_MAX	10

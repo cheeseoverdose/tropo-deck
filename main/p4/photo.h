@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 //
 // The photos on a T-Display P4: those its camera has taken (photos/ on the card, or in the radio's own flash without
-// one) and the JPEG files other stations have sent (inbox/). What takes long, the card, packing a picture and unpacking
+// one) and the JPEG and WebP files other stations have sent (inbox/). What takes long, the card, packing a picture and unpacking
 // one, is done a step at a time by a task of its own (photo_work); a screen asks for what it wants each time it is
 // drawn, draws what is there, and is drawn again when photo_serial has moved.
 #ifndef PHOTO_H
@@ -16,8 +16,9 @@
 #define PHOTOS_MAX	1000		// the newest of them; older ones stay on the card
 #define PHOTOS_FLASH	30		// without a card the radio keeps this many
 
+enum { PHOTO_OURS, PHOTO_CAME, PHOTO_WENT };	// in photos/; in inbox/, from another station; in sent/, as it went through a DM-32UV
 typedef struct {
-	bool came;			// in inbox/: from another station. Else in photos/
+	uint8_t came;			// PHOTO_*
 	char name[INBOX_NAME + 8];
 } photo_id_t;
 typedef struct {
@@ -89,11 +90,19 @@ int photo_packs(const photo_id_t *id, bool place, photo_pack_t p[PHOTO_PACKS]);	
 void photo_packs_done(void);
 int photo_send(int k, const char *to, int *job);	// as companion_send_file: COMP_OK and the send's number, or why not
 
+// As a WebP of at most so many bytes, from malloc, as big (widest at the most) and as good as that lets it be: for data through a
+// DM-32UV. It takes seconds: only the task that writes the photos may call it (from a photo_also). place: with when, where and by
+// whom. name: what to call it. NULL: it can't be
+uint8_t *photo_fit(const photo_id_t *id, uint32_t most, int widest, bool place, size_t *n, int *w, int *h, char *name, size_t max);
+// Where a picture that has been sent like that is kept, in the P4's own flash whatever card is in; false: nowhere
+bool photo_went_path(const char *name, char *p, size_t n);
+
 // Its middle, w x h of red, green and blue bytes, with a line of text on it: for SSTV. NULL: not ready. id NULL: done
 const uint8_t *photo_tv(const photo_id_t *id, int w, int h, const char *text);
 
 // ---- Changing them -------------------------------------------------------------------------------------------------
-void photo_turn(const photo_id_t *id);	// a quarter clockwise, in its file
+void photo_turn(const photo_id_t *id);	// a quarter clockwise, in its file: a JPEG's
+bool photo_turns(const photo_id_t *id);
 bool photo_delete(const photo_id_t *id);
 
 #endif

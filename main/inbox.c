@@ -97,8 +97,8 @@ bool inbox_path(const char *root, const char *name, char *path, unsigned max)
 	size_t n = name ? strlen(name) : 0;
 	if (root == NULL || n == 0 || n >= sizeof(((inbox_ent_t *)0)->name) || name[0] == '.')
 		return false;
-	for (size_t i = 0; i < n; i++)
-		if (!name_char((uint8_t)name[i]))
+	for (size_t i = 0; i < n; i++)		// (a space inside it is a name from somebody's computer)
+		if (!name_char((uint8_t)name[i]) && (name[i] != ' ' || i == 0 || i + 1 == n))
 			return false;
 	int w = snprintf(path, max, "%s/inbox/%s", root, name);
 	return w > 0 && (unsigned)w < max;
@@ -154,6 +154,35 @@ bool inbox_file_parse(const uint8_t *data, uint32_t len, char name[INBOX_NAME + 
 	return file_parse(data, len, name, body, size) == 0;
 }
 
+bool inbox_keep(const char *root, const char *name, const uint8_t *body, uint32_t size, char *path, unsigned max)
+{
+	bool kept = false;
+	if (root == NULL || max < 24u)
+		return false;
+	snprintf(path, max, "%s/inbox", root);
+	mkdir(path, 0775);
+	// one of that name already there keeps its place: this one gets a number before it
+	for (int v = 0; v < 100; v++) {
+		int w = v == 0 ? snprintf(path, max, "%s/inbox/%s", root, name) : snprintf(path, max, "%s/inbox/%d-%s", root, v, name);
+		if (w < 0 || (unsigned)w >= max)
+			break;
+		FILE *f = fopen(path, "rb");
+		if (f != NULL) {
+			fclose(f);
+			continue;
+		}
+		f = fopen(path, "wb");
+		if (f == NULL)
+			break;
+		kept = fwrite(body, 1, size, f) == size;
+		kept = fclose(f) == 0 && kept;
+		if (!kept)
+			remove(path);	// a full card: no half file left behind
+		break;
+	}
+	return kept;
+}
+
 bool inbox_file(const char *src, const uint8_t *data, uint32_t len, const char *root, const char *where,
 		inbox_note_fn note, void *ctx, char *path, unsigned max)
 {
@@ -172,31 +201,7 @@ bool inbox_file(const char *src, const uint8_t *data, uint32_t len, const char *
 		note(ctx, src, line);
 		return false;
 	}
-	bool kept = false;
-	if (root != NULL && max >= 24u) {
-		snprintf(path, max, "%s/inbox", root);
-		mkdir(path, 0775);
-		// one of that name already there keeps its place: this one gets a number before it
-		for (int v = 0; v < 100; v++) {
-			int w = v == 0 ? snprintf(path, max, "%s/inbox/%s", root, name) :
-					 snprintf(path, max, "%s/inbox/%d-%s", root, v, name);
-			if (w < 0 || (unsigned)w >= max)
-				break;
-			FILE *f = fopen(path, "rb");
-			if (f != NULL) {
-				fclose(f);
-				continue;
-			}
-			f = fopen(path, "wb");
-			if (f == NULL)
-				break;
-			kept = fwrite(body, 1, size, f) == size;
-			kept = fclose(f) == 0 && kept;
-			if (!kept)
-				remove(path);	// a full card: no half file left behind
-			break;
-		}
-	}
+	const bool kept = inbox_keep(root, name, body, size, path, max);
 	if (kept) {
 		snprintf(line, sizeof(line), "File %.28s, %lu B: inbox/ on the %s", name, (unsigned long)size, where);
 	} else {

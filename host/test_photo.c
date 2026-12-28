@@ -9,6 +9,7 @@
 #include "p4/photo.h"
 #include "p4/picture.h"
 #include "p4/sstv.h"
+#include "p4/webp.h"
 #include "app.h"
 #include "companion.h"
 #include <math.h>
@@ -16,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static int bad, checks;
@@ -36,13 +38,35 @@ static void im_rows(void *c, int y, int n, uint8_t *rgb)
 	const im_t *m = c;
 	memcpy(rgb, m->rgb + (size_t)y * (size_t)m->w * 3, (size_t)n * (size_t)m->w * 3);
 }
-static im_t im_new(int w, int h, int kind)	// 0: smooth; 1: noise; 2: four colors, one in each quarter
+static float lump(int x, int y, int step, int seed)	// a hill or a hollow every so many dots, smooth between them
+{
+	float v[2][2], fx = (float)(x % step) / (float)step, fy = (float)(y % step) / (float)step;
+	for (int j = 0; j < 2; j++)
+		for (int i = 0; i < 2; i++) {
+			uint32_t n = (uint32_t)(x / step + i) * 73856093u ^ (uint32_t)(y / step + j) * 19349663u ^ (uint32_t)seed * 83492791u;
+			n = (n ^ n >> 13) * 1274126177u;
+			v[j][i] = (float)((n ^ n >> 16) & 255) / 255.0f - 0.5f;
+		}
+	fx = fx * fx * (3 - 2 * fx);
+	fy = fy * fy * (3 - 2 * fy);
+	return (v[0][0] * (1 - fx) + v[0][1] * fx) * (1 - fy) + (v[1][0] * (1 - fx) + v[1][1] * fx) * fy;
+}
+static im_t im_new(int w, int h, int kind)	// 0: smooth; 1: noise; 2: four colors, one in each quarter; 3: outdoors, as much of it as there is
 {
 	im_t m = { malloc((size_t)w * (size_t)h * 3), w, h };
 	static const uint8_t four[4][3] = { { 220, 30, 30 }, { 30, 200, 40 }, { 30, 40, 210 }, { 240, 240, 240 } };
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < w; x++) {
 			uint8_t *p = m.rgb + ((size_t)y * (size_t)w + (size_t)x) * 3;
+			if (kind == 3) {
+				float v = 0, c = lump(x, y, 90, 9);
+				for (int step = 256, k = 0; step >= 2; step /= 2, k++)
+					v += lump(x, y, step, k) * powf((float)step, 0.45f) * 9.0f * (y > h / 3 ? 1.0f : 0.2f);
+				p[0] = (uint8_t)fminf(255, fmaxf(0, 100 + v + c * 30));
+				p[1] = (uint8_t)fminf(255, fmaxf(0, 120 + v));
+				p[2] = (uint8_t)fminf(255, fmaxf(0, (y > h / 3 ? 70 : 190) + v - c * 30));
+				continue;
+			}
 			for (int k = 0; k < 3; k++)
 				p[k] = kind == 1 ? (uint8_t)rand() : kind == 2 ? four[(y >= h / 2) * 2 + (x >= w / 2)][k] :
 					(uint8_t)(k == 0 ? x * 255 / w : k == 1 ? y * 255 / h : (x + y) * 255 / (w + h));
@@ -262,6 +286,91 @@ static void test_broken(void)
 	free(rgb);
 	free(m.rgb);
 	free(s.rgb);
+}
+
+// ---- WebP: photos as data through a DM-32UV ------------------------------------------------------------------------
+static im_t scene(int w, int h)		// what the camera sees, that big
+{
+	im_t m = { malloc((size_t)w * (size_t)h * 3), w, h };
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+			sim_scene(x * CAM_W / w, y * CAM_H / h, m.rgb + ((size_t)y * (size_t)w + (size_t)x) * 3);
+	return m;
+}
+static void test_webp(void)
+{
+	static const int side[][2] = { { 16, 16 }, { 33, 47 }, { 320, 180 }, { 513, 289 } };
+	int w, h;
+	size_t n = 0, m_;
+	for (unsigned i = 0; i < sizeof(side) / sizeof(side[0]); i++) {
+		im_t m = i < 2 ? im_new(side[i][0], side[i][1], 0) : scene(side[i][0], side[i][1]);
+		uint8_t *f = webp_pack(m.rgb, m.w, m.h, 80, i & 1, NULL, 0, &n), *back = malloc((size_t)m.w * (size_t)m.h * 3);
+		CHECK(f && n > 60 && webp_head(f, n, &w, &h) && w == m.w && h == m.h && !memcmp(f + 8, "WEBPVP8 ", 8));
+		mem_t c = { f, n };
+		pic_info_t in;
+		CHECK(pic_info(mem_read, &c, &in) && in.webp && in.plain && in.w == m.w && in.h == m.h && !in.year && !in.pos && !in.turn && !in.thumb_n);
+		const pic_to_t to = { .w = m.w, .h = m.h, .rgb = back };
+		CHECK(pic_draw(mem_read, &c, &to, 1) && psnr(m.rgb, back, (size_t)m.w * (size_t)m.h * 3) > (i == 2 ? 26 : 30));
+		free(f);
+		free(back);
+		free(m.rgb);
+	}
+	// four colors, one in each quarter: at other sizes, and turned; several at once; as the screen has them
+	im_t q = im_new(200, 120, 2);
+	uint8_t *f = webp_pack(q.rgb, 200, 120, 90, true, NULL, 0, &n);
+	mem_t c = { f, n };
+	uint8_t *a = malloc(300 * 300 * 3), *b = malloc(300 * 300 * 3);
+	uint16_t *px = malloc(300 * 300 * 2);
+	for (int t = 0; t < 4; t++) {
+		const pic_to_t to[3] = { { .w = t & 1 ? 60 : 100, .h = t & 1 ? 100 : 60, .turn = (uint8_t)t, .rgb = a }, { .w = t & 1 ? 180 : 300, .h = t & 1 ? 300 : 180, .turn = (uint8_t)t, .rgb = b },
+					 { .w = 50, .h = 50, .turn = (uint8_t)t, .px = px, .stride = 50 } };
+		CHECK(pic_draw(mem_read, &c, to, 3));
+		static const uint8_t first[4] = { 0, 2, 3, 1 };		// (the quarter that is at the top left then)
+		static const uint8_t four[4][3] = { { 220, 30, 30 }, { 30, 200, 40 }, { 30, 40, 210 }, { 240, 240, 240 } };
+		for (int k = 0; k < 2; k++) {
+			const pic_to_t *x = &to[k];
+			const uint8_t *p = x->rgb + (x->h / 4 * x->w + x->w / 4) * 3, *w_ = four[first[t]];
+			CHECK(abs(p[0] - w_[0]) < 14 && abs(p[1] - w_[1]) < 14 && abs(p[2] - w_[2]) < 14);
+		}
+		const uint16_t p = px[12 * 50 + 12];
+		CHECK(abs((p >> 11) * 8 - four[first[t]][0]) < 20 && abs((p >> 5 & 63) * 4 - four[first[t]][1]) < 20 && abs((p & 31) * 8 - four[first[t]][2]) < 20);
+	}
+	// what it says of itself: when, where and whose go with it
+	uint8_t mark[PIC_MARK_MAX];
+	const size_t mn = pic_mark(&about, true, NULL, 0, mark, sizeof(mark));
+	free(f);
+	f = webp_pack(q.rgb, 200, 120, 60, false, mark + 10, mn - 10, &n);
+	c = (mem_t){ f, n };
+	pic_info_t in;
+	CHECK(f && pic_info(mem_read, &c, &in) && in.w == 200 && in.h == 120 && in.webp && in.year == 2026 && in.mon == 12 && in.day == 23 && in.hour == 17 && in.pos &&
+	      abs(in.lat - about.lat) < 5 && abs(in.lon - about.lon) < 5 && in.alt == 1385 && !strcmp(in.who, "ZL0TST-7") && !in.turn_at);
+	const pic_to_t to = { .w = 100, .h = 60, .rgb = a };
+	CHECK(pic_draw(mem_read, &c, &to, 1));
+	// broken in every way
+	uint8_t *g = malloc(n);
+	int read = 0, drawn = 0;
+	for (int k = 0; k < 6000; k++) {
+		memcpy(g, f, n);
+		const size_t len = k % 3 ? n : (size_t)rand() % n;
+		for (int j = 0; j < k % 5; j++)
+			g[(size_t)rand() % (k % 2 ? n : 60)] = (uint8_t)rand();
+		mem_t x = { g, len };
+		if (pic_info(mem_read, &x, &in)) {
+			read++;
+			CHECK(in.w && in.h && in.w <= PIC_SIDE_MAX && in.h <= PIC_SIDE_MAX && strlen(in.who) < PIC_WHO && in.turn < 4);
+			drawn += pic_draw(mem_read, &x, &to, 1);
+		}
+		(void)webp_exif(mem_read, &x, &(uint32_t){ 0 }, &(uint32_t){ 0 });
+		(void)webp_draw(g, len, &to, 1);
+	}
+	CHECK(read > 1000 && drawn > 100);
+	CHECK(!webp_pack(q.rgb, 0, 5, 50, false, NULL, 0, &m_) && !webp_head(f, 29, &w, &h) && !webp_draw(f, 0, &to, 1));
+	free(f);
+	free(g);
+	free(a);
+	free(b);
+	free(px);
+	free(q.rgb);
 }
 
 // ---- The camera's colors -------------------------------------------------------------------------------------------
@@ -496,6 +605,100 @@ static void test_store(void)
 	CHECK(photo_count() == 4 && photo_get(0, &p) && !strcmp(p.id.name, "20261223-174512-2.jpg"));
 	CHECK(photo_get(2, &p) && !strcmp(p.id.name, "20261223-164512.jpg") && p.i.turn == 1);
 	CHECK(photo_get(3, &p) && !p.i.pos && !p.i.year && p.when == 0);
+
+	// made small enough for data through a DM-32UV: as near to so many bytes as it comes, and no more of them
+	static const uint32_t most[] = { 2400, 4000, 5000, 8000, 10040, 16184 };
+	char path3[300];
+	for (int t = 0; t < 3; t++) {
+		static const char *const which[3] = { "20261223-174512.jpg", "20261223-164512.jpg", "photo-0001.jpg" };	// (the second stands upright)
+		photo_id_t from = { PHOTO_OURS, "" };
+		snprintf(from.name, sizeof(from.name), "%s", which[t]);
+		int before = 0;
+		for (int k = 0; k < 6; k++) {
+			size_t fn = 0;
+			int fw = 0, fh = 0, hw, hh;
+			char name[40];
+			uint8_t *b = photo_fit(&from, most[k], 800, k & 1, &fn, &fw, &fh, name, sizeof(name));
+			CHECK(b && fn <= most[k] && (fn > most[k] / 2 || fw * fh > 350000) && webp_head(b, fn, &hw, &hh) && hw == fw && hh == fh && fw >= 160 && fw <= 800);
+			CHECK(t == 1 ? fh > fw : fw > fh);
+			CHECK(abs(fw * (t == 1 ? 16 : 9) - fh * (t == 1 ? 9 : 16)) <= 16);
+			CHECK(fw * 5 > before * 4 && !strcmp(name + strlen(name) - 5, ".webp") && !strncmp(name, which[t], strlen(which[t]) - 4));
+			before = fw;
+			if (getenv("SAY"))
+				printf("%s: %u bytes at the most: %zu, %d x %d\n", which[t], (unsigned)most[k], fn, fw, fh);
+			mem_t x = { b, fn };
+			pic_info_t in;
+			CHECK(pic_info(mem_read, &x, &in) && in.pos == (t < 2 && (k & 1)));
+			free(b);
+		}
+	}
+	// one with as much in it as there is outdoors: bush, scree and water. With nothing but noise in it; one that is there already
+	// as it has to be; and none
+	im_t bush = im_new(1280, 720, 3);
+	uint8_t *bj = NULL;
+	size_t bn = 0;
+	CHECK(jpg_encode_mem((jpg_enc_t){ .w = 1280, .h = 720, .quality = 90, .rows = im_rows, .ctx = &bush }, 1u << 22, &bj, &bn));
+	snprintf(path3, sizeof(path3), "%s/inbox", sd);
+	mkdir(path3, 0775);
+	snprintf(path3, sizeof(path3), "%s/inbox/bush.jpg", sd);
+	f = fopen(path3, "wb");
+	CHECK(f && fwrite(bj, 1, bn, f) == bn && fclose(f) == 0);
+	for (int k = 0; k < 6; k++) {
+		size_t kn = 0;
+		int kw, kh;
+		char name[40];
+		const clock_t t0 = clock();
+		uint8_t *b = photo_fit(&(photo_id_t){ PHOTO_CAME, "bush.jpg" }, most[k], 800, false, &kn, &kw, &kh, name, sizeof(name));
+		CHECK(b && kn <= most[k] && kn > most[k] * 7 / 10);
+		if (getenv("SAY"))
+			printf("bush: %u bytes at the most: %zu, %d x %d; it took %.0f ms\n", (unsigned)most[k], kn, kw, kh, (double)(clock() - t0) * 1e3 / CLOCKS_PER_SEC);
+		free(b);
+	}
+	remove(path3);
+	free(bj);
+	free(bush.rgb);
+	im_t noise = im_new(900, 600, 1);
+	uint8_t *nj = NULL;
+	size_t njn = 0, fn = 0;
+	int fw, fh;
+	char fname[40];
+	CHECK(jpg_encode_mem((jpg_enc_t){ .w = 900, .h = 600, .quality = 90, .rows = im_rows, .ctx = &noise }, 1u << 22, &nj, &njn));
+	snprintf(path3, sizeof(path3), "%s/inbox", sd);
+	mkdir(path3, 0775);
+	snprintf(path3, sizeof(path3), "%s/inbox/noise.jpg", sd);
+	f = fopen(path3, "wb");
+	CHECK(f && fwrite(nj, 1, njn, f) == njn && fclose(f) == 0);
+	uint8_t *fb = photo_fit(&(photo_id_t){ PHOTO_CAME, "noise.jpg" }, 4000, 800, false, &fn, &fw, &fh, fname, sizeof(fname));
+	CHECK(fb && fn <= 4000);
+	free(fb);
+	remove(path3);
+	im_t sc = scene(480, 270);
+	uint8_t *wb = webp_pack(sc.rgb, 480, 270, 42, true, NULL, 0, &njn);
+	snprintf(path3, sizeof(path3), "%s/inbox/there.webp", sd);
+	f = fopen(path3, "wb");
+	CHECK(f && fwrite(wb, 1, njn, f) == njn && fclose(f) == 0);
+	fb = photo_fit(&(photo_id_t){ PHOTO_CAME, "there.webp" }, 16184, 800, true, &fn, &fw, &fh, fname, sizeof(fname));
+	CHECK(fb && fn == njn && !memcmp(fb, wb, fn) && fw == 480 && fh == 270);	// (as it is: each making takes something from it)
+	free(fb);
+	CHECK(!photo_fit(&(photo_id_t){ PHOTO_CAME, "none.jpg" }, 4000, 800, false, &fn, &fw, &fh, fname, sizeof(fname)));
+	// ... which is among the photos too, is shown, isn't turned, and goes over the P4's own link as a JPEG
+	photo_look();
+	work();
+	photo_id_t wid = { PHOTO_CAME, "there.webp" };
+	CHECK(photo_count() == 5 && photo_find(&wid) >= 0 && photo_get(photo_find(&wid), &p) && p.ok && p.i.w == 480 && !photo_turns(&wid) && photo_turns(&id));
+	(void)photo_thumb(&wid, 160, 120, true, got, NULL);
+	work();
+	CHECK(photo_thumb(&wid, 160, 120, true, got, NULL) == PIC_HERE && drew.w == 160 && drew.h == 120);
+	photo_pack_t pk[PHOTO_PACKS];
+	(void)photo_packs(&wid, true, pk);
+	work();
+	CHECK(photo_packs(&wid, true, pk) == 2 && pk[0].w == 480 && pk[1].w == 320 && pk[1].bytes > 1000);
+	photo_packs_done();
+	CHECK(photo_delete(&wid) && photo_count() == 4);
+	free(wb);
+	free(sc.rgb);
+	free(nj);
+	free(noise.rgb);
 
 	// others' photos, over the link
 	uint8_t *msg = malloc(INBOX_HEAD_MAX + n);
@@ -738,6 +941,7 @@ int main(int argc, char **argv)
 	test_mark();
 	test_sizes();
 	test_broken();
+	test_webp();
 	test_tune();
 	test_sstv();
 	test_store();

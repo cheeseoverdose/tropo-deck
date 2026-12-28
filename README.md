@@ -121,7 +121,7 @@ sea-floor map against a made-up coast, and the names printed on a made-up map) o
 | `components/tnb/` | the DM-32UV firmware's navigation, APRS, NMEA and weather modules, unchanged (`NOTICE.md` says from where) |
 | `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles |
 | `components/codec2/` | David Rowe's Codec2, the speech codec of the voice memos, unchanged (its `README.md` says from where; LGPL 2.1) |
-| `components_p4/` | Espressif's ESP-Hosted, for the T-Display P4's Wi-Fi and Bluetooth chip (its `README.md` says from where; Apache-2.0) |
+| `components_p4/` | Espressif's ESP-Hosted, for the T-Display P4's Wi-Fi and Bluetooth chip, its USB serial drivers, and what packs photos and files, from libwebp and zlib (its `README.md` says from where; Apache-2.0, BSD-3-Clause, Zlib) |
 | `browser/` | the T-Display P4's web browser: NetSurf, its libraries and what ties them to the P4, a program of its own (its `README.md` says from where and what was changed; GPL 2) |
 | `tools/mappack/` | the map pack builder |
 | `tools/p4assets/` | makes the T-Display P4's letters and icons |
@@ -129,11 +129,12 @@ sea-floor map against a made-up coast, and the names printed on a made-up map) o
 | `docs/` | the air protocol, maps, the T-Beam 1W, the T-Display P4 |
 | `host/` | tests and the screen simulator |
 
-MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`). Codec2 in `components/codec2/` is under
-the LGPL 2.1 and its FFT under a BSD licence (`components/codec2/README.md`): a firmware image for the T-Deck or the
+MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`). Codec2 in `components/codec2/` is under the
+LGPL 2.1 and its FFT under a BSD licence (`components/codec2/README.md`): a firmware image for the T-Deck or the
 T-Display P4 contains it. The P4's has Espressif's ESP-Hosted (`components_p4/`), the start-up tables of the TFT and the
 camera (`main/p4/hi8561_init.inc`, `main/p4/ov2710_init.inc`) and the numbers for the camera's colors
-(`main/p4/camtune.c`) in it as well, all Apache-2.0. Its tides (`main/p4/tidedata.inc`) contain data sourced from Toitū Te
-Whenua Land Information New Zealand's tide tables and Nautical Almanac, licensed for reuse under CC BY 4.0 and worked up.
-The P4's image also carries a second program beside the firmware, the web browser's engine in `browser/`, which is under the
-GNU GPL 2 (`browser/COPYING`): its whole source is there.
+(`main/p4/camtune.c`) in it as well, all Apache-2.0, and libwebp (BSD-3-Clause) and zlib (Zlib), whose copyright notices
+are in `components_p4/webp/COPYING` and `components_p4/zlib/LICENSE`. Its tides (`main/p4/tidedata.inc`) contain data
+sourced from Toitū Te Whenua Land Information New Zealand's tide tables and Nautical Almanac, licensed for reuse under
+CC BY 4.0 and worked up. The P4's image also carries a second program beside the firmware, the web browser's engine in
+`browser/`, which is under the GNU GPL 2 (`browser/COPYING`): its whole source is there.

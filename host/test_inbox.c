@@ -221,6 +221,8 @@ int main(void)
 		      !inbox_path(root, "a\\b", path, sizeof(path)) && !inbox_path(NULL, "x", path, sizeof(path)),
 		      "nothing outside inbox/ can be named");
 		check(!inbox_path(root, "ridge.webp", path, 10), "a path that doesn't fit");
+		check(inbox_path(root, "My walk.gpx", path, sizeof(path)) && !inbox_path(root, " x", path, sizeof(path)) && !inbox_path(root, "x ", path, sizeof(path)),
+		      "a space inside a name, as a computer's have");
 	}
 
 	snprintf(want, sizeof(want), "rm -rf %s", root);

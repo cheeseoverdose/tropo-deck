@@ -108,5 +108,6 @@ void d_letters(uint8_t *rgb, int w, int h, const font_t *f, int x, int y, const 
 
 // Text from elsewhere (UTF-8, or Latin-1 when it isn't that) in the letters the screens have: a byte each, '?' for one they haven't
 void d_from_utf8(char *out, size_t max, const uint8_t *t, int n);
+size_t d_to_utf8(char *out, size_t max, const char *t);	// ... and the other way: how many bytes
 
 #endif

@@ -49,6 +49,9 @@ bool inbox_path(const char *root, const char *name, char *path, unsigned max);
 // True when it is kept: path (of max bytes) then has where
 bool inbox_file(const char *src, const uint8_t *data, uint32_t len, const char *root, const char *where,
 		inbox_note_fn note, void *ctx, char *path, unsigned max);
+// Bytes kept in inbox/ under root as name, which is one that inbox_safe_name has made; with one of that name there already, as
+// "1-name". path (of max bytes): where. False: they couldn't be written
+bool inbox_keep(const char *root, const char *name, const uint8_t *body, uint32_t size, char *path, unsigned max);
 uint32_t inbox_crc32(const uint8_t *p, uint32_t n);
 
 #endif

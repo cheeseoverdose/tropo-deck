@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 #include "picture.h"
+#include "webp.h"
 #include "jpgdec.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -235,6 +236,25 @@ static void exif(win_t *w, pic_info_t *p)
 	}
 }
 
+static bool webp_info(win_t *w, pic_info_t *p)	// a WebP: what a photo is that came as data through a DM-32UV
+{
+	uint8_t b[WEBP_HEAD];
+	int pw, ph;
+	uint32_t at, n;
+	if (w->read(w->ctx, 0, b, sizeof(b)) != sizeof(b) || !webp_head(b, sizeof(b), &pw, &ph))
+		return false;
+	p->w = (uint16_t)pw;
+	p->h = (uint16_t)ph;
+	p->plain = p->webp = true;
+	if (webp_exif(w->read, w->ctx, &at, &n)) {
+		w->tiff = at;
+		w->end = at + n;
+		exif(w, p);
+		p->turn_at = 0;		// (it is turned as it is shown, and not in its file)
+	}
+	return true;
+}
+
 bool pic_info(pic_read_t read, void *ctx, pic_info_t *p)
 {
 	memset(p, 0, sizeof(*p));
@@ -242,7 +262,11 @@ bool pic_info(pic_read_t read, void *ctx, pic_info_t *p)
 	p->alt = PIC_ALT_NONE;
 	win_t w = { .read = read, .ctx = ctx };
 	uint8_t b[16];
-	if (!look(&w, 0, b, 2) || b[0] != 0xFF || b[1] != 0xD8)
+	if (!look(&w, 0, b, 2))
+		return false;
+	if (b[0] == 'R')
+		return webp_info(&w, p);
+	if (b[0] != 0xFF || b[1] != 0xD8)
 		return false;
 	uint32_t at = 2;
 	bool told = false;
@@ -744,11 +768,28 @@ static int out_fn(JDEC *jd, void *bitmap, JRECT *r)
 	return 1;
 }
 
+#define WEBP_MOST (4u << 20)
+static bool webp_whole(pic_read_t read, void *ctx, const pic_to_t *to, int n)	// (it is read whole: those that come are small)
+{
+	uint8_t b[8];
+	if (read(ctx, 0, b, 8) != 8)
+		return false;
+	const uint32_t size = ((uint32_t)b[4] | (uint32_t)b[5] << 8 | (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24) + 8u;
+	uint8_t *all = size > 20 && size <= WEBP_MOST ? malloc(size) : NULL;
+	const size_t got = all ? read(ctx, 0, all, size) : 0;
+	const bool ok = got > 20 && webp_draw(all, got, to, n);
+	free(all);
+	return ok;
+}
+
 bool pic_draw(pic_read_t read, void *ctx, const pic_to_t *to, int n)
 {
 	JDEC jd;
 	job_t j = { .read = read, .ctx = ctx, .n = n };
 	bool ok = false;
+	uint8_t two[2];
+	if (read(ctx, 0, two, 2) == 2 && two[0] == 'R')
+		return webp_whole(read, ctx, to, n);
 	void *pool = malloc(POOL);
 	if (n < 1 || n > PIC_TO_MAX || !pool || jd_prepare(&jd, in_fn, pool, POOL, &j) != JDR_OK || jd.width < 1 || jd.height < 1 ||
 	    jd.width > PIC_SIDE_MAX || jd.height > PIC_SIDE_MAX)

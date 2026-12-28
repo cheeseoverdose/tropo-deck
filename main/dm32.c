@@ -145,6 +145,8 @@ static void lost(int state)
 	dm_trk_lost();
 	dm_sat_lost();
 	dm_pkt_lost();
+	dm_dg_lost();
+	dm_lk_lost();
 	features[0] = 0;
 	misses = 0;
 	radio_serial_known = false;
@@ -320,6 +322,8 @@ static void find(void)
 	dm_trk_found();
 	dm_sat_found();
 	dm_pkt_found();
+	dm_dg_found();
+	dm_lk_found();
 	lock();
 	snprintf(features, sizeof(features), ",%s,", f);
 	V.state = DM_READY;
@@ -1376,7 +1380,7 @@ uint32_t dm32_step(void)
 	weather_step();
 	// what goes out on the air, or is heard on it, doesn't wait: it has the first turn at each step
 	uint32_t wait = 100;
-	if (dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait) || dm_pkt_step(&wait))
+	if (dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait) || dm_pkt_step(&wait) || dm_dg_step(&wait) || dm_lk_step(&wait))
 		return wait < 5 ? wait : 5;
 	const uint32_t soon = wait < 20 ? wait : 20;
 	lock();

@@ -70,6 +70,15 @@ void dm_heard_clear(void);
 int dm_heard_count(int *placed);	// placed: how many of them have said where they are
 void dm_heard_open(void);
 
+// ---- dmdata.c: messages, photos and files as data: DMR's own, and over the 70 cm link --------------------------------
+void dm_data_start(void);		// once, before the cable's task
+void dm_data_poll(void);		// behind every screen
+void dm_data_row(int id, int way);	// DDW_* (ddbox.h): its row on the More page
+void dm_data_open(int way);
+void dm_data_dmr(void);			// what has been said, from whatever app is up
+void dm_data_link(void);
+int dm_data_new(void);			// what has come and hasn't been looked at
+
 // ---- dmkeep.c: the messages over a restart ------------------------------------------------------------------------
 void dm_keep_start(void);		// once, after dm32_init and before the cable's task: reads the ones kept
 void dm_keep_poll(void);		// behind every screen: has them written down when they have changed

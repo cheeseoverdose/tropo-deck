@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
-# Espressif's parts for the T-Display P4: ESP-Hosted, and USB serial cables
+# Others' parts for the T-Display P4: ESP-Hosted, USB serial cables, WebP and zlib
 
 ## ESP-Hosted
 
@@ -60,3 +60,18 @@ All four are Apache-2.0 (each folder has its copy of the license).
   - `usb_event_cb()`. Something put in or pulled out while the driver was being shut down was handled through a pointer
     that was no longer there. Here the pointer is read once, and with no driver left the event is dropped.
 - Nothing else in them is touched.
+
+## WebP and zlib
+
+What goes through a DM-32UV as data is small: photos are made into WebP for it (`main/p4/webp.c`), and files are packed with
+DEFLATE (`main/p4/pack.c`). The half of each library that reads is the web browser's own copy, in `browser/dec/`, which these two
+take from there and build again with the firmware; only the half that writes is here, from the same releases:
+
+| Folder | What | From | License |
+|---|---|---|---|
+| `webp/` | libwebp's encoder: `src/enc/`, `src/dsp/`, `src/utils/`, and two headers of its `sharpyuv/` | [libwebp](https://github.com/webmproject/libwebp) 1.6.0 | BSD-3-Clause (`webp/COPYING`, and Google's `PATENTS`) |
+| `zlib/` | zlib's `deflate.c` and `trees.c`, with their headers | [zlib](https://github.com/madler/zlib) 1.4, commit `99623ef70973` | Zlib (`zlib/LICENSE`) |
+
+Nothing in them is touched. Of libwebp's encoder, what packs without loss, what packs see-through parts and its slow way with
+colors are left out: photos need none of them, and `webp/own.c` answers for those in their place. `webp/src/webp/config.h` is
+empty, so that a computer's tests run the same plain C as the P4.
