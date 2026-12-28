@@ -148,7 +148,7 @@ down until that shuts itself off, and only an outside charger for 21700 cells, o
 | Shift + arrows | go to its buttons (Esc: back to moving it). On the sea floor in 3D they turn and tilt it |
 | I and O, or + and - | closer and farther |
 | C, or the space bar | to where you are |
-| Enter | what is in the middle, or that spot, with what can be done there; in 3D how deep it is |
+| Enter | what is in the middle, or that spot, with what can be done there; in 3D how deep it is too |
 | G, M | go to that; mark a waypoint there |
 | L, A | what the map shows; the next of the maps on the card |
 | N, V | in 3D: north to the top, and from straight above |
@@ -186,16 +186,29 @@ page: the coast from Cape Colville to White Island and the sea off it. It goes o
 |---|---|
 | One finger | moves it; flick, and it glides |
 | Two fingers | pinch to come closer, turn them to turn it, drag both up or down to tilt it; a tap with two goes out |
-| Tap | how deep it is there, now and on the chart, which survey says so and how good that is; or what a name is |
+| Tap on the sea floor | how deep it is there, now and on the chart, which survey says so and how good that is. Then **Go closer**, **Go here**, or **Mark it**: a waypoint |
+| Tap on a name | what it is |
+| Tap on a waypoint, a station or a photo | the same card as on the flat map, with how deep it is there; a waypoint can be looked at from **Closer** |
 | Tap twice | closer; tap, then down again and drag up or down: closer and farther with one finger |
 | The needle | north to the top |
 | **2D** / **3D** | straight down on it, and back |
 | The round button with the cross | after you: it goes along, and turns with your course until you turn it yourself. Again: it stays where it is |
-| The layers button | what it shows (colors, shading, depth lines, spot depths, names, the no-fishing area, your track), its colors (dark, bright, high contrast for the sun), places and wrecks to go to, and **Another map** |
+| The layers button | another map; places and wrecks to go to; stations heard, waypoints, photos and your track, on or off; and **How it is drawn** |
 
+- **What is on it** is what the flat map has on it, by the same switches: waypoints, each on a stalk down to the sea floor
+  it marks; stations heard, by the P4's own radio and by a DM-32UV on the cable; photos where they were taken; your track; a
+  day of a DM-32UV's track. A waypoint, a station or a photo picked from its list opens here when this is the map that was
+  chosen and it lies on it. What lies behind an island is hidden by it.
+- **Going somewhere**: a line on the water from you to there in magenta, a ring where it is, and along the top how far, which
+  way and how long, as on the flat map.
+- **How it is drawn**: the seabed's colors and shading, depth lines, spot depths, names, the no-fishing area; dark, bright, or
+  high contrast for the sun; and the **depth stretch**: the ground is drawn twice as tall as it is, or as it is, or up to
+  five times. The depths it says stay as they are.
 - **Where you are** is an arrow on the water as the tide has it now, with a line down to the bottom marked every 10 m, and
   a card with the depth under you. Between two fixes it goes on along your course, so that it doesn't start and stop with
-  the GPS. The tide is Tauranga's, moved to the open coast, to the end of 2031.
+  the GPS.
+- **The tide** is worked out in the P4 for eight places on the open coast, from Great Barrier Island to Whale Island, and for
+  anywhere between them by how near each is. (Until the P4 knows the date it reckons with mean sea level.)
 - **Turn the radio on its side** and it is drawn that way, like every other screen.
 - **How it draws.** While it moves it is drawn at a third of its size and enlarged, forty times a second or so; when it
   rests, whole, in about a quarter of a second, and a finger that comes back in the middle of that is followed at once.
@@ -203,8 +216,7 @@ page: the coast from Cape Colville to White Island and the sea off it. It goes o
   computer, from the P4's instructions and its memory: **How fast it draws**, on until you turn it off, says above the
   scale what it manages. It takes both cores.
 - **What it needs.** About 20 MB of the P4's memory, which it gives back when the camera wants it, when another app is
-  opened, and two minutes after its page was last up; it opens again where it was. Waypoints, stations and photos are on
-  the flat maps only: picked from their lists they open one.
+  opened, and two minutes after its page was last up; it opens again where it was.
 
 ## The tides
 
@@ -681,7 +693,8 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
   small enough for the chip's own cache, one core from the top and the other from the bottom until they meet.
   `rows_p4.S` enlarges the moving picture with the P4's vector unit, eight dots at a time; `rows.c` tries it against
   plain C when the page opens and uses it only if it does the same. `deep.c` is the radio's side: the second core, the
-  memory, the GPS and the track, and a task that reads the squares; `squares.c` finds them on the card and `sqpack.c`
+  memory, the GPS and the track, the tide, and a task that reads the squares; what else is on it, and the cards of that,
+  `map.c` draws with what it draws the flat map's with; `squares.c` finds them on the card and `sqpack.c`
   unpacks them. `host/deep_card.c` makes a small map for the tests.
 - The screen has three frames, so that drawing never waits for the panel, and the bars round the 3D map aren't drawn
   again while only the map moves.

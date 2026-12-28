@@ -45,6 +45,7 @@ static bool all_of(int fd, void *to, size_t n)
 }
 static uint32_t key_of(int l, int i, int j) { return (uint32_t)l << 24 | (uint32_t)i << 12 | (uint32_t)j; }
 
+static uint8_t first[SQS_FIRST];
 bool sqs_look(const char *root)
 {
 	there = false;
@@ -61,6 +62,7 @@ bool sqs_look(const char *root)
 		return false;
 	snprintf(p, sizeof(p), "%s/info.txt", dir);
 	char line[sizeof(info)] = "";
+	uint8_t begins[SQS_FIRST] = { 0 };
 	FILE *f = fopen(p, "r");
 	if (f) {
 		if (fgets(line, sizeof(line), f))
@@ -68,11 +70,20 @@ bool sqs_look(const char *root)
 		fclose(f);
 	}
 	memcpy(info, line, sizeof(info));
+	snprintf(p, sizeof(p), "%s/scene.bin", dir);
+	f = fopen(p, "rb");
+	if (f) {
+		if (fread(begins, 1, sizeof(begins), f) != sizeof(begins))
+			memset(begins, 0, sizeof(begins));
+		fclose(f);
+	}
+	memcpy(first, begins, sizeof(first));
 	there = true;
 	return true;
 }
 bool sqs_there(void) { return there; }
 const char *sqs_info(void) { return there ? info : ""; }
+const uint8_t *sqs_first(void) { return first; }
 
 void sqs_close(void)
 {

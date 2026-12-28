@@ -2201,6 +2201,22 @@ static void any_news(void)
 	}
 }
 
+static int32_t la7(double v) { return (int32_t)lround(v * 1e7); }
+static void deep_heard(const char *call, float x, float y)	// a station that a DM-32UV on the cable hears by packet is there
+{
+	double la, lo;
+	char info[80];
+	sea3d_from(x, y, &la, &lo);
+	snprintf(info, sizeof(info), "!%02d%05.2fS/%03d%05.2fEs045/006Fishing", (int)-la, (-la - (int)-la) * 60, (int)lo, (lo - (int)lo) * 60);
+	pk_frame_t f = { .command = true, .control = PK_UI, .pid = AX25_PID_NONE, .info = (const uint8_t *)info, .len = (uint16_t)strlen(info) };
+	ax25_addr_parse(call, strlen(call), &f.src);
+	ax25_addr_parse("APZTDK", 6, &f.dst);
+	app_lock();
+	dm_heard_aprs(&f);
+	app_unlock();
+	run(100);
+}
+
 // With --shake-apps the apps are in it: the start screen, each app's tabs, and the DM-32UV's cable doing what cables do
 static bool apps_mode;
 // The DM-32UV hears a picture from now on
@@ -2218,7 +2234,7 @@ static void on_air(int mode, const uint8_t *rgb, int lines)	// what the radio he
 static void any_app(void)
 {
 	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
-	switch (rnd(69)) {
+	switch (rnd(77)) {
 	case 0: case 1: apps_open(); break;
 	case 2: ui_app(&app_radio); break;
 	case 3: ui_app(&app_maps); break;
@@ -2311,6 +2327,38 @@ static void any_app(void)
 	case 65: case 66: sim_roll = (float)rnd(4) * 90; sim_pitch = (float)rnd(3) * 45; break;
 	case 67: sim_room = (size_t)(rnd(4) ? 24 : rnd(16)) << 20; break;
 	case 68: deep_close(); break;
+	case 69: case 70: case 71: case 72: case 73: {	// something of the radio's is on that map, or just off it: made, gone to, or picked from its list
+		static uint16_t made;
+		static bool cable;		// (a DM-32UV has heard nobody before its app was first opened)
+		cable |= dm32_app_up();
+		double la, lo;
+		char at[80];
+		sea3d_from((float)rnd(9000) - 4500, (float)rnd(9000) - 4500, &la, &lo);
+		const int32_t a = la7(la), o = la7(lo);
+		snprintf(at, sizeof(at), "!%02d%05.2fS/%03d%05.2fE%c%03d/%03dx", (int)-la, (-la - (int)-la) * 60, (int)lo, (lo - (int)lo) * 60, rnd(2) ? 's' : '-',
+			 (int)rnd(361), (int)rnd(40));
+		switch (rnd(12)) {
+		case 0: case 1: case 2: made = navigate_mark_at(a, o, rnd(2) ? "SPOT" : ""); break;
+		case 3: case 4: heard(who[rnd(4)], at, -100 + (int)rnd(60), TL_L_FSK38K); break;
+		case 5: case 6: if (cable) deep_heard(who[rnd(4)], (float)rnd(9000) - 4500, (float)rnd(9000) - 4500); break;
+		case 7: if (made) scr_map_wpt(made); break;
+		case 8: if (made) navigate_goto_wpt(made); else navigate_goto_point(a, o, "THERE"); break;
+		case 9: scr_map_spot(a, o, rnd(2) ? "There" : ""); break;
+		case 10: rnd(2) ? scr_map_station(who[rnd(4)]) : scr_map_heard(rnd(3) ? who[rnd(4)] : NULL, 0); break;
+		default: {
+			dm_pt_t *p = malloc(60 * sizeof(*p));
+			for (int i = 0; i < 60; i++)
+				p[i] = (dm_pt_t){ a + (int32_t)rnd(200000), o + (int32_t)rnd(200000), 851000000u + 10u * (uint32_t)i, 2, !rnd(9) };
+			scr_map_day(p, rnd(5) ? 60 : 0, "The DM-32's track", "Some day");
+			break;
+		}
+		}
+		run(200);
+		break;
+	}
+	case 74: navigate_stop(); dm_heard_clear(); break;
+	case 75: P4.map_show ^= (uint8_t)(1u << rnd(6)); break;
+	case 76: sea3d_prefer(1u << 31 | (uint32_t)rnd(6) << 16 | (uint32_t)rnd(4) << 8 | rnd(256)); break;
 	case 44: case 45: ui_app(&app_tides); ui_tab((int)rnd(3)); break;
 	case 48: case 49: case 50: ui_app(&app_web); break;
 	case 51: case 52: case 53: case 54: {	// a page that something led to, whether the browser is up or not
@@ -3089,6 +3137,239 @@ static bool deep_rests(int ms)		// it is open, has all its squares and has come 
 	return still >= 8;
 }
 static void test_deep_keys(void);
+// What else of the radio's is on it: waypoints, stations and photos, their cards, the way to where you're going; and how much taller than
+// it is the ground is drawn
+enum { IN3D_ = 40, D_GUIDE = IN3D_ + 5, D_CLOSE, D_MSG, D_GO, D_MORE, D_DAY = IN3D_ + 17, D_DAY_OFF, D_NEARER };	// (map.c's buttons there)
+static void deep_wpt(const char *name, float x, float y)
+{
+	double la, lo;
+	sea3d_from(x, y, &la, &lo);
+	CHECK(navigate_mark_at(la7(la), la7(lo), name));
+	run(1200);
+}
+static char wn_[NAV_NAME_LEN + 1];
+static nav_wpt_t wn_w;
+static bool wn_take(const nav_wpt_t *w, void *c)
+{
+	if (wn_[0] && strcmp(w->name, wn_))
+		return true;
+	wn_w = *w;
+	*(int *)c += 1;
+	return true;
+}
+static int wpts_named(const char *name)		// how many are called that (NULL: how many there are); wn_w is the last of them
+{
+	int n = 0;
+	snprintf(wn_, sizeof(wn_), "%s", name ? name : "");
+	navigate_wpt_each(wn_take, &n);
+	return n;
+}
+static void deep_from(float x, float y, float dist, float yaw, float tilt)
+{
+	const rl_cam_t c = { x, y, -60, dist, yaw, tilt, 0, 0 };
+	sea3d_follow(false);
+	sea3d_cam(&c);
+	CHECK(deep_rests(9000));
+}
+static bool deep_tap(float x, float y)		// what is there on the water, looked at with it in the middle: held sideways there isn't much of it over a card
+{
+	float sx, sy;
+	bool behind;
+	deep_from(x, y, 2600, 0.35f, 0.9f);
+	if (!sea3d_glass(x, y, &sx, &sy, &behind) || behind)
+		return false;
+	tap((int)sx, (int)sy);
+	run(700);
+	return true;
+}
+static void test_deep_marks(void)
+{
+	nav_view_t v;
+	double la, lo;
+	char info[80], b[64];
+	int x, y;
+	const uint8_t shown = P4.map_show;
+	const rl_cam_t was = *sea3d_where();
+	// a place in metres without the long sums is where those have it, all over the map
+	float worst = 0, ring[3];
+	CHECK(sea3d_ring(sqs_first(), SQS_FIRST, ring));
+	for (int k = 0; k < 3000; k++) {
+		const float r = fabsf(ring[2]);
+		sea3d_from(ring[0] + (float)((k * 7919) % 2000 - 1000) / 1000 * r, ring[1] + (float)((k * 104729) % 2000 - 1000) / 1000 * r, &la, &lo);
+		float a, c, d, e;
+		CHECK(deep_spot(la7(la), la7(lo), &a, &c));
+		sea3d_spot(la7(la) / 1e7, la7(lo) / 1e7, &d, &e);
+		worst = fmaxf(worst, hypotf(a - d, c - e));
+	}
+	if (say)
+		printf("(places in metres: %.3f m off at most)\n", (double)worst);
+	CHECK(worst < 0.2f);
+	float sx, sy;
+	bool behind;
+	CHECK(!deep_spot(-392010000, 1755600000, &sx, &sy) && !deep_glass(-392010000, 1755600000, &sx, &sy, &behind));
+	// waypoints and a station near you
+	P4.map_show |= MAPS_WAYPOINTS | MAPS_STATIONS;
+	deep_wpt("REEF", -1700, -700);
+	deep_wpt("SNAPPER", -2900, -600);
+	deep_wpt("HOLE", -2500, -1500);
+	sea3d_from(-1450, -1500, &la, &lo);
+	snprintf(info, sizeof(info), "!%02d%05.2fS/%03d%05.2fE-On the water", (int)-la, (-la - (int)-la) * 60, (int)lo, (lo - (int)lo) * 60);
+	heard("ZL2TDK-7", info, -96, TL_L_FSK38K);
+	deep_from(-1700, -1150, 3400, 0.35f, 0.9f);
+	CHECK(inked(RGB(20, 40, 160)) > 300 && inked(RGB(214, 104, 0)) > 200);
+	shot("cf_deep_marks");
+	// one is tapped: its card says how deep it is there, and it comes closer
+	CHECK(deep_tap(-1700, -700) && ui_find(D_NEARER, 0, &x, &y) && ui_find(D_GO, 0, &x, &y) && !ui_find(D_MSG, 0, &x, &y));
+	sea3d_depth(-1700, -700, b, sizeof(b));
+	CHECK(strstr(b, "deep") || strstr(b, "above"));
+	CHECK(deep_rests(9000));
+	shot("cg_deep_waypoint");
+	const float dist = sea3d_where()->dist;
+	press(D_NEARER, 0);
+	CHECK(deep_rests(9000) && sea3d_where()->dist < dist * 0.5f && hypotf(sea3d_where()->x + 1700, sea3d_where()->y + 700) < 12);
+	CHECK(ui_find(D_NEARER, 0, &x, &y));
+	shot("ch_deep_closer");
+	// it is gone to: how far and which way is along the top, a line goes there, and the map is on you again
+	press(D_GO, 0);
+	run(1200);
+	navigate_view(&v);
+	CHECK(v.target.kind == NAV_TARGET_WPT && !strcmp(v.target.name, "REEF") && ui_find(D_GUIDE, 0, &x, &y) && !ui_find(D_NEARER, 0, &x, &y));
+	CHECK(sea3d_follows() && deep_rests(12000));
+	deep_from(-2050, -850, 2300, 0.35f, 0.9f);
+	const int way_ = inked(RGB(255, 96, 230));
+	CHECK(way_ > 100);
+	shot("ci_deep_way");
+	navigate_stop();
+	run(1500);
+	CHECK(!ui_find(D_GUIDE, 0, &x, &y) && inked(RGB(255, 96, 230)) < 20);
+	// the station: its card has a message for it. Another tap, on the sea floor, closes that and says how deep it is there
+	CHECK(deep_tap(-1450, -1500) && ui_find(D_MSG, 0, &x, &y));
+	shot("cj_deep_station");
+	press(D_CLOSE, 0);
+	run(300);
+	CHECK(!ui_find(D_MSG, 0, &x, &y));
+	// one that a DM-32UV hears: where it has been too, while it is picked
+	dm_heard_clear();
+	for (int k = 0; k < 4; k++)
+		deep_heard("ZL3DEF-7", -2900 + 180.0f * (float)k, -1700 + 60.0f * (float)k);
+	CHECK(dm_heard_count(NULL) == 1 && deep_tap(-2360, -1520) && ui_find(D_MSG, 0, &x, &y) && ui_find(D_MORE, 0, &x, &y));
+	CHECK(inked(RGB(70, 210, 120)) > 60);
+	shot("cj_deep_heard");
+	dm_heard_clear();
+	run(1300);
+	CHECK(!ui_find(D_MSG, 0, &x, &y));
+	CHECK(deep_rests(9000) && deep_tap(-2050, -1500) && ui_find(8, 0, &x, &y) && ui_find(11, 0, &x, &y) && ui_find(12, 0, &x, &y));
+	CHECK(deep_rests(9000));
+	shot("ck_deep_spot");
+	// a waypoint is made of that place
+	const int many = wpts_named(NULL);
+	press(12, 0);
+	run(1500);
+	CHECK(wpts_named(NULL) == many + 1 && !ui_find(12, 0, &x, &y));
+	// ... and it is gone to
+	CHECK(deep_rests(9000) && deep_tap(-2350, -1700) && ui_find(11, 0, &x, &y));
+	press(11, 0);
+	run(1500);
+	navigate_view(&v);
+	CHECK(v.target.kind == NAV_TARGET_POINT && !strcmp(v.target.name, "MAP") && sea3d_follows());
+	navigate_stop();
+	run(1200);
+	// one that is picked from its list opens here, for this is the map that was chosen; and one that isn't on it on the flat one
+	CHECK(wpts_named("SNAPPER") == 1);
+	sea3d_follow(true);
+	run(500);
+	press(O_TAB, 0);
+	run(300);
+	scr_map_wpt(wn_w.number);
+	run(300);
+	CHECK(deep_rests(12000) && !strcmp(map_layer_name(), "Sea floor in 3D") && ui_find(D_NEARER, 0, &x, &y));
+	CHECK(hypotf(sea3d_where()->x + 2900, sea3d_where()->y + 600) < 20 && sea3d_where()->dist < 1000);
+	shot("cl_deep_from_list");
+	// ... and so it does when the map has to be opened first, with a fix that it would go to
+	CHECK(wpts_named("REEF") == 1);
+	press(O_TAB, 0);
+	run(200);
+	sea3d_follow(true);
+	deep_close();
+	run(300);
+	CHECK(deep_state() == DEEP_OFF);
+	scr_map_wpt(wn_w.number);
+	run(300);
+	CHECK(deep_rests(12000) && ui_find(D_NEARER, 0, &x, &y) && hypotf(sea3d_where()->x + 1700, sea3d_where()->y + 700) < 20 && !sea3d_follows());
+	scr_map_wpt(1);
+	run(500);
+	CHECK(strcmp(map_layer_name(), "Sea floor in 3D") && ui_find(D_MORE - IN3D_, 0, &x, &y));
+	// (one made a moment ago has its card too)
+	press(O_TAB, 0);
+	run(300);
+	CHECK(navigate_mark_at(-392000000, 1755650000, "NEW"));
+	for (int t = 0; t < 3000 && !wpts_named("NEW"); t += 24)
+		run(24);
+	CHECK(wpts_named("NEW") == 1);
+	scr_map_wpt(wn_w.number);
+	run(300);
+	CHECK(ui_find(D_MORE - IN3D_, 0, &x, &y));
+	press(M_DEEP_, -1);
+	CHECK(deep_rests(9000));
+	sea3d_from(-2100, -1000, &la, &lo);
+	scr_map_spot(la7(la), la7(lo), "DM-32");
+	run(300);
+	CHECK(deep_rests(12000) && !strcmp(map_layer_name(), "Sea floor in 3D") && ui_find(8, 0, &x, &y) && ui_find(12, 0, &x, &y));
+	shot("cm_deep_named_spot");
+	press(7, 0);
+	run(300);
+	// its menu: what there is to go to, what is on it, how it is drawn; and the ground twice as tall as before, or as tall as it is
+	deep_from(-1200, 300, 5200, 0.35f, 1.1f);
+	press(1, -1);
+	CHECK(ui_find(10002, 7, &x, &y) && !ui_find(10002, 8, &x, &y));
+	shot("cn_deep_menu");
+	press(10002, 4);				// (the waypoints)
+	run(300);
+	CHECK(!(P4.map_show & MAPS_WAYPOINTS));
+	press(1, -1);
+	press(10002, 4);
+	run(300);
+	CHECK(P4.map_show & MAPS_WAYPOINTS);
+	for (int k = 0; k < 2; k++) {
+		press(1, -1);
+		press(10002, 7);
+		run(200);
+		CHECK(ui_find(10002, 8, &x, &y) && !ui_find(10002, 9, &x, &y));
+		if (!k)
+			shot("co_deep_how");
+		press(10002, 7);
+		run(200);
+		CHECK(ui_find(10002, 4, &x, &y) && !ui_find(10002, 5, &x, &y));
+		if (!k)
+			shot("cp_deep_stretch");
+		press(10002, k ? 2 : 4);
+		CHECK(deep_rests(9000));
+		if (!k) {
+			CHECK(fabsf(sea3d_where()->z + 150) < 1 && (sea3d_prefs() >> 16 & 7) == 4);
+			shot("cq_deep_tall");
+		}
+	}
+	CHECK(fabsf(sea3d_where()->z + 60) < 1 && !(sea3d_prefs() >> 16 & 7));
+	// how high the sea is, from the tides the P4 works out itself: at one of their places that place's own
+	{
+		const int slipper = tide_find("Slipper Island");
+		tide_turn_t t[4];
+		float h;
+		bool up;
+		const uint32_t now = app_time();
+		const int n = tide_turns(slipper, now - 8 * 3600, now + 8 * 3600, t, 4);
+		int i = 0;
+		while (i + 2 < n && t[i + 1].t <= now)
+			i++;
+		CHECK(n > 1 && t[i].t <= now && t[i + 1].t > now);
+		sea3d_spot(tide_place(slipper)->lat / 1e7, tide_place(slipper)->lon / 1e7, &sx, &sy);
+		CHECK(s3_radio.sea(sx, sy, &h, &up) && fabsf(h - tide_between(&t[i], &t[i + 1], now)) < 0.02f && up == t[i + 1].high);
+	}
+	P4.map_show = shown;
+	sea3d_follow(false);
+	sea3d_cam(&was);
+	CHECK(deep_rests(9000));
+}
 static void test_deep(void)
 {
 	static uint16_t was[LCD_W * LCD_H];
@@ -3205,32 +3486,36 @@ static void test_deep(void)
 			sea3d_from(-2600 + 10.0f * (float)i, -900 + 220 * sinf((float)i * 0.12f), &a, &b);
 			p[i] = (dm_pt_t){ (int32_t)(a * 1e7), (int32_t)(b * 1e7), 851000000u + 10u * (uint32_t)i, 2, i == 0 || i == 40 };
 		}
-		const rl_cam_t from = *sea3d_where();
-		sea3d_track(NULL, NULL, 0);
 		sea3d_follow(true);
 		CHECK(deep_rests(9000));
+		sea3d_follow(false);
+		run(200);
+		const rl_cam_t from = *sea3d_where();
 		const int trail = s3_trail;
 		scr_map_day(p, 80, "The DM-32's track", "Sun 20 Dec");
 		run(600);
-		whole();
-		CHECK(strcmp(map_layer_name(), "Sea floor in 3D") && inked(RGB(255, 214, 40)) > 800);
-		shot("cd_dm32_day_flat");
-		press(M_DEEP_, -1);
-		CHECK(deep_rests(9000) && s3_trail > trail + 200);
+		CHECK(!strcmp(map_layer_name(), "Sea floor in 3D") && deep_rests(9000) && s3_trail > trail + 200);
+		CHECK(ui_find(D_DAY, 0, &x, &y) && ui_find(D_DAY_OFF, 0, &x, &y));
 		shot("ce_deep_dm32_day");
 		press(1, -1);
 		press(10002, 0);
 		press(10002, 0);
 		run(600);
-		press(18, -1);
+		press(17, -1);			// (its plate: all of it)
+		run(600);
+		whole();
+		CHECK(strcmp(map_layer_name(), "Sea floor in 3D") && inked(RGB(255, 214, 40)) > 800);
+		shot("cd_dm32_day_flat");
 		press(M_DEEP_, -1);
-		CHECK(deep_rests(9000));
-		sea3d_follow(true);
-		CHECK(deep_rests(9000) && s3_trail <= trail + 50);
+		CHECK(deep_rests(9000) && ui_find(D_DAY_OFF, 0, &x, &y));
+		press(D_DAY_OFF, 0);
+		run(300);
+		CHECK(!ui_find(D_DAY, 0, &x, &y));
 		sea3d_follow(false);
 		sea3d_cam(&from);
-		CHECK(deep_rests(9000));
+		CHECK(deep_rests(9000) && s3_trail <= trail + 50);
 	}
+	test_deep_marks();
 	test_deep_keys();
 	// held on its side it is drawn that way, and the other screens upright
 	P4.calibrated = false;
@@ -6156,7 +6441,10 @@ static void test_deep_keys(void)		// (from the 3D map's own test, which has it o
 	int x, y;
 	sim_kb_on(true);
 	run(200);
-	CHECK(d_way == D_RIGHT && deep_rests(9000) && none_marked());
+	CHECK(d_way == D_RIGHT);
+	sea3d_follow(false);
+	sea3d_cam(&(rl_cam_t){ -2300, -1100, -300, 1500, 0.2f, 0.9f, 0, 0 });
+	CHECK(deep_rests(9000) && none_marked());
 	// the arrows go over the ground: ahead, whichever way it faces, and to the right of that
 	hit('n');
 	run(800);
@@ -6213,9 +6501,38 @@ static void test_deep_keys(void)		// (from the 3D map's own test, which has it o
 	run(300);
 	CHECK(ui_find(8, -1, &x, &y));
 	shot("cb_deep_keys_depth");
+	CHECK(marked(8, 0));			// (what can be done with it: the arrows go along that, and Esc puts it away)
+	hit(K_RIGHT);
+	CHECK(marked(11, 0));
 	hit(KB_ESC);
 	run(60);
-	CHECK(!ui_find(8, -1, &x, &y) && ui_top() == &scr_map);
+	CHECK(!ui_find(8, -1, &x, &y) && ui_top() == &scr_map && none_marked());
+	// M makes a waypoint of what is in the middle; then that is what is there: Enter picks it, and G goes to it
+	{
+		const uint8_t shown = P4.map_show;
+		const int many = wpts_named(NULL);
+		nav_view_t v;
+		P4.map_show |= MAPS_WAYPOINTS;
+		hit('m');
+		run(1500);
+		CHECK(wpts_named(NULL) == many + 1 && !ui_find(8, -1, &x, &y));
+		hit(K_ENTER);
+		run(300);
+		CHECK(marked(D_GO, 0) && ui_find(D_NEARER, 0, &x, &y));
+		hit(KB_ESC);
+		run(60);
+		CHECK(!ui_find(D_GO, 0, &x, &y) && ui_top() == &scr_map && none_marked());
+		CHECK(deep_rests(6000));
+		hit('g');
+		run(1200);
+		navigate_view(&v);
+		CHECK(v.target.kind == NAV_TARGET_WPT && ui_find(D_GUIDE, 0, &x, &y));
+		navigate_stop();
+		run(1200);
+		sea3d_follow(false);
+		P4.map_show = shown;
+		CHECK(deep_rests(6000));
+	}
 	key_down(K_LEFT, true);			// (held while the sheet comes up, let go of under it)
 	run(100);
 	hit('l');

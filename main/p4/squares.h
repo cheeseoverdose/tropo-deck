@@ -3,8 +3,8 @@
 //
 // The 3D sea floor's map on the card (docs/maps.md): maps/sea3d/, with squares.ix, which says where each square is, squares-1.bin and so
 // on, which have them (sqpack.h), scene.bin, what goes over the ground (sea3d.h), and info.txt, whose first line is what it is called.
-// All of this waits for the card, so it is for the task that reads the squares (deep.c), one call at a time. Only sqs_there and sqs_info
-// are for anybody
+// All of this waits for the card, so it is for the task that reads the squares (deep.c), one call at a time. Only sqs_there, sqs_info and
+// sqs_first are for anybody
 #ifndef SQUARES_H
 #define SQUARES_H
 
@@ -13,6 +13,8 @@
 bool sqs_look(const char *root);	// is there such a map on the card in the slot? root: the card's own folder, NULL: no card
 bool sqs_there(void);			// ... what the last look found
 const char *sqs_info(void);		// ... and what that map is called, or ""
+#define SQS_FIRST 64
+const uint8_t *sqs_first(void);		// ... and the first SQS_FIRST bytes of its scene.bin: 0 if there are none
 bool sqs_open(void);			// reads squares.ix. False: it can't be read, or there isn't the memory for it
 void sqs_close(void);			// ... and all that took is given back
 void sqs_corner(float *x, float *y);	// the map's south-west corner, metres from its middle

@@ -6,6 +6,7 @@
 #include "sea3d.h"
 #include "squares.h"
 #include "tcache.h"
+#include "tidecalc.h"
 #include "navigate/navigate.h"
 #include <math.h>
 #include <stdatomic.h>
@@ -187,9 +188,198 @@ static void no_fix(void)
 	ui_toast(!here(&v) ? (G.present ? "Waiting for a GPS fix" : "No GPS found") : "You're off this map");
 }
 static bool finger(void) { return hw_touch_waiting(); }
-void map_other(void);			// map.c: the sheet of the maps there are
+// map.c: the sheet of the maps there are; and what else of the radio's is on this one, which draws it with the flat map's own (s3_radio_t)
+void map_other(void);
+void map_over3d(bool still);
+bool map_tapped3d(float x, float y);
+int map_card3d(void);
+void map_draw_card3d(bool close);
+int map_top3d(bool draw, int *wide);
+int map_rows3d(mitem_t *it);
+void map_row3d(int i);
+void map_place3d(int32_t lat, int32_t lon, const char *name, bool go);
+static void place(float x, float y, const char *name, bool go)
+{
+	double lat, lon;
+	sea3d_from(x, y, &lat, &lon);
+	map_place3d((int32_t)lround(lat * 1e7), (int32_t)lround(lon * 1e7), name, go);
+}
 static bool keep_prefs;
 static void changed(void) { keep_prefs = true; }
+
+// How high the sea is now, from the tides worked out for these (tidecalc.c), each by how near it is: they are all on the open coast. One up a
+// harbour or a river has a tide of its own, later and higher or lower
+static const char *const coast[] = { "Port Jackson", "Port Charles", "Coromandel Harbour - Whanganui Island", "Huruhi Harbour", "Tryphena - Great Barrier Island",
+				     "Slipper Island", "Moturiki Island", "Moutohora Island - Whale Island" };
+#define COAST	((int)(sizeof(coast) / sizeof(*coast)))
+#define SPAN	(14 * 3600u)
+static EXT_BSS struct { int place, n, at; float x, y; tide_turn_t turn[8]; } shore[COAST];
+static bool sea(float x, float y, float *h, bool *rising)
+{
+	static bool found;
+	const uint32_t t = app_time();
+	if (!t)
+		return false;
+	for (int k = 0; k < COAST && !found; k++) {
+		const tide_place_t *p = tide_place(shore[k].place = tide_find(coast[k]));
+		if (p)
+			sea3d_spot(p->lat / 1e7, p->lon / 1e7, &shore[k].x, &shore[k].y);
+	}
+	found = true;
+	float sum = 0, all = 0, nearest = 1e30f;
+	for (int k = 0; k < COAST; k++) {
+		if (shore[k].place < 0)
+			continue;
+		int i = shore[k].at;			// (between which two of its turns it is now: it is mostly where it was)
+		if (i + 1 >= shore[k].n || t < shore[k].turn[i].t || t >= shore[k].turn[i + 1].t) {
+			for (int again = 0; again < 2; again++) {
+				if (again)
+					shore[k].n = tide_turns(shore[k].place, t - SPAN, t + SPAN, shore[k].turn, (int)(sizeof(shore[k].turn) / sizeof(shore[k].turn[0])));
+				for (i = 0; i + 1 < shore[k].n && !(t >= shore[k].turn[i].t && t < shore[k].turn[i + 1].t); i++)
+					;
+				if (i + 1 < shore[k].n)
+					break;
+			}
+			if (i + 1 >= shore[k].n)
+				continue;
+			shore[k].at = i;
+		}
+		const tide_turn_t *const a = &shore[k].turn[i];
+		const float dx = (x - shore[k].x) / 1000, dy = (y - shore[k].y) / 1000, d = dx * dx + dy * dy + 1, w = 1 / (d * d);
+		sum += w;
+		all += w * tide_between(a, a + 1, t);
+		if (d < nearest) {
+			nearest = d;
+			*rising = a[1].high;
+		}
+	}
+	if (sum <= 0)
+		return false;
+	*h = all / sum;
+	return true;
+}
+
+// A place in metres, for what is drawn again with every picture: sea3d_spot's sums are long ones for a processor that has no doubles. They
+// are done once for five by five places all over the map, and what lies between those comes from the polynomial through them, right to a
+// few centimetres (test_deep)
+#define NODES	5
+static struct { int32_t lat, lon; float high, wide, over[NODES], x[NODES][NODES], y[NODES][NODES]; } net;
+static const float node[NODES] = { -0.95105652f, -0.58778525f, 0, 0.58778525f, 0.95105652f };
+static void net_make(void)
+{
+	float ring[3] = { 0, 0, 100000 };
+	double lat, lon;
+	(void)sea3d_ring(scene, S3_FIRST, ring);
+	sea3d_from(ring[0], ring[1], &lat, &lon);
+	net.lat = (int32_t)lround(lat * 1e7);
+	net.lon = (int32_t)lround(lon * 1e7);
+	net.high = 1.15f * fabsf(ring[2]) / 110900 * 1e7f;	// half of it, each way
+	net.wide = 1.15f * fabsf(ring[2]) / (float)(111300 * cos(lat * 0.017453292519943295)) * 1e7f;
+	for (int i = 0; i < NODES; i++) {
+		float k = 1;
+		for (int j = 0; j < NODES; j++) {
+			k *= j == i ? 1 : node[i] - node[j];
+			sea3d_spot((net.lat + (double)(node[i] * net.high)) / 1e7, (net.lon + (double)(node[j] * net.wide)) / 1e7, &net.x[i][j], &net.y[i][j]);
+		}
+		net.over[i] = 1 / k;
+	}
+}
+static void through(float u, float p[NODES])	// how much of each node there is at u
+{
+	for (int i = 0; i < NODES; i++) {
+		float k = net.over[i];
+		for (int j = 0; j < NODES; j++)
+			k *= j == i ? 1 : u - node[j];
+		p[i] = k;
+	}
+}
+bool deep_spot(int32_t lat, int32_t lon, float *x, float *y)	// false: it is off the map
+{
+	const float u = (float)((int64_t)lat - net.lat) / net.high, v = (float)((int64_t)lon - net.lon) / net.wide;
+	float a[NODES], b[NODES], X = 0, Y = 0;
+	if (!(fabsf(u) <= 1 && fabsf(v) <= 1))
+		return false;
+	through(u, a);
+	through(v, b);
+	for (int i = 0; i < NODES; i++)
+		for (int j = 0; j < NODES; j++) {
+			X += a[i] * b[j] * net.x[i][j];
+			Y += a[i] * b[j] * net.y[i][j];
+		}
+	*x = X;
+	*y = Y;
+	return true;
+}
+static void anywhere(const int32_t at[2], float p[2])	// ... or on it or off it: where somebody is going to
+{
+	static int32_t was[2];
+	static float then[2];
+	if (deep_spot(at[0], at[1], &p[0], &p[1]))
+		return;
+	if (was[0] != at[0] || was[1] != at[1]) {
+		memcpy(was, at, sizeof(was));
+		sea3d_spot(at[0] / 1e7, at[1] / 1e7, &then[0], &then[1]);
+	}
+	memcpy(p, then, sizeof(then));
+}
+bool deep_glass(int32_t lat, int32_t lon, float *x, float *y, bool *behind)
+{
+	float X, Y;
+	return deep_spot(lat, lon, &X, &Y) && sea3d_glass(X, Y, x, y, behind);
+}
+void deep_stalk(int32_t lat, int32_t lon, uint16_t c)
+{
+	float x, y;
+	if (deep_spot(lat, lon, &x, &y))
+		sea3d_stalk(x, y, c);
+}
+void deep_leg(const int32_t from[2], const int32_t to[2], bool dashed, uint16_t c)
+{
+	float a[2], b[2];
+	if (from)
+		anywhere(from, a);
+	anywhere(to, b);
+	sea3d_leg(from ? a : NULL, b, dashed, c);
+}
+void deep_depth(int32_t lat, int32_t lon, char *b, size_t n)
+{
+	float x, y;
+	*b = 0;
+	if (deep_spot(lat, lon, &x, &y))
+		sea3d_depth(x, y, b, n);
+}
+void deep_near(int32_t lat, int32_t lon)
+{
+	float x, y;
+	if (deep_spot(lat, lon, &x, &y))
+		sea3d_near(x, y);
+}
+void deep_see(const int32_t a[2], const int32_t b[2])
+{
+	float p[2], q[2];
+	anywhere(a, p);
+	anywhere(b, q);
+	sea3d_see(p[0], p[1], q[0], q[1]);
+}
+void deep_spot_card(int32_t lat, int32_t lon, const char *name)
+{
+	float x, y;
+	if (deep_spot(lat, lon, &x, &y))
+		sea3d_pick(x, y, name);
+}
+void deep_follow(void)
+{
+	if (sea3d_has_me())
+		sea3d_follow(true);
+}
+bool deep_covers(int32_t lat, int32_t lon)
+{
+	float ring[3], x, y;
+	if (!deep_there() || !sea3d_ring(sqs_first(), SQS_FIRST, ring))
+		return false;
+	sea3d_spot(lat / 1e7, lon / 1e7, &x, &y);
+	return sea3d_within(ring, x, y);
+}
 
 static void take_down(void)
 {
@@ -233,13 +423,16 @@ static const char *put_up(void)		// NULL: it is up; else what was the matter
 		sqs_key(k, &l, &i, &j);
 		rl_has(r, l, i, j, true);
 	}
-	s3_radio = (s3_radio_t){ .ground = ground, .now = now, .no_fix = no_fix, .start = other_core, .finish = finish, .waiting = finger, .other = map_other, .changed = changed };
+	s3_radio = (s3_radio_t){ .ground = ground, .now = now, .no_fix = no_fix, .start = other_core, .finish = finish, .waiting = finger, .other = map_other, .changed = changed,
+				.sea = sea, .over = map_over3d, .tapped = map_tapped3d, .card = map_card3d, .draw_card = map_draw_card3d, .top = map_top3d,
+				.rows = map_rows3d, .row = map_row3d, .place = place };
 #ifdef ESP_PLATFORM
 	if (!ground_h)
 		s3_radio.start = NULL;	// (then one core draws all of it)
 #endif
 	if (!sea3d_start(r, scene, n))
 		return "Its file of names and lines (scene.bin) is of another kind";
+	net_make();
 	uint32_t p;
 	if (hw_kv_get("sea3d", &p, sizeof(p)))
 		sea3d_prefer(p);

@@ -131,6 +131,7 @@ typedef struct {
 } dm_mark_t;
 #define DM_MARKS_MAX 120
 int dm_heard_marks(dm_mark_t *m, int max);
+uint32_t dm_heard_serial(void);		// moves when one of them is heard, moves or goes
 int dm_heard_way(const char *call, int kind, int32_t (*at)[2], int max);	// where it has been
 bool dm_heard_lines(const char *call, int kind, const nav_view_t *v, char *line, size_t n, char *more, size_t m);	// what the map says of it
 void dm_heard_page(const char *call, int kind);

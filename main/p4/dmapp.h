@@ -67,7 +67,6 @@ void dm_pkt_want(void);			// ... look at that again (dmpkt.c)
 void dm_heard_frame(const pk_frame_t *f);	// with the lock held: each frame of another station,
 void dm_heard_aprs(const pk_frame_t *f);	// ... and before that each that may be APRS
 void dm_heard_clear(void);
-uint32_t dm_heard_serial(void);
 int dm_heard_count(int *placed);	// placed: how many of them have said where they are
 void dm_heard_open(void);
 

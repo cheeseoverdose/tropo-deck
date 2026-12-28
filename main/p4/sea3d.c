@@ -18,12 +18,12 @@
 static float farthest = 16500.0f, bound[3] = { 0, 75, 4700 };	// (the map says: s3_more_t)
 
 // What is written and drawn over the ground, in each of the colours the ground can be in (relief.c: rl_dark, rl_bright, rl_sharp): names,
-// those of waters, the reserve's, soundings, what goes round a letter, the shore, the reserve's edge, and where you've been
-typedef struct { const char *name; const rl_hues_t *ground; uint16_t ink, water, closed, sound, edge, shore, red, track; } hue_t;
+// those of waters, the reserve's, soundings, what goes round a letter, the shore, the reserve's edge, where you've been, and the way to where you're going
+typedef struct { const char *name; const rl_hues_t *ground; uint16_t ink, water, closed, sound, edge, shore, red, track, way; } hue_t;
 static const hue_t hues[3] = {
-	{ "Dark", &rl_dark, RGB(255, 255, 255), RGB(140, 203, 255), RGB(255, 106, 106), RGB(235, 240, 245), 0, RGB(230, 242, 250), RGB(255, 70, 70), RGB(255, 178, 41) },
-	{ "Bright", &rl_bright, RGB(14, 34, 94), RGB(11, 74, 158), RGB(200, 16, 16), RGB(14, 34, 94), RGB(255, 255, 247), RGB(20, 46, 100), RGB(200, 16, 16), RGB(204, 26, 122) },
-	{ "High contrast", &rl_sharp, 0, RGB(0, 42, 122), RGB(208, 0, 0), 0, RGB(255, 255, 255), 0, RGB(220, 0, 0), RGB(189, 0, 107) } };
+	{ "Dark", &rl_dark, RGB(255, 255, 255), RGB(140, 203, 255), RGB(255, 106, 106), RGB(235, 240, 245), 0, RGB(230, 242, 250), RGB(255, 70, 70), RGB(255, 178, 41), RGB(255, 96, 230) },
+	{ "Bright", &rl_bright, RGB(14, 34, 94), RGB(11, 74, 158), RGB(200, 16, 16), RGB(14, 34, 94), RGB(255, 255, 247), RGB(20, 46, 100), RGB(200, 16, 16), RGB(204, 26, 122), RGB(100, 0, 190) },
+	{ "High contrast", &rl_sharp, 0, RGB(0, 42, 122), RGB(208, 0, 0), 0, RGB(255, 255, 255), 0, RGB(220, 0, 0), RGB(189, 0, 107), RGB(110, 0, 200) } };
 static int hue;					// which of them
 #define WHITE	(hues[hue].ink)
 #define WATER	(hues[hue].water)
@@ -69,6 +69,11 @@ static ball_t *bunches;				// ... and round every sixteen of them that follow on
 // PACE: how many pictures a second it manages, in a corner
 enum { SHOW_LINES = 1, SHOW_SPOTS = 2, SHOW_NAMES = 4, SHOW_RESERVE = 8, SHOW_BED = 16, SHOW_SHADE = 32, SHOW_TRACK = 64, SHOW_PACE = 128 };
 static uint8_t show = 255;
+// How much taller than it is the ground is drawn: a sea floor falls so gently that at its own height most of it looks flat. Twice,
+// until something else is picked (sea3d_prefs keeps which of them). None is more than what the pieces of lines allow for (ball_of)
+static const float stretches[5] = { 2, 1, 1.5f, 3, 5 };
+static int taller;
+#define TALL	(stretches[taller])
 
 static void lay(void)
 {
@@ -205,7 +210,7 @@ bool sea3d_start(rl_t *r, const uint8_t *b, size_t n)
 	nspot = (int)h->spots;
 	R = r;
 	if (nsite)
-		cam = (rl_cam_t){ site[0].x, site[0].y, -120, site[0].dist, site[0].yaw, site[0].tilt, 0, 0 };
+		cam = (rl_cam_t){ site[0].x, site[0].y, -60 * TALL, site[0].dist, site[0].yaw, site[0].tilt, 0, 0 };
 	if (!cut_lines())
 		return false;
 	gather();
@@ -218,7 +223,7 @@ bool sea3d_start(rl_t *r, const uint8_t *b, size_t n)
 	base = calloc((size_t)nname + 1, sizeof(*base));
 	base_sure = calloc((size_t)nname + 1, 1);
 	lay();
-	V = (rl_view_t){ .way = -1, .stretch = r->v.stretch };		// nothing yet
+	V = (rl_view_t){ .way = -1, .stretch = TALL };		// nothing yet
 	return half[0] && half[1] && half_z[0] && half_z[1] && canvas && canvas_z && base && base_sure;
 }
 
@@ -283,7 +288,7 @@ static bool hit(float x, float y, float p[3])	// the ground under it, as last dr
 {
 	if (V.way != way || !rl_hit(&V, x, y, p))
 		return false;
-	p[2] *= V.stretch;
+	p[2] *= TALL;
 	return true;
 }
 typedef struct { float x, y, z; } spot_t;
@@ -319,7 +324,7 @@ static bool clear_of_it(void)			// whether the eye is clear of the ground under 
 {
 	float h;
 	aim();
-	return !rl_height(R, A.eye[0], A.eye[1], &h) || A.eye[2] > h * V.stretch + fmaxf(4, cam.dist * 0.03f);
+	return !rl_height(R, A.eye[0], A.eye[1], &h) || A.eye[2] > h * TALL + fmaxf(4, cam.dist * 0.03f);
 }
 static void limit(void)
 {
@@ -438,23 +443,26 @@ static void whole(void)
 {
 	// (all of the place that was gone to last: Mayor Island, with a map that names no places)
 	const s3_place_t *q = nsite ? &site[at_site] : NULL;
-	rl_cam_t c = { q ? q->x : 150, q ? q->y : -350, -60 * V.stretch, q ? q->dist : 13200, q ? q->yaw : 0.42f, q ? q->tilt : 0.80f, 0, 0 };
+	rl_cam_t c = { q ? q->x : 150, q ? q->y : -350, -60 * TALL, q ? q->dist : 13200, q ? q->yaw : 0.42f, q ? q->tilt : 0.80f, 0, 0 };
 	if (at_wreck >= 0 && at_wreck < nname) {	// (or the wreck that was)
 		const s3_name_t *n = &name[at_wreck];
 		const wreck_t *k = wreck_of(n);
 		float h;
 		if (!rl_height(R, n->x, n->y, &h))
 			h = -10;
-		c = (rl_cam_t){ n->x, n->y, clampf(h, -60, 0) * V.stretch, k ? k->dist : 1200, k ? k->yaw : 0.4f, k ? k->tilt : 0.95f, 0, 0 };
+		c = (rl_cam_t){ n->x, n->y, clampf(h, -60, 0) * TALL, k ? k->dist : 1200, k ? k->yaw : 0.4f, k ? k->tilt : 0.95f, 0, 0 };
 	}
 	travel(&c);
 }
 
 // ---- The tide, and where you are ------------------------------------------------------------------------------------
 typedef struct { float h; bool known, rising; } water_t;
-static water_t water(void)			// over chart datum: a cosine from one high or low to the next
+static water_t water(float x, float y)		// over chart datum, there: a cosine from one high or low to the next
 {
 	static int was;				// where in the list it was the last time: it is there again, or one on
+	water_t of = { MEAN, true, false };
+	if (s3_radio.sea && s3_radio.sea(x, y, &of.h, &of.rising))
+		return of;
 	const uint32_t t = s3_radio.now ? s3_radio.now() : 0;
 	for (int n = 1; n < ntide && t; n++) {
 		const int i = 1 + (was + n - 1) % (ntide - 1);
@@ -509,17 +517,27 @@ void sea3d_from(float x, float y, double *lat, double *lon)	// (the same sums th
 	*lat = la;
 	*lon = lo;
 }
-bool sea3d_covers(float x, float y)
+bool sea3d_within(const float ring[3], float x, float y)
 {
-	const float dx = x - bound[0], dy = y - bound[1];
-	return bound[2] < 0 ? fabsf(dx) <= -bound[2] && fabsf(dy) <= -bound[2] : dx * dx + dy * dy <= bound[2] * bound[2];
+	const float dx = x - ring[0], dy = y - ring[1];
+	return ring[2] < 0 ? fabsf(dx) <= -ring[2] && fabsf(dy) <= -ring[2] : dx * dx + dy * dy <= ring[2] * ring[2];
+}
+bool sea3d_covers(float x, float y) { return sea3d_within(bound, x, y); }
+bool sea3d_ring(const void *scene, size_t n, float ring[3])
+{
+	const s3_head_t *h = scene;
+	const s3_more_t *more = (const void *)((const uint8_t *)scene + sizeof(*h));
+	if (n < S3_FIRST || memcmp(h->magic, "TR3D", 4) || h->version != 2)
+		return false;
+	memcpy(ring, more->ring, sizeof(more->ring));
+	return true;
 }
 
 // At sea you are on the water as it is now, chart datum and the tide; ashore on the ground as the laser measured it. The GPS's own
 // height isn't used: it is often out by more than a bay is deep
 static void settle(void)
 {
-	me.w = water();
+	me.w = water(me.x, me.y);
 	me.floor = s3_radio.ground && s3_radio.ground(me.x, me.y, &me.h, &me.kind);
 	me.ashore = me.floor && me.h > me.w.h;
 	me.z = me.ashore ? me.h : me.w.h;
@@ -533,7 +551,7 @@ static void reckon(void)
 	me.x = me.fx + me.vx * on + me.ox * off;
 	me.y = me.fy + me.vy * on + me.oy * off;
 }
-static struct { bool on; float x, y, h; int kind; const s3_name_t *n; } pick;
+static struct { bool on, known; float x, y, h; int kind; const s3_name_t *n; char name[32]; } pick;	// known: somebody has measured there
 static bool card;				// the card about you is up
 void sea3d_me(bool on, double lat, double lon, float course, float knots, bool moving)
 {
@@ -850,18 +868,24 @@ const rl_cam_t *sea3d_where(void) { return &cam; }
 
 // ---- Names and numbers ----------------------------------------------------------------------------------------------
 typedef struct { float a, b, c, d; } area_t;
-static EXT_BSS area_t taken[190];
+#define TAKEN 280
+static EXT_BSS area_t taken[TAKEN];
 static int ntaken;
 static bool room(float a, float b, float c, float d)
 {
 	for (int i = 0; i < ntaken; i++)
 		if (a < taken[i].c && c > taken[i].a && b < taken[i].d && d > taken[i].b)
 			return false;
-	if (ntaken < 190)
+	if (ntaken < TAKEN)
 		taken[ntaken++] = (area_t){ a, b, c, d };
 	return true;
 }
-static void keep_off(int a, int b, int c, int d) { taken[ntaken++] = (area_t){ (float)a, (float)b, (float)c, (float)d }; }	// (the first few of them)
+static void keep_off(int a, int b, int c, int d)
+{
+	if (ntaken < TAKEN)
+		taken[ntaken++] = (area_t){ (float)a, (float)b, (float)c, (float)d };
+}
+void sea3d_keep(int x0, int y0, int x1, int y1) { keep_off(x0 - M.x, y0 - M.y, x1 - M.x, y1 - M.y); }
 // Text on the picture, black round its letters. The smallest letters have no long vowels, and the others lack some: those are a
 // plain vowel with a line drawn over it. draw false: only how wide it is
 static int said(const font_t *f, int x, int y, const char *s, uint16_t c, bool draw)
@@ -1102,14 +1126,150 @@ static void draw_me(void)
 		d_tri(q[face[i][0]][0], q[face[i][0]][1], q[face[i][1]][0], q[face[i][1]][1], q[face[i][2]][0], q[face[i][2]][1], i < 2 && hue ? RGB(8, 34, 100) : tone[i]);
 }
 
+// ---- What else of the radio's is on it: s3_radio.over -------------------------------------------------------------------
+static float sea;				// the water that stands on: as it is now in the middle of the view
+static float stands(float x, float y)
+{
+	float h;
+	return R && rl_height(R, x, y, &h) && h > sea ? h : sea;
+}
+bool sea3d_glass(float x, float y, float *sx, float *sy, bool *behind)
+{
+	float w;
+	const float dx = x - V.eye[0], dy = y - V.eye[1];
+	if (dx * dx + dy * dy > V.end * V.end || !on_screen(x, y, stands(x, y), sx, sy, &w) || rl_fades(&V, w) > 0.6f || *sx < -170 || *sy < -60 ||
+	    *sx > (float)M.w + 60 || *sy > (float)M.h + 100)
+		return false;
+	*behind = !seen(*sx, *sy - 2, w);
+	*sx += (float)M.x;
+	*sy += (float)M.y;
+	return true;
+}
+void sea3d_stalk(float x, float y, uint16_t c)
+{
+	float h, ax, ay, bx, by, w;
+	if (!R || !rl_height(R, x, y, &h) || h >= sea || !on_screen(x, y, sea, &ax, &ay, &w) || !on_screen(x, y, h, &bx, &by, &w) || hypotf(bx - ax, by - ay) < 16)
+		return;
+	mark(ax, ay, bx, by, 6, RGB(255, 255, 255));
+	d_disc((float)M.x + bx, (float)M.y + by, 7, RGB(255, 255, 255));
+	mark(ax, ay, bx, by, 3, c);
+	d_disc((float)M.x + bx, (float)M.y + by, 4.5f, c);
+}
+// Its ends are cut off where they come too close to the eye, or farther off than the ground goes, and then where the picture ends; and of
+// what is left only the pieces are drawn that no ground is in front of
+void sea3d_leg(const float *from, const float *to, bool dashed, uint16_t c)
+{
+	const float you[2] = { me.x, me.y };
+	if (!from && !me.on)
+		return;
+	float p[2][3], t0 = 0, t1 = 1;
+	for (int i = 0; i < 2; i++) {
+		const float *q = i ? to : from ? from : you, d[3] = { q[0] - V.eye[0], q[1] - V.eye[1], sea * V.stretch - V.eye[2] };
+		p[i][0] = d[0] * V.right[0] + d[1] * V.right[1];
+		p[i][1] = d[0] * V.up[0] + d[1] * V.up[1] + d[2] * V.up[2];
+		p[i][2] = d[0] * V.fwd[0] + d[1] * V.fwd[1] + d[2] * V.fwd[2];
+	}
+	const float along = p[1][2] - p[0][2];
+	for (int k = 0; k < 2; k++) {			// (k 0: no nearer than this, 1: no farther than that)
+		const float at = k ? 0.95f * V.end : fmaxf(4, 0.03f * cam.dist), a = k ? at - p[0][2] : p[0][2] - at, b = k ? at - p[1][2] : p[1][2] - at;
+		if (a < 0 && b < 0)
+			return;
+		if (a < 0)
+			t0 = fmaxf(t0, (at - p[0][2]) / along);
+		else if (b < 0)
+			t1 = fminf(t1, (at - p[0][2]) / along);
+	}
+	if (t0 >= t1)
+		return;
+	float g[2][3];					// on the glass, and one over how far off
+	for (int i = 0; i < 2; i++) {
+		const float t = i ? t1 : t0, w = p[0][2] + along * t;
+		g[i][0] = V.cx + V.f * (p[0][0] + (p[1][0] - p[0][0]) * t) / w;
+		g[i][1] = V.cy - V.f * (p[0][1] + (p[1][1] - p[0][1]) * t) / w;
+		g[i][2] = 1 / w;
+	}
+	const float dx = g[1][0] - g[0][0], dy = g[1][1] - g[0][1], len = hypotf(dx, dy);
+	float s0 = 0, s1 = 1;
+	if (len < 2)
+		return;
+	for (int k = 0; k < 4; k++) {			// (its left, right, top and foot)
+		const float d = k < 2 ? dx : dy, at = k < 2 ? g[0][0] : g[0][1], end = k == 0 ? -20 : k == 1 ? (float)M.w + 20 : k == 2 ? -20 : (float)M.h + 20;
+		const float over = (k & 1 ? end - at : at - end), by = k & 1 ? -d : d;	// (how far inside its start is, and what it gains on the way)
+		if (over < 0 && over + by < 0)
+			return;
+		if (over < 0)
+			s0 = fmaxf(s0, -over / by);
+		else if (over + by < 0)
+			s1 = fminf(s1, -over / by);
+	}
+	const float on = dashed ? 18 : 24, step = dashed ? 32 : 24;
+	for (int pass = 0; pass < 2; pass++)
+		for (float t = floorf(s0 * len / step) * step; t < s1 * len; t += step) {
+			const float a = fmaxf(t, s0 * len) / len, b = fminf(t + on, s1 * len) / len, m = (a + b) / 2;
+			if (b > a && seen(g[0][0] + dx * m, g[0][1] + dy * m - 1, 1 / (g[0][2] + (g[1][2] - g[0][2]) * m)))
+				mark(g[0][0] + dx * a, g[0][1] + dy * a, g[0][0] + dx * b, g[0][1] + dy * b, pass ? 5 : 9, !pass ? EDGE : c ? c : hues[hue].way);
+		}
+}
+void sea3d_depth(float x, float y, char *b, size_t n)
+{
+	float h;
+	int kind;
+	*b = 0;
+	if (!s3_radio.ground || !s3_radio.ground(x, y, &h, &kind))
+		return;
+	if (h > HIGH)
+		snprintf(b, n, "%.0f m above the sea", (double)(h - MEAN));
+	else if (S3_ESTIMATE(kind))
+		snprintf(b, n, h > 0 ? "Dries about %.0f m: an estimate" : "About %.0f m deep: an estimate", (double)fabsf(h));
+	else
+		snprintf(b, n, h > 0 ? "Dries %.1f m at low tide" : kind == S3_SWATH || kind == S3_LANE ? "%.0f m deep on the chart" : "%.1f m deep on the chart", (double)fabsf(h));
+}
+static void closer(float x, float y, float h)
+{
+	rl_cam_t to = cam;
+	to.x = x;
+	to.y = y;
+	to.z = h * TALL;
+	to.dist = clampf(cam.dist * 0.4f, 60, 900);
+	to.tilt = fmaxf(cam.tilt, 1.02f);
+	follow = seek = false;
+	fly(&to, 1100);
+}
+void sea3d_near(float x, float y)
+{
+	float h;
+	closer(x, y, R && rl_height(R, x, y, &h) ? h : 0);
+}
+void sea3d_see(float x0, float y0, float x1, float y1)
+{
+	const bool up = way == D_UP;			// (the card is at its foot, or sideways at its left: that much of it is left)
+	const float across = fmaxf(fabsf(x1 - x0) / (float)(M.w - 180 - (up ? 0 : LCD_W)), fabsf(y1 - y0) / (float)(M.h - (up ? 420 : 130)));	// metres to a dot
+	const rl_cam_t to = { (x0 + x1) / 2, (y0 + y1) / 2, -30 * TALL, clampf(across * FOCAL * 1.1f, 400, farthest), 0, 0.5f, cam.lift, cam.side };
+	follow = seek = false;
+	pick.on = false;
+	sea3d_cam(&to);
+}
+void sea3d_pick(float x, float y, const char *what)
+{
+	pick.x = x;
+	pick.y = y;
+	pick.n = NULL;
+	pick.h = 0;
+	pick.kind = 0;
+	pick.known = s3_radio.ground && s3_radio.ground(x, y, &pick.h, &pick.kind);
+	pick.on = true;
+	snprintf(pick.name, sizeof(pick.name), "%s", what ? what : "");
+	ui_dirty();
+}
+
 // ---- The card at the bottom -------------------------------------------------------------------------------------------
-enum { M_LAYERS = 1, M_IN, M_OUT, M_ME, M_NORTH, M_FLAT, M_CLOSE, M_NEAR, M_FOLLOW, M_PANEL };
+enum { M_LAYERS = 1, M_IN, M_OUT, M_ME, M_NORTH, M_FLAT, M_CLOSE, M_NEAR, M_FOLLOW, M_PANEL, M_HERE, M_MARK };
 static void fmt_m(char *b, size_t n, float v) { snprintf(b, n, "%.1f m", (double)v); }
 static void fmt_tide(char *b, size_t n, const water_t *w)
 {
 	snprintf(b, n, "tide %s%.1f m%s", w->h < 0 ? T_MINUS : "", (double)fabsf(w->h), !w->known ? " (its mean)" : w->rising ? " and rising" : " and falling");
 }
-typedef struct { char title[40], big[24], what[44], line[3][80]; bool warn[3], closed, button; const char *press; int id; } info_t;
+typedef struct { char title[40], big[24], what[44], line[3][80]; bool warn[3], closed; const char *press[3]; int id[3], buttons; } info_t;
 
 // Where a depth came from, in words: a ship's by the survey whose box it lies in (the first there is), which says how good it is
 static const char *whence(float x, float y, int kind, const char *const *from, int n)
@@ -1130,12 +1290,14 @@ static bool about(info_t *t)
 	int n = 0;
 	memset(t, 0, sizeof(*t));
 	if (pick.on) {
-		const water_t w = water();
-		if (!(pick.n && pick.n->kind == 'p') && s3_radio.ground)
-			s3_radio.ground(pick.x, pick.y, &pick.h, &pick.kind);	// (a finer square may have come)
-		if (pick.n)
-			snprintf(t->title, sizeof(t->title), "%s", pick.n->name);
-		if (pick.h > HIGH) {
+		const water_t w = water(pick.x, pick.y);
+		if (!(pick.n && pick.n->kind == 'p') && s3_radio.ground && s3_radio.ground(pick.x, pick.y, &pick.h, &pick.kind))
+			pick.known = true;			// (a finer square may have come)
+		snprintf(t->title, sizeof(t->title), "%s", pick.n ? pick.n->name : pick.name);
+		if (!pick.known) {
+			snprintf(t->big, sizeof(t->big), "No depth");
+			snprintf(t->line[n++], sizeof(t->line[0]), "Nobody has measured here in these surveys");
+		} else if (pick.h > HIGH) {
 			fmt_m(t->big, sizeof(t->big), pick.h - MEAN);
 			snprintf(t->what, sizeof(t->what), pick.kind == S3_LAKE ? "the lake, over the sea" : "above the sea");
 		} else if (S3_ESTIMATE(pick.kind)) {		// an estimate from a coarse grid: not told to the decimetre
@@ -1159,12 +1321,17 @@ static bool about(info_t *t)
 		}
 		if (pick.n && pick.n->stands > 0)
 			snprintf(t->line[n++], sizeof(t->line[0]), "Stands %.0f m above the ground round it", (double)pick.n->stands);
-		if (n < 3)
+		if (n < 3 && pick.known)
 			snprintf(t->line[n++], sizeof(t->line[0]), "%s", pick.n && !pick.n->known ? "Called after the nearest place" : whence(pick.x, pick.y, pick.kind, from, (int)(sizeof(from) / sizeof(from[0]))));
 		t->closed = pick.h < HIGH && in_reserve(pick.x, pick.y);
-		t->button = true;
-		t->press = "Go closer";
-		t->id = M_NEAR;
+		t->press[t->buttons] = "Go closer";
+		t->id[t->buttons++] = M_NEAR;
+		if (s3_radio.place) {
+			t->press[t->buttons] = "Go here";
+			t->id[t->buttons++] = M_HERE;
+			t->press[t->buttons] = "Mark it";
+			t->id[t->buttons++] = M_MARK;
+		}
 		return true;
 	}
 	if (!card || !me.on)
@@ -1196,14 +1363,15 @@ static bool about(info_t *t)
 	}
 	if (me.moving)
 		snprintf(t->line[n++], sizeof(t->line[0]), "%.0f knots, heading %03d" DEG, (double)me.knots, (int)lroundf(me.course * 180 / PI + 360) % 360);
-	t->button = !follow;
-	t->press = "Follow me";
-	t->id = M_FOLLOW;
+	if (!follow) {
+		t->press[0] = "Follow me";
+		t->id[t->buttons++] = M_FOLLOW;
+	}
 	return true;
 }
 static int tall_of(const info_t *t)
 {
-	int h = 84 + (t->title[0] ? 40 : 0) + (t->closed ? 32 : 0) + (t->button ? 80 : 8);
+	int h = 84 + (t->title[0] ? 40 : 0) + (t->closed ? 32 : 0) + (t->buttons ? 80 : 8);
 	for (int i = 0; i < 3; i++)
 		h += t->line[i][0] ? 31 : 0;
 	return h;
@@ -1231,8 +1399,9 @@ static void draw_card(const info_t *t, int x, int y, int w, int h)
 		d_text(&f28, x + 24, cy - 2, "Marine reserve: no fishing", RGB(255, 106, 106));
 		cy += 32;
 	}
-	if (t->button)
-		ui_button(t->id, 0, x + 16, cy + 6, w - 32, 62, IC_NONE, t->press, B_MAIN, false);
+	const int bw = (w - 32 - 12 * (t->buttons - 1)) / (t->buttons ? t->buttons : 1);
+	for (int i = 0; i < t->buttons; i++)
+		ui_button(t->id[i], 0, x + 16 + i * (bw + 12), cy + 6, bw, 62, IC_NONE, t->press[i], i ? B_PLAIN : B_MAIN, false);
 	ui_zone(M_CLOSE, 0, x + w - 84, y, 84, 76, 0);
 }
 
@@ -1332,6 +1501,7 @@ static struct { bool on; int k; } job;
 // What the next picture shows. Only between pictures: the other core reads it all through the one it is at
 static void shows(void)
 {
+	R->v.stretch = TALL;
 	R->show = (uint8_t)((show & SHOW_LINES ? RL_LINES : 0) | (show & SHOW_RESERVE ? RL_RESERVE : 0) | (show & SHOW_BED ? RL_BED : 0) | (show & SHOW_SHADE ? RL_SHADE : 0));
 }
 static void job_start(void)
@@ -1359,12 +1529,21 @@ static void stop_ahead(void)			// the picture ahead isn't wanted any more
 	job_finish();
 }
 
+// How high the card is: that of something else of the radio's (theirs), or the map's own, which is in t then. 0: there is none
+static int card_tall(info_t *t, bool *theirs)
+{
+	const int h = s3_radio.card ? s3_radio.card() : 0;
+	*theirs = h > 0;
+	return h > 0 ? h : about(t) ? tall_of(t) : 0;
+}
 // Where the middle of the view belongs: over the card, or sideways between the card and the buttons
 static void middle(float *lift, float *side)
 {
 	info_t t;
-	const bool up = about(&t);
-	*lift = up && way == D_UP ? fminf(0.55f, (float)(tall_of(&t) + 22) / (float)M.h) : 0;
+	bool theirs;
+	const int h = card_tall(&t, &theirs);
+	const bool up = h > 0;
+	*lift = up && way == D_UP ? fminf(0.55f, (float)(h + 22) / (float)M.h) : 0;
 	*side = up && way != D_UP ? (float)(M.left + LCD_W - 12 + M.w - M.right - 104) / (float)M.w - 1 : 0;
 }
 // The radio has been turned since this page was last laid out: it is laid out again, and looks at the same place from as far off
@@ -1478,7 +1657,7 @@ static void track_cut(void)			// its pieces again, from its points: no more of t
 }
 static void track_lay(void)			// its heights again, on the water as it is now and on the ground as it is known now
 {
-	trk.sea = water().h;
+	trk.sea = water(cam.x, cam.y).h;
 	for (int i = 0; i < trk.n; i++)
 		trk.p[3 * i + 2] = track_height(trk.p[3 * i], trk.p[3 * i + 1]);
 	for (int k = 0; k < trk.pieces; k++)
@@ -1494,7 +1673,7 @@ void sea3d_track(const float *xy, const uint8_t *fresh, int n)
 		n = TRACK_MOST;
 	}
 	trk.n = trk.pieces = 0;
-	trk.sea = water().h;
+	trk.sea = water(cam.x, cam.y).h;
 	trk.stale = R && R->missing;		// (found now from the squares there are: again when the ones still wanted have come)
 	if (n > 0 && track_room(n))
 		for (int i = 0; i < n && track_put(xy[2 * i], xy[2 * i + 1], fresh[i]); i++)
@@ -1609,7 +1788,7 @@ static void map_ready(scr_t *s)
 		V = R->v;
 		// (while squares are still coming, not for every picture that has a few more of them: once every square is here, and
 		// meanwhile no more than every second and a half)
-		if (trk.n && (show & SHOW_TRACK) && (fabsf(water().h - trk.sea) > 0.03f || (trk.stale && (!R->missing || hw_ms() - trk.laid > 1500u)))) {
+		if (trk.n && (show & SHOW_TRACK) && (fabsf(water(cam.x, cam.y).h - trk.sea) > 0.03f || (trk.stale && (!R->missing || hw_ms() - trk.laid > 1500u)))) {
 			track_lay();
 			trk.stale = R->missing != 0;
 		}
@@ -1637,8 +1816,10 @@ static void map_draw(scr_t *s)
 		d_fill(M.x, M.y, M.w, M.h, R->sky);
 	// The card is along the foot of the map, and what is on the map keeps above it; sideways it has the corner at the left
 	info_t t;
-	const bool up = about(&t), side = way != D_UP;
-	const int h = up ? tall_of(&t) : 0, cx = M.left + 12, cy = M.h - 14 - h, cw = LCD_W - 24, bottom = side || !up ? M.h : cy - 8;
+	bool theirs;
+	const int h = card_tall(&t, &theirs);
+	const bool up = h > 0, side = way != D_UP;
+	const int cx = M.left + 12, cy = M.h - 14 - h, cw = LCD_W - 24, bottom = side || !up ? M.h : cy - 8;
 	const int bx = M.w - M.right - 96, by = bottom - 14, foot = up ? cy - 8 : M.h, right = bx - 24;
 	ntaken = 0;
 	if (side) {
@@ -1657,6 +1838,13 @@ static void map_draw(scr_t *s)
 		if (show & SHOW_PACE)
 			keep_off(0, foot - 78, 190, foot - 46);
 	}
+	int top_wide = 0;
+	const int top = s3_radio.top ? s3_radio.top(false, &top_wide) : 0;
+	if (top)
+		keep_off(M.left, 0, M.left + 12 + top_wide + 8, top + 8);
+	sea = water(cam.x, cam.y).h;
+	if (s3_radio.over)
+		s3_radio.over(!moving);
 	if (me.on) {
 		float x, y, w;
 		if (on_screen(me.x, me.y, me.z, &x, &y, &w))
@@ -1672,8 +1860,12 @@ static void map_draw(scr_t *s)
 		draw_pace(M.left + 18, foot - 72, moving);
 	if (th_night)
 		d_redden(M.x, M.y, M.w, M.h, false);
-	if (up)
+	if (theirs)
+		s3_radio.draw_card(false);
+	else if (up)
 		draw_card(&t, M.x + cx, M.y + cy, cw, h);
+	if (top)
+		s3_radio.top(true, &top_wide);
 	const int nx = side ? bx - 96 : bx, ny = side ? 14 : 14 + 96, fx = side ? bx - 192 : bx, fy = side ? 14 : 14 + 192;
 	knob(M_LAYERS, bx, 14, IC_LAYERS, false);
 	knob(M_NORTH, nx, ny, IC_NONE, false);
@@ -1694,6 +1886,10 @@ static void tapped(float x, float y)
 {
 	const s3_name_t *near = NULL;
 	float best = 42 * 42, h[3];
+	if (s3_radio.tapped && s3_radio.tapped(x + (float)M.x, y + (float)M.y)) {
+		pick.on = false;
+		return;
+	}
 	for (int i = 0; i < nshown; i++) {
 		const float d = (shown[i].x - x) * (shown[i].x - x) * 0.3f + (shown[i].y - y) * (shown[i].y - y);
 		if (d < best && shown[i].n->kind != 'x') {
@@ -1711,16 +1907,20 @@ static void tapped(float x, float y)
 	pick.x = h[0];
 	pick.y = h[1];
 	pick.n = near;
-	pick.on = s3_radio.ground && s3_radio.ground(h[0], h[1], &pick.h, &pick.kind);
+	pick.name[0] = 0;
+	pick.on = pick.known = s3_radio.ground && s3_radio.ground(h[0], h[1], &pick.h, &pick.kind);
 	if (pick.on && near && near->kind == 'p')
 		pick.h = -near->depth;
 	if (!pick.on)
 		ui_toast("Nobody has measured there");
 }
 
-static const uint8_t layer[6] = { SHOW_BED, SHOW_SHADE, SHOW_LINES, SHOW_SPOTS, SHOW_NAMES, SHOW_RESERVE };	// the menu's rows, from the top
-enum { L_TRACK = 6, L_HUE, L_GO, L_WRECKS, L_PACE, L_OTHER, L_ALL };	// ... and what the rows after those do; the last is above them all
-static uint8_t row[L_ALL];			// which each row is, as the sheet has them
+static void changed(void)			// what it shows
+{
+	if (s3_radio.changed)
+		s3_radio.changed();
+	ui_dirty();
+}
 
 // Your track's own sheet: whether it is on the map, and its days, the newest first. A day tapped is deleted, once that is meant
 #define DAYS	(MENU_MAX - 2)
@@ -1801,32 +2001,67 @@ static void sunk(int i, void *c)			// to one of its wrecks
 	follow = seek = false;
 	whole();
 }
-static void changed(void)			// what it shows
+// How the ground is drawn: a sheet of its own, under the menu
+static const uint8_t layer[6] = { SHOW_BED, SHOW_SHADE, SHOW_LINES, SHOW_SPOTS, SHOW_NAMES, SHOW_RESERVE };	// its rows, from the top
+enum { H_HUE = 6, H_TALL, H_PACE, H_ALL };	// ... and what the ones after those are
+static void tall_done(int i, void *c)
 {
-	if (s3_radio.changed)
-		s3_radio.changed();
-	ui_dirty();
+	const float was = TALL;
+	(void)c;
+	static const uint8_t which[5] = { 1, 2, 0, 3, 4 };	// (the sheet has them by their size)
+	taller = which[i];
+	cam.z *= TALL / was;
+	run.how = RUN_NOT;
+	limit();
+	drawn_ok = false;
+	changed();
 }
-static void layers_done(int i, void *c)
+static void tall_menu(void)
+{
+	const mitem_t it[] = { { IC_MOUNTAIN, "As it is", "Most of the sea floor looks flat", taller == 1 ? MI_ON : 0 }, { IC_MOUNTAIN, "1.5 times", NULL, taller == 2 ? MI_ON : 0 },
+			       { IC_MOUNTAIN, "2 times", NULL, taller == 0 ? MI_ON : 0 }, { IC_MOUNTAIN, "3 times", NULL, taller == 3 ? MI_ON : 0 }, { IC_MOUNTAIN, "5 times", NULL, taller == 4 ? MI_ON : 0 } };
+	ui_menu("Depth stretch", "How much taller than it is the ground is drawn. The depths it says stay as they are.", it, 5, tall_done, NULL);
+}
+static void how_done(int i, void *c)
+{
+	(void)c;
+	if (i == H_TALL) {
+		tall_menu();
+		return;
+	}
+	if (i == H_HUE) {			// the next of the colours
+		hue = (hue + 1) % 3;
+		rl_colours(R, hues[hue].ground);
+	} else {
+		show ^= i == H_PACE ? SHOW_PACE : layer[i];
+	}
+	drawn_ok = false;
+	changed();
+}
+static void how_menu(void)
+{
+	static char colours[32], tall[32];
+	snprintf(colours, sizeof(colours), "Colours: %s", hues[hue].name);
+	snprintf(tall, sizeof(tall), taller == 1 ? "Depth stretch: none" : "Depth stretch: %g times", (double)TALL);
+	// (sideways the sheet has two columns and no height to spare: the lines' own note is left off there)
+	const mitem_t it[H_ALL] = { { IC_LAYERS, "Seabed colours", NULL, show & SHOW_BED ? MI_ON : 0 }, { IC_SUN, "Seabed shading", NULL, show & SHOW_SHADE ? MI_ON : 0 },
+				    { IC_MOUNTAIN, "Depth lines", way == D_UP ? "Every 10 m; fewer past 100 m" : NULL, show & SHOW_LINES ? MI_ON : 0 },
+				    { IC_WAVES, "Spot depths", NULL, show & SHOW_SPOTS ? MI_ON : 0 }, { IC_PIN, "Names", NULL, show & SHOW_NAMES ? MI_ON : 0 },
+				    { IC_WARN, "No-fishing area", NULL, show & SHOW_RESERVE ? MI_ON : 0 }, { IC_SUN, colours, NULL, MI_LINE }, { IC_MOUNTAIN, tall, NULL, 0 },
+				    { IC_CLOCK, "How fast it draws", NULL, show & SHOW_PACE ? MI_ON : 0 } };
+	ui_menu(way != D_UP ? NULL : "How it is drawn", NULL, it, H_ALL, how_done, NULL);
+}
+
+// What there is to go to, what else is on it, and how it is drawn
+enum { L_OTHER, L_GO, L_WRECKS, L_TRACK, L_HOW, L_THEIRS };	// what a row does; from the last one on it is one of the radio's own switches
+static uint8_t row[MENU_MAX];			// which each row is, as the sheet has them
+static void menu_done(int i, void *c)
 {
 	(void)c;
 	i = row[i];
 	if (i == L_OTHER) {
 		s3_radio.other();
-		return;
-	}
-	if (i == L_TRACK && s3_radio.days) {
-		track_menu();
-		return;
-	}
-	if (i == L_HUE) {			// the next of the colours
-		hue = (hue + 1) % 3;
-		rl_colours(R, hues[hue].ground);
-		drawn_ok = false;
-		changed();
-		return;
-	}
-	if (i == L_GO) {			// where to: the places the map names, or the whole of the one there is
+	} else if (i == L_GO) {			// where to: the places the map names, or the whole of the one there is
 		static EXT_BSS mitem_t to[MENU_MAX];
 		const int n = nsite < MENU_MAX ? nsite : MENU_MAX;
 		for (int k = 0; k < n; k++)
@@ -1835,9 +2070,7 @@ static void layers_done(int i, void *c)
 			ui_menu("Go to", NULL, to, n, went, NULL);
 		else
 			went(0, NULL);
-		return;
-	}
-	if (i == L_WRECKS) {
+	} else if (i == L_WRECKS) {
 		static EXT_BSS mitem_t to[MENU_MAX];
 		static EXT_BSS char what[MENU_MAX][sizeof(name[0].name)];
 		int at[MENU_MAX];
@@ -1848,12 +2081,48 @@ static void layers_done(int i, void *c)
 			to[k] = (mitem_t){ IC_FLAG, what[k], w ? w->says : name[at[k]].second[0] ? name[at[k]].second : NULL, at[k] == at_wreck ? MI_ON : 0 };
 		}
 		ui_menu("Wrecks", NULL, to, n, sunk, NULL);
-		return;
+	} else if (i == L_HOW) {
+		how_menu();
+	} else if (i >= L_THEIRS) {
+		s3_radio.row(i - L_THEIRS);
+	} else if (s3_radio.days) {
+		track_menu();
+	} else {
+		show ^= SHOW_TRACK;
+		trk.stale = true;
+		drawn_ok = false;
+		changed();
 	}
-	show ^= i == L_TRACK ? SHOW_TRACK : i == L_PACE ? SHOW_PACE : layer[i];
-	trk.stale |= i == L_TRACK;
-	drawn_ok = false;
-	changed();
+}
+static void menu(void)
+{
+	mitem_t it[MENU_MAX];
+	int n = 0, at[1];
+	if (s3_radio.other) {
+		row[n] = L_OTHER;
+		it[n++] = (mitem_t){ IC_MAP, "Another map", way == D_UP ? "Topo, photos, or the flat sea floor" : NULL, 0 };
+	}
+	row[n] = L_GO;
+	it[n++] = (mitem_t){ IC_GOTO, nsite > 1 ? "Go to" : "Show the whole place", NULL, n ? MI_LINE : 0 };
+	if (wrecks(at, 1)) {			// (only where there are any)
+		row[n] = L_WRECKS;
+		it[n++] = (mitem_t){ IC_FLAG, "Wrecks", NULL, 0 };
+	}
+	const int first = n, theirs = s3_radio.rows ? s3_radio.rows(it + n) : 0;
+	for (int k = 0; k < theirs; k++)
+		row[n++] = (uint8_t)(L_THEIRS + k);
+	row[n] = L_TRACK;
+	it[n++] = (mitem_t){ IC_ROUTE, "My track", NULL, !s3_radio.days && (show & SHOW_TRACK) ? MI_ON : 0 };
+	it[first].flags |= MI_LINE;
+	row[n] = L_HOW;
+	it[n++] = (mitem_t){ IC_LAYERS, "How it is drawn", way == D_UP ? "Colours, depth lines, names, stretch" : NULL, MI_LINE };
+	ui_menu("What the map shows", NULL, it, n, menu_done, NULL);
+}
+static void put_away(void)			// whichever card is up
+{
+	pick.on = false;
+	if (s3_radio.draw_card)
+		s3_radio.draw_card(true);
 }
 static void map_tap(scr_t *s, int id, int arg)
 {
@@ -1862,33 +2131,7 @@ static void map_tap(scr_t *s, int id, int arg)
 	rl_cam_t to = cam;
 	aim();
 	switch (id) {
-	case M_LAYERS: {
-		// (sideways the sheet has two columns and no height to spare: the lines' own note is left off there, and with more than eight
-		// rows the sheet's title too, which leaves it all but a few dots of its five rows a column)
-		static char colours[32];
-		int at[1];
-		snprintf(colours, sizeof(colours), "Colours: %s", hues[hue].name);
-		const mitem_t it[] = { { IC_LAYERS, "Seabed colours", NULL, show & SHOW_BED ? MI_ON : 0 }, { IC_SUN, "Seabed shading", NULL, show & SHOW_SHADE ? MI_ON : 0 },
-				       { IC_MOUNTAIN, "Depth lines", way == D_UP ? "Every 10 m; fewer past 100 m" : NULL, show & SHOW_LINES ? MI_ON : 0 },
-				       { IC_WAVES, "Spot depths", NULL, show & SHOW_SPOTS ? MI_ON : 0 }, { IC_PIN, "Names", NULL, show & SHOW_NAMES ? MI_ON : 0 },
-				       { IC_WARN, "No-fishing area", NULL, show & SHOW_RESERVE ? MI_ON : 0 }, { IC_ROUTE, "My track", NULL, !s3_radio.days && (show & SHOW_TRACK) ? MI_ON : 0 }, { IC_SUN, colours, NULL, 0 },
-				       { IC_MAP, nsite > 1 ? "Go to" : "Show the whole place", NULL, 0 }, { IC_FLAG, "Wrecks", NULL, 0 }, { IC_CLOCK, "How fast it draws", NULL, show & SHOW_PACE ? MI_ON : 0 },
-				       { IC_MAP, "Another map", way == D_UP ? "Topo, photos, or the flat sea floor" : NULL, 0 } };
-		mitem_t is[L_ALL];		// (the track's row only where a track is kept, the wrecks' where there are any)
-		int n = 0;
-		for (int q = s3_radio.other ? -1 : 0; q < L_OTHER; q++) {
-			const int k = q < 0 ? L_OTHER : q;
-			if (k == L_WRECKS && !wrecks(at, 1))
-				continue;
-			row[n] = (uint8_t)k;
-			is[n] = it[k];
-			if (q == 0 && n)
-				is[n].flags |= MI_LINE;
-			n++;
-		}
-		ui_menu(way != D_UP && n > 8 ? NULL : "What the map shows", NULL, is, n, layers_done, NULL);
-		break;
-	}
+	case M_LAYERS: menu(); break;
 	case M_IN: zoom(0.55f, A.cx, A.cy); break;
 	case M_OUT: zoom(1.8f, A.cx, A.cy); break;
 	case M_NORTH:
@@ -1911,7 +2154,7 @@ static void map_tap(scr_t *s, int id, int arg)
 			touched();
 			break;
 		}
-		pick.on = false;
+		put_away();
 		if (!me.on) {
 			seek = true;
 			if (s3_radio.no_fix)
@@ -1937,14 +2180,16 @@ static void map_tap(scr_t *s, int id, int arg)
 			card = false;
 		touched();
 		break;
-	case M_NEAR:
-		to.x = pick.x;
-		to.y = pick.y;
-		to.z = pick.h * V.stretch;
-		to.dist = clampf(cam.dist * 0.4f, 60, 900);
-		to.tilt = fmaxf(cam.tilt, 1.02f);
-		follow = seek = false;
-		fly(&to, 1100);
+	case M_NEAR: closer(pick.x, pick.y, pick.known ? pick.h : 0); break;
+	case M_HERE:
+	case M_MARK:
+		if (!pick.on || !s3_radio.place)
+			break;
+		s3_radio.place(pick.x, pick.y, pick.n ? pick.n->name : pick.name, id == M_HERE);
+		pick.on = false;
+		if (id == M_HERE && me.on)
+			sea3d_follow(true);
+		touched();
 		break;
 	default: break;
 	}
@@ -1975,7 +2220,7 @@ static void go_along(float dt)
 	}
 	const rl_cam_t was = cam;
 	soft = fminf(1, soft + dt * 0.7f);
-	const float q = fminf(1, dt * 1.6f * soft), z = me.z * V.stretch;
+	const float q = fminf(1, dt * 1.6f * soft), z = me.z * TALL;
 	cam.x += (me.x - cam.x) * fminf(1, q * 3);
 	cam.y += (me.y - cam.y) * fminf(1, q * 3);
 	cam.z += (z - cam.z) * fminf(1, q * 2);
@@ -2006,7 +2251,7 @@ static void go_along(float dt)
 // ---- With LilyGO's keyboard on ----
 // For as long as they are down the arrows move it, or with Shift turn and tilt it, and I and O (or + and -) bring it nearer and
 // farther. C, or the space bar, is the button that finds you, L the layers, N north up, V from above and back; Enter says how
-// deep it is in the middle
+// deep it is in the middle, or what is there, and marks what can be done with it; G goes there and M marks a waypoint
 enum { K_L = 1, K_R = 2, K_U = 4, K_D = 8, K_IN = 16, K_OUT = 32, K_TURN = 64 };
 static uint8_t down_keys;
 static bool map_key(scr_t *s, const hw_key_t *k)
@@ -2015,6 +2260,8 @@ static bool map_key(scr_t *s, const hw_key_t *k)
 	const int bit = c == K_LEFT ? K_L : c == K_RIGHT ? K_R : c == K_UP ? K_U : c == K_DOWN ? K_D : c == 'i' || c == 'I' || c == '+' || c == '=' ? K_IN :
 			c == 'o' || c == 'O' || c == '-' ? K_OUT : 0;
 	if (bit) {
+		if (k->down && bit <= K_D && ui_marked() && !(k->mods & KB_SHIFT))
+			return false;			// (from one of the card's buttons to the next)
 		if (!k->down) {
 			down_keys &= (uint8_t)~bit;
 		} else {
@@ -2024,7 +2271,7 @@ static bool map_key(scr_t *s, const hw_key_t *k)
 		}
 		return true;
 	}
-	if (!k->down)
+	if (!k->down || (ui_marked() && (c == K_ENTER || c == ' ')))
 		return false;
 	switch (c) {
 	case ' ':
@@ -2033,13 +2280,24 @@ static bool map_key(scr_t *s, const hw_key_t *k)
 	case 'n': case 'N': map_tap(s, M_NORTH, 0); return true;
 	case 'v': case 'V': map_tap(s, M_FLAT, 0); return true;
 	case K_ENTER:
-		aim();
-		tapped(A.cx, A.cy);
+	case 'g': case 'G':
+	case 'm': case 'M':
+		if (k->again)
+			return true;
+		if (!pick.on) {
+			aim();
+			tapped(A.cx, A.cy);
+		}
 		touched();
+		if (pick.on && c == K_ENTER)
+			ui_mark(M_NEAR, 0);
+		else if (pick.on)
+			map_tap(s, c == 'g' || c == 'G' ? M_HERE : M_MARK, 0);
 		return true;
 	case KB_ESC:
 		if (!pick.on)
 			return false;
+		ui_unmark();
 		pick.on = false;
 		touched();
 		return true;
@@ -2197,13 +2455,16 @@ void sea3d_follow(bool on)
 	soft = 0;
 	touched();
 }
-uint32_t sea3d_prefs(void) { return (uint32_t)show | (uint32_t)hue << 8 | 1u << 31; }
+uint32_t sea3d_prefs(void) { return (uint32_t)show | (uint32_t)hue << 8 | (uint32_t)taller << 16 | 1u << 31; }
 void sea3d_prefer(uint32_t p)
 {
 	if (!(p >> 31))
 		return;
 	show = (uint8_t)p;
 	hue = (p >> 8 & 255) > 2 ? 0 : (int)(p >> 8 & 255);
+	const float was = TALL;
+	taller = (p >> 16 & 7) > 4 ? 0 : (int)(p >> 16 & 7);
+	cam.z *= TALL / was;
 	if (R)
 		rl_colours(R, hues[hue].ground);
 	drawn_ok = false;

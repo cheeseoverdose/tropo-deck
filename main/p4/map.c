@@ -76,8 +76,20 @@ static void prep(void)
 	kc = asinhf((float)t);
 }
 
+// The 3D page has the same waypoints, stations and photos on it, the way to go, their cards and their buttons, all drawn by what is here
+// (map_over3d). Where a place is on the glass its picture says then (deep.h), and that nothing of it is to be seen
+static bool in3d, still3d;		// that is being done; and its picture is at rest
+static bool behind;			// there is ground in front of the place that was asked for last
+#define IN3D	40			// what is tapped there is these numbers and so many more: the page has buttons of its own
+
 static void to_screen(int32_t lat, int32_t lon, float *x, float *y)
 {
+	behind = false;
+	if (in3d) {
+		if (!deep_glass(lat, lon, x, y, &behind))
+			*x = *y = -1e6f;
+		return;
+	}
 	float d = (float)(lat - clat);
 	int64_t e = (int64_t)lon - clon;	// the short way round: the Chathams are across the date line
 	e = e > 1800000000 ? e - 3600000000 : e < -1800000000 ? e + 3600000000 : e;
@@ -464,9 +476,20 @@ static void refresh_over(uint32_t serial)
 	over_ok = true;
 }
 
+static void fresh_over(void)
+{
+	nav_view_t v;
+	if (over_ok)
+		return;
+	navigate_view(&v);
+	refresh_over(v.serial);
+}
+
 static bool photos_shown(void) { return !(P4.map_show & MAPS_NO_PHOTOS); }
 static void refresh_pins(void)
 {
+	if (pins_ok && pins_serial == photo_serial())
+		return;
 	photo_t p;
 	npins = 0;
 	pins_serial = photo_serial();
@@ -487,6 +510,12 @@ static char spot_name[NAV_NAME_LEN + 1];	// what a spot shown from elsewhere is 
 static bool on_map(float x, float y, float by)
 {
 	return x > (float)area.x - by && x < (float)(area.x + area.w) + by && y > (float)area.y - by && y < (float)(area.y + area.h) + by;
+}
+// In 3D the names of bays and rocks keep clear of a mark, and of the plate beside it
+static void keep_clear(float x, float y, float r, const char *plate)
+{
+	if (in3d)
+		sea3d_keep((int)(x - r), (int)(y - r), (int)(x + r) + (plate ? d_textw(&f24, plate) + 24 : 0), (int)(y + r));
 }
 
 // ---- The sea floor's names (../names.c) -----------------------------------------------------------------------------
@@ -656,14 +685,17 @@ static void draw_waypoints(void)
 		to_screen(wpts[i].lat, wpts[i].lon, &x, &y);
 		shown += on_map(x, y, 0);
 	}
-	bool names = shown <= 30 || zoom >= 13.5f;	// a country full of names hides the country
+	bool names = shown <= 30 || (!in3d && zoom >= 13.5f);	// a country full of names hides the country
 	for (int i = 0; i < nwpt; i++) {
 		float x, y;
 		to_screen(wpts[i].lat, wpts[i].lon, &x, &y);
-		if (!on_map(x, y, 90))
-			continue;
 		bool on = sel.kind == SEL_WPT && sel.num == wpts[i].num;
+		if (!on_map(x, y, 90) || (behind && !on))
+			continue;
 		int r = on ? 13 : 9;
+		if (in3d)			// (it stands on the water, and on what is under it)
+			deep_stalk(wpts[i].lat, wpts[i].lon, C_WPT);
+		keep_clear(x, y, (float)r + 3, names || on ? wpts[i].name : NULL);
 		d_round((int)x - r - 3, (int)y - r - 3, 2 * r + 6, 2 * r + 6, 6, RGB(255, 255, 255));
 		d_round((int)x - r, (int)y - r, 2 * r, 2 * r, 4, C_WPT);
 		if (names || on)
@@ -674,10 +706,10 @@ static void draw_waypoints(void)
 
 static void draw_stations(void)
 {
-	for (int i = 0; i < ndots; i++) {	// where they have been
+	for (int i = 0; i < ndots && (!in3d || still3d); i++) {	// where they have been
 		float x, y;
 		to_screen(dots[i].lat, dots[i].lon, &x, &y);
-		if (on_map(x, y, 8))
+		if (on_map(x, y, 8) && !behind)
 			d_disc(x, y, 5, C_STA);
 	}
 	static struct { char call[TL_CALL_LEN]; int32_t lat, lon; } st[STA_MAX];
@@ -695,9 +727,10 @@ static void draw_stations(void)
 	for (int i = 0; i < n; i++) {
 		float x, y;
 		to_screen(st[i].lat, st[i].lon, &x, &y);
-		if (!on_map(x, y, 160))
-			continue;
 		bool on = sel.kind == SEL_STA && tl_call_equal(st[i].call, sel.call);
+		if (!on_map(x, y, 160) || (behind && !on))
+			continue;
+		keep_clear(x, y, on ? 19 : 14, st[i].call);
 		d_disc(x, y, on ? 19 : 14, RGB(255, 255, 255));
 		d_disc(x, y, on ? 16 : 11, C_STA);
 		d_plate(&f24, (int)x + (on ? 22 : 17), (int)y, st[i].call, on ? RGB(255, 255, 255) : RGB(20, 20, 20), on ? C_STA :
@@ -721,7 +754,9 @@ static void draw_heard(void)
 		for (int i = 0; i < n; i++) {
 			float x, y;
 			to_screen(way[i][0], way[i][1], &x, &y);
-			if (i && (on_map(x, y, 40) || on_map(px, py, 40)))
+			if (i && in3d)
+				deep_leg(way[i - 1], way[i], true, RGB(70, 210, 120));	// (green that shows on dark water)
+			else if (i && (on_map(x, y, 40) || on_map(px, py, 40)))
 				d_dash(px, py, x, y, 5, 12, 8, C_HEARD);
 			if (on_map(x, y, 8))
 				d_disc(x, y, 5, C_HEARD);
@@ -733,12 +768,13 @@ static void draw_heard(void)
 		const dm_mark_t *m = &hm[i];
 		float x, y;
 		to_screen(m->lat, m->lon, &x, &y);
-		if (!on_map(x, y, 160))
-			continue;
 		const bool on = sel.kind == SEL_HEARD && sel.num == m->kind && !strcmp(sel.call, m->call);
+		if (!on_map(x, y, 160) || (behind && !on))
+			continue;
+		keep_clear(x, y, on ? 25 : 21, m->call);
 		const uint16_t edge = m->old ? d_mix(RGB(255, 255, 255), how[m->how < 3 ? m->how : 0], 14) : how[m->how < 3 ? m->how : 0];
 		const float r = on ? 25 : 21;
-		if (m->course != DM_NO_COURSE) {	// it moves, that way
+		if (m->course != DM_NO_COURSE && !in3d) {	// it moves, that way (up isn't north there)
 			const float a = (float)m->course * 0.01745329f, s = sinf(a), c = cosf(a);
 			d_tri(x + s * (r + 13), y - c * (r + 13), x + s * (r - 3) + c * 11, y - c * (r - 3) + s * 11, x + s * (r - 3) - c * 11, y - c * (r - 3) - s * 11, edge);
 		}
@@ -769,7 +805,11 @@ static void pin_put(void *ctx, const uint16_t *px, int w, int h)
 }
 static void draw_pin(int i, float x, float y, bool on)
 {
+	if (!on_map(x, y, 200))
+		return;
 	int at[2] = { (int)x - PIN_W / 2, (int)y - PIN_UP - PIN_H - 3 }, b = on ? 6 : 3;
+	if (in3d)
+		sea3d_keep(at[0] - b, at[1] - b, at[0] + PIN_W + b, (int)y);
 	uint16_t edge = on ? C_PHOTO : RGB(255, 255, 255);
 	d_tri(x - 12, (float)at[1] + PIN_H, x + 12, (float)at[1] + PIN_H, x, y, edge);
 	d_round(at[0] - b, at[1] - b, PIN_W + 2 * b, PIN_H + 2 * b, 6, edge);
@@ -788,7 +828,7 @@ static void draw_photos(void)
 		float x, y;
 		bool on = sel.kind == SEL_PHOTO && photo_same(&sel.photo, &pins[i].id);
 		to_screen(pins[i].lat, pins[i].lon, &x, &y);
-		if (on || !on_map(x, y, 80))
+		if (on || !on_map(x, y, 80) || behind)
 			continue;
 		if (n < PIN_PICS) {
 			seen[n++] = i;
@@ -815,17 +855,27 @@ static void draw_target(const nav_view_t *v)
 	if (v->target.kind == NAV_TARGET_NONE)
 		return;
 	float x0, y0, x1, y1;
+	const int32_t to[2] = { v->target.lat, v->target.lon };
 	for (int i = 0; i + 1 < nroute; i++) {
+		if (in3d) {
+			deep_leg((const int32_t[]){ route[i].lat, route[i].lon }, (const int32_t[]){ route[i + 1].lat, route[i + 1].lon }, false, 0);
+			continue;
+		}
 		to_screen(route[i].lat, route[i].lon, &x0, &y0);
 		to_screen(route[i + 1].lat, route[i + 1].lon, &x1, &y1);
 		d_line(x0, y0, x1, y1, 4, d_mix(C_WPT, RGB(255, 255, 255), 10));
 	}
 	to_screen(v->target.lat, v->target.lon, &x1, &y1);
-	if (v->fix) {
+	if (in3d) {
+		deep_leg(NULL, to, true, 0);
+	} else if (v->fix) {
 		to_screen(v->pos.lat, v->pos.lon, &x0, &y0);
 		d_dash(x0, y0, x1, y1, 5, 16, 12, C_WPT);
 	}
 	if (on_map(x1, y1, 30)) {
+		if (in3d)
+			deep_stalk(to[0], to[1], C_WPT);
+		keep_clear(x1, y1, 24, NULL);
 		d_ring(x1, y1, 22, 4, RGB(255, 255, 255));
 		d_ring(x1, y1, 20, 5, C_WPT);
 	}
@@ -909,14 +959,14 @@ static void draw_credit(int x, int y)
 
 // ---- The card at the bottom: what is picked, or the middle when the map has been moved ----------------------------
 enum { M_LAYERS = 1, M_IN, M_OUT, M_ME, M_GUIDE, M_CLOSE, M_MSG, M_GO, M_MORE, M_MARK, M_PANEL, M_OPEN, M_SEND, M_SEA,
-       M_BACK, M_DEEP, M_DAY, M_DAY_OFF };
+       M_BACK, M_DEEP, M_DAY, M_DAY_OFF, M_NEARER };
 #define PANEL_H 206
 
 // Is there anything to say in it? (What was picked may have gone meanwhile)
-static bool card_up(const nav_view_t *v)
+static bool card_up(void)
 {
-	(void)v;
 	bool there = false;
+	fresh_over();
 	if (sel.kind == SEL_STA) {
 		app_lock();
 		for (int i = 0; i < sta_count(); i++)
@@ -935,7 +985,13 @@ static bool card_up(const nav_view_t *v)
 	}
 	if (!there)
 		sel.kind = SEL_NONE;
-	return there || !follow;
+	return there || (!follow && !in3d);
+}
+
+// What its first button does, for the keyboard
+static int first_button(void)
+{
+	return sel.kind == SEL_STA || (sel.kind == SEL_HEARD && !sel.num) ? M_MSG : sel.kind == SEL_PHOTO ? M_OPEN : M_GO;
 }
 
 static void panel(const nav_view_t *v)
@@ -957,6 +1013,8 @@ static void panel(const nav_view_t *v)
 		char ago[24];
 		app_fmt_ago(s.ms, ago, sizeof(ago));
 		fmt_away(d, sizeof(d), v, s.lat, s.lon);
+		sel.lat = s.lat;
+		sel.lon = s.lon;
 		snprintf(name, sizeof(name), "%s", s.call);
 		snprintf(line, sizeof(line), "%s%s%s, %d dBm", d, d[0] ? " " T_DOT " " : "", ago, s.rssi);
 		snprintf(more, sizeof(more), "%s", s.comment);
@@ -976,6 +1034,9 @@ static void panel(const nav_view_t *v)
 		fmt_away(line, sizeof(line), v, sel.lat, sel.lon);
 		fmt_grid(more, sizeof(more), sel.lat, sel.lon);
 		lab[n] = "Go to"; ids[n++] = M_GO;
+		if (in3d) {
+			lab[n] = "Closer"; ids[n++] = M_NEARER;
+		}
 		lab[n] = "More"; ids[n++] = M_MORE;
 	} else if (sel.kind == SEL_HEARD) {
 		const dm_mark_t *m = heard_at(sel.call, sel.num);
@@ -1031,19 +1092,22 @@ static void panel(const nav_view_t *v)
 		lab[n] = "Go here"; ids[n++] = M_GO;
 		lab[n] = "Mark it"; ids[n++] = M_MARK;
 	}
+	if (in3d && (sel.kind == SEL_WPT || sel.kind == SEL_PHOTO || !more[0]))	// (how deep it is there says more than its grid reference)
+		deep_depth(sel.lat, sel.lon, more, sizeof(more));
+	const int on = in3d ? IN3D : 0;
 	int x = edge_left() - 2, w = LCD_W - 24, y = area.y + area.h - PANEL_H - 12;
 	d_round_tint(x - 2, y - 2, w + 4, PANEL_H + 6, 26, 0, 8);
 	d_round(x, y, w, PANEL_H, 24, th.card);
-	ui_zone(M_PANEL, 0, x, y, w, PANEL_H, Z_DEAD);
-	d_disc(x + 34, y + 36, 11, color);
+	ui_zone(on + M_PANEL, 0, x, y, w, PANEL_H, Z_DEAD);
+	d_disc(x + 34, y + 36, 11, in3d && color == C_WPT ? RGB(96, 184, 255) : in3d && color == C_PHOTO ? RGB(190, 130, 240) : color);	// (its card is dark)
 	d_text_fit(&f34b, x + 58, y + 14, w - 130, name, th.fg);
 	d_icon(IC_CLOSE, 48, x + w - 64, y + 12, th.dim);
-	ui_zone(M_CLOSE, 0, x + w - 84, y, 84, 76, 0);
+	ui_zone(on + M_CLOSE, 0, x + w - 84, y, 84, 76, 0);
 	d_text_fit(&f24, x + 24, y + 60, w - 48, line, th.fg);
 	d_text_fit(&f24, x + 24, y + 90, w - 48, more, th.dim);
 	int bw = (w - 32 - 12 * (n - 1)) / n;
 	for (int i = 0; i < n; i++)
-		ui_button(ids[i], 0, x + 16 + i * (bw + 12), y + 130, bw, 64, IC_NONE, lab[i], i == 0 ? B_MAIN : B_PLAIN, false);
+		ui_button(on + ids[i], 0, x + 16 + i * (bw + 12), y + 130, bw, 64, IC_NONE, lab[i], i == 0 ? B_MAIN : B_PLAIN, false);
 }
 
 // Going somewhere: how far, which way and how long, along the top
@@ -1053,8 +1117,9 @@ static bool guide(const nav_view_t *v)
 		return false;
 	int x = edge_left() - 2, y = area.y + 12, w = LCD_W - 24 - 96, h = 92;
 	d_round_tint(x - 2, y - 2, w + 4, h + 6, 24, 0, 8);
-	d_round(x, y, w, h, 22, ui_down(M_GUIDE, 0) ? th.press : th.card);
-	ui_zone(M_GUIDE, 0, x, y, w, h, 0);
+	const int on = in3d ? IN3D : 0;
+	d_round(x, y, w, h, 22, ui_down(on + M_GUIDE, 0) ? th.press : th.card);
+	ui_zone(on + M_GUIDE, 0, x, y, w, h, 0);
 	char b[64], d[16];
 	d_text_fit(&f28, x + 92, y + 8, w - 104, v->target.name, th.fg);
 	if (!v->fix) {
@@ -1070,7 +1135,7 @@ static bool guide(const nav_view_t *v)
 		head = v->pos.course;
 	else
 		rel = p4_heading(&head);
-	arrow((float)x + 46, (float)y + 46, 34, (float)brg - (rel ? head : 0), th_night ? th.fg : C_WPT);
+	arrow((float)x + 46, (float)y + 46, 34, (float)brg - (rel ? head : 0), th_night || in3d ? th.fg : C_WPT);
 	fmt_dist(d, sizeof(d), m);
 	int o = snprintf(b, sizeof(b), "%s ", d);
 	fmt_bearing(b + o, (int)sizeof(b) - o, brg);
@@ -1084,6 +1149,22 @@ static bool guide(const nav_view_t *v)
 	bool wide = d_textw(&f28, b) > w - 104;
 	d_text_fit(wide ? &f24 : &f28, x + 92, wide ? y + 49 : y + 46, w - 104, b, th.dim);
 	return true;
+}
+
+// Whose day's line is on the map (scr_map_day), under the way to go: a tap shows all of it again, the cross takes it off. How wide it is
+static int day_plate(int x, bool guided, bool draw)
+{
+	const int on = in3d ? IN3D : 0, tw = d_textw(&f28, day_name), sw = d_textw(&f24, day_whose), y = area.y + (guided ? 126 : 14);
+	const int most = in3d ? LCD_W - 24 - 96 : layer_x(0) - 14 - x, want = (tw > sw ? tw : sw) + 20 + 76, w = want < most ? want : most;
+	if (!nday || !draw)
+		return nday ? w : 0;
+	d_round(x, y, w, 82, 22, ui_down(on + M_DAY, 0) || ui_down(on + M_DAY_OFF, 0) ? th.press : th.card);
+	d_text_fit(&f24, x + 20, y + 8, w - 20 - 72, day_whose, th.dim);
+	d_text_fit(&f28, x + 20, y + 40, w - 20 - 72, day_name, th.fg);
+	d_icon(IC_CLOSE, 32, x + w - 54, y + 25, th.dim);
+	ui_zone(on + M_DAY, 0, x, y, w - 72, 82, 0);
+	ui_zone(on + M_DAY_OFF, 0, x + w - 72, y, 72, 82, 0);
+	return w;
 }
 
 // ---- Fingers ------------------------------------------------------------------------------------------------------
@@ -1152,7 +1233,7 @@ static void pick(float x, float y)
 	for (int i = 0; i < npins; i++) {	// on the picture itself: the newest there is on top
 		float px, py;
 		to_screen(pins[i].lat, pins[i].lon, &px, &py);
-		if (photo < 0 && fabsf(px - x) < PIN_W / 2 + 6 && y < py + 6 && y > py - PIN_UP - PIN_H - 10)
+		if (photo < 0 && !behind && fabsf(px - x) < PIN_W / 2 + 6 && y < py + 6 && y > py - PIN_UP - PIN_H - 10)
 			photo = i;
 	}
 	if (P4.map_show & MAPS_WAYPOINTS)
@@ -1160,7 +1241,7 @@ static void pick(float x, float y)
 			float px, py;
 			to_screen(wpts[i].lat, wpts[i].lon, &px, &py);
 			float d = (px - x) * (px - x) + (py - y) * (py - y);
-			if (d < best) {
+			if (d < best && !behind) {
 				best = d;
 				kind = SEL_WPT;
 				num = wpts[i].num;
@@ -1175,7 +1256,7 @@ static void pick(float x, float y)
 				continue;
 			to_screen(s->lat, s->lon, &px, &py);
 			float d = (px - x) * (px - x) + (py - y) * (py - y);
-			if (d < best) {
+			if (d < best && !behind) {
 				best = d;
 				kind = SEL_STA;
 				snprintf(call, sizeof(call), "%s", s->call);
@@ -1188,7 +1269,7 @@ static void pick(float x, float y)
 			float px, py;
 			to_screen(hm[i].lat, hm[i].lon, &px, &py);
 			float d = (px - x) * (px - x) + (py - y) * (py - y);
-			if (d < best) {
+			if (d < best && !behind) {
 				best = d;
 				kind = SEL_HEARD;
 				num = hm[i].kind;
@@ -1425,20 +1506,25 @@ enum { L_TOPO, L_AERIAL, L_SEA, L_DARK, L_DEEP, L_STATIONS, L_WAYPOINTS, L_TRACK
 static uint8_t rows[L_N];
 
 // The sea floor in 3D is one more of them, in the GPS and maps app; Tropo complete's map stays as it was. It is another page (sea3d.c)
-// in this one's place: whatever opens the map opens it. What only the flat map shows (a waypoint, a station or a photo picked from its
-// list) is shown on that, until a map is picked again
+// in this one's place: whatever opens the map opens it. A waypoint, a station or a photo that is picked from its list and isn't on it is
+// shown on the flat map, until a map is picked again
 static bool flat;
 static bool deep_app(void) { return ui_app_now() == &app_maps; }
 static bool deep_on(void) { return (P4.map_show & MAPS_DEEP) && !flat && deep_app(); }
-static struct { bool set, follow; int32_t lat, lon; float m; } to_deep;	// where the flat map was, for when the other is open
+// Where the 3D map is to go when it is open: to where the flat one was; or to one mark, from close by, or all of a day's line. If there is
+// nothing of the map there, a mark or a line is shown on the flat one after all
+enum { TO_NOTHING, TO_PLACE, TO_MARK, TO_DAY };
+static struct { uint8_t what; bool follow; int32_t lat, lon; float m; } to_deep;
 static void deep_pick(void)
 {
-	to_deep.set = true;
+	to_deep.what = TO_PLACE;
 	to_deep.follow = follow;
 	world_to_ll(cx, cy, &to_deep.lat, &to_deep.lon);
 	clat = to_deep.lat;
 	to_deep.m = m_per_px();
 	flat = false;
+	if (sel.kind == SEL_SPOT)
+		sel.kind = SEL_NONE;
 	P4.map_show |= MAPS_DEEP;
 	p4_save();
 	if (deep_state() == DEEP_FAILED)	// (asked for again: tried again)
@@ -1483,6 +1569,15 @@ static void show_dark(bool on)
 	ui_dirty();
 }
 
+static void toggle(uint8_t what)		// one of the things on the map: MAPS_*
+{
+	P4.map_show ^= what;
+	p4_save();
+	over_ok = pins_ok = false;
+	if (photos_shown())
+		photo_look();
+	ui_dirty();
+}
 static void layers_done(int i, void *c)
 {
 	(void)c;
@@ -1503,13 +1598,7 @@ static void layers_done(int i, void *c)
 		show_layer(what == L_TOPO ? TILES_TOPO : what == L_AERIAL ? TILES_AERIAL : TILES_SEA);
 		return;
 	}
-	P4.map_show ^= what == L_STATIONS ? MAPS_STATIONS : what == L_WAYPOINTS ? MAPS_WAYPOINTS :
-		what == L_TRACK ? MAPS_TRACK : MAPS_NO_PHOTOS;
-	p4_save();
-	over_ok = pins_ok = false;
-	if (photos_shown())
-		photo_look();
-	ui_dirty();
+	toggle(what == L_STATIONS ? MAPS_STATIONS : what == L_WAYPOINTS ? MAPS_WAYPOINTS : what == L_TRACK ? MAPS_TRACK : MAPS_NO_PHOTOS);
 }
 
 static int base_rows(mitem_t *it)
@@ -1593,7 +1682,7 @@ static void map_draw(scr_t *s)
 #endif
 	}
 	keep = (sheet_t){ .px = canvas, .row = fb.along, .along = fb.along, .down = fb.down };
-	int layer = layer_now(), up = card_up(&v) ? PANEL_H + 26 : 0;
+	int layer = layer_now(), up = card_up() ? PANEL_H + 26 : 0;
 	bool guided = v.target.kind != NAV_TARGET_NONE;
 	if (moving() || tc_busy() || !canvas) {		// (tiles still coming: smoothly once the last of them is here)
 		draw_tiles(&fb, false);
@@ -1623,13 +1712,11 @@ static void map_draw(scr_t *s)
 			copy(&keep, &fb);
 		}
 	}
-	if (!over_ok)
-		refresh_over(v.serial);
+	fresh_over();
 	draw_track();
 	draw_day();
 	draw_target(&v);
-	if (!pins_ok || pins_serial != photo_serial())
-		refresh_pins();
+	refresh_pins();
 	draw_photos();
 	if (P4.map_show & MAPS_WAYPOINTS)
 		draw_waypoints();
@@ -1670,17 +1757,8 @@ static void map_draw(scr_t *s)
 		note_x = l + 96;
 	}
 	int note_y = area.y;
-	if (nday) {				// whose line that is; a tap shows all of it again, the cross takes it off
-		const int most = layer_x(0) - 14 - note_x, want = (d_textw(&f28, day_name) > d_textw(&f24, day_whose) ? d_textw(&f28, day_name) :
-			  d_textw(&f24, day_whose)) + 20 + 76, w = want < most ? want : most, y = area.y + (guided ? 126 : 14);
-		d_round(note_x, y, w, 82, 22, ui_down(M_DAY, 0) || ui_down(M_DAY_OFF, 0) ? th.press : th.card);
-		d_text_fit(&f24, note_x + 20, y + 8, w - 20 - 72, day_whose, th.dim);
-		d_text_fit(&f28, note_x + 20, y + 40, w - 20 - 72, day_name, th.fg);
-		d_icon(IC_CLOSE, 32, note_x + w - 54, y + 25, th.dim);
-		ui_zone(M_DAY, 0, note_x, y, w - 72, 82, 0);
-		ui_zone(M_DAY_OFF, 0, note_x + w - 72, y, 72, 82, 0);
+	if (day_plate(note_x, guided, true))
 		note_y += 96;
-	}
 	ui_icon_button(M_LAYERS, layer_x(0), layer_y(0), 82, IC_LAYERS, false);
 	const bool waves = tiles_has(TILES_SEA) && !sea_only();
 	if (waves)
@@ -1758,6 +1836,15 @@ static void day_fit(void)
 	fit(x0, x1, y0, y1);
 }
 
+static void day_ends(int32_t a[2], int32_t b[2])	// the south-west and north-east corners of all of it
+{
+	for (int i = 0; i < nday; i++) {
+		a[0] = !i || day[i].lat < a[0] ? day[i].lat : a[0];
+		a[1] = !i || day[i].lon < a[1] ? day[i].lon : a[1];
+		b[0] = !i || day[i].lat > b[0] ? day[i].lat : b[0];
+		b[1] = !i || day[i].lon > b[1] ? day[i].lon : b[1];
+	}
+}
 void scr_map_day(dm_pt_t *p, int n, const char *whose, const char *name)
 {
 	free(day);
@@ -1768,7 +1855,10 @@ void scr_map_day(dm_pt_t *p, int n, const char *whose, const char *name)
 	snprintf(day_whose, sizeof(day_whose), "%s", whose ? whose : "");
 	snprintf(day_name, sizeof(day_name), "%s", name ? name : "");
 	if (day) {
-		flat = deep_app();
+		int32_t a[2] = { 0 }, b[2] = { 0 };
+		day_ends(a, b);
+		flat = deep_app() && !((P4.map_show & MAPS_DEEP) && deep_covers(a[0], a[1]) && deep_covers(b[0], b[1]));
+		to_deep.what = flat ? TO_NOTHING : TO_DAY;
 		ui_go(&scr_map);
 		day_fit();
 	}
@@ -1905,7 +1995,7 @@ static bool map_key(scr_t *s, const hw_key_t *k)
 		else if (c != K_ENTER && sel.kind == SEL_SPOT)
 			map_tap(s, M_MARK, 0);
 		else
-			ui_mark(sel.kind == SEL_STA || (sel.kind == SEL_HEARD && !sel.num) ? M_MSG : sel.kind == SEL_PHOTO ? M_OPEN : M_GO, 0);
+			ui_mark(first_button(), 0);
 		return true;
 	case KB_ESC:
 		if (sel.kind == SEL_NONE && !ui_marked())
@@ -1927,6 +2017,26 @@ static void by_arrows(uint32_t now, uint32_t dt)
 	follow = false;
 	clamp_view();
 	touched();
+}
+
+static void marks_tick(uint32_t now, bool m)	// something on the map isn't as it was. m: it moves, and is drawn again anyway
+{
+	static uint32_t photos, heard, heard_ms;
+	nav_view_t v;
+	if (photos_shown() && photo_serial() != photos && !m) {
+		photos = photo_serial();
+		ui_dirty();
+	}
+	if (dm_heard_serial() != heard && !m && now - heard_ms > 900u) {	// (a DM-32UV's stations)
+		heard = dm_heard_serial();
+		heard_ms = now;
+		ui_dirty();
+	}
+	navigate_view(&v);
+	if (v.serial != over_serial && !m && now - over_ms > 900u) {
+		over_ok = false;
+		ui_dirty();
+	}
 }
 
 static void map_tick(scr_t *s)
@@ -1978,17 +2088,9 @@ static void map_tick(scr_t *s)
 		seen = tc_serial();
 		ui_dirty();
 	}
-	static uint32_t photos;
-	if (photos_shown() && photo_serial() != photos && !m) {
-		photos = photo_serial();
-		ui_dirty();
-	}
+	marks_tick(now, m);
 	nav_view_t v;
 	navigate_view(&v);
-	if (v.serial != over_serial && !m && now - over_ms > 900u) {
-		over_ok = false;
-		ui_dirty();
-	}
 	float h;
 	static float h_seen;
 	if (!m && !v.moving && p4_heading(&h) && fabsf(h - h_seen) > 3.0f) {
@@ -2024,6 +2126,162 @@ static bool map_back(scr_t *s)
 		return false;
 	sel.kind = SEL_NONE;
 	return true;
+}
+
+// ---- On the 3D page: what its s3_radio has of this (deep.c) ---------------------------------------------------------------
+void map_over3d(bool still)
+{
+	nav_view_t v;
+	here(&v);
+	ui_body(&area.x, &area.y, &area.w, &area.h);
+	fresh_over();
+	refresh_pins();
+	in3d = true;
+	still3d = still;
+	draw_target(&v);
+	draw_photos();
+	if (P4.map_show & MAPS_WAYPOINTS)
+		draw_waypoints();
+	if (P4.map_show & MAPS_STATIONS) {
+		draw_heard();
+		draw_stations();
+	}
+	in3d = false;
+}
+bool map_tapped3d(float x, float y)
+{
+	in3d = true;
+	pick(x, y);
+	in3d = false;
+	return sel.kind != SEL_NONE;
+}
+int map_card3d(void)
+{
+	if (sel.kind == SEL_NONE || sel.kind == SEL_SPOT)	// (a spot has the page's own card, with how deep it is)
+		return 0;
+	in3d = true;
+	const bool up = card_up();
+	in3d = false;
+	return up ? PANEL_H : 0;
+}
+void map_draw_card3d(bool close)
+{
+	nav_view_t v;
+	if (close) {
+		sel.kind = SEL_NONE;
+		return;
+	}
+	here(&v);
+	in3d = true;
+	panel(&v);
+	in3d = false;
+}
+int map_top3d(bool draw, int *wide)
+{
+	nav_view_t v;
+	here(&v);
+	ui_body(&area.x, &area.y, &area.w, &area.h);
+	const bool guided = v.target.kind != NAV_TARGET_NONE;
+	in3d = true;
+	if (guided && draw)
+		guide(&v);
+	const int w = day_plate(edge_left() - 2, guided, draw);
+	in3d = false;
+	*wide = guided ? LCD_W - 24 - 96 : w;
+	return (guided ? 112 : 0) + (w ? 96 : 0);
+}
+static const uint8_t switches[3] = { MAPS_STATIONS, MAPS_WAYPOINTS, MAPS_NO_PHOTOS };
+int map_rows3d(mitem_t *it)
+{
+	it[0] = (mitem_t){ IC_STATIONS, "Stations heard", NULL, P4.map_show & MAPS_STATIONS ? MI_ON : 0 };
+	it[1] = (mitem_t){ IC_PIN, "Waypoints", NULL, P4.map_show & MAPS_WAYPOINTS ? MI_ON : 0 };
+	it[2] = (mitem_t){ IC_PHOTO, "Photos", NULL, photos_shown() ? MI_ON : 0 };
+	return 3;
+}
+void map_row3d(int i)
+{
+	if (i >= 0 && i < 3)
+		toggle(switches[i]);
+}
+// A name of the map's as a waypoint can have it: ten plain letters and figures, whole words of it as long as they fit. (Its long vowels are
+// letters of the screen's own, 0x80 to 0x89)
+static void short_name(char *to, const char *s)
+{
+	int n = 0;
+	for (; *s && n < NAV_NAME_LEN; s++) {
+		const uint8_t c = (uint8_t)*s;
+		const char q = c >= 0x80 && c <= 0x89 ? "aeiouAEIOU"[c - 0x80] : (char)c;
+		if ((q >= '0' && q <= '9') || (q >= 'A' && q <= 'Z') || (q >= 'a' && q <= 'z') || q == '-' || q == '.' || (q == ' ' && n))
+			to[n++] = q;
+	}
+	if (*s && *s != ' ')			// (cut off in a word)
+		for (int k = n - 1; k > 2; k--)
+			if (to[k] == ' ') {
+				n = k;
+				break;
+			}
+	while (n && to[n - 1] == ' ')
+		n--;
+	to[n] = 0;
+}
+void map_place3d(int32_t lat, int32_t lon, const char *name, bool go)
+{
+	short_name(spot_name, name);
+	sel.kind = SEL_SPOT;
+	sel.lat = lat;
+	sel.lon = lon;
+	if (go)
+		go_to();
+	else
+		map_tap(&scr_map, M_MARK, 0);
+	sel.kind = SEL_NONE;
+	over_ok = false;
+}
+static void tap3d(scr_t *s, int id, int arg)
+{
+	int32_t a[2] = { 0 }, b[2] = { 0 };
+	if (id == M_NEARER) {
+		deep_near(sel.lat, sel.lon);
+	} else if (id == M_DAY) {
+		day_ends(a, b);
+		if (nday)
+			deep_see(a, b);
+	} else {
+		map_tap(s, id, arg);
+		if (id == M_GO)
+			deep_follow();
+	}
+	ui_dirty();
+}
+// The keys while one of these has its card up: G goes there, Enter marks what can be done with it, Esc puts it away
+static bool key3d(scr_t *s, const hw_key_t *k)
+{
+	const int c = k->key;
+	const bool was = map_card3d() > 0, go = c == 'g' || c == 'G';
+	if (was && !ui_marked() && !k->again) {
+		if (go) {
+			tap3d(s, M_GO, 0);
+			return true;
+		}
+		if (c == K_ENTER) {
+			ui_mark(IN3D + first_button(), 0);
+			return true;
+		}
+	}
+	if (was && c == KB_ESC) {
+		ui_unmark();
+		sel.kind = SEL_NONE;
+		ui_dirty();
+		return true;
+	}
+	const bool took = scr_sea3d.key(s, k);
+	if (took && !was && map_card3d()) {		// (Enter or G found one in the middle)
+		if (go)
+			tap3d(s, M_GO, 0);
+		else if (c == K_ENTER)
+			ui_mark(IN3D + first_button(), 0);
+	}
+	return took;
 }
 
 // ---- The one or the other ------------------------------------------------------------------------------------------
@@ -2073,6 +2331,8 @@ static void any_tap(scr_t *s, int id, int arg)
 {
 	if (!deep_up)
 		map_tap(s, id, arg);
+	else if (deep_ready() && id >= IN3D && id <= IN3D + M_NEARER)
+		tap3d(s, id - IN3D, arg);
 	else if (deep_ready())
 		scr_sea3d.tap(s, id, arg);
 	else if (id == M_LAYERS)
@@ -2091,14 +2351,34 @@ static void any_tick(scr_t *s)
 	}
 	p4_heading_want();		// (the motion sensor stays on: for the way you face, and for how the radio is held)
 	deep_tick();
-	if (!deep_ready())
+	const bool mark = to_deep.what == TO_MARK || to_deep.what == TO_DAY;
+	if (!deep_ready()) {
+		if (mark && deep_state() == DEEP_FAILED) {
+			to_deep.what = TO_NOTHING;
+			flat = true;
+		}
 		return;
-	if (to_deep.set) {		// it goes to where the flat map was; if there is nothing of it there, it stays where it was, or is at its first place
-		to_deep.set = false;
-		if (!deep_go(to_deep.lat, to_deep.lon, to_deep.m, to_deep.follow))
+	}
+	if (to_deep.what != TO_NOTHING) {	// it goes there; if there is nothing of it, it stays where it was, or is at its first place
+		int32_t a[2] = { 0 }, b[2] = { 0 };
+		const int what = to_deep.what;
+		to_deep.what = TO_NOTHING;
+		if (what == TO_DAY) {
+			day_ends(a, b);
+			deep_see(a, b);
+		} else if (!deep_go(to_deep.lat, to_deep.lon, to_deep.m, to_deep.follow)) {
+			if (mark) {
+				flat = true;
+				return;
+			}
 			ui_toast("There's none of it where the map was");
+		} else if (sel.kind == SEL_SPOT) {
+			deep_spot_card(sel.lat, sel.lon, spot_name);
+			sel.kind = SEL_NONE;
+		}
 	}
 	scr_sea3d.tick(s);
+	marks_tick(hw_ms(), sea3d_moving());
 }
 static void any_show(scr_t *s)
 {
@@ -2111,7 +2391,7 @@ static void any_show(scr_t *s)
 		scr_sea3d.show(s);
 	}
 }
-static bool any_back(scr_t *s) { return !deep_up && map_back(s); }
+static bool any_back(scr_t *s) { return (!deep_up || (deep_ready() && map_card3d())) && map_back(s); }
 static bool any_key(scr_t *s, const hw_key_t *k)
 {
 	if (!k->down) {			// (both are told: it may have gone down on the other)
@@ -2119,15 +2399,23 @@ static bool any_key(scr_t *s, const hw_key_t *k)
 		scr_sea3d.key(s, k);
 		return false;
 	}
-	return !deep_up ? map_key(s, k) : deep_ready() && scr_sea3d.key(s, k);
+	return !deep_up ? map_key(s, k) : deep_ready() && key3d(s, k);
 }
 
 scr_t scr_map = { .title = "Map", .ready = any_ready, .draw = any_draw, .tap = any_tap, .touch = any_touch, .tick = any_tick,
 		  .show = any_show, .back = any_back, .key = any_key, .flags = SCR_PLAIN | SCR_FULL | SCR_ARROWS };
 
-static void look_at(int32_t lat, int32_t lon)
+static void look_at(int32_t lat, int32_t lon)	// (it is picked too: its card comes up)
 {
 	flat = deep_app();
+	if (flat && (P4.map_show & MAPS_DEEP) && deep_covers(lat, lon)) {	// the 3D map is the one that was chosen, and it is on that
+		flat = false;
+		to_deep.what = TO_MARK;
+		to_deep.follow = false;
+		to_deep.lat = lat;
+		to_deep.lon = lon;
+		to_deep.m = 1.2f;
+	}
 	ll_to_world(lat, lon, &cx, &cy);
 	follow = false;
 	vx = vy = 0;

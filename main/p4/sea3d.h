@@ -63,9 +63,38 @@ typedef struct {
 	void (*forget)(int day);
 	void (*other)(void);				// another map instead of this one: a sheet to pick it from. NULL: there is none
 	void (*changed)(void);				// what it shows is no longer what it was (sea3d_prefs), or NULL
+	// How high the sea is at a place now, over chart datum, and which way it goes. NULL, or false: the map's own table says it (one
+	// place's, for all of the map)
+	bool (*sea)(float x, float y, float *h, bool *rising);
+	// What else of the radio's is on the map, all of it on the screens' task: waypoints, stations, photos, and the way to where you are
+	// going. over: they are drawn (sea3d_glass and the rest under it), and names keep clear of them; still: the picture is at rest.
+	// tapped: one of them is under that dot of the screen, and its card is up from then on. card: how high the card of the one that is
+	// picked is, or 0; draw_card draws it, or closes it. NULL: there is none of that
+	void (*over)(bool still);
+	bool (*tapped)(float x, float y);
+	int (*card)(void);
+	void (*draw_card)(bool close);
+	int (*top)(bool draw, int *wide);		// what is at the top at the left: how far down the map it comes, and how wide it is
+	int (*rows)(mitem_t *it);			// their switches, for the menu: how many. And one of those has been tapped
+	void (*row)(int i);
+	void (*place)(float x, float y, const char *name, bool go);	// that place is gone to, or a waypoint is made of it
 } s3_radio_t;
 extern s3_radio_t s3_radio;
 void sea3d_me(bool on, double lat, double lon, float course, float knots, bool moving);	// a fix (WGS84), or none
+// For what is drawn from over(), and for its cards. A place is metres from the scene's middle, and what is there stands on the water as
+// it is now, or on the ground where that is higher
+bool sea3d_glass(float x, float y, float *sx, float *sy, bool *behind);	// where on the screen that is; behind: there is ground in front of it. False: out of view
+void sea3d_stalk(float x, float y, uint16_t c);		// from there straight down to the sea floor
+void sea3d_leg(const float *from, const float *to, bool dashed, uint16_t c);	// a line on the water from one place to another; from NULL: from you; c 0: the colour of the way you're going
+void sea3d_keep(int x0, int y0, int x1, int y1);	// no name goes there: dots of the screen
+void sea3d_depth(float x, float y, char *b, size_t n);	// how deep it is there, in a line; "": nobody knows
+void sea3d_near(float x, float y);			// it is looked at from closer
+void sea3d_see(float x0, float y0, float x1, float y1);	// all of that is
+void sea3d_pick(float x, float y, const char *name);	// its card is up, as if it had been tapped; name: what it is called, or NULL
+bool sea3d_ring(const void *scene, size_t n, float ring[3]);	// the part of the map its view is kept to, from the first S3_FIRST bytes of its file
+#define S3_FIRST (sizeof(s3_head_t) + sizeof(s3_more_t))
+bool sea3d_within(const float ring[3], float x, float y);
+
 void sea3d_came(void);					// a square has been read
 bool sea3d_has_me(void);				// it has been given a fix (sea3d_me)
 bool sea3d_follows(void);				// the map goes after you, or will when there is a fix

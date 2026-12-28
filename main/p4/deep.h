@@ -8,6 +8,7 @@
 #define DEEP_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 enum { DEEP_OFF, DEEP_OPENING, DEEP_ON, DEEP_FAILED };
@@ -27,4 +28,15 @@ void deep_show(void);			// its page has come up again: the track may have change
 // isn't on this map
 bool deep_go(int32_t lat, int32_t lon, float m_per_dot, bool follow);
 bool deep_at(int32_t *lat, int32_t *lon, float *m_per_dot, bool *follow);
+bool deep_covers(int32_t lat, int32_t lon);	// that place is on the map that is on the card. Without opening it: whether anybody has measured there isn't known
+// What the flat map (map.c) draws over the 3D one, and what it asks of it: sea3d.h's functions, for places as the rest of the radio has them
+bool deep_spot(int32_t lat, int32_t lon, float *x, float *y);	// that place, metres from the scene's middle. False: it is off the map
+bool deep_glass(int32_t lat, int32_t lon, float *x, float *y, bool *behind);
+void deep_stalk(int32_t lat, int32_t lon, uint16_t c);
+void deep_leg(const int32_t from[2], const int32_t to[2], bool dashed, uint16_t c);	// latitude, longitude; from NULL: from you
+void deep_depth(int32_t lat, int32_t lon, char *b, size_t n);
+void deep_near(int32_t lat, int32_t lon);
+void deep_see(const int32_t a[2], const int32_t b[2]);
+void deep_spot_card(int32_t lat, int32_t lon, const char *name);	// sea3d_pick
+void deep_follow(void);				// it goes after you from now on, if there is a fix
 #endif
