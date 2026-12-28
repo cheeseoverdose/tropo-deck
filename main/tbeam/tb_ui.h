@@ -74,8 +74,9 @@ void tb_info(const char *title, const char *text);
 // A number, digit by digit: shown with dec decimals (value 4326500, dec 4: "432.6500"); kept within min .. max
 void tb_edit_num(const char *title, int32_t value, int32_t min, int32_t max, int dec, const char *unit,
 		 void (*done)(int32_t, void *), void *ctx);
-// Text a character at a time: TB_ED_CALL letters and digits (a callsign), TB_ED_TEXT a message's characters
-enum { TB_ED_CALL, TB_ED_TEXT };
+// Text a character at a time: TB_ED_CALL letters and digits (a callsign), TB_ED_TEXT a message's characters, TB_ED_PASS all that a
+// password may have
+enum { TB_ED_CALL, TB_ED_TEXT, TB_ED_PASS };
 void tb_edit_text(const char *title, const char *init, int maxlen, int mode, void (*done)(const char *, void *),
 		  void *ctx);
 

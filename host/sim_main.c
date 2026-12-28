@@ -305,7 +305,7 @@ static void more_shots(void)
 	sim_ms += 5000;	// the toast gone
 	ui_home();
 	scr_settings_open();
-	down(9, true);
+	down(10, true);
 	shot("66_confirm_delete");
 	ui_home();
 	scr_wspr_open();
@@ -325,7 +325,7 @@ static void more_shots(void)
 	shot("70_kestrel_forget");
 	ui_home();
 	scr_messages_open();
-	down(0, true);
+	down(1, true);
 	shot("71_new_message");
 	ui_home();
 }
@@ -335,6 +335,7 @@ int main(void)
 	mkdir("build", 0755);
 	mkdir("build/shots", 0755);
 	remove("/tmp/tdeck_msgs.bin");
+	remove("/tmp/chat.bin");
 	hw_init();
 	settings_load();
 	snprintf(S.call, sizeof(S.call), "ZL0TST");
@@ -418,7 +419,7 @@ int main(void)
 	ui_home();
 	scr_messages_open();
 	shot("09_messages");
-	keys((int[]){ K_DOWN, K_OK }, 2);
+	keys((int[]){ K_DOWN, K_DOWN, K_OK }, 3);	// (past Tropo Chat and New message)
 	shot("10_thread");
 	keys((int[]){ K_OK, 'O', 'n', ' ', 'm', 'y', ' ', 'w', 'a', 'y' }, 10);
 	shot("11_compose");
@@ -458,7 +459,7 @@ int main(void)
 	keys((int[]){ 'a' }, 1);
 	ui_home();
 	scr_settings_open();
-	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 9);
+	down(10, false);
 	shot("31_settings_maps");
 	// the phone app's Wi-Fi screen
 	ui_home();

@@ -3,6 +3,7 @@
 #include "tb_ui.h"
 #include "tb_settings.h"
 #include "app.h"
+#include "chat.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -166,7 +167,7 @@ void tb_ui_run_once(void)
 	uint32_t off = tb_screen_off_ms();
 	if (off && hw_oled_is_on() && now - last_key > off)
 		hw_oled_on(false);
-	if (!hw_oled_is_on() && T.blink && msg_unread() && now - led_ms > 4000) {
+	if (!hw_oled_is_on() && T.blink && (msg_unread() || chat_unread()) && now - led_ms > 4000) {
 		led_ms = now;
 		hw_beep(0, 40);	// the LED: a message waits
 	}

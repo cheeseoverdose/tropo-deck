@@ -6,6 +6,8 @@
 #include "tb_settings.h"
 #include "app.h"
 #include "cable.h"
+#include "chat.h"
+#include "net.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,6 +85,27 @@ cJSON *tb_json_settings(void)
 	cJSON_AddNumberToObject(j, "reply_len", TB_REPLY_LEN);
 	app_unlock();
 	cJSON_AddNumberToObject(j, "track_m", tb_track_m());
+	// Tropo Chat's: the name on it, and the Wi-Fi it needs. Those heard at the last look and those kept; no password goes out
+	char name[CHAT_NAME + 1];
+	net_view_t v;
+	net_view(&v);
+	chat_name(name, sizeof(name));
+	cJSON_AddStringToObject(j, "chat_name", name);
+	cJSON_AddBoolToObject(j, "wifi_on", v.on);
+	cJSON *nw = cJSON_AddArrayToObject(j, "wifi_nets");
+	net_seen_t *n = malloc(sizeof(*n) * NET_LIST);
+	const int k = n ? net_list(n, NET_LIST) : 0;
+	for (int i = 0; i < k; i++) {
+		if (n[i].auth == WA_OLD || n[i].auth == WA_COMPANY)	// (it can't join those)
+			continue;
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddStringToObject(o, "ssid", n[i].ssid);
+		cJSON_AddNumberToObject(o, "rssi", n[i].rssi);
+		cJSON_AddBoolToObject(o, "kept", n[i].kept);
+		cJSON_AddBoolToObject(o, "open", n[i].auth == WA_OPEN || n[i].auth == WA_OPEN_SAFE);
+		cJSON_AddItemToArray(nw, o);
+	}
+	free(n);
 	return j;
 }
 
@@ -158,6 +181,20 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 	}
 	if ((v = cJSON_GetObjectItem(j, "track_m")) && cJSON_IsNumber(v) && v->valueint != tb_track_m())
 		tb_set_track_m(v->valueint);
+	if ((v = cJSON_GetObjectItem(j, "chat_name")) && cJSON_IsString(v))
+		chat_set_name(v->valuestring);
+	// a network to be known from now on: its name, and its password ("" where it has none)
+	const cJSON *pw = cJSON_GetObjectItem(j, "wifi_pw");
+	if ((v = cJSON_GetObjectItem(j, "wifi_ssid")) && cJSON_IsString(v) && v->valuestring[0] && cJSON_IsString(pw)) {
+		if (strlen(v->valuestring) > 32)
+			refused(errs, "wifi_ssid", "A Wi-Fi's name has 32 letters at most");
+		else if (pw->valuestring[0] && !net_pw_ok(pw->valuestring))
+			refused(errs, "wifi_pw", "A Wi-Fi password has 8 to 63 letters");
+		else
+			net_keep(v->valuestring, pw->valuestring);
+	}
+	if ((v = cJSON_GetObjectItem(j, "wifi_on")) && cJSON_IsBool(v))
+		net_set(cJSON_IsTrue(v));
 	bool tb_changed = false;
 	if ((v = cJSON_GetObjectItem(j, "screen_off")) && cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint < TB_OFF_N) {
 		T.screen_off = (uint8_t)v->valueint;

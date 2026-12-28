@@ -6,6 +6,8 @@
 #include "wspr_svc.h"
 #include "kestrel.h"
 #include "voice.h"
+#include "chatting.h"
+#include "net.h"
 #include "ui/ui.h"
 #include "navigate/nav_geo.h"
 #include "aprs/aprs_fmt.h"
@@ -39,7 +41,9 @@ void app_status_bar(const char *title)
 		const char *st = R.state == RADIO_TX ? "TX" : (R.state == RADIO_RX ? "RX" : tl_levels[R.last_level].name);
 		x -= g_text_r(&F6, x, 2, st, R.state == RADIO_TX ? RGB(255, 120, 100) : th.barfg) + 6;
 	}
-	int un = msg_unread();
+	if (net_up())
+		x -= g_text_r(&F6, x, 2, "WiFi", th.barfg) + 6;
+	int un = msg_unread() + chat_unread();
 	if (un) {
 		snprintf(b, sizeof(b), "MSG %d", un);
 		x -= g_text_r(&F6, x, 2, b, RGB(255, 220, 90)) + 6;
@@ -79,8 +83,8 @@ static void home_row(void *c, int i, row_t *r)
 		if (n)
 			snprintf(r->value, sizeof(r->value), "%d station%s", n, n == 1 ? "" : "s");
 	}
-	if (i == H_MSG && msg_unread())
-		snprintf(r->value, sizeof(r->value), "%d new", msg_unread());
+	if (i == H_MSG && msg_unread() + chat_unread())
+		snprintf(r->value, sizeof(r->value), "%d new", msg_unread() + chat_unread());
 	if (i == H_VOICE) {
 		int fresh = voice_fresh();
 		if (fresh)
@@ -675,15 +679,27 @@ static void ml_enter(screen_t *s)
 	}
 	app_unlock();
 }
-static int ml_count(void *c) { (void)c; return npeers + 1; }
+enum { ML_CHAT, ML_NEW, ML_PEERS };	// Tropo Chat, with the radio or without; a new message; then those there are, by station
+static int ml_count(void *c) { (void)c; return npeers + ML_PEERS; }
 static void ml_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	if (i == 0) {
+	if (i == ML_CHAT) {
+		const int un = chat_unread();
+		snprintf(r->label, sizeof(r->label), "Tropo Chat%s", un ? " *" : "");
+		if (un) {
+			snprintf(r->value, sizeof(r->value), "%d new", un);
+			r->flags = ROW_WARN;
+		} else {
+			snprintf(r->value, sizeof(r->value), "all on this Wi-Fi");
+		}
+		return;
+	}
+	if (i == ML_NEW) {
 		snprintf(r->label, sizeof(r->label), "New message");
 		return;
 	}
-	const char *p = peers[i - 1];
+	const char *p = peers[i - ML_PEERS];
 	int unread = 0;
 	const msg_t *last = NULL;
 	for (int k = 0; k < msg_count(); k++) {
@@ -763,11 +779,13 @@ static void to_done(const char *t, void *c)
 static void ml_act(void *c, int i)
 {
 	(void)c;
-	if (i == 0) {
+	if (i == ML_CHAT) {
+		scr_chat_open();
+	} else if (i == ML_NEW) {
 		ui_edit_hint("Their callsign, like ZL1ABC-7. Enter goes on to the message");
 		ui_edit_text("To (callsign)", "", 9, ED_UPPER, to_done, NULL);
 	} else {
-		thread_open(peers[i - 1]);
+		thread_open(peers[i - ML_PEERS]);
 	}
 }
 void scr_messages_open(void)
@@ -1096,12 +1114,12 @@ void scr_radio_open(void)
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 LIST(setl);
-enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
+enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WIFI, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
 static int set_count(void *c) { (void)c; return S_N; }
 static void set_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	static const char *const n[S_N] = { "Brightness", "Keyboard light", "Night colors", "Beep for messages",
+	static const char *const n[S_N] = { "Brightness", "Keyboard light", "Night colors", "Beep for messages", "Wi-Fi",
 					    "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
 					    "Aerial photos", "Delete all messages", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
@@ -1110,6 +1128,7 @@ static void set_row(void *c, int i, row_t *r)
 	case S_KB: snprintf(r->value, sizeof(r->value), "%s", S.kb_light ? "On" : "Off"); break;
 	case S_NIGHT: snprintf(r->value, sizeof(r->value), "%s", S.night ? "On" : "Off"); break;
 	case S_BEEP: snprintf(r->value, sizeof(r->value), "%s", S.beep_msg ? "On" : "Off"); break;
+	case S_WIFI: net_line(r->value, sizeof(r->value)); break;
 	case S_WX: snprintf(r->value, sizeof(r->value), "%s", S.aprs_wx == 0 ? "Off" : (S.aprs_wx == 1 ? "All" : "Own call")); break;
 	case S_HEAD: r->flags = ROW_HEAD; break;
 	case S_SD:
@@ -1135,6 +1154,7 @@ static void set_act(void *c, int i)
 	case S_KB: S.kb_light = S.kb_light ? 0 : 127; hw_kb_light(S.kb_light); break;
 	case S_NIGHT: S.night = !S.night; gfx_theme(S.night); break;
 	case S_BEEP: S.beep_msg = !S.beep_msg; break;
+	case S_WIFI: scr_wifi_open(); return;
 	case S_WX: S.aprs_wx = (uint8_t)((S.aprs_wx + 1) % 3); app_wx_sources(); break;
 	case S_LAYER: map_toggle_layer(); return;
 	case S_DELMSG: ui_confirm("Delete every message?", "Delete", del_msgs, NULL); return;

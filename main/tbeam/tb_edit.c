@@ -281,6 +281,7 @@ void tb_edit_num(const char *title, int32_t value, int32_t min, int32_t max, int
 enum { ST_OK, ST_DEL, ST_CASE };
 static const char call_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 static const char text_chars[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,?!-'/:()@#&+=";
+static const char pass_chars[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,?!-'/:()@#&+=_*$%;\"<>[]{}\\|~^`";
 static struct {
 	tscreen_t s;
 	char title[24];
@@ -291,9 +292,15 @@ static struct {
 	void *ctx;
 } et;
 
-static int et_specials(void) { return et.mode == TB_ED_TEXT ? 3 : 2; }
-static const char *et_chars(void) { return et.mode == TB_ED_TEXT ? text_chars : call_chars; }
+static int et_specials(void) { return et.mode == TB_ED_CALL ? 2 : 3; }
+static const char *et_chars(void) { return et.mode == TB_ED_PASS ? pass_chars : et.mode == TB_ED_TEXT ? text_chars : call_chars; }
 static int et_count(void) { return et_specials() + (int)strlen(et_chars()); }
+
+static char et_char(int i)	// the character that an item of the strip stands for
+{
+	const char c = et_chars()[i - et_specials()];
+	return et.lower && c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+}
 
 // An item of the strip as it is drawn
 static void et_item(int i, char *out)
@@ -304,11 +311,11 @@ static void et_item(int i, char *out)
 		snprintf(out, 4, "%s", i == ST_CASE && et.lower ? "Aa" : names[i]);
 		return;
 	}
-	char c = et_chars()[i - sp];
-	if (et.lower && c >= 'A' && c <= 'Z')
-		c = (char)(c - 'A' + 'a');
+	const char c = et_char(i);
 	out[0] = c == ' ' ? '_' : c;	// a space shows as _
 	out[1] = 0;
+	if (c == ' ' && et.mode == TB_ED_PASS)	// (where there is a _ too)
+		snprintf(out, 4, "SPC");
 }
 
 static void et_draw(tscreen_t *s)
@@ -370,14 +377,12 @@ static bool et_key(tscreen_t *s, int k)
 	} else if (et.sel == ST_DEL) {
 		if (len)
 			et.buf[len - 1] = 0;
-	} else if (et.sel == ST_CASE && et.mode == TB_ED_TEXT) {
+	} else if (et.sel == ST_CASE && et.mode != TB_ED_CALL) {
 		et.lower = !et.lower;
 	} else if (len >= et.maxlen) {
 		tb_toast("That's as long as it goes");
 	} else {
-		char it[4];
-		et_item(et.sel, it);
-		et.buf[len] = it[0] == '_' ? ' ' : it[0];
+		et.buf[len] = et_char(et.sel);
 		et.buf[len + 1] = 0;
 	}
 	return true;
@@ -394,7 +399,7 @@ void tb_edit_text(const char *title, const char *init, int maxlen, int mode, voi
 	et.maxlen = maxlen;
 	et.mode = mode;
 	et.lower = false;
-	et.sel = et_specials() + (mode == TB_ED_TEXT ? 1 : 0);	// on the A
+	et.sel = et_specials() + (mode == TB_ED_CALL ? 0 : 1);	// on the A
 	et.done = done;
 	et.ctx = ctx;
 	et.s.title = et.title;

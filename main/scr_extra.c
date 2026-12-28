@@ -10,16 +10,19 @@
 #include "kestrel.h"
 #include "companion.h"
 #include "voice.h"
+#include "net.h"
 #include "ui.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 // ---- Phone app: the radio's own Wi-Fi and the page on it (docs/companion.md) ---------------------------------------
-// On only while this screen is open: closing it turns the Wi-Fi off, and so does WEB_MIN minutes with no request.
+// On only while this screen is open: closing it turns the Wi-Fi off, and so does WEB_MIN minutes with no request. The Wi-Fi that
+// Tropo Chat is on (net.h) makes room for it meanwhile
 // The password is eight digits made up the first time and kept under its own key, apart from the settings.
 static list_t wifi;
 static char wifi_pw[9];
+static bool w_lent, w_tried;		// the chip was asked for; the page's Wi-Fi was started, whether it did or not
 enum { W_NET, W_PW, W_PAGE, W_PHONES, W_LEFT, W_N };
 
 static void wifi_pw_load(void)
@@ -43,8 +46,8 @@ static void wifi_row(void *c, int i, row_t *r)
 	r->flags = ROW_DIM;
 	if (!web_on()) {
 		if (i == W_NET) {
-			snprintf(r->value, sizeof(r->value), "didn't start");
-			r->flags = ROW_WARN;
+			snprintf(r->value, sizeof(r->value), "%s", w_tried ? "didn't start" : "starting");
+			r->flags = w_tried ? ROW_WARN : ROW_DIM;
 		}
 		return;
 	}
@@ -65,10 +68,18 @@ static void wifi_header(void *c, int *y)
 	g_text(&F6, 8, *y + 26, "stations on the link. Backspace: Wi-Fi off.", th.dim);
 	*y += 42;
 }
+static void wifi_begin(void)
+{
+	if (w_tried || !net_let_go())
+		return;
+	w_tried = true;
+	web_start(wifi_pw);
+}
 static void wifi_tick(screen_t *s)
 {
 	(void)s;
 	ui_dirty();
+	wifi_begin();
 	if (web_on() && web_left_s() == 0) {
 		web_stop();
 		ui_pop();
@@ -81,7 +92,10 @@ void scr_phone_open(void)
 	list_init(&wifi, "Phone app", wifi_count, wifi_row, NULL, NULL);
 	wifi.header = wifi_header;
 	wifi.s.tick = wifi_tick;
-	web_start(wifi_pw);
+	net_lend(true);
+	w_lent = true;
+	w_tried = false;
+	wifi_begin();
 	list_open(&wifi);
 }
 
@@ -932,8 +946,11 @@ void scr_extra_poll(void)
 	v_poll();
 	vt_poll();
 	voice_ui_poll();
-	if (web_on() && ui_top() != &wifi.s)
+	if (w_lent && ui_top() != &wifi.s) {
 		web_stop();
+		net_lend(false);
+		w_lent = false;
+	}
 	if (cw_by_screen && ui_top() != &cwl.s) {
 		cw_by_screen = false;
 		cw_mode(false, hw_ms());

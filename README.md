@@ -37,6 +37,8 @@ warning, which `.github/workflows/build.yml` checks on every push.
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it or send it a voice memo; DM-32UVs marked as shared-level only |
 | Weather | the APRS weather stations heard, the nearest within 30 km (a Tropo Pi's Kestrel among them), on Home and the Weather page |
 | Kestrel (T-Deck) | a Kestrel DROP read over Bluetooth every 15 s (`docs/bluetooth.md`) as the radio's own weather, and in its position beacon when you turn that on |
+| Tropo Chat | a board of messages and photos that every Tropo device on the same Wi-Fi shares, a Tropo Pi, a tablet and a T-Display P4 with them: no radio, no internet, nothing on the air (`docs/chat.md`). The T-Beams have its words, and say where there is a photo |
+| Wi-Fi | off, or on a network that is there already, for Tropo Chat and for the time where the GPS has none; eight networks are kept |
 | Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
 | USB (T-Beam Supreme) | a tablet with Tropo Tab, or a Tropo Pi, on the USB cable runs through it: the GPS track, APRS, messages, photos and files of up to some 200 KB, mail, packet radio, and its settings (`docs/cable.md`) |
 | CW | real Morse on 70 cm (`docs/cw.md`): the carrier keyed from a key on a pin, the keyboard or the phone page; a carrier heard by its strength, decoded to text and played as a tone by the phone page. No key jack on these boards: the key goes on IO17 (T-Beam) or across the trackball switch (T-Deck). Not yet on a radio |
@@ -90,7 +92,7 @@ idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
 
 The radio link's, the modem's, the map reader's, the inbox's and the voice memos' tests and the screen drawings run on a PC: `make -C host test`,
 `make -C host shots` (the T-Deck's; needs zlib and Pillow), `make -C host tbeam-shots` (the T-Beam's, by pressing
-its buttons) and `make -C host supreme-shots` (the Supreme's). `make -C host build/cable-sim` makes the T-Beam Supreme
+its buttons), `make -C host supreme-shots` (the Supreme's) and `make -C host chat-shots` (Tropo Chat's, on both). `make -C host build/cable-sim` makes the T-Beam Supreme
 a program with a serial port and a pretend air, which Tropo Pi's tests run two of (`docs/cable.md`; it takes cJSON from
 ESP-IDF: `IDF_PATH`). With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
 also checks the voice memos' files against them. One of the tests (`host/test_random.c`) gives everything that takes
@@ -107,10 +109,10 @@ and its parts with their SHA-256 sums. It also runs the map builder's own tests
 | `main/tbeam/` | the T-Beams' hardware (`hw_tbeam1w.c`, `hw_supreme.c`), OLED drawing, screens, settings and Wi-Fi page |
 | `components/tlink/` | the link: frames, speed header, Reed-Solomon, the state machine, the shared level's audio modem (for the DM-32UV too) |
 | `components/tnb/` | the DM-32UV firmware's navigation, APRS, NMEA and weather modules, unchanged (`NOTICE.md` says from where) |
-| `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles |
+| `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles and Tropo Chat's photos |
 | `components/codec2/` | David Rowe's Codec2, the speech codec of the voice memos, unchanged (its `README.md` says from where; LGPL 2.1) |
 | `tools/mappack/` | the map pack builder |
-| `docs/` | the air protocol, the USB cable, maps, the T-Beams |
+| `docs/` | the air protocol, the USB cable, maps, Tropo Chat, the T-Beams |
 | `host/` | tests and the screen simulator |
 
 MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`). Codec2 in `components/codec2/` is under

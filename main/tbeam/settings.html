@@ -64,6 +64,14 @@ a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600
       <div id="s-pabox"><b>Amplifier</b><span id="s-pa">-</span></div>
     </div>
   </div>
+  <div class="card"><h2>Tropo Chat</h2>
+    <p class="note">A message board shared by every Tropo device on the same Wi-Fi, with no radio and no internet. The T-Beam goes on your Wi-Fi once its own, this one, is closed.</p>
+    <label><span>Your name<small>It goes with what you post</small></span><input type="text" id="chat_name" maxlength="24" autocomplete="off"></label>
+    <label><span>On your Wi-Fi<small id="w-note"></small></span><input type="checkbox" id="wifi_on"></label>
+    <label><span>Another Wi-Fi<small>Its name, or one of these</small></span><input type="text" id="wifi_ssid" maxlength="32" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+    <div class="picks" id="w-picks"></div>
+    <label><span>Its password</span><input type="text" id="wifi_pw" maxlength="63" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+  </div>
   <div class="card"><h2>Radio</h2>
     <label><span>Radio on</span><input type="checkbox" id="radio_on"></label>
     <label><span>Callsign<small>Letters and digits, no SSID</small></span><input type="text" id="call" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
@@ -161,7 +169,31 @@ function fill(c) {
   const tm = $("track_m"); tm.innerHTML = "";
   for (let m = 5; m <= 50; m += 5) opt(tm, m, m + " m");
   tm.value = c.track_m;
+  $("chat_name").value = c.chat_name || "";
+  $("wifi_on").checked = !!c.wifi_on;
+  $("wifi_ssid").value = $("wifi_pw").value = "";
+  const nets = c.wifi_nets || [], known = nets.filter((n) => n.kept).map((n) => n.ssid);
+  $("w-note").textContent = known.length ? "It knows " + known.join(", ") : "It knows none yet";
+  const wp = $("w-picks"); wp.innerHTML = "";
+  nets.filter((n) => !n.kept).forEach((n) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.appendChild(document.createTextNode(n.ssid));
+    const sm = document.createElement("small");
+    sm.textContent = (n.rssi >= -60 ? "strong" : n.rssi >= -72 ? "fair" : "weak") + (n.open ? ", no password" : "");
+    b.appendChild(sm);
+    b.addEventListener("click", () => { $("wifi_ssid").value = n.ssid; $("wifi_on").checked = true; if (!n.open) $("wifi_pw").focus(); });
+    wp.appendChild(b);
+  });
   $("save").disabled = false;
+}
+
+// The network typed or picked, if there is one: what goes to the T-Beam of it, or null when its password is missing
+function network() {
+  const ssid = $("wifi_ssid").value, pw = $("wifi_pw").value;
+  const n = ((cfg && cfg.wifi_nets) || []).find((x) => x.ssid === ssid);
+  if (!ssid || (n && n.kept && !pw)) return {};
+  return pw || (n && n.open) ? { wifi_ssid: ssid, wifi_pw: pw } : null;
 }
 
 function gather() {
@@ -184,6 +216,9 @@ function gather() {
     flip: $("flip").checked,
     blink: $("blink").checked,
     track_m: +$("track_m").value,
+    chat_name: $("chat_name").value.trim(),
+    wifi_on: $("wifi_on").checked,
+    ...network(),
   };
 }
 
@@ -218,6 +253,7 @@ async function load() {
 }
 
 async function save() {
+  if (!network()) { say("The password of " + $("wifi_ssid").value + " is missing", "err"); return; }
   $("save").disabled = true;
   say("Saving...");
   try {
@@ -245,6 +281,7 @@ async function status() {
 }
 
 $("save").addEventListener("click", save);
+$("wifi_ssid").addEventListener("input", () => { if ($("wifi_ssid").value) $("wifi_on").checked = true; });
 $("freq_mhz").addEventListener("input", markFreq);
 $("calling").addEventListener("change", markCalling);
 $("top").addEventListener("change", markTop);

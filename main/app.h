@@ -255,6 +255,9 @@ void scr_kestrel_open(void);		// the Kestrel DROP over Bluetooth (the T-Deck)
 void scr_voice_open(void);		// voice memos (the T-Deck: it has the microphone and the speaker)
 void scr_voice_to(const char *call);	// ... for a station
 void scr_extra_poll(void);		// from the main loop
+void scr_chat_open(void);		// Tropo Chat: the board for every Tropo device on the same Wi-Fi (the T-Deck: scr_chat.c)
+void scr_wifi_open(void);		// ... and that Wi-Fi (net.h)
+void scr_chat_poll(void);		// from the main loop
 
 // Formatting
 void fmt_dist(char *b, int n, uint32_t m);	// "850 m", "12.4 km"

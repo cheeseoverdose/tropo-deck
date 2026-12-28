@@ -249,9 +249,11 @@ void list_init(list_t *l, const char *title, int (*count)(void *), void (*row)(v
 }
 
 // ---- Text editor --------------------------------------------------------------------------------------------------
+#define ED_MAX 480			// as long as a text may be
+#define ED_COLS 33			// letters on a line of it
 static struct {
 	screen_t s;
-	char buf[128];
+	char buf[ED_MAX + 1];
 	int max, mode;
 	void (*done)(const char *, void *);
 	void *ctx;
@@ -262,6 +264,25 @@ static char next_hint[100];
 void ui_edit_hint(const char *hint)
 {
 	snprintf(next_hint, sizeof(next_hint), "%s", hint);
+}
+
+// Where each line of the text begins: broken at its spaces, the last one being typed on
+static int ed_lines(uint16_t *at, int max)
+{
+	int n = 1, p = 0;
+	const int len = (int)strlen(ed.buf);
+	at[0] = 0;
+	while (len - p >= ED_COLS && n < max) {
+		int take = ED_COLS;
+		for (int k = ED_COLS; k > ED_COLS / 2; k--)
+			if (ed.buf[p + k - 1] == ' ') {
+				take = k;
+				break;
+			}
+		p += take;
+		at[n++] = (uint16_t)p;
+	}
+	return n;
 }
 
 static void ed_draw(screen_t *s)
@@ -276,10 +297,17 @@ static void ed_draw(screen_t *s)
 		y += 12;
 	}
 	y += 6;
-	g_rect(6, y, LCD_W - 12, 4 + 18 * ((int)strlen(ed.buf) / 33 + 1) + 4, th.acc);
-	g_wrap(&F9, 12, y + 5, LCD_W - 24, 6, ed.buf, th.fg);
-	int len = (int)strlen(ed.buf), col = len % 33, line = len / 33;
-	g_fill(12 + col * F9.w, y + 5 + line * 18, 2, 18, th.acc);	// cursor
+	uint16_t at[ED_MAX / (ED_COLS / 2) + 2];
+	const int len = (int)strlen(ed.buf), n = ed_lines(at, (int)(sizeof(at) / sizeof(at[0]))), room = (LCD_H - 42 - y) / F9.h;
+	const int from = n > room ? n - room : 0;	// more than there is room for: its end, where it is being typed on
+	g_rect(6, y, LCD_W - 12, 8 + F9.h * (n - from), th.acc);
+	for (int i = from; i < n; i++) {
+		char line[ED_COLS + 1];
+		const int end = i + 1 < n ? at[i + 1] : len;
+		snprintf(line, sizeof(line), "%.*s", end - at[i], ed.buf + at[i]);
+		g_text(&F9, 12, y + 5 + (i - from) * F9.h, line, th.fg);
+	}
+	g_fill(12 + (len - at[n - 1]) * F9.w, y + 5 + (n - 1 - from) * F9.h, 2, F9.h, th.acc);	// cursor
 	g_printf(&F6, 8, LCD_H - 30, th.dim, "%d of %d", len, ed.max);
 	g_text(&F6, 8, LCD_H - 16, "Backspace deletes, and on an empty line goes back", th.dim);
 }
@@ -289,8 +317,8 @@ static bool ed_key(screen_t *s, int k)
 	(void)s;
 	int len = (int)strlen(ed.buf);
 	if (k == K_OK) {
-		char keep[128];
-		strcpy(keep, ed.buf);
+		char keep[sizeof(ed.buf)];	// (what is done with it may open another)
+		memcpy(keep, ed.buf, sizeof(keep));
 		ui_pop();
 		if (ed.done)
 			ed.done(keep, ed.ctx);
@@ -333,7 +361,7 @@ void ui_edit_text(const char *title, const char *init, int maxlen, int mode, voi
 	ed.s.draw = ed_draw;
 	ed.s.key = ed_key;
 	snprintf(ed.buf, sizeof(ed.buf), "%s", init ? init : "");
-	ed.max = maxlen < 127 ? maxlen : 127;
+	ed.max = maxlen < ED_MAX ? maxlen : ED_MAX;
 	ed.mode = mode;
 	ed.done = done;
 	ed.ctx = ctx;

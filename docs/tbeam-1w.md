@@ -46,8 +46,12 @@ It disconnects the battery, so with a USB cable plugged in the T-Beam stays on e
 | Messages | the newest message; hold IO17 for all of them, new ones, replies and deleting |
 | Stations | the station heard last, its distance and bearing; hold IO17 for the list: go to it, message it, details |
 
-The menu (from Home): Mark waypoint, Go to, Send position, New message, Record track, **Wi-Fi: phone app**, Radio,
-Screen, Replies, Track and waypoints, Trip computer, About, **WSPR beacon** (`docs/wspr.md`), **CW** (`docs/cw.md`).
+The menu (from Home): Mark waypoint, Go to, Send position, New message, **Tropo Chat** (`docs/chat.md`), Record track,
+**Wi-Fi: phone app**, Radio, Screen, Replies, Track and waypoints, Trip computer, About, **WSPR beacon** (`docs/wspr.md`),
+**CW** (`docs/cw.md`).
+
+**Tropo Chat** is a message board shared by every Tropo device on the same Wi-Fi, with no radio: the T-Beam reads it, and
+posts the set replies or a letter at a time. It needs your Wi-Fi's password, which is easiest given on the settings page.
 
 ## Settings
 
@@ -58,8 +62,8 @@ it, holding IO17 uses the character, **DEL** takes the last one off, **OK** is d
 
 **The easy way is the Wi-Fi page.** Menu > **Wi-Fi: phone app** turns the T-Beam's Wi-Fi on and shows its name
 (Tropo- and your callsign), password (eight digits, made up the first time) and address. Join it from the phone;
-the page opens by itself, or go to http://192.168.4.1. It has every setting on the buttons, and the set replies as
-eight boxes to type in. **Save** sends them to the T-Beam, which checks them as the buttons do. **Files and
+the page opens by itself, or go to http://192.168.4.1. It has every setting on the buttons, the set replies as
+eight boxes to type in, and your own Wi-Fi for Tropo Chat to pick and type the password of. **Save** sends them to the T-Beam, which checks them as the buttons do. **Files and
 messages** at its top opens the companion app: files and messages to stations on the link, and the files that
 came (`docs/companion.md`).
 

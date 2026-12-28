@@ -7,6 +7,8 @@
 #include "cw.h"
 #include "kestrel.h"
 #include "voice.h"
+#include "chatting.h"
+#include "net.h"
 #include "ui/ui.h"
 #include "tiles.h"
 #include "freertos/FreeRTOS.h"
@@ -74,6 +76,8 @@ void app_main(void)
 	cw_start();
 	kestrel_init();	// the Kestrel DROP over Bluetooth: its settings; the stack only if the Kestrel is on
 	voice_start();
+	chatting_start();	// Tropo Chat's board, and the Wi-Fi for it if that was left on
+	net_boot();
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	// Codec2 keeps its working arrays on the stack, so the voice task's is big and in the PSRAM: nothing it calls
 	// may write flash (voice.c)
@@ -86,6 +90,7 @@ void app_main(void)
 	for (;;) {
 		ui_run_once();
 		scr_extra_poll();
+		scr_chat_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

@@ -10,6 +10,8 @@
 #include "cw.h"
 #include "tb_ui.h"
 #include "tb_settings.h"
+#include "chatting.h"
+#include "net.h"
 #include "aprs/ax25.h"
 #include <stdio.h>
 #include <string.h>
@@ -18,10 +20,10 @@
 
 #if KD_SUPREME
 #define SHOTS "build/supreme-shots"
-#define MENU_LAST 13	// Switch off
+#define MENU_LAST 14	// Switch off
 #else
 #define SHOTS "build/tbeam-shots"
-#define MENU_LAST 13	// CW
+#define MENU_LAST 14	// CW
 #endif
 extern uint32_t sim_ms;
 extern int sim_pa_c10;
@@ -132,6 +134,7 @@ int main(void)
 	mkdir(SHOTS, 0755);
 	remove("/tmp/tdeck_msgs.bin");
 	remove("/tmp/messages.bin");
+	remove("/tmp/chat.bin");
 	hw_init();
 	settings_load();
 	tb_settings_load();
@@ -146,6 +149,8 @@ int main(void)
 #endif
 	cw_start();
 	radio_start();
+	chatting_start();
+	net_boot();
 
 	// the splash, as the firmware draws it at start-up
 	splash();
@@ -174,7 +179,7 @@ int main(void)
 	// set the callsign with the buttons: Menu > Radio > Callsign, Z L 0 T S T, OK
 	KEYS(K_OK);			// Home: the menu
 	shot("menu");
-	for (int i = 0; i < 6; i++)
+	for (int i = 0; i < 7; i++)
 		KEYS(K_NEXT);		// down to Radio
 	KEYS(K_OK);
 	shot("radio");
@@ -299,7 +304,7 @@ int main(void)
 	shot("station_details");
 	tb_home();
 	KEYS(K_OK);			// the menu, scrolled to the end
-	for (int i = 0; i < 11; i++)
+	for (int i = 0; i < 12; i++)
 		KEYS(K_NEXT);
 	shot("menu_end");
 	KEYS(K_PREV, K_PREV, K_PREV, K_PREV, K_PREV, K_PREV);	// Wi-Fi: phone app
@@ -336,7 +341,7 @@ int main(void)
 	tb_home();
 	// the frequencies it offers, and one in the gap between its two bands refused
 	KEYS(K_OK);
-	for (int i = 0; i < 6; i++)
+	for (int i = 0; i < 7; i++)
 		KEYS(K_NEXT);
 	KEYS(K_OK, K_NEXT, K_NEXT, K_NEXT, K_OK);
 	shot("frequencies");

@@ -17,6 +17,8 @@ server (`main/web.c`) build for the ESP32-S3 without a warning, and have not run
   that is its settings page, with **Files and messages** at the top; the app itself is at http://192.168.4.1/app).
 - The Wi-Fi is on only while that screen is open. Leaving the screen turns it off, and it turns itself off 10
   minutes after the page's last request. A file already handed to the radio keeps going either way.
+- It is the radio's own Wi-Fi. If the radio is on yours, for Tropo Chat (`docs/chat.md`), it leaves that while this screen is open and
+  goes back to it afterwards.
 
 ## Send a file
 

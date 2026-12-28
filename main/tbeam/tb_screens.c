@@ -10,7 +10,10 @@
 #include "tb_ui.h"
 #include "tb_settings.h"
 #include "tb_web.h"
+#include "tb_chat.h"
 #include "app.h"
+#include "chat.h"
+#include "net.h"
 #include "wspr_svc.h"
 #include "cw.h"
 #include "companion.h"
@@ -122,7 +125,7 @@ void tb_status_bar(const char *title)
 		snprintf(b, sizeof(b), G.fix ? "G%u" : "G-", G.sats);
 		x -= o_text_r(&O5, x, 0, b, C_ON) + 3;
 	}
-	int un = msg_unread();
+	int un = msg_unread() + chat_unread();
 	if (un) {
 		snprintf(b, sizeof(b), "M%d", un);
 		int w = o_textw(&O5, b);
@@ -143,7 +146,7 @@ void tb_status_bar(const char *title)
 		o_text_r(&O5, x, 0, rs, C_OFF);
 		x -= w + 4;
 	}
-	if (tb_web_on() && (!title || strncmp(title, "Wi-Fi", 5) != 0))
+	if (tb_web_on() ? !title || strncmp(title, "Wi-Fi", 5) != 0 : net_up() && tb_on_page())
 		x -= o_text_r(&O5, x, 0, "WiFi", C_ON) + 3;
 	o_clip(0, 0, x - 1, 8);
 	o_text(&O5, 0, 0, title ? title : "", C_ON);
@@ -536,21 +539,29 @@ static void del_all(void *c)
 	tb_toast("Messages deleted");
 }
 
-static int mg_count(void *c) { (void)c; return msg_count() + 2; }
+enum { MG_CHAT, MG_NEW, MG_MSGS };	// Tropo Chat, with the radio or without; a new message; the messages; delete them all
+static int mg_count(void *c) { (void)c; return MG_MSGS + msg_count() + 1; }
 static void mg_row(void *c, int i, trow_t *r)
 {
 	(void)c;
 	int n = msg_count();
-	if (i == 0) {
+	if (i == MG_CHAT) {
+		const int un = chat_unread();
+		snprintf(r->label, sizeof(r->label), "%sTropo Chat", un ? "*" : "");
+		if (un)
+			snprintf(r->value, sizeof(r->value), "%d new", un);
+		return;
+	}
+	if (i == MG_NEW) {
 		snprintf(r->label, sizeof(r->label), "New message");
 		return;
 	}
-	if (i == n + 1) {
+	if (i == MG_MSGS + n) {
 		snprintf(r->label, sizeof(r->label), "Delete all");
 		return;
 	}
 	msg_t m;
-	if (!msg_copy(i - 1, &m))
+	if (!msg_copy(i - MG_MSGS, &m))
 		return;
 	bool unread = (m.flags & MSG_IN) && !(m.flags & MSG_READ);
 	snprintf(r->label, sizeof(r->label), "%s%s %s", unread ? "*" : ((m.flags & MSG_IN) ? "" : ">"), m.peer, m.text);
@@ -561,11 +572,13 @@ static void mg_act(void *c, int i)
 {
 	(void)c;
 	int n = msg_count();
-	if (i == 0)
+	if (i == MG_CHAT)
+		tb_chat_open();
+	else if (i == MG_NEW)
 		new_message();
-	else if (i == n + 1)
+	else if (i == MG_MSGS + n)
 		tb_confirm("Delete every message?", "Delete all", del_all, NULL);
-	else if (msg_copy(i - 1, &m_cur))
+	else if (msg_copy(i - MG_MSGS, &m_cur))
 		mview_open();
 }
 
@@ -573,7 +586,7 @@ static void messages_open(void)
 {
 	tlist_init(&mgl, "Messages", mg_count, mg_row, mg_act, NULL);
 	tlist_open(&mgl);
-	mgl.s.sel = msg_count() ? 1 : 0;	// on the newest
+	mgl.s.sel = msg_count() && !chat_unread() ? MG_MSGS : MG_CHAT;	// on the newest
 }
 
 // ---- Page: Home ---------------------------------------------------------------------------------------------------
@@ -614,7 +627,7 @@ static void home_draw(tscreen_t *s)
 		snprintf(b, sizeof(b), "Nothing heard yet");
 	}
 	o_text(&O5, 0, 47, b, C_ON);
-	int un = msg_unread();
+	int un = msg_unread() + chat_unread();
 	if (un) {
 		snprintf(b, sizeof(b), " %d new message%s ", un, un == 1 ? "" : "s");
 		o_fill(0, 55, o_textw(&O5, b), 9, C_ON);
@@ -1021,7 +1034,9 @@ static void msgp_draw(tscreen_t *s)
 	msg_t m;
 	if (!msg_copy(0, &m)) {
 		o_text_c(&O5, OLED_W / 2, 24, "No messages", C_ON);
-		hint("Hold " BTN_A ": new message");
+		if (chat_unread())
+			o_printf(&O5, 0, 38, C_ON, "%d new on Tropo Chat", chat_unread());
+		hint("Hold " BTN_A ": Tropo Chat");
 		return;
 	}
 	if ((m.flags & MSG_IN) && !(m.flags & MSG_READ))
@@ -1555,12 +1570,21 @@ static void cw_open(void)
 }
 
 // ---- Wi-Fi: the phone app and the settings page -----------------------------------------------------------------------------------------------
+// (the Wi-Fi that Tropo Chat is on makes room for it meanwhile: ../net.h)
 static tscreen_t wifi;
+static bool w_tried;			// it was started, whether it did or not
+static void wifi_begin(void)
+{
+	if (w_tried || !net_let_go())
+		return;
+	w_tried = true;
+	tb_web_start();
+}
 static void wifi_draw(tscreen_t *s)
 {
 	(void)s;
 	if (!tb_web_on()) {
-		o_text(&O5, 0, TB_BODY_Y + 1, "The Wi-Fi didn't start.", C_ON);
+		o_text(&O5, 0, TB_BODY_Y + 1, w_tried ? "The Wi-Fi didn't start." : "Starting", C_ON);
 		hint("Hold " BTN_B " to go back");
 		return;
 	}
@@ -1577,6 +1601,7 @@ static void wifi_tick(tscreen_t *s)
 {
 	(void)s;
 	tb_dirty();
+	wifi_begin();
 	if (tb_web_on() && tb_web_left_s() == 0) {
 		tb_pop();
 		tb_toast("Wi-Fi off");
@@ -1586,6 +1611,7 @@ static void wifi_leave(tscreen_t *s)
 {
 	(void)s;
 	tb_web_stop();
+	net_lend(false);
 }
 static void wifi_open(void)
 {
@@ -1594,16 +1620,19 @@ static void wifi_open(void)
 	wifi.draw = wifi_draw;
 	wifi.tick = wifi_tick;
 	wifi.leave = wifi_leave;
-	tb_web_start();
+	net_peek();		// (its settings page offers the networks around for Tropo Chat)
+	net_lend(true);
+	w_tried = false;
+	wifi_begin();
 	tb_push(&wifi);
 }
 
 // ---- The menu -----------------------------------------------------------------------------------------------------
 static tlist_t menu;
-enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_CW, M_OFF, M_N };
+enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_CHAT, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_CW, M_OFF, M_N };
 // Its rows on this board, from the top. The T-Beam 1W is turned off by its slide switch
 static const uint8_t m_rows[] = {
-	M_MARK, M_GOTO, M_SEND, M_MSG, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT,
+	M_MARK, M_GOTO, M_SEND, M_MSG, M_CHAT, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT,
 #if HAS_WSPR
 	M_WSPR,
 #endif
@@ -1617,7 +1646,7 @@ static int menu_count(void *c) { (void)c; return (int)sizeof(m_rows); }
 static void menu_row(void *c, int i, trow_t *r)
 {
 	(void)c;
-	static const char *const n[M_N] = { "Mark waypoint", "Go to", "Send position", "New message", "Record track",
+	static const char *const n[M_N] = { "Mark waypoint", "Go to", "Send position", "New message", "Tropo Chat", "Record track",
 					    "Wi-Fi: phone app", "Radio", "Screen", "Replies", "Track, waypoints",
 					    "Trip computer", "About", "WSPR beacon", "CW", "Switch off" };
 	i = m_rows[i];
@@ -1648,6 +1677,7 @@ static void menu_act(void *c, int i)
 		break;
 	}
 	case M_MSG: new_message(); break;
+	case M_CHAT: tb_chat_open(); break;
 	case M_LOG: {
 		nav_view_t v;
 		view(&v);
@@ -1684,6 +1714,7 @@ void tb_screens_start(void) { tb_ui_init(pages, PG_N); }
 void tb_screens_poll(void)
 {
 	static int last_unread = -1;
+	tb_chat_poll();
 	int un = msg_unread();
 	if (last_unread >= 0 && un > last_unread) {
 		msg_t m;

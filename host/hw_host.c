@@ -60,7 +60,9 @@ int hw_battery_pct(void) { return 67; }
 #endif
 static int keys[256], kh, kt;
 uint32_t sim_ms = 1000;
-const char *sim_sd = "/tmp/sdtest";
+const char *sim_sd = "/tmp/sdtest", *sim_flash = "/tmp";	// where its card is, and its own flash
+bool sim_sd_out;		// there is no card
+int sim_beeps;
 static char gpsbuf[4096];
 static int gpslen;
 
@@ -72,9 +74,9 @@ void hw_delay_ms(uint32_t ms) { sim_ms += ms; }
 void sim_key(int k) { keys[kh++ & 255] = k; }
 int hw_key(void) { return kt == kh ? K_NONE : keys[kt++ & 255]; }
 void hw_power_off(void) {}
-bool hw_sd_ok(void) { return true; }
+bool hw_sd_ok(void) { return !sim_sd_out; }
 const char *hw_sd_root(void) { return sim_sd; }
-const char *hw_flash_root(void) { return "/tmp"; }
+const char *hw_flash_root(void) { return sim_flash; }
 uint64_t hw_sd_free(void) { return 28000000000ull; }
 bool hw_gps_present(void) { return true; }
 void sim_gps(const char *line)
@@ -94,7 +96,7 @@ int hw_gps_read(char *buf, int max)
 	return n;
 }
 void hw_gps_write(const char *s) { (void)s; }
-void hw_beep(int hz, int ms) { (void)hz; (void)ms; }
+void hw_beep(int hz, int ms) { (void)hz; (void)ms; sim_beeps++; }
 bool sim_cw_key;
 bool hw_cw_key(void) { return sim_cw_key; }
 void app_lock(void) {}

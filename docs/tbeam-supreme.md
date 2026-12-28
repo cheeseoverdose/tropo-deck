@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
 # Tropo Beam on the LilyGO T-Beam Supreme (868/915 MHz, u-blox GPS)
 
-The T-Beam 1W's program (`docs/tbeam-1w.md`: the same screens, menu, settings page and phone app) on the T-Beam
+The T-Beam 1W's program (`docs/tbeam-1w.md`: the same screens, menu, settings page, phone app and Tropo Chat) on the T-Beam
 Supreme with the SX1262 for 868/915 MHz and a u-blox MAX-M10S or an L76K. And it is a radio for a tablet: plugged into
 one with [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab) (or into a Tropo Pi) it takes the DM-32UV's place,
 with its GPS track, APRS, link, files, mail, packet radio and settings on the tablet's pages (`docs/cable.md`).

@@ -10,6 +10,8 @@
 #include "tb_ui.h"
 #include "tb_settings.h"
 #include "tb_web.h"
+#include "chatting.h"
+#include "net.h"
 #if HAS_CABLE
 #include "cable.h"
 #endif
@@ -64,6 +66,8 @@ void app_main(void)
 #if HAS_CABLE
 	cable_usb_start();
 #endif
+	chatting_start();	// Tropo Chat's board, and the Wi-Fi for it if that was left on
+	net_boot();
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	tb_screens_start();
 	uint32_t last = 0;
