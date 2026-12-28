@@ -7,6 +7,7 @@
 // turned on here, and off again when the P4 is switched on. The mailbox outlives that, in the P4's own flash
 #include "dmapp.h"
 #include "pkmemo.h"
+#include "maillink.h"
 #include "dmtrk.h"
 #include "photo.h"
 #include "navigate/nav_nz.h"
@@ -192,8 +193,10 @@ static void io_frame(void *c, bool ours, const pk_frame_t *f, const uint8_t *raw
 	(void)n;
 	_Static_assert(sizeof(on_air) >= PK_FRAME_MAX + 200, "a whole frame in words");
 	const uint32_t s = local(app_time()) % 86400u;
-	if (pk_is_ui(f) && pm_is(f->info, f->len))	// (a voice memo's: in words)
+	if (pk_is_ui(f) && pm_is(f->info, f->len))	// (a voice memo's, or mail's: in words)
 		(void)pm_text(f, on_air, sizeof(on_air));
+	else if (pk_is_ui(f) && ml_is(f->info, f->len))
+		(void)ml_words(f, on_air, sizeof(on_air));
 	else
 		pk_monitor(f, on_air, sizeof(on_air));
 	const int k = snprintf(shown, sizeof(shown), "%02u:%02u:%02u ", (unsigned)(s / 3600u), (unsigned)(s / 60u % 60u), (unsigned)(s % 60u));
@@ -212,6 +215,8 @@ static void io_taken(void *c, int what, const pk_frame_t *f)
 	(void)c;
 	if (what == PKW_MEMO)
 		dm_memo_frame(f);
+	else if (what == PKW_MAIL)
+		dm_mail_frame(f);
 }
 
 static int box_new(void)		// messages for whoever has the P4 that haven't been read
@@ -253,9 +258,15 @@ static void heard(const uint8_t *f, int n)
 }
 static void gone(const uint8_t *f, int n, int whose, const char *why)
 {
-	if (whose == DMK_MEMO) {
+	if (whose == DMK_MEMO || whose == DMK_MAIL) {
+		pk_frame_t g;
 		app_lock();
-		dm_memo_gone(f, n, why);
+		if (!why && pk_decode(f, n, &g))
+			io_frame(NULL, true, &g, f, n);
+		if (whose == DMK_MEMO)
+			dm_memo_gone(f, n, why);
+		else
+			dm_mail_gone(f, n, why);
 		app_unlock();
 		return;
 	}
@@ -275,6 +286,7 @@ static void over(const char *why)
 	app_lock();
 	pk_drop(&E, why);
 	dm_memo_gone(NULL, 0, why);
+	dm_mail_over(ML_FM, why);
 	app_unlock();
 }
 static void tick(void)
@@ -282,6 +294,7 @@ static void tick(void)
 	app_lock();
 	pk_tick(&E);
 	dm_memo_tick();
+	dm_mail_tick();
 	app_unlock();
 }
 
@@ -306,12 +319,12 @@ static void power(bool on)
 	app_unlock();
 	dm_pkt_want();
 }
-void dm_pkt_want(void)			// packet mode is on for its owner, or for a voice memo that is going
+void dm_pkt_want(void)			// packet mode is on for its owner, for a voice memo that is going, or for mail
 {
 	app_lock();
-	const bool memo = dm_memo_busy();
+	const bool memo = dm_memo_busy(), mail = dm_mail_wants(ML_FM);
 	app_unlock();
-	dm32_pkt_on(want || memo);
+	dm32_pkt_on(want || memo || mail);
 }
 
 // ---- What is kept: the mailbox; and the terminal as a text file, when that is asked for ------------------------------
@@ -399,7 +412,7 @@ void dm_pkt_start(void)
 {
 	static const pk_io_t io = { .send = io_send, .ms = io_ms, .rnd = io_rnd, .utc = io_utc, .when = io_when, .line = io_line, .frame = io_frame,
 				    .heard = io_heard, .what = io_what, .taken = io_taken, .ui = io_ui, .moved = io_moved };
-	static const dm_pkt_io_t frames = { .got = heard, .gone = gone, .over = over, .tick = tick };
+	static const dm_pkt_io_t frames = { .got = heard, .gone = gone, .over = over, .tick = tick, .polled = dm_mail_polled };
 	if (started)
 		return;
 	started = true;

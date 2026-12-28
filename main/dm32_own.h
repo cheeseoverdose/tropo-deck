@@ -17,6 +17,7 @@ bool dm_due(uint32_t at);
 int dm_watched(void);			// DMW_*
 const dm_nav_t *dm_own_nav(void);	// its navigation as it was last read
 const char *dm_own_uid(void);		// its number, "radio" when it doesn't say
+bool dm_kv(const char *text, const char *name, char *out, size_t n);	// a value of a view's: lines of name=value. False: it has none
 void dm_view_read(void);		// its view (GET_VIEW's core), now: what follows a satellite hears of it (dm_sat_view)
 
 // Something that goes to the radio a piece at a time, ahead of what goes out on the air: a picture's lines, a recording. The
@@ -44,12 +45,13 @@ bool dm_sat_step(uint32_t *wait);
 bool dm_pkt_step(uint32_t *wait);
 bool dm_dg_step(uint32_t *wait);
 bool dm_lk_step(uint32_t *wait);
+bool dm_power_step(uint32_t *wait);
 bool dm_tv_busy(void);
 bool dm_say_busy(void);
 void dm_sat_view(bool on, int index, int status);	// what its view says it follows
 bool dm_sat_tracking(void);		// it follows one, or is about to: its view is read more often
 uint8_t dm_pkt_ask(void);		// what the packet side is asked with its next POLL,
-void dm_pkt_polled(bool on);		// ... and what it said to that
+void dm_pkt_polled(const dm_pkt_t *p);	// ... and what it said to that
 bool dm_pkt_busy(void);			// packet mode is on, or to be: it has to be asked to keep it so
 void dm_pkt_soon(void);			// its next POLL is due now (dm32.c)
 // The radio has been found; it has gone (or the cable, or nobody wants it any more)
@@ -67,5 +69,7 @@ void dm_dg_found(void);
 void dm_dg_lost(void);
 void dm_lk_found(void);
 void dm_lk_lost(void);
+void dm_power_found(const char *number);
+void dm_power_lost(void);
 
 #endif

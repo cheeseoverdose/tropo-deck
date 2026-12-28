@@ -508,10 +508,15 @@ static void all_there(dg_t *g)		// every piece has been acknowledged by the othe
 	g->a.on = false;
 }
 
+const char *dg_dropped(int detail)
+{
+	static const char *const why[] = { [2] = "its data service was busy too long", [3] = "it waited too long", [4] = "it has no DMR ID", [5] = "it is too long",
+					   [DG_CANCELED] = "data mode ended on it" };
+	return detail == DG_NO_END ? "it never said how it ended" : detail > 1 && detail <= DG_CANCELED ? why[detail] : NULL;
+}
+
 void dg_ended(dg_t *g, const dg_ref_t *r, int how, int detail)
 {
-	static const char *const dropped[] = { [2] = "its data service was busy too long", [3] = "it waited too long", [4] = "it has no DMR ID",
-					       [5] = "it is too long", [DG_CANCELED] = "data mode ended on it" };
 	if (r->what == DGR_RECEIPT) {
 		for (int i = 0; i < g->nside; i++)
 			if (g->side[i].serial == r->serial)
@@ -526,7 +531,7 @@ void dg_ended(dg_t *g, const dg_ref_t *r, int how, int detail)
 	if (how == DG_NOT_DELIVERED) {
 		failed(g, "The other radio (%lu) didn't acknowledge it: %d tries", (unsigned long)g->a.dst, g->tries);
 	} else if (how != DG_DELIVERED) {
-		const char *w = detail == DG_NO_END ? "it never said how it ended" : detail > 1 && detail <= DG_CANCELED ? dropped[detail] : NULL;
+		const char *w = dg_dropped(detail);
 		if (w)
 			failed(g, "The radio didn't send it: %s", w);
 		else

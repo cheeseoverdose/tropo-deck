@@ -131,7 +131,7 @@ uint32_t dm32_step(void);
 void dm32_view(dm_view_t *v);
 bool dm32_has(const char *feature);	// the radio's firmware says it has it (VERSION's features)
 // What a screen is showing, so that is asked for more often: a page's number, 0 none
-enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY, DMW_SATS, DMW_PKT, DMW_DG, DMW_LK };
+enum { DMW_NONE, DMW_SUMMARY, DMW_GPS, DMW_APRS, DMW_MSGS, DMW_TV, DMW_SAY, DMW_SATS, DMW_PKT, DMW_DG, DMW_LK, DMW_MAIL };
 void dm32_watch(int what);
 
 // ---- Weather ------------------------------------------------------------------------------------------------------
@@ -302,6 +302,7 @@ typedef struct {			// called from the cable's task, without the lock:
 	void (*gone)(const uint8_t *f, int n, int whose, const char *why);	// it has taken one of ours, or (why) won't
 	void (*over)(const char *why);			// what was waiting won't go: packet mode is off, or the radio has gone
 	void (*tick)(void);				// at every step, with a radio on the cable
+	void (*polled)(const dm_pkt_t *p);		// how packet mode stands, each time the radio has been asked
 } dm_pkt_io_t;
 void dm32_pkt_io(const dm_pkt_io_t *io);	// before the first step
 void dm32_pkt_on(bool on);
@@ -375,6 +376,30 @@ void dm32_lk_io(const dm_lk_io_t *io);
 void dm32_lk_on(bool on);
 bool dm32_lk_wanted(void);
 void dm32_lk_hz(uint32_t hz);		// the link's channel, for the radio: at the next chance
+
+// ---- The power that mail goes at (dm32_power.c): the radio's own, or one of its levels, put on it while mail has it and taken off after
+#define DM_LEVELS	5		// the DM-32UV's: 0.5, 1, 2.5 and 5 W, and all it has: 8 W on 70 cm, 9 W on 2 m
+enum { DMP_NONE, DMP_APRS, DMP_HERE };	// how mail has the radio: not at all; at its APRS power (packets, the 70 cm link); at that of the
+						// channel it is on (DMR data)
+typedef struct {			// what was put on the radio, and what was there. Kept by whoever has this side, over a restart as well
+	uint8_t how, level, set, was;
+	char radio[26], where[40];
+} dm_power_hold_t;
+typedef struct {			// what the page shows
+	bool known, held;		// the radio has said; mail's is on it now
+	uint8_t count;			// its levels
+	int8_t own;			// the one that mail goes at by the radio's own setting; -1: not known
+	uint32_t tx_hz;
+	char note[120];			// why it keeps its own all the same, or ""
+} dm_power_t;
+typedef struct {			// called from the cable's task, without the lock:
+	int (*use)(void);		// DMP_*, now
+	void (*keep)(const dm_power_hold_t *h);	// to be written down at once; how DMP_NONE: nothing of ours is on the radio
+} dm_power_io_t;
+void dm32_power_io(const dm_power_io_t *io, const dm_power_hold_t *held);	// before the first step, with what was written down last
+void dm32_power_want(int level, int way);	// mail's level, or -1: the radio's own; and how mail goes (DMP_*)
+bool dm32_power_wait(void);		// one of mail's is about to go. True: its level isn't on the radio yet, and it waits a moment
+void dm32_power(dm_power_t *p);
 
 // ---- Satellites: the ones it holds, and having it follow one (dm32_sat.c) ------------------------------------------
 #define DM_SATS_MAX	10

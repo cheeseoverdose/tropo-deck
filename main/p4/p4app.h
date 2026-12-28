@@ -111,6 +111,8 @@ void scr_dmtv_send(const photo_id_t *id);	// ... and by the DM-32UV on its cable
 #define DM_WAYS 2				// ... and as data through it (dmdata.c): over DMR, over the 70 cm link
 const char *dm_data_way(int way, char *to, size_t n);	// what that is called, and to whom it goes; NULL: it isn't on
 void scr_dmdata_send(int way, const photo_id_t *id);
+bool dm_mail_photo(char *sub, size_t n);	// ... and in an email (dmmailscr.c): what is said of that. False: mail isn't set up, or can't have one now
+void dm_mail_with(const photo_id_t *id);	// into the one that is being written
 // Its picture on a page: rgb, w x h of it (w 320 or 640), 400 wide. key: another one is another picture, NULL: draw it anew
 #define TV_SHOW_W 400
 #define TV_SHOW_H 320

@@ -11,6 +11,7 @@ enum { PKT_POLL, PKT_READ, PKT_PUT, PKT_SEND };
 #define READ_MS		250u		// heard frames are asked for this often: the radio has room for some three seconds of them
 #define READ_SOON_MS	50u		// ... with one just come: it may be one of several
 #define FULL_MS		500u		// the radio has no room for ours now (its queue is two frames): tried again after this
+#define POWER_MS	50u		// one of mail's waits for its power to be on the radio: looked at again after this
 #define PUT_MAX		61		// bytes of a frame in a request
 #define QUEUE		96
 static EXT_BSS struct { uint8_t whose; uint16_t n; uint8_t b[DM_PKT_FRAME]; } q[QUEUE];	// ours, oldest first, round and round
@@ -48,16 +49,18 @@ uint8_t dm_pkt_ask(void)		// what its next POLL asks: 1 keep packet mode on, 0 e
 	return want ? 1 : on && ours ? 0 : 2;
 }
 
-void dm_pkt_polled(bool is_on)
+void dm_pkt_polled(const dm_pkt_t *p)
 {
 	const bool was = on;
-	on = is_on;
-	ours = is_on && (ours || want);
+	on = p->on;
+	ours = on && (ours || want);
 	if (on && !was) {
 		next_read = next_send = dm_ms();
 	} else if (!on && was && want) {	// it ended by itself: the channel's knob, a setting. It is asked for again at the next
 		none_go("packet mode ended on the radio");
 	}
+	if (io.polled)
+		io.polled(p);
 }
 
 void dm_pkt_found(void)
@@ -100,6 +103,10 @@ static void send_one(void)
 	memcpy(out, q[q_at].b, (size_t)n);
 	dm_unlock();
 	next_send = dm_ms();
+	if (n && whose == DMK_MAIL && dm32_power_wait()) {
+		next_send = dm_ms() + POWER_MS;
+		return;
+	}
 	for (int at = 0; at < n; at += PUT_MAX) {
 		const int k = n - at < PUT_MAX ? n - at : PUT_MAX;
 		r[0] = PKT_PUT;

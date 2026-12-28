@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TXT	1000		// letters, at the most
+#define TXT	1500		// letters, at the most
 
 // ---- Text ---------------------------------------------------------------------------------------------------------
 enum { KEY_SHIFT = 1, KEY_ERASE, KEY_SYM, KEY_DONE, KEY_SPACE = ' ' };	// the rest are their characters
@@ -33,7 +33,8 @@ static int max, mode, cur;
 static void (*tcb)(const char *, void *);
 static void *tctx;
 static bool sym, lock;
-#define WORDS (mode == ED_TEXT || mode == ED_PLAIN)
+#define WORDS (mode == ED_TEXT || mode == ED_PLAIN || mode == ED_LETTER)
+#define ALL_MARKS (mode == ED_PLAIN || mode == ED_LETTER)
 static uint8_t shift;			// 1: the next letter only
 static uint32_t shift_ms;
 static key_t_ keys[48];
@@ -67,11 +68,11 @@ static bool places(void)		// true: they have changed
 		at.x = 24;
 		at.w = LCD_W - 2 * at.x;
 		at.y = UI_BODY_Y + 20;
-		at.lines = 99;
 		at.kx = 0;
 		at.kw = LCD_W;
 		at.kh = 88;
 		at.ky = LCD_H - 5 * at.kh - 20;
+		at.lines = (at.ky - at.y - 28 - 44) / f34.line;	// (and how much there is of it under them)
 	}
 	return true;
 }
@@ -87,7 +88,7 @@ static void auto_shift(void)		// a capital starts a sentence
 	int i = cur;
 	while (i > 0 && txt[i - 1] == ' ')
 		i--;
-	shift = i == 0 || (i < cur && strchr(".!?", txt[i - 1])) ? 1 : 0;
+	shift = i == 0 || txt[i - 1] == '\n' || (i < cur && strchr(".!?", txt[i - 1])) ? 1 : 0;
 }
 
 static void key(int x, int y, int w, uint8_t c)
@@ -111,13 +112,13 @@ static void put_keys(void)
 	const int pad = wide ? 3 * 80 : 0, x0 = at.kx, x1 = at.kx + at.kw - (wide ? pad + 20 : 0), all = x1 - x0;
 	int u = (all - 6) / 10, y = at.ky + 8;
 	for (int r = wide ? 1 : 0; r < 4; r++, y += at.kh) {
-		const char *s = !sym || !WORDS ? low[r] : r == 3 && mode == ED_PLAIN && caps ? "{}|~`" : sm[r];
+		const char *s = !sym || !WORDS ? low[r] : r == 3 && ALL_MARKS && caps ? "{}|~`" : sm[r];
 		int n = (int)strlen(s), x = x0 + (all - n * u) / 2;
 		for (int i = 0; i < n; i++, x += u)
 			key(x, y, u, (uint8_t)(caps && !sym ? toupper((unsigned char)s[i]) : s[i]));
 	}
 	int y3 = y - at.kh, y4 = y, side = (all - 6 - 7 * u) / 2;
-	if (WORDS && (!sym || mode == ED_PLAIN))
+	if (WORDS && (!sym || ALL_MARKS))
 		key(x0 + 3, y3, side, KEY_SHIFT);
 	else if (!WORDS)
 		key(x0 + 3, y3, side, '-');
@@ -129,11 +130,13 @@ static void put_keys(void)
 		key(x, y4, 58, ',');
 		x += 58;
 	}
-	int dw = 132, dot = mode == ED_CALL ? 0 : 58;
+	int dw = 132, dot = mode == ED_CALL ? 0 : 58, ret = mode == ED_LETTER ? 72 : 0;
 	if (mode != ED_CALL)
-		key(x, y4, x1 - 3 - dw - dot - x, KEY_SPACE);
+		key(x, y4, x1 - 3 - dw - ret - dot - x, KEY_SPACE);
 	if (dot)
-		key(x1 - 3 - dw - dot, y4, dot, '.');
+		key(x1 - 3 - dw - ret - dot, y4, dot, '.');
+	if (ret)
+		key(x1 - 3 - dw - ret, y4, ret, '\n');
 	if (mode == ED_CALL)
 		key(x0 + 3, y4, all - 6, KEY_DONE);
 	else
@@ -174,7 +177,7 @@ static int lay(int w)			// where each letter of the text goes: the line it is on
 	for (int i = 0; i <= n; i++) {
 		if (i < n) {
 			int a = f34.g[(uint8_t)txt[i]].adv;
-			if (x + a > w && i > start && txt[i] != ' ') {
+			if (txt[i] != '\n' && x + a > w && i > start && txt[i] != ' ') {
 				int from = sp >= start ? sp + 1 : i;
 				line++;
 				x = 0;
@@ -188,7 +191,11 @@ static int lay(int w)			// where each letter of the text goes: the line it is on
 		}
 		px[i] = (int16_t)x;
 		py[i] = (int16_t)line;
-		if (i < n) {
+		if (i < n && txt[i] == '\n') {
+			line++;
+			x = 0;
+			start = i + 1;
+		} else if (i < n) {
 			if (txt[i] == ' ')
 				sp = i;
 			x += f34.g[(uint8_t)txt[i]].adv;
@@ -279,7 +286,7 @@ static bool in_text(int c)		// the letters that the keyboard on the screen has: 
 }
 static bool takes(int c)
 {
-	return (mode == ED_PLAIN && c >= ' ' && c <= '~') || (in_text(c) && (mode == ED_TEXT || isalnum(c) || c == '-' || (mode == ED_NAME && (c == ' ' || c == '.'))));
+	return (ALL_MARKS && c >= ' ' && c <= '~') || (in_text(c) && (mode == ED_TEXT || isalnum(c) || c == '-' || (mode == ED_NAME && (c == ' ' || c == '.'))));
 }
 const char *ui_types(const hw_key_t *k)
 {
@@ -310,6 +317,10 @@ static bool ed_key(scr_t *s, const hw_key_t *k)
 		return true;
 	switch (k->key) {
 	case K_ENTER:
+		if (mode == ED_LETTER && !(k->mods & KB_CTRL)) {
+			type('\n');
+			break;
+		}
 		if (!k->again)
 			finish();
 		return true;
@@ -434,7 +445,7 @@ static void ed_draw(scr_t *s)
 	(void)s;
 	if (at.way != d_way || at.real != hw_kb_there())
 		put_keys();
-	int lines = lay(at.w - 36), show = at.real && max > 40 ? 3 : 1, n = (int)strlen(txt);
+	int lines = lay(at.w - 36), show = mode == ED_LETTER ? 6 : at.real && max > 40 ? 3 : 1, n = (int)strlen(txt);
 	show = lines > show ? lines : show;
 	show = show > at.lines ? at.lines : show;
 	const int edge = ui_wide() ? 8 : 14, fh = show * f34.line + 2 * edge;
@@ -445,7 +456,7 @@ static void ed_draw(scr_t *s)
 	d_frame(at.x, at.y, at.w, fh, 18, 3, th_night ? th.fg : th.acc);
 	for (int i = 0; i < n; i++) {
 		char c[2] = { txt[i], 0 };
-		if (py[i] >= first && py[i] < first + show)
+		if (py[i] >= first && py[i] < first + show && txt[i] != '\n')
 			d_text(&f34, at.x + 18 + px[i], at.y + edge + (py[i] - first) * f34.line, c, th.fg);
 	}
 	if (hw_ms() / 530u % 2u == 0)
@@ -459,7 +470,7 @@ static void ed_draw(scr_t *s)
 		if (hint[0])
 			d_wrap(&f24, at.x + 8, y + 4, at.w - 160, hint, th.dim, 3, false, true);
 		char say[64];
-		snprintf(say, sizeof(say), "Enter: %s" "   " T_DOT "   " "Esc: back", done_word);
+		snprintf(say, sizeof(say), "%sEnter: %s" "   " T_DOT "   " "Esc: back", mode == ED_LETTER ? "Ctrl " : "", done_word);
 		d_text_fit(&f24, at.x + 8, at.ky + (at.kh - f24.line) / 2 + 4, at.w - 270, say, th.dim);
 	} else if (!ui_wide()) {
 		d_text_r(&f24, at.x + at.w - 8, y, b, n >= max ? th.warn : th.dim);
@@ -486,7 +497,7 @@ static void draw_keys(void)
 		bool down = false;
 		for (int f = 0; f < HW_FINGERS; f++)
 			down |= kf[f].on && kf[f].key == i;
-		bool act = k->c == KEY_SHIFT || k->c == KEY_ERASE || k->c == KEY_SYM;
+		bool act = k->c == KEY_SHIFT || k->c == KEY_ERASE || k->c == KEY_SYM || k->c == '\n';
 		uint16_t bg = k->c == KEY_DONE ? th.acc : act ? d_mix(th.panel, th.dim, 9) : th.card;
 		if (down)
 			bg = k->c == KEY_DONE ? d_mix(th.acc, th.bg, 9) : th.press;
@@ -498,6 +509,10 @@ static void draw_keys(void)
 			d_icon(lock ? IC_LOCK : IC_SHIFT, 48, cx - 24, cy - 24, th.fg);
 		} else if (k->c == KEY_ERASE) {
 			d_icon(IC_ERASE, 48, cx - 24, cy - 24, th.fg);
+		} else if (k->c == '\n') {	// down, and back to the left
+			d_fill(cx + 15, cy - 14, 4, 20, th.fg);
+			d_fill(cx - 12, cy + 4, 31, 4, th.fg);
+			d_tri((float)cx - 20, (float)cy + 6, (float)cx - 9, (float)cy - 4, (float)cx - 9, (float)cy + 16, th.fg);
 		} else if (k->c == KEY_SYM) {
 			d_text_c(&f28, cx, cy - f28.line / 2, sym ? "ABC" : "#+=", th.fg);
 		} else if (k->c == KEY_DONE) {
@@ -522,6 +537,13 @@ static void draw_keys(void)
 		char c[2] = { (char)k->c, 0 };
 		d_text_c(&f44b, x + w / 2, yy + 16, c, th.accfg);
 	}
+}
+
+static bool ed_back(scr_t *s)		// out of a letter: what was typed isn't lost
+{
+	(void)s;
+	finish();
+	return true;
 }
 
 static void ed_show(scr_t *s)
@@ -561,9 +583,9 @@ bool ui_keys_touch(int finger, int ev, int x, int y, uint32_t ms) { return on_ke
 void ui_keys_tick(void) { keys_tick(); }
 
 #ifndef ESP_PLATFORM
-bool ui_find_key(int c, int *x, int *y)	// c: a letter, a figure or a mark, 8 to erase, 14 for the shift, 15 for the marks, '\n' for the last one
+bool ui_find_key(int c, int *x, int *y)	// c: a letter, a figure or a mark, 8 to erase, 14 for the shift, 15 for the marks, '\r' for a new line, '\n' for the last one
 {
-	const int k = c == 8 ? KEY_ERASE : c == 14 ? KEY_SHIFT : c == 15 ? KEY_SYM : c == '\n' ? KEY_DONE : c;
+	const int k = c == 8 ? KEY_ERASE : c == 14 ? KEY_SHIFT : c == 15 ? KEY_SYM : c == '\r' ? '\n' : c == '\n' ? KEY_DONE : c;
 	for (int i = 0; i < nkey; i++)
 		if (keys[i].c == k) {
 			*x = keys[i].x + keys[i].w / 2;
@@ -589,7 +611,7 @@ void ui_edit_text(const char *title, const char *h, const char *init, int mx, in
 	sym = lock = false;
 	shift = 0;
 	auto_shift();
-	ed = (scr_t){ .title = ttl, .draw = ed_draw, .touch = ed_touch, .tick = ed_tick, .show = ed_show, .key = ed_key,
+	ed = (scr_t){ .title = ttl, .draw = ed_draw, .touch = ed_touch, .tick = ed_tick, .show = ed_show, .key = ed_key, .back = md == ED_LETTER ? ed_back : NULL,
 		      .flags = SCR_PLAIN | SCR_NOTABS };
 	ui_push(&ed);
 }

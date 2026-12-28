@@ -135,6 +135,7 @@ void dg_ended(dg_t *g, const dg_ref_t *r, int how, int detail);	// one it had ha
 void dg_receive(dg_t *g, uint32_t src, uint16_t sport, uint16_t dport, const uint8_t *p, int n);
 void dg_tick(dg_t *g);
 bool dg_busy(const dg_t *g);
+const char *dg_dropped(int detail);	// why the radio let one go, in words
 const char *dg_try(dg_t *g, bool speed, uint32_t peer);	// tests the link. NULL, or why it can't
 void dg_try_stop(dg_t *g);
 void dg_stop(dg_t *g, uint32_t row);	// that message or file goes no further

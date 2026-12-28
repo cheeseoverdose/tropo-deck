@@ -207,7 +207,8 @@ void fake_reset(void)
 	snprintf(FK.mode, sizeof(FK.mode), "fm");
 	snprintf(FK.zone, sizeof(FK.zone), "Waikato");
 	snprintf(FK.channel, sizeof(FK.channel), "Hamilton 690");
-	snprintf(FK.power, sizeof(FK.power), "5 W");
+	FK.level = 3;
+	FK.levels = 5;
 	FK.number = 12;
 	FK.rx_hz = 146900000;
 	FK.tx_hz = 146300000;
@@ -584,6 +585,7 @@ static int view(uint8_t section, uint8_t *p)
 {
 	static const char *const names[] = { "core", "channel", "dmr", "dmr_call", "dmr_stats", "hotspot", "link", "features",
 					     "dmr_data", "storage", "dmr_ext", "dmr_data_stats", "roam", "aprs", "aprs_set" };
+	static const char *const watts[] = { "0.5 W", "1 W", "2.5 W", "5 W", "8 W" };
 	if (section > 40)
 		return -1;
 	p[0] = DL_OK;
@@ -596,13 +598,13 @@ static int view(uint8_t section, uint8_t *p)
 		sat_run();
 		at = text_add(p, at, "view=6\nstate=%s\ntx_deny=none\ndata_deny=none\npacket_deny=none\ncan_tx=1\n"
 			      "txlim=off\ntxlim.n=0\ntxlim.refused=0\ntxlim.last_hz=0\nmode=%s\nam=0\nbcast=0\nbcast_fault=0\n"
-			      "bcast_khz=0\nvfo=0\nvfo_index=0\nzone_index=1\nzone_pos=3\nzone_size=16\nzone_count=4\n",
-			      FK.state, FK.mode);
-		at = text_add(p, at, "zone_name=%s\nchannel_number=%u\nchannel_name=%s\nrx_hz=%u\ntx_hz=%u\npower=2\n"
-			      "power_name=%s\npower_count=3\npower_names=0.5 W/2 W/5 W\nbands=136000000-174000000,400000000-"
+			      "bcast_khz=0\nvfo=%d\nvfo_index=0\nzone_index=1\nzone_pos=3\nzone_size=16\nzone_count=4\n",
+			      FK.state, FK.mode, FK.vfo);
+		at = text_add(p, at, "zone_name=%s\nchannel_number=%u\nchannel_name=%s\nrx_hz=%u\ntx_hz=%u\npower=%d\n"
+			      "power_name=%s\npower_count=%d\npower_names=0.5 W/1 W/2.5 W/5 W/8 W\nbands=136000000-174000000,400000000-"
 			      "480000000\ntemporary=0\ntemp=0x00\nsplit=0\nsplit_ok=0\nsquelch=3\nmonitor=0\ntone_ok=1\n"
 			      "rssi_dbm=%d\nnoise=12\nsql_close=0\ntx_elapsed_ms=0\ntot_s=180\n",
-			      FK.zone, FK.number, FK.channel, (unsigned)FK.rx_hz, (unsigned)FK.tx_hz, FK.power, FK.rssi);
+			      FK.zone, FK.number, FK.channel, (unsigned)FK.rx_hz, (unsigned)FK.tx_hz, FK.level, watts[FK.level % 5], FK.levels, FK.rssi);
 		if (FK.has_sats)
 			at = text_add(p, at, "satellite.tracking=%d\nsatellite.index=%d\nsatellite.status=%d\nsatellite.pass_valid=%d\n",
 				      FK.sat_on, FK.sat_on ? FK.sat_at : 0, sat_status(), FK.sat_on);
@@ -634,6 +636,8 @@ static int view(uint8_t section, uint8_t *p)
 		at = text_add(p, at, "aprs.built=%d\naprs.tocall=APTRP1\nset.aprs_tx=%d\nset.aprs_region=3\nset.aprs_ssid=%d\n"
 			      "set.aprs_symbol=%s\nset.aprs_path=%s\nset.aprs_interval_s=600\nset.aprs_wx=0\n",
 			      FK.has_aprs, FK.aprs_tx, FK.ssid, FK.symbol, FK.path);
+		if (FK.aprs_power >= 0)
+			at = text_add(p, at, "set.aprs_power=%d\n", FK.aprs_power);
 		break;
 	default: break;
 	}
@@ -974,12 +978,30 @@ static int aprs(const uint8_t *q, int len, uint8_t *p)
 			FK.aprs_hz = 144575000;
 		else if (q[1] == 3 && v <= 15)
 			FK.ssid = (int)v;
-		else if (q[1] == 29 && v >= 430000000u && v <= 440000000u)
+		else if (q[1] == 24 && FK.aprs_power >= 0 && v <= (uint32_t)FK.levels) {
+			FK.aprs_power = (int)v;
+			FK.power_sets++;
+		} else if (q[1] == 29 && v >= 430000000u && v <= 440000000u)
 			fake_link_hz(v);
 		else
 			p[0] = DL_BAD_ARG;
 	} else {
 		p[0] = DL_BAD_ARG;
+	}
+	return 1;
+}
+
+static int radio(const uint8_t *q, int len, uint8_t *p)	// what its keys do. Its power: a step, round and round, done a moment later
+{
+	p[0] = DL_OK;
+	if (len != 2 || q[0] != 7) {
+		p[0] = DL_BAD_ARG;
+	} else if (FK.step) {
+		p[0] = DL_BUSY;
+	} else {
+		FK.step = (int8_t)q[1];
+		FK.step_ms = FK.ms + 30;
+		FK.power_sets++;
 	}
 	return 1;
 }
@@ -1281,6 +1303,10 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 	FK.requests++;
 	FK.seen[cmd]++;
 	last_seq = seq;
+	if (FK.step && (int32_t)(FK.ms - FK.step_ms) >= 0) {	// (what RADIO asked for a moment ago)
+		FK.level = ((FK.level + FK.step) % FK.levels + FK.levels) % FK.levels;
+		FK.step = 0;
+	}
 	p[0] = DL_OK;
 	if (FK.busy > 0 && cmd != DL_PING && cmd != DL_VERSION) {
 		FK.busy--;
@@ -1318,6 +1344,7 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 	case DL_NAV: n = nav(q, len, p); break;
 	case DL_PKT: n = pkt(q, len, p); break;
 	case DL_APRS: n = aprs(q, len, p); break;
+	case DL_RADIO: n = radio(q, len, p); break;
 	case DL_SSTV: n = sstv(q, len, p); break;
 	case DL_VOICE: n = voice(q, len, p); break;
 	case DL_SATELLITE: n = satellite(q, len, p); break;

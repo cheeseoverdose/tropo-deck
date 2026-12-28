@@ -123,6 +123,13 @@ static void progress(lk_t *g)
 static void over(lk_t *g, int state, const char *why)	// ours has come to its end
 {
 	dd_msg_t *m = row(g);
+	if (g->o.mail) {
+		g->o.on = g->o.mail = false;
+		g->b.state = B_NONE;
+		if (g->io->posted)
+			g->io->posted(state == DDS_RECEIVED, why, g->o.air_ms);
+		return;
+	}
 	progress(g);
 	if (m && state == DDS_FAILED) {
 		dd_fail(g->box, m, why);
@@ -138,6 +145,11 @@ void lk_over(lk_t *g, const char *why)
 {
 	if (g->o.on)
 		over(g, DDS_FAILED, why);
+	if (g->post.on) {
+		g->post.on = false;
+		if (g->io->posted)
+			g->io->posted(false, why, 0);
+	}
 	g->b.state = B_NONE;
 	g->headed = false;
 }
@@ -161,7 +173,8 @@ void lk_on(lk_t *g, bool on)
 	g->moved = true;
 	if (on)
 		return;
-	lk_over(g, off);
+	if (g->o.on && !g->o.mail)	// (a mail check-in goes on, and data mode with it)
+		over(g, DDS_FAILED, off);
 	dd_stop(g->box, DDW_LINK, false, off);
 	for (int i = 0; i < LK_COMING; i++)
 		if (g->in[i].on && !g->in[i].whole)
@@ -171,7 +184,7 @@ void lk_on(lk_t *g, bool on)
 void lk_stop(lk_t *g, uint32_t id)
 {
 	dd_msg_t *m = dd_get(g->box, id);
-	if (g->o.on && g->o.row == id)
+	if (g->o.on && !g->o.mail && g->o.row == id)
 		over(g, DDS_FAILED, "Stopped");
 	else if (m && m->state == DDS_QUEUED)
 		dd_fail(g->box, m, "Stopped");
@@ -180,7 +193,26 @@ void lk_stop(lk_t *g, uint32_t id)
 			let_go(g, &g->in[i], "Stopped");
 }
 
-bool lk_busy(const lk_t *g) { return g->o.on || dd_waiting(g->box, DDW_LINK); }
+bool lk_post(lk_t *g, const char *dst, const uint8_t *f, int n, uint32_t most)
+{
+	if (g->post.on || n < 1 || n > LK_MAIL || !lk_norm(g->post.dst, dst))
+		return false;
+	memcpy(g->post.b, f, (size_t)n);
+	g->post.n = n;
+	g->post.most = most;
+	g->post.on = true;
+	return true;
+}
+void lk_unpost(lk_t *g)
+{
+	g->post.on = false;
+	if (g->o.on && g->o.mail) {
+		g->o.on = g->o.mail = false;
+		g->b.state = B_NONE;
+	}
+}
+
+bool lk_busy(const lk_t *g) { return g->o.on || g->post.on || (!g->hold && dd_waiting(g->box, DDW_LINK)); }
 bool lk_coming(const lk_t *g)
 {
 	for (int i = 0; i < LK_COMING; i++)
@@ -243,6 +275,7 @@ static void begin(lk_t *g)
 	}
 	g->o.on = true;
 	g->o.row = m->id;
+	g->o.most = LK_AIR_MS;
 	g->o.nblocks = blocks_of(g->o.n);
 	g->o.msg = g->next_msg++;
 	m->total = (uint32_t)g->o.n;
@@ -251,6 +284,21 @@ static void begin(lk_t *g)
 	m->why[0] = 0;
 	g->wait_ms = 0;
 	g->box->serial++;
+}
+
+static void begin_mail(lk_t *g)
+{
+	memset(&g->o, 0, sizeof(g->o));
+	memcpy(g->o.dst, g->post.dst, sizeof(g->o.dst));
+	memcpy(g->data, g->post.b, (size_t)g->post.n);
+	g->o.n = g->post.n;
+	g->o.most = g->post.most;
+	g->o.ptype = LKP_MAIL;
+	g->o.on = g->o.mail = g->o.reliable = true;
+	g->o.nblocks = blocks_of(g->o.n);
+	g->o.msg = g->next_msg++;
+	g->wait_ms = 0;
+	g->post.on = false;
 }
 
 static int pick(const lk_t *g, uint8_t blk[LK_BURST])	// the blocks of the next burst
@@ -268,11 +316,13 @@ static int pick(const lk_t *g, uint8_t blk[LK_BURST])	// the blocks of the next 
 
 bool lk_next(lk_t *g, lk_burst_t *b)
 {
-	if (g->o.on && !row(g)) {		// (it has been deleted)
+	if (g->o.on && !g->o.mail && !row(g)) {		// (it has been deleted)
 		g->o.on = false;
 		g->b.state = B_NONE;
 	}
-	if (!g->o.on && g->on && g->call[0])
+	if (!g->o.on && g->post.on && g->call[0])
+		begin_mail(g);
+	if (!g->o.on && g->on && g->call[0] && !g->hold)
 		begin(g);
 	if (!g->o.on || !g->call[0] || g->b.state > B_RADIO)
 		return false;
@@ -288,8 +338,9 @@ bool lk_next(lk_t *g, lk_burst_t *b)
 		}
 		g->b.blen = (uint8_t)(longest >= LK_CAP ? BLEN : longest + OVER);
 		g->b.air = burst_ms(g->b.n, g->b.blen);
-		if (g->o.air_ms + g->b.air > LK_AIR_MS) {
-			over(g, DDS_FAILED, "Stopped: the rest wouldn't fit in 2.5 minutes on the air");
+		if (g->o.air_ms + g->b.air > g->o.most) {
+			over(g, DDS_FAILED, g->o.mail ? "The check-in's time on the air ran out: bursts had to be sent again" :
+							"Stopped: the rest wouldn't fit in 2.5 minutes on the air");
 			return false;
 		}
 		g->b.no = g->next_no++;

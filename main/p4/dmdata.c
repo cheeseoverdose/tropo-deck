@@ -9,6 +9,7 @@
 #include "ddbox.h"
 #include "dmrdata.h"
 #include "linkdata.h"
+#include "maillink.h"
 #include "pack.h"
 #include "photo.h"
 #include "webp.h"
@@ -69,39 +70,63 @@ static void dg_is(const dm_dg_t *d)
 	dmr.poll_now = false;
 	dg_air(&dmr, d->air_ms);
 	app_unlock();
+	dm_mail_dmr(d);
 }
 static bool dg_some(void)
 {
 	app_lock();
-	const bool r = dg_busy(&dmr);
+	const bool r = dg_busy(&dmr) || dm_mail_waits(ML_DMR);
 	app_unlock();
 	return r;
 }
 static bool dg_soon(void) { return dmr.poll_now; }
-static bool dg_give(dg_out_t *o)
+static bool dg_give(dg_out_t *o)		// a mail check-in's frames before anything else, and nothing of ours while one goes on
 {
 	app_lock();
-	const bool r = dg_next(&dmr, o);
+	const bool mail = dm_mail_waits(ML_DMR), holds = dm_mail_holds(ML_DMR);
+	app_unlock();
+	if (mail && dm32_power_wait())
+		return false;			// (its power isn't on the radio yet)
+	app_lock();
+	const bool r = mail ? dm_mail_dgram(o, cfg.peer) : !holds && dg_next(&dmr, o);
 	app_unlock();
 	return r;
 }
 static void dg_took(const dg_ref_t *r, int n)
 {
 	app_lock();
-	dg_handed(&dmr, r, n);
+	if (r->what == DGR_MAIL)
+		dm_mail_took(NULL);
+	else
+		dg_handed(&dmr, r, n);
 	app_unlock();
 }
 static void dg_no(const dg_ref_t *r, const char *why)
 {
 	app_lock();
-	dg_refused(&dmr, r, why);
+	if (r->what == DGR_MAIL)
+		dm_mail_took(why);
+	else
+		dg_refused(&dmr, r, why);
 	app_unlock();
 }
 static void dg_end(const dg_ref_t *r, int how, int detail)
 {
 	app_lock();
-	dg_ended(&dmr, r, how, detail);
+	if (r->what == DGR_MAIL) {
+		const char *why = how == DG_NOT_DELIVERED ? "the channel stayed busy" : dg_dropped(detail);
+		dm_mail_ended(how == DG_DELIVERED, why ? why : "it let it go");
+	} else {
+		dg_ended(&dmr, r, how, detail);
+	}
 	app_unlock();
+}
+// A mail frame that came: only from the other station's radio, under our own callsign, and not while a message of ours is going
+static void dg_mail(uint32_t src, const char *call, const uint8_t *f, int n)
+{
+	const size_t k = strcspn(call, "-");
+	if (src == cfg.peer && src && strlen(dmr.call) == k && !memcmp(dmr.call, call, k) && (!dmr.a.on || dm_mail_holds(ML_DMR)))
+		dm_mail_heard(ML_DMR, f, n);
 }
 static void dg_hear(uint32_t src, uint16_t sport, uint16_t dport, const uint8_t *b, int n)
 {
@@ -113,6 +138,7 @@ static void dg_gone(const char *why)
 {
 	app_lock();
 	dg_over(&dmr, why);
+	dm_mail_over(ML_DMR, why);
 	app_unlock();
 }
 static void dg_time(void)
@@ -127,11 +153,12 @@ static void lk_is(const dm_lk_t *d)
 	app_lock();
 	lk_radio(&lnk, d->call, d->blocks);
 	app_unlock();
+	dm_mail_link(d);
 }
 static bool lk_some(void)
 {
 	app_lock();
-	const bool r = lk_busy(&lnk);
+	const bool r = lk_busy(&lnk) || dm_mail_waits(ML_70CM);
 	app_unlock();
 	return r;
 }
@@ -142,13 +169,28 @@ static bool lk_comes(void)
 	app_unlock();
 	return r;
 }
-static bool lk_give(lk_burst_t *b)
+static bool lk_give(lk_burst_t *b)		// as over DMR: mail's first
 {
+	app_lock();
+	lnk.hold = dm_mail_holds(ML_70CM);
+	if (!lnk.o.on)
+		(void)dm_mail_post(&lnk);
+	const bool mail = lnk.post.on || (lnk.o.on && lnk.o.mail);
+	app_unlock();
+	if (mail && dm32_power_wait())
+		return false;
 	app_lock();
 	const bool r = lk_next(&lnk, b);
 	app_unlock();
 	return r;
 }
+static void lk_mail(const char *src, const uint8_t *f, int n)
+{
+	(void)src;
+	if (!(lnk.o.on && !lnk.o.mail) || dm_mail_holds(ML_70CM))
+		dm_mail_heard(ML_70CM, f, n);
+}
+void dm_data_unpost(void) { lk_unpost(&lnk); }
 static void lk_took(void)
 {
 	app_lock();
@@ -183,6 +225,7 @@ static void lk_gone(const char *why)
 {
 	app_lock();
 	lk_over(&lnk, why);
+	dm_mail_over(ML_70CM, why);
 	app_unlock();
 }
 static void lk_time(void)
@@ -201,10 +244,32 @@ static void power(int way, bool to)
 	else
 		lk_on(&lnk, to);
 	app_unlock();
-	if (way == DDW_DMR)
-		dm32_dg_on(to);
-	else
-		dm32_lk_on(to);
+	dm_data_want();
+}
+void dm_data_want(void)
+{
+	app_lock();
+	const bool d = on[DDW_DMR] || dm_mail_wants(ML_DMR), l = on[DDW_LINK] || dm_mail_wants(ML_70CM);
+	app_unlock();
+	dm32_dg_on(d);
+	dm32_lk_on(l);
+}
+const char *dm_data_cant_mail(int way)
+{
+	const char *why = NULL;
+	dm_dg_t d;
+	dm_lk_t l;
+	dm32_dg(&d);
+	dm32_lk(&l);
+	if (way == DDW_DMR ? d.known && !d.built : l.known && !l.built)
+		return way == DDW_DMR ? "This radio's firmware has no DMR data: update Tropo on it" : "This radio's firmware has no data on the 70 cm link: update Tropo on it";
+	if (way == DDW_DMR && !cfg.peer)
+		return "Say which radio your home station's is first: DMR data, The other station";
+	app_lock();
+	if (way == DDW_DMR ? dg_busy(&dmr) : lk_busy(&lnk))
+		why = "A message or a file is going that way: check in when it is done";
+	app_unlock();
+	return why;
 }
 
 // ---- Files: read, packed, unpacked and kept by the task that writes the photos --------------------------------------
@@ -877,7 +942,7 @@ static void to_ask(int way)
 			n++;
 		}
 		app_unlock();
-		for (int i = 0; i < RECENT && cfg.recent[i][0]; i++) {
+		for (int i = 0; i < RECENT && cfg.recent[i][0] && n < MENU_MAX - 1; i++) {
 			bool there = false;
 			for (int k = 0; k < n; k++)
 				there |= !strcmp(choice[k], cfg.recent[i]);
@@ -1377,10 +1442,7 @@ static void talk_tap(scr_t *s, int id, int arg)
 			ui_toast("%s", why);
 			break;
 		}
-		nlisted = -1;
-		list_due = true;
-		photo_poke();
-		ui_push(&files);
+		dm_files_pick("Which file?", NULL, NULL);
 		break;
 	}
 	case T_MSG: msg_open((uint32_t)arg); break;
@@ -1483,16 +1545,27 @@ static void look_open(const photo_id_t *id)
 }
 
 // ---- A file to send ---------------------------------------------------------------------------------------------------
+static void (*picked)(const char *name);	// it is for something else than a message: whoever asked has it
+static const char *picked_note;
+void dm_files_pick(const char *title, const char *note, void (*cb)(const char *name))
+{
+	picked = cb;
+	picked_note = note;
+	files.title = title;
+	nlisted = -1;
+	list_due = true;
+	photo_poke();
+	ui_push(&files);
+}
 static void files_draw(scr_t *s)
 {
 	(void)s;
-	char kb[16], b[80];
+	char kb[16];
 	const int n = nlisted;
 	if (n < 0) {
 		ui_para("Reading inbox/ ..");
 		return;
 	}
-	snprintf(b, sizeof(b), "%s", W[tw].name);
 	if (!n)
 		ui_para("There are no files in inbox/. What other stations send is there, and what the P4 writes: a day of the DM-32UV's track as a GPX file, a "
 			"packet terminal's text. A card's inbox folder can have others put in it.");
@@ -1501,12 +1574,12 @@ static void files_draw(scr_t *s)
 	for (int i = 0; i < n; i++) {
 		kb_text(kb, sizeof(kb), listed[i].size);
 		// what is packed may get much smaller: only one that never could be small enough is left out
-		const bool big = listed[i].size > (tw == DDW_DMR ? (uint32_t)READ_MOST : (uint32_t)W[tw].file) || !listed[i].size;
+		const bool big = listed[i].size > (picked || tw == DDW_DMR ? (uint32_t)READ_MOST : (uint32_t)W[tw].file) || !listed[i].size;
 		ui_row(1, i, &(row_t){ .icon = IC_LIST, .label = listed[i].name, .value = kb, .flags = (uint16_t)(big ? R_OFF : R_NEXT) });
 	}
 	if (n)
 		ui_card_end();
-	ui_note(tw == DDW_DMR ? "16 KB is the most, once it is packed: a GPX file or a text packs to a fraction of its size. That is about 2 minutes on the air." :
+	ui_note(picked ? picked_note : tw == DDW_DMR ? "16 KB is the most, once it is packed: a GPX file or a text packs to a fraction of its size. That is about 2 minutes on the air." :
 				"10 KB is the most: that is about 2 minutes on the air.");
 }
 static int file_at;
@@ -1537,6 +1610,10 @@ static void files_tap(scr_t *s, int id, int arg)
 	char b[160], to[24];
 	if (id != 1 || arg >= nlisted)
 		return;
+	if (picked) {
+		picked(listed[arg].name);
+		return;
+	}
 	file_at = arg;
 	peer_text(tw, to, sizeof(to));
 	snprintf(b, sizeof(b), "Send %.80s to %s?", listed[arg].name, to);
@@ -1669,8 +1746,8 @@ static void heard_tap(scr_t *s, int id, int arg)
 // ---- Behind every screen ---------------------------------------------------------------------------------------------
 void dm_data_start(void)
 {
-	static const dg_io_t gio = { io_ms, io_utc, NULL };
-	static const lk_io_t lio = { io_ms, io_utc, io_rnd, NULL };
+	static const dg_io_t gio = { io_ms, io_utc, dg_mail };
+	static const lk_io_t lio = { io_ms, io_utc, io_rnd, lk_mail, dm_mail_posted };
 	static const dm_dg_io_t dio = { .radio = dg_is, .busy = dg_some, .soon = dg_soon, .next = dg_give, .handed = dg_took, .refused = dg_no, .ended = dg_end,
 					.heard = dg_hear, .over = dg_gone, .tick = dg_time };
 	static const dm_lk_io_t kio = { .radio = lk_is, .busy = lk_some, .coming = lk_comes, .next = lk_give, .taken = lk_took, .refused = lk_no, .ended = lk_end,

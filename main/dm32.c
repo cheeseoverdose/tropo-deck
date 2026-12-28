@@ -147,6 +147,7 @@ static void lost(int state)
 	dm_pkt_lost();
 	dm_dg_lost();
 	dm_lk_lost();
+	dm_power_lost();
 	features[0] = 0;
 	misses = 0;
 	radio_serial_known = false;
@@ -246,6 +247,8 @@ static bool kv(const char *text, const char *key, char *out, size_t n)
 	return false;
 }
 
+bool dm_kv(const char *text, const char *name, char *out, size_t n) { return kv(text, name, out, n); }
+
 static uint32_t kv_u32(const char *text, const char *key)
 {
 	char b[24];
@@ -324,6 +327,7 @@ static void find(void)
 	dm_pkt_found();
 	dm_dg_found();
 	dm_lk_found();
+	dm_power_found(uid[0] ? uid : "radio");
 	lock();
 	snprintf(features, sizeof(features), ",%s,", f);
 	V.state = DM_READY;
@@ -905,7 +909,7 @@ static void poll_pkt(void)
 	for (int i = 0; i < nmsgs; i++)
 		sending |= msgs[i].state == DMM_SENDING && !msgs[i].on_radio;
 	unlock();
-	dm_pkt_polled(p.on);
+	dm_pkt_polled(&p);
 	if (sending)			// one of ours is with the radio and not yet seen in its list: looked for
 		msgs_due = true;
 	if (moved)
@@ -1380,7 +1384,7 @@ uint32_t dm32_step(void)
 	weather_step();
 	// what goes out on the air, or is heard on it, doesn't wait: it has the first turn at each step
 	uint32_t wait = 100;
-	if (dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait) || dm_pkt_step(&wait) || dm_dg_step(&wait) || dm_lk_step(&wait))
+	if (dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait) || dm_power_step(&wait) || dm_pkt_step(&wait) || dm_dg_step(&wait) || dm_lk_step(&wait))
 		return wait < 5 ? wait : 5;
 	const uint32_t soon = wait < 20 ? wait : 20;
 	lock();

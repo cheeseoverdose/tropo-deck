@@ -823,6 +823,7 @@ void d_from_utf8(char *out, size_t max, const uint8_t *t, int n)
 	static const struct { uint16_t u; uint8_t c; } more[] = {
 		{ 0x101, 0x80 }, { 0x113, 0x81 }, { 0x12B, 0x82 }, { 0x14D, 0x83 }, { 0x16B, 0x84 }, { 0x100, 0x85 }, { 0x112, 0x86 }, { 0x12A, 0x87 },
 		{ 0x14C, 0x88 }, { 0x16A, 0x89 }, { 0x2018, '\'' }, { 0x2019, '\'' }, { 0x201C, '"' }, { 0x201D, '"' }, { 0x2013, '-' }, { 0x2014, '-' },
+		{ 0x2010, '-' }, { 0x2011, '-' }, { 0x2022, '\xB7' }, { 0x2002, ' ' }, { 0x2003, ' ' }, { 0x2009, ' ' }, { 0x202F, ' ' },
 	};
 	bool utf = true;
 	for (int i = 0; i < n && utf; i++) {
@@ -833,12 +834,19 @@ void d_from_utf8(char *out, size_t max, const uint8_t *t, int n)
 	}
 	size_t at = 0;
 	for (int i = 0; i < n && at + 1 < max; i++) {
-		uint32_t u = t[i];
+		uint32_t u = t[i];		// (what only joins others, or colors one, isn't shown; the dots of what goes on are three)
 		const int k = !utf || u < 0x80 ? 0 : u >= 0xF0 ? 3 : u >= 0xE0 ? 2 : 1;
 		if (k)
 			u &= 0x3Fu >> k;
 		for (int j = 0; j < k; j++)
 			u = u << 6 | (t[++i] & 0x3Fu);
+		if (u == 0x2026 && at + 3 < max) {
+			memcpy(out + at, "...", 3);
+			at += 3;
+			continue;
+		}
+		if ((u >= 0x200B && u <= 0x200F) || u == 0x2060 || (u >= 0xFE00 && u <= 0xFE0F) || u == 0xFEFF || (u >= 0x1F3FB && u <= 0x1F3FF))
+			continue;
 		char c = '?';
 		if (u == '\n' || (u >= 0x20 && u < 0x7F) || (u >= 0xA0 && u <= 0xFF))
 			c = (char)u;

@@ -1557,7 +1557,7 @@ void photo_trim(void)
 	UNLOCK();
 }
 
-#define ALSO 12
+#define ALSO 16
 static bool (*also[ALSO])(void);
 void photo_also(bool (*work)(void))
 {

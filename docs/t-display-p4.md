@@ -485,10 +485,9 @@ a CH343) are known. Any other is named on the page, with its USB numbers, as not
 | **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. One that didn't get there goes again at a tap. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
 | **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**; **All photos**. See below |
 | **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; **Its track by the day**: see below; its trip computer |
-| **More** | **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **DMR data** and **70 cm link**: messages, photos and files: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
+| **More** | **Mail**: email through your home station: see below. **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **DMR data** and **70 cm link**: messages, photos and files: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
 
-**Still to come**, listed on More: mail, and installing firmware and the codeplug's backups and editor. Tropo Pi has both of
-these.
+**Still to come**, listed on More: installing firmware, and the codeplug's backups and editor. Tropo Pi has both.
 
 Good to know:
 
@@ -641,6 +640,57 @@ to see whether the other radio is there, or 5.5 KB to see how fast it really is.
 - Every piece begins with your callsign in plain text, and nothing is encrypted: the radio sends no data on a channel with a
   privacy key. What each piece says, and how files are packed, is written down for anyone to read: DMR data in Tropo Pi's guide
   (its `pi/README.md`), the link in `docs/air-link.md`.
+
+### Mail
+
+Email where there is no phone signal. What you write on the P4 goes by radio to your own home station and out from there; what has
+come for you comes back the same way, when you check in. It is Tropo Pi's mail (**Mail** in its `pi/README.md` has all of it), so
+the P4 checks in with a Tropo Pi, and there are three kinds of station:
+
+- **In the field**: this P4, with its DM-32UV on the cable.
+- **The home station** is a Tropo Pi with a DM-32UV of its own, on all the time and on the internet, set up there under **More >
+  Mail > At home**: it reads the mailbox and sends the mail. That part isn't one for a P4.
+- **A relay**, where those two can't hear each other: a third DM-32UV somewhere that hears both, on a Tropo Pi or on another P4.
+
+All of them use your callsign, each with a number of its own after it: by custom 7 in the field, 10 at home and 2 for the relay.
+
+**To begin**: More > **Mail** > **In the field**, and **Home station**, its callsign with the number (`ZL1ABC-10`). The radio needs
+your callsign (its **Tools > APRS**), and to be on the mail channel, 144.650 MHz FM unless you change it at every station. Then
+**Check in now** calls home, what is in the outbox goes, what waits for you comes, and the radio is out of packet mode again.
+
+- **Write**: to up to ten addresses, a subject, 1500 letters, photos and files. A photo is made to fit, **Small**, **Medium** or
+  **Large** (2.5, 4.1 or 5.9 KB); a file may be 5 KB once it is packed, which a GPX file of a day's walk often is. A bar shows how
+  much of a minute on the air it comes to, which is the most for one email. It is kept as you write it. **To the outbox** and it
+  goes at the next check-in. A photo's own page has **In an email** under **Send**. Leave **Let them answer** on, and your home
+  station lets what they write back through.
+- **What comes**: the text, 1500 letters of it at a time (**Get the rest next time** for more), photos made small enough at home,
+  and files up to 5 KB. The photos are then among the P4's own, and the files in `inbox/`. A line at the end says what was too big
+  to come. Mail from anybody you haven't approved stays at home, as do sign-in codes, bank notices and newsletters.
+- **A check-in** puts each station on the air for two and a half minutes at most, some 6.5 KB a minute: a few ordinary emails each
+  way. What didn't fit is listed under **Waiting at home**: tap one to have it first next time. A piece that is lost goes again in
+  the station's next turn. **Stop the check-in** stops it at once.
+- **Nothing is crossed off before it is there.** An email leaves the outbox once home has the whole of it and its check is right;
+  home is told that you have one once the P4 has written it down. **Gone** then says *At home*, and after the next check-in
+  *Mailed*, or why it didn't go.
+- The newest 80 that came and 30 that went are kept in the P4's own memory, card or no card, and up to 20 to go.
+
+In **Setup** (the gear):
+
+- **Check-ins go by**: **FM packet**, on the mail channel; **DMR data**, on a DMR simplex channel, to the station that DMR data's
+  page has as the other one, a little quicker; or the **70 cm link**, on the link's channel, where each frame is acknowledged and
+  takes nearly twice as long. On the link this station's number has to be the radio's own (the page says so when it isn't). The home
+  station has to be set to the same one.
+- **Relay**, with FM packet: **Off**; **If it has to**, when home doesn't answer two calls, and by whichever way worked last the next
+  time; or **Always**. Everything then goes on the air twice, so each end has half the time.
+- **Power**: the radio's own setting, or one of its five levels, which is put on the radio before mail's first frame and taken off
+  some seconds after its last. The P4 writes down what the radio had before it changes it: switched off in the middle, or with the
+  cable pulled out, it puts that back when it finds the radio again. If you change the power on the radio meanwhile, yours stays.
+
+**A relay** needs its radio left on the mail channel, the P4 fed from outside and **Leave the USB port on** on. It sends only inside
+a check-in that your field station began, and only what your own field and home stations sent.
+
+Mail goes on the air in the open, for anyone to read, and only personal mail may (New Zealand's amateur licence: nothing for
+business, nothing encrypted). The form of it is written down in Tropo Pi's guide.
 
 ### Satellites
 
@@ -804,6 +854,14 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
   (`host/fake_data.c`), with pieces lost, the radio full, silent, off its channel and pulled out in the middle, and 200,000
   damaged pieces. Each engine was also run against Tropo Pi's own code at either end, some 700 times, over radios that lost up to
   60 of 100 pieces: whatever was said to be there was there, to the byte.
+- Its mail: `p4/maillink.c` is the field's and the relay's part of Tropo Pi's `mail_link.py` in C, `p4/mailfmt.c` the form of an
+  email and `p4/json.c` the lists the two stations send each other; none of them knows the radio or the screens. `p4/dmmail.c` keeps
+  the emails (a file each, from which the list can be made again) and hands the frames to packet radio, DMR data or the link,
+  `p4/dmmailscr.c` has the pages, and `dm32_power.c` the power. `host/test_mail.c` has some 500 check-ins with a home station made up
+  from the guide alone (`host/fake_home.c`), directly and by a relay, over a channel that loses up to 45 of 100 frames, then damaged
+  frames, lists and emails, and the power with the P4 and the radio switched off in the middle. The same engine then checked in with
+  Tropo Pi's own code, as its field station and as its relay, 1,680 times by all three ways, and 9,000 emails were packed by one and
+  read by the other.
 - Its satellites: `p4/satcalc.c` is Tropo Pi's sums in C (SGP4), `p4/sats.c` keeps the elements and works the passes out a
   piece at a time in the task that writes the photos, `p4/satlist.inc` is Tropo Pi's list (`tools/satlist.py` makes it),
   `dm32_sat.c` is the radio's side and `p4/dmsat.c` the pages. `host/test_sat.c` checks the sums against two references that

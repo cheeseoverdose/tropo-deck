@@ -53,12 +53,14 @@ typedef struct {
 	uint32_t (*ms)(void);
 	uint32_t (*utc)(void);
 	uint32_t (*rnd)(void);
-	void (*mail)(const char *src, const uint8_t *f, int n);
+	void (*mail)(const char *src, const uint8_t *f, int n);	// a mail check-in's frame has come
+	void (*posted)(bool there, const char *why, uint32_t air_ms);	// ... one of ours has ended: the other radio has all of it, or (why) not
 } lk_io_t;
 
 #define LK_COMING	4		// messages put together at once
 #define LK_PARTS	48
 #define LK_MESSAGE	(LK_FILE + 80)
+#define LK_MAIL		320		// a mail check-in's frame
 typedef struct {
 	bool on, whole;
 	char src[11], dst[11];
@@ -69,15 +71,15 @@ typedef struct {
 	uint8_t *b;
 } lk_in_t;
 
-typedef struct {
+typedef struct lk {
 	const lk_io_t *io;
 	dd_box_t *box;
 	bool on;
 	char call[11];			// ours, with its number, from the radio; "" none
 	int blocks;			// in a burst, at the most
 	struct {			// ours that goes now
-		bool on, reliable;
-		uint32_t row, air_ms;
+		bool on, reliable, mail;
+		uint32_t row, air_ms, most;	// most: that long on the air, and no longer
 		char dst[11];
 		uint8_t ptype, msg;
 		int n, nblocks, tries;
@@ -85,6 +87,8 @@ typedef struct {
 	} o;
 	uint8_t data[LK_MESSAGE];
 	struct { uint8_t state, no, n, blen; uint8_t blk[LK_BURST]; uint32_t ms, air; bool counted; } b;	// its burst
+	struct { bool on; char dst[11]; int n; uint32_t most; uint8_t b[LK_MAIL]; } post;	// a mail check-in's frame that is to go next
+	bool hold;			// a check-in goes on: messages and files of ours wait for its end
 	uint32_t wait_from, wait_ms;	// none before that long after then
 	uint8_t next_msg, next_no;
 	lk_in_t in[LK_COMING];
@@ -117,6 +121,10 @@ void lk_tick(lk_t *g);
 bool lk_busy(const lk_t *g);
 bool lk_coming(const lk_t *g);
 void lk_stop(lk_t *g, uint32_t row);
+// A mail check-in's frame, for one station, most ms of it on the air at the most, blocks sent again and all. One at a time: false,
+// there is one. lk_io_t's posted says how it went
+bool lk_post(lk_t *g, const char *dst, const uint8_t *f, int n, uint32_t most);
+void lk_unpost(lk_t *g);		// it doesn't go, or no further
 const char *lk_level(int level);	// "15 kbit/s"
 
 // As dmrdata.h has it: the file of which message is wanted, and one that has come

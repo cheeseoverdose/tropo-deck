@@ -30,7 +30,12 @@ typedef struct {
 	char board[20], git[16], release[12], features[200];
 	uint32_t ms;			// its own clock
 	// ---- the radio now ----
-	char state[12], mode[8], zone[20], channel[20], power[12];
+	char state[12], mode[8], zone[20], channel[20];
+	int level, levels;		// its power there, and how many of them it has
+	int aprs_power;			// ... and its APRS power: 0 as the channel, else one of them from 1. -1: a firmware that has none
+	int step;			// asked for by RADIO, and not yet done
+	uint32_t step_ms, power_sets;
+	bool vfo;
 	uint16_t number;
 	uint32_t rx_hz, tx_hz;
 	int rssi;

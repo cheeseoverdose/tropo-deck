@@ -11,7 +11,7 @@ Ham radio and maps firmware for LilyGO's 70 cm radios, the third part of **Tropo
 | [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi) | A Raspberry Pi beside the DM-32UV, run from a phone, an iPad or a computer |
 | **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands, LINZ's aerial photos and a sea-floor map of the east Coromandel, navigation, APRS messages, voice memos, stations and weather |
 | **Tropo Beam** (this, another build) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`) |
-| **Tropo P4** (this, another build) | The LilyGO T-Display P4 (TFT screen, SX1262, 400-520 MHz): all of Tropo Deck on a 4-inch touch screen, with a camera whose photos go on the map and to other stations, a compass, a CW tone and an iambic keyer. It starts on a choice of apps: everything in one, or one each for the radio inside, for GPS and maps, and for a DM-32UV on its USB socket: messages, slow scan TV both ways, voice on FM, its GPS, waypoints and beacon, its track kept by the day, the satellites it follows, and packet radio with it as the modem (a terminal, a mailbox, the APRS stations it hears, voice memos). Held sideways every screen turns, and with LilyGO's keyboard board on it all of them work from the keys (`docs/t-display-p4.md`) |
+| **Tropo P4** (this, another build) | The LilyGO T-Display P4 (TFT screen, SX1262, 400-520 MHz): all of Tropo Deck on a 4-inch touch screen, with a camera whose photos go on the map and to other stations, a compass, a CW tone and an iambic keyer. It starts on a choice of apps: everything in one, or one each for the radio inside, for GPS and maps, and for a DM-32UV on its USB socket: messages, slow scan TV both ways, voice on FM, its GPS, waypoints and beacon, its track kept by the day, the satellites it follows, packet radio with it as the modem (a terminal, a mailbox, the APRS stations it hears, voice memos), messages, photos and files as DMR data and over the 70 cm link, and email through a home station. Held sideways every screen turns, and with LilyGO's keyboard board on it all of them work from the keys (`docs/t-display-p4.md`) |
 
 All of them share one 70 cm channel. A short **speed header** opens every transmission and says how fast the
 sender's radio can go, and the receiving radio picks the speed for the next one. So each pair runs as fast as both
@@ -50,9 +50,10 @@ ESP-IDF v5.5.7 without a warning, which `.github/workflows/build.yml` checks on 
 | Other | night colours, keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus); on the P4 a page that measures what the battery gives and how long it lasts, and everything nothing is using turned off |
 
 Not yet: picking a file to send on the radio's own screen (the phone app sends them; the P4 has its photos there), mail
-over the link, the elevation page, CW's tone from the T-Deck's own speaker, live voice, voice on the phone page (which
-is what would give the T-Beam voice), SSTV from the T-Deck and the T-Beam. DMR and FM voice can't be done with these
-boards' own radio, nor can SSTV be received: the chip doesn't do FM audio, and gives no sound of what it hears.
+with the radio inside (the P4 has it through a DM-32UV), the elevation page, CW's tone from the T-Deck's own speaker,
+live voice, voice on the phone page (which is what would give the T-Beam voice), SSTV from the T-Deck and the T-Beam.
+DMR and FM voice can't be done with these boards' own radio, nor can SSTV be received: the chip doesn't do FM audio,
+and gives no sound of what it hears.
 
 ## Flash it (Windows, Chrome or Edge)
 

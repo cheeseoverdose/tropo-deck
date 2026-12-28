@@ -149,6 +149,7 @@ void dm32_app_boot(void)
 	dm_memo_start();
 	dm_pkt_start();
 	dm_data_start();
+	dm_mail_start();
 	cfg_load();
 	if (cfg.keep)
 		link_set(true);
@@ -163,10 +164,12 @@ void dm32_app_line(char *b, size_t n, bool *hot)
 {
 	b[0] = 0;
 	*hot = false;
-	int unread = dm32_unread(), pics = dm_pics_new();
-	if (unread || pics) {
-		if (unread)
-			snprintf(b, n, "%d new message%s", unread, unread == 1 ? "" : "s");
+	const int unread = dm32_unread() + dm_data_new() + dm_pkt_new() + dm_memo_new(), mail = dm_mail_new(), pics = dm_pics_new();
+	if (unread || mail || pics) {
+		if (unread && mail)
+			snprintf(b, n, "%d new message%s, %d email%s", unread, unread == 1 ? "" : "s", mail, mail == 1 ? "" : "s");
+		else if (unread || mail)
+			snprintf(b, n, "%d new %s%s", unread ? unread : mail, unread ? "message" : "email", unread + mail == 1 ? "" : "s");
 		else
 			snprintf(b, n, "%d new picture%s", pics, pics == 1 ? "" : "s");
 		*hot = true;
@@ -1078,13 +1081,14 @@ static void co_show(scr_t *s)
 }
 
 // ---- More: the rest, each a page of its own ------------------------------------------------------------------------
-enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY, MO_SATS, MO_PKT, MO_MEMO, MO_DATA };
+enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY, MO_SATS, MO_PKT, MO_MEMO, MO_DATA, MO_MAIL };
 
 static void more_draw(scr_t *s)
 {
 	(void)s;
 	ui_head("Tools");
 	ui_card();
+	dm_mail_row(MO_MAIL);
 	dm_pkt_row(MO_PKT);
 	dm_memo_row(MO_MEMO);
 	dm_data_row(MO_DATA, 0);
@@ -1103,7 +1107,6 @@ static void more_draw(scr_t *s)
 	ui_card_end();
 	ui_head("Still to come");
 	static const struct { uint8_t icon; const char *name, *what; } later[] = {
-		{ IC_MAIL, "Mail", "Check-ins, inbox and outbox" },
 		{ IC_DOWNLOAD, "Firmware and codeplug", "Installing, backups, editing" },
 	};
 	ui_card();
@@ -1111,7 +1114,7 @@ static void more_draw(scr_t *s)
 		ui_row(MO_LATER, (int)i, &(row_t){ .icon = later[i].icon, .label = later[i].name, .sub = later[i].what,
 						   .flags = R_STILL | R_OFF });
 	ui_card_end();
-	ui_note("Tropo Pi has these for the DM-32UV. They aren't in this app yet.");
+	ui_note("Tropo Pi has this for the DM-32UV. It isn't in this app yet.");
 }
 
 static void more_tap(scr_t *s, int id, int arg)
@@ -1121,6 +1124,7 @@ static void more_tap(scr_t *s, int id, int arg)
 	case MO_PKT: dm_pkt_open(); break;
 	case MO_MEMO: dm_memo_open(); break;
 	case MO_DATA: dm_data_open(arg); break;
+	case MO_MAIL: dm_mail_open(); break;
 	case MO_SATS: dm_sats_open(); break;
 	case MO_SAY: dm_say_open(); break;
 	case MO_APRS: ui_push(&d_aprs); break;
@@ -1408,6 +1412,7 @@ void dm32_app_poll(void)
 	dm_memo_poll();
 	dm_pkt_poll();
 	dm_data_poll();
+	dm_mail_poll();
 	if (here && V.uid[0] && strcmp(V.uid, last_uid)) {	// (whose track is shown when there is no radio)
 		snprintf(last_uid, sizeof(last_uid), "%s", V.uid);
 		hw_kv_set("dm32id", last_uid, sizeof(last_uid));
@@ -1458,7 +1463,7 @@ static void badges(int n[TAB_N])
 {
 	n[1] = dm32_unread();
 	n[2] = dm_pics_new();
-	n[4] = dm_pkt_new() + dm_memo_new() + dm_data_new();
+	n[4] = dm_pkt_new() + dm_memo_new() + dm_data_new() + dm_mail_new();
 }
 
 static scr_t d_sum = { .title = "DM-32", .draw = sum_draw, .tap = sum_tap, .tick = each_second, .show = sum_show };

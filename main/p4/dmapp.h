@@ -6,6 +6,7 @@
 #define DMAPP_H
 
 #include "p4app.h"
+#include "photo.h"
 #include "../dm32.h"
 #include "pkt.h"
 
@@ -78,6 +79,39 @@ void dm_data_open(int way);
 void dm_data_dmr(void);			// what has been said, from whatever app is up
 void dm_data_link(void);
 int dm_data_new(void);			// what has come and hasn't been looked at
+void dm_data_want(void);		// whether the radio's data modes have to be on: for their owner, or for mail
+const char *dm_data_cant_mail(int way);	// why a check-in can't go that way now, or NULL
+void dm_data_unpost(void);		// with the lock held: mail's frame that the link's engine has doesn't go
+void dm_files_pick(const char *title, const char *note, void (*cb)(const char *name));	// one of the files in inbox/
+
+// ---- dmmail.c, dmmailscr.c: mail, by way of a home station --------------------------------------------------------------
+struct dg_out;
+struct lk;
+void dm_mail_start(void);		// once, before the cable's task
+void dm_mail_poll(void);		// behind every screen
+void dm_mail_row(int id);		// the row on the More page
+void dm_mail_open(void);
+void dm_mail_show(void);		// ... from whatever app is up
+int dm_mail_new(void);
+// How the radio is, each time it has been asked: from the cable's task, without the lock
+void dm_mail_polled(const dm_pkt_t *p);
+void dm_mail_dmr(const dm_dg_t *d);
+void dm_mail_link(const dm_lk_t *d);
+// ... and with the lock held: a frame heard, as a packet or by data (ML_*); one of ours that has gone to the radio, or (why) won't; nothing
+// can go that way now; time goes by
+void dm_mail_frame(const pk_frame_t *f);
+void dm_mail_heard(int way, const uint8_t *b, int n);
+void dm_mail_gone(const uint8_t *f, int n, const char *why);
+void dm_mail_over(int way, const char *why);
+void dm_mail_tick(void);
+bool dm_mail_wants(int way);		// the radio has to be in that way's mode
+bool dm_mail_holds(int way);		// a check-in goes on there: messages and files of ours wait
+bool dm_mail_waits(int way);		// it has something for the radio
+bool dm_mail_dgram(struct dg_out *o, uint32_t to);	// DMR data: the next, for that radio; then this:
+void dm_mail_took(const char *why);
+void dm_mail_ended(bool sent, const char *why);
+bool dm_mail_post(struct lk *g);	// the 70 cm link: the next one, to its engine; and how that went
+void dm_mail_posted(bool sent, const char *why, uint32_t air);
 
 // ---- dmkeep.c: the messages over a restart ------------------------------------------------------------------------
 void dm_keep_start(void);		// once, after dm32_init and before the cable's task: reads the ones kept

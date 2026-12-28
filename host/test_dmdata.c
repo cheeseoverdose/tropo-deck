@@ -58,7 +58,19 @@ static void mail(const char *src, const uint8_t *f, int n)
 }
 static void mail_dg(uint32_t src, const char *call, const uint8_t *f, int n) { (void)src; mail(call, f, n); }
 static const dg_io_t gio_mail = { port_ms, utc, mail_dg };
-static const lk_io_t lio = { port_ms, utc, dice, mail };
+static int posts;			// mail's frames over the link that have ended; and how the last did
+static bool post_there;
+static char post_why[160];
+static uint32_t post_air;
+static void posted(bool ok, const char *why, uint32_t air)
+{
+	posts++;
+	post_there = ok;
+	snprintf(post_why, sizeof(post_why), "%s", why ? why : "");
+	post_air = air;
+}
+static bool post_over(void) { return posts > 0; }
+static const lk_io_t lio = { port_ms, utc, dice, mail, posted };
 
 static void r_is(const dm_dg_t *d)
 {
@@ -752,6 +764,37 @@ static void test_link(void)
 	CHECK(!bursts && last_of(&box)->state == DDS_QUEUED);
 	FD.lk_on_channel = true;
 	CHECK(until(last_over, 60000) && last_of(&box)->state == DDS_RECEIVED);
+	// a frame of a mail check-in's: it isn't in the table, goes before what is waiting there, and what became of it is said
+	{
+		uint8_t m[LK_MAIL];
+		const int in_table = box.n;
+		for (int i = 0; i < LK_MAIL; i++)
+			m[i] = (uint8_t)dice();
+		posts = 0;
+		CHECK(lk_post(&L, THEIRS, m, LK_MAIL, 60000) && !lk_post(&L, THEIRS, m, 20, 60000) && !lk_post(&L, "nobody at all", m, 20, 60000));
+		(void)write_to(&box, DDW_LINK, DDK_TEXT, 0, THEIRS, "After that");
+		CHECK(until(post_over, 60000) && posts == 1 && post_there && post_air > 2000 && whole_type == LKP_MAIL && whole_n == LK_MAIL && !memcmp(whole, m, LK_MAIL));
+		CHECK(last_of(&box)->state == DDS_QUEUED || last_of(&box)->state == DDS_SENDING);
+		CHECK(until(last_over, 60000) && last_of(&box)->state == DDS_RECEIVED && box.n == in_table + 1);
+		// some of it is lost, and goes again, as long as there is time for that; then no more
+		lose_blocks = 40;
+		for (int k = 0; k < 20; k++) {
+			posts = 0;
+			const uint32_t most = 2000u + rnd(20000);
+			CHECK(lk_post(&L, THEIRS, m, 1 + (int)rnd(LK_MAIL), most) && until(post_over, 120000) && post_air <= most && post_there == !post_why[0]);
+		}
+		lose_blocks = 0;
+		there = false;			// nobody there; and called off
+		posts = 0;
+		CHECK(lk_post(&L, "ZL9XYZ", m, 50, 60000) && until(post_over, 120000) && !post_there && strstr(post_why, "ZL9XYZ didn't acknowledge it"));
+		posts = 0;
+		CHECK(lk_post(&L, "ZL9XYZ", m, 50, 60000));
+		run(2500);
+		lk_unpost(&L);
+		run(20000);
+		CHECK(!posts && !lk_busy(&L));
+		there = true;
+	}
 	// the link's channel is set
 	dm32_lk_hz(432575000);
 	run(3000);

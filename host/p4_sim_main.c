@@ -8,6 +8,7 @@
 #include "dm32.h"
 #include "fake_dm32.h"
 #include "fake_data.h"
+#include "fake_home.h"
 #include "p4/dmrdata.h"
 #include "p4/linkdata.h"
 #include "p4/pack.h"
@@ -20,6 +21,7 @@
 #include "p4/webtask.h"
 #include "web.h"
 #include "p4/dmapp.h"
+#include "p4/dmmail.h"
 #include "p4/dmtrk.h"
 #include "p4/sats.h"
 #include "p4/tidecalc.h"
@@ -2337,10 +2339,12 @@ static void wild_data(int what)
 	}
 }
 
+static void wild_mail(int what);
+
 static void any_app(void)
 {
 	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
-	switch (rnd(87)) {
+	switch (rnd(98)) {
 	case 0: case 1: apps_open(); break;
 	case 2: ui_app(&app_radio); break;
 	case 3: ui_app(&app_maps); break;
@@ -2469,6 +2473,13 @@ static void any_app(void)
 	case 82: wild_data(3); break;
 	case 83: case 84: wild_data(4); break;
 	case 85: case 86: wild_data(5); break;
+	case 87: wild_mail(0); break;
+	case 88: wild_mail(1); break;
+	case 89: case 90: wild_mail(2); break;
+	case 91: case 92: case 93: wild_mail(3); break;
+	case 94: case 95: wild_mail(4); break;
+	case 96: wild_mail(5); break;
+	case 97: wild_mail(6); break;
 	case 75: P4.map_show ^= (uint8_t)(1u << rnd(6)); break;
 	case 76: sea3d_prefer(1u << 31 | (uint32_t)rnd(6) << 16 | (uint32_t)rnd(4) << 8 | rnd(256)); break;
 	case 44: case 45: ui_app(&app_tides); ui_tab((int)rnd(3)); break;
@@ -2561,6 +2572,7 @@ static void shake(unsigned seed, int steps)
 		run(200);
 		CHECK(!hw_kb_contacts());
 	}
+	const char *in = ui_app_now()->name;
 	if (apps_mode) {		// out of whatever app it ended in: the DM-32's lets go of the USB port, unless its switch
 		ui_app(ui_app_complete());	// says otherwise, and of the P4's own radio: at once, or half a minute after the cable is out
 		CHECK(!dm32_app_up() && dm32_app_linked() == sim_usb_on);
@@ -2570,10 +2582,12 @@ static void shake(unsigned seed, int steps)
 		run(100);
 		CHECK(!radio_parked());
 	}
+	if (ui_app_now() != ui_app_complete())	// (a finger that was held on the bar at the top has opened the apps' page)
+		ui_app(ui_app_complete());
 	home();
 	CHECK(ui_top() == &scr_home);
-	printf("T-Display P4 shaken%s: %d steps from %u, %d failed; the slowest turn %.0f ms, on %s\n",
-	       keys_mode ? ", keys, apps and all" : apps_mode ? ", apps and all" : "", steps, seed, bad, slowest, slow_on);
+	printf("T-Display P4 shaken%s: %d steps from %u, %d failed; the slowest turn %.0f ms, on %s; it ended in %s\n",
+	       keys_mode ? ", keys, apps and all" : apps_mode ? ", apps and all" : "", steps, seed, bad, slowest, slow_on, in);
 }
 
 // ---- The sea floor, in a bare map -----------------------------------------------------------------------------------
@@ -5163,6 +5177,645 @@ static void test_dm32_data(void)
 	run(2500);
 }
 
+// ---- Mail: with a home station made up from the format alone at the other end (fake_home.c), by each of the three ways -----------------
+static fh_t hm;
+static int hm_way, hm_lose, hm_frames;	// one of our frames is lost: the so manieth
+static bool hm_wild;			// (in the random runs it may be sent to others)
+static uint32_t hm_at;
+static struct { uint8_t b[400]; int have, need, no; char src[11]; } hm_in;	// the link's: a frame as its blocks come
+static void hm_heard(const uint8_t *f, int n)
+{
+	hm_frames++;
+	if (!hm_lose || --hm_lose)
+		fh_hear(&hm, f, n);
+	hm_at = sim_ms + 2000u;
+}
+static void hm_packet(const uint8_t *f, int n) { hm_heard(f, n); }
+static void hm_dgram(uint32_t dst, const uint8_t *b, int n, bool confirmed)
+{
+	const uint8_t *nl = memchr(b, '\n', (size_t)n);
+	CHECK(dst == 5300102 && !confirmed && nl && !memcmp(b, "ZL1TST TP1 E\n", 13));
+	if (nl)
+		hm_heard(nl + 1, n - (int)(nl + 1 - b));
+}
+static void hm_burst(int kind, int no, int flags, int nblk, int blen, const char *dst, const uint8_t *stage)
+{
+	(void)flags;
+	(void)blen;
+	CHECK(kind == 1 && (hm_wild || !strcmp(dst, "ZL1TST-10")));
+	for (int i = 0; i < nblk; i++) {
+		const uint8_t *t = stage + i * 112;
+		const int off = t[3] | t[4] << 8, all = t[6] | t[7] << 8;
+		CHECK(t[2] == 2 && off + t[9] <= (int)sizeof(hm_in.b));
+		if (hm_in.no != t[1] || hm_in.need != all)
+			hm_in.have = 0;
+		hm_in.no = t[1];
+		hm_in.need = all;
+		memcpy(hm_in.b + off, t + 10, t[9]);
+		hm_in.have += t[9];
+	}
+	fake_lk_header(3, 0, 0, 0, no, 0, (1 << nblk) - 1, "ZL1TST-10", "ZL1TST-7");
+	if (hm_in.have == hm_in.need) {
+		hm_heard(hm_in.b, hm_in.need);
+		hm_in.have = 0;
+	}
+}
+static void home_for(int ms)		// the P4 and its home station, for so long
+{
+	static uint8_t f[300], d[400];
+	static int no = 40;
+	for (int t = 0; t < ms; t += 100) {
+		run(100);
+		fake_pkt_time();
+		fake_data_time();
+		if ((int32_t)(sim_ms - hm_at) < 0)
+			continue;
+		const int n = fh_say(&hm, f);
+		if (!n)
+			continue;
+		hm_at = sim_ms + (hm_way == ML_70CM ? 4000u : 1900u);
+		if (hm_way == ML_FM) {
+			fake_pkt_hear(f, n);
+		} else if (hm_way == ML_DMR) {
+			memcpy(d, "ZL1TST TP1 E\n", 13);
+			memcpy(d + 13, f, (size_t)n);
+			fake_dg_hear(5300102, d, 13 + n);
+		} else {
+			no++;
+			(void)fake_lk_burst("ZL1TST-10", FK.call, no, no, 2, f, n, 0, n <= 100 ? 1 : (n + 99) / 100, 0);
+		}
+	}
+}
+static bool home_until(bool (*is)(void), int ms)
+{
+	for (int t = 0; t < ms && !is(); t += 200)
+		home_for(200);
+	return is();
+}
+static ml_state_t mail_is(void)
+{
+	ml_state_t st;
+	uint32_t utc;
+	mail_state(&st, &utc);
+	return st;
+}
+static bool mail_over(void) { return !mail_asking() && mail_is().state >= MLS_DONE; }
+static bool mail_goes(void) { return mail_is().state == MLS_GOING; }
+static bool mail_calls(void) { return mail_is().state == MLS_CALLING; }
+static bool draft_done(void) { return !mail_draft_busy(); }
+static void type_any(const char *t)	// any mark there is, and new lines
+{
+	int x, y;
+	for (; *t; t++) {
+		const int c = *t == '\n' ? '\r' : *t;
+		char one_[2] = { *t, 0 };
+		if (c != '\r' && !ui_find_key(c, &x, &y) && !ui_find_key(c >= 'a' && c <= 'z' ? c - 32 : c >= 'A' && c <= 'Z' ? c + 32 : c, &x, &y)) {
+			CHECK(ui_find_key(15, &x, &y));
+			tap(x, y);
+		}
+		if (c == '\r') {
+			CHECK(ui_find_key(c, &x, &y));
+			tap(x, y);
+		} else {
+			type(one_);
+		}
+	}
+}
+static void home_mail(uint16_t num, const char *from, const char *subject, const char *text, int photo, bool gpx, uint32_t more)
+{
+	static mf_t e;
+	static uint8_t pic[20000];
+	uint8_t *z = NULL;
+	memset(&e, 0, sizeof(e));
+	snprintf(e.from, sizeof(e.from), "%s", from);
+	snprintf(e.subject, sizeof(e.subject), "%s", subject);
+	e.text = text;
+	e.date = app_time() + MF_UNIX - 4000;
+	e.more = more;
+	if (photo) {
+		e.att[e.natt].photo = true;
+		snprintf(e.att[e.natt].name, sizeof(e.att[0].name), "the hut.webp");
+		e.att[e.natt].b = pic;
+		e.att[e.natt++].n = (uint32_t)a_picture(pic, sizeof(pic), 440, 248, photo);
+	}
+	if (gpx) {
+		static char g[9000];
+		int k = 0;
+		for (int i = 0; i < 120; i++)
+			k += snprintf(g + k, sizeof(g) - (size_t)k, "<trkpt lat=\"-37.%05d\" lon=\"175.%05d\"/>\n", 42000 + i * 37, 13000 + i * 11);
+		snprintf(e.att[e.natt].name, sizeof(e.att[0].name), "way in.gpx");
+		z = mf_pack_file((const uint8_t *)g, (size_t)k, &e.att[e.natt].n);
+		e.att[e.natt++].b = z;
+	}
+	uint32_t n = 0;
+	uint8_t *b = mf_pack(&e, &n);
+	CHECK(b != NULL);
+	char who[40];
+	snprintf(who, sizeof(who), "%.*s", (int)strcspn(from, "<") - 1, from);
+	fh_put(&hm, num, b, n, who, subject);
+	free(b);
+	free(z);
+}
+static void check_in(void)
+{
+	press(8, -1);				// Check in now
+	run(200);
+}
+
+bool host_kv_file(const char *path, const char *key, bool put_back);
+static bool copy_file(const char *from, const char *to)
+{
+	static uint8_t b[200000];
+	FILE *f = fopen(from, "rb"), *g = f ? fopen(to, "wb") : NULL;
+	const size_t n = g ? fread(b, 1, sizeof(b), f) : 0;
+	const bool ok = n > 0 && n < sizeof(b) && fwrite(b, 1, n, g) == n;
+	if (f)
+		fclose(f);
+	return g && !fclose(g) && ok;
+}
+
+static void test_dm32_mail(void)
+{
+	const uint32_t rx = FK.rx_hz, tx = FK.tx_hz;
+	char mode[8];
+	int x, y, unread = 0;
+	mail_t m;
+	memcpy(mode, FK.mode, sizeof(mode));
+	{
+		char path[200];
+		snprintf(path, sizeof(path), "%s/inbox/way home.gpx", sim_sd);
+		FILE *f = fopen(path, "wb");
+		for (int i = 0; f && i < 90; i++)
+			fprintf(f, "<trkpt lat=\"-37.%05d\" lon=\"175.%05d\"/>\n", 41000 + i * 53, 12000 + i * 29);
+		CHECK(f && !fclose(f));
+	}
+	fh_init(&hm, "ZL1TST-10", "ZL1TST-7");
+	hm_way = ML_FM;
+	FK.pkt_air = hm_packet;
+	FD.dg_air = hm_dgram;
+	FD.lk_air = hm_burst;
+	// ---- not set up; in the field: whose home station it is ----
+	reach(10, -1);
+	run(600);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Mail") && !mail_cfg()->role);
+	shot("x0_dm32_mail_off");
+	press(1, -1);
+	run(400);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Mail setup") && mail_cfg()->role == MLR_FIELD && mail_missing());
+	shot("x1_dm32_mail_setup");
+	press(2, -1);
+	run(200);
+	type("ZL1TST-10");
+	press_key_done();
+	run(400);
+	CHECK(!strcmp(mail_cfg()->home, "ZL1TST-10") && !mail_missing());
+	press(5, -1);				// by which way
+	run(300);
+	shot("x2_dm32_mail_ways");
+	press(O_SHEET, 0);
+	press(6, -1);				// through a relay: when it has to; and which
+	run(200);
+	press(O_SHEET, 1);
+	run(200);
+	press(7, -1);
+	run(200);
+	type("ZL1TST-2");
+	press_key_done();
+	run(300);
+	reach(9, -1);				// at what power
+	run(300);
+	shot("x3_dm32_mail_power");
+	press(O_SHEET, 2);
+	run(1500);
+	CHECK(mail_cfg()->level == 1 && mail_cfg()->through == MLT_AUTO && !mail_missing());
+	shot("x4_dm32_mail_set");
+	press(6, -1);
+	run(200);
+	press(O_SHEET, 0);
+	run(200);
+	press(O_BACK, -1);
+	run(400);
+	CHECK(ui_depth() == 2 && ui_find(8, -1, &x, &y) && ui_find(9, -1, &x, &y));
+	shot("x5_dm32_mail_none");
+	// ---- one is written: to whom, what about, two lines of it; a photo, at another size after; a file ----
+	press(9, -1);
+	run(300);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Write"));
+	press(1, -1);
+	run(200);
+	type_any("sam@example.com, kim.h@example.co.nz");
+	shot("x6_dm32_mail_to");
+	press_key_done();
+	press(2, -1);
+	run(200);
+	type("At the hut");
+	press_key_done();
+	press(3, -1);
+	run(200);
+	type_any("Hi both,\nAll good here. The river was low & we were over it by ten.\n\nBack on sunday, about 4.");
+	run(200);
+	shot("x7_dm32_mail_text");
+	press(O_BACK, -1);			// (going back keeps it, as OK does)
+	run(300);
+	CHECK(!strcmp(mail_draft()->text, "Hi both,\nAll good here. The river was low & we were over it by ten.\n\nBack on sunday, about 4."));
+	CHECK(!strcmp(mail_draft()->to, "sam@example.com, kim.h@example.co.nz") && mail_draft()->bytes > 90 && mail_draft()->bytes < 260);
+	press(5, -1);
+	run(900);
+	press(1, 3);
+	run(400);
+	CHECK(ui_sheet_up());
+	shot("x8_dm32_mail_photo_size");
+	press(O_SHEET, 2);
+	CHECK(home_until(draft_done, 20000));
+	run(400);
+	CHECK(ui_depth() == 3 && mail_draft()->natt == 1 && mail_draft()->att[0].n > 2000 && mail_draft()->att[0].n <= 6000 && mf_air_ms(mail_draft()->bytes) <= 60000);
+	const uint32_t big = mail_draft()->att[0].n;
+	press(4, 0);
+	run(200);
+	press(O_SHEET, 0);
+	run(200);
+	press(O_SHEET, 0);
+	CHECK(home_until(draft_done, 20000));
+	run(300);
+	CHECK(mail_draft()->natt == 1 && mail_draft()->att[0].n <= 2600 && mail_draft()->att[0].n < big);
+	for (int k = 0; k < 2; k++) {		// one that is too big even when it is packed, and one that isn't
+		static inbox_ent_t in[60];
+		int at = -1, c = 0;
+		press(6, -1);
+		run(700);
+		for (int i = 0, n = inbox_list(sim_sd, in, 60); i < n; i++) {
+			at = !strcmp(in[i].name, k ? "way home.gpx" : "a walk.gpx") ? c : at;
+			c += !photo_is(in[i].name);
+		}
+		CHECK(at >= 0);
+		reach(1, at);
+		CHECK(home_until(draft_done, 20000));
+		run(300);
+		CHECK(ui_depth() == 3 && mail_draft()->natt == 1 + k);
+		CHECK(k || strstr(ui_toast_text(), "5 KB is the most"));
+		run(5000);			// (what is said of it may stand over what is pressed next)
+	}
+	CHECK(mail_draft()->att[1].n < 1500 && mail_draft()->att[1].orig == 90 * 41);
+	shot("x9_dm32_mail_written");
+	press(8, -1);				// into the outbox
+	for (int i = 0; i < 40 && ui_depth() > 2; i++)
+		run(100);
+	run(400);
+	CHECK(ui_depth() == 2 && mail_count(MB_OUT, NULL) == 1 && !mail_draft()->there && mail_at(MB_OUT, 0, &m) && !strcmp(m.who, "sam@example.com") && m.others == 1 && m.photo && m.file);
+	shot("xa_dm32_mail_outbox");
+	// ---- a check-in: not on this channel; on the right one, with some of it lost on the way, both ways' mail ----
+	check_in();
+	CHECK(mail_asking() || mail_over());
+	CHECK(home_until(mail_over, 20000) && mail_is().state == MLS_FAILED);
+	run(500);
+	shot("xb_dm32_mail_other_channel");
+	home_mail(501, "Kim Hill <kim.h@example.co.nz>", "Kia ora", "Kia ora! Fine here. The forecast has the wind going round to the south on Saturday, so take the low track home.\n\nK", 42, false, 0);
+	home_mail(502, "Sam <sam@example.com>", "Re: The key", "It is under the third stone.", 0, true, 830);
+	for (int i = 0; i < 6; i++)
+		home_mail((uint16_t)(510 + i), "The club <club@example.org>", i ? "Minutes" : "Winter roster", "A long list of names, and who does what and when.", i == 5 ? 30 : 0, false, 0);
+	hm.held = 3;
+	FK.rx_hz = FK.tx_hz = 144650000;
+	snprintf(FK.mode, sizeof(FK.mode), "fm");
+	const int was_power = FK.aprs_power;
+	hm_lose = 4;
+	run(2500);
+	check_in();
+	CHECK(home_until(mail_calls, 15000));
+	run(400);
+	CHECK(FK.pkt_on);
+	shot("xc_dm32_mail_calling");
+	CHECK(home_until(mail_goes, 60000));
+	CHECK(FK.aprs_power == 2);		// (mail's 1 W is on the radio)
+	home_for(9000);
+	shot("xd_dm32_mail_going");
+	CHECK(home_until(mail_over, 400000) && mail_is().state == MLS_DONE);
+	run(900);
+	CHECK(hm.ngot == 1 && hm.byes == 1 && mail_count(MB_OUT, NULL) == 0 && mail_count(MB_SENT, NULL) == 1);
+	CHECK(mail_count(MB_IN, &unread) == 6 && unread == 6 && dm_mail_new() == 6);
+	CHECK(ui_find(O_BANNER, -1, &x, &y));
+	{					// (the start screen says so too)
+		char line[64];
+		bool hot;
+		dm32_app_line(line, sizeof(line), &hot);
+		CHECK(hot && !strcmp(line, "6 new emails"));
+	}
+	{					// what is at home is what was written here
+		mf_t e;
+		const char *why = mf_open(hm.got[0].b, hm.got[0].n, &e);
+		CHECK(!why && !strcmp(e.to, "sam@example.com, kim.h@example.co.nz") && !strcmp(e.subject, "At the hut") && !strncmp(e.text, "Hi both,\nAll good", 17));
+		CHECK(!why && e.natt == 2 && e.att[0].photo && !e.att[1].photo && !strcmp(e.att[1].name, "way home.gpx") && e.approve && !strcmp(e.from, "ZL1TST-7"));
+		size_t k = 0;
+		uint8_t *g = why ? NULL : mf_open_file(e.att[1].b, e.att[1].n, 1 << 20, &k);
+		CHECK(g && k == 90 * 41 && !memcmp(g, "<trkpt lat=", 11));
+		free(g);
+		if (!why)
+			free((void *)e.text);
+	}
+	run(9000);				// (the banner goes)
+	home_for(6000);
+	CHECK(!FK.pkt_on && FK.aprs_power == was_power);	// the radio is itself again
+	ui_scroll_to(0);
+	run(300);
+	shot("xe_dm32_mail_inbox");
+	ui_scroll_to(520);
+	run(300);
+	shot("xf_dm32_mail_inbox_down");
+	// ---- one with a photo in it; a tap opens that ----
+	CHECK(mail_at(MB_IN, 5, &m) && m.num == 501 && m.photo);
+	reach(3, (int)m.id);
+	for (int i = 0; i < 30 && !mail_view(); i++)
+		run(100);
+	run(300);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Kim Hill") && dm_mail_new() == 5);
+	shot("xg_dm32_mail_one");
+	press(3, 0);
+	run(1500);
+	CHECK(!strncmp(ui_top()->title, "Photo ", 6));
+	press(O_BACK, -1);
+	run(300);
+	// ... and is answered
+	reach(1, -1);
+	run(400);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Write") && !strcmp(mail_draft()->to, "kim.h@example.co.nz") && !strcmp(mail_draft()->subject, "Re: Kia ora"));
+	press(3, -1);
+	run(200);
+	type("Thanks. The low track it is.");
+	press_key_done();
+	run(300);
+	shot("xh_dm32_mail_answer");
+	press(8, -1);
+	for (int i = 0; i < 40 && ui_depth() > 2; i++)
+		run(100);
+	CHECK(mail_count(MB_OUT, NULL) == 1);
+	// ---- the rest of a long one, and one that waits at home, first ----
+	CHECK(mail_at(MB_IN, 4, &m) && m.num == 502 && m.more == 830 && m.file);
+	reach(3, (int)m.id);
+	run(900);
+	reach(2, -1);
+	run(300);
+	CHECK(mail_rest_asked(502));
+	ui_scroll_to(0);
+	run(300);
+	shot("xi_dm32_mail_rest");
+	press(O_BACK, -1);
+	run(300);
+	reach(4, 515);
+	run(300);
+	CHECK(mail_wanted(515));
+	shot("xj_dm32_mail_first");
+	// ---- the next, over DMR data: the setting, and the home station's radio is DMR data's other one ----
+	snprintf(hm.results, sizeof(hm.results), "[%u,\"mailed\",\"\"]", hm.got[0].num);
+	for (int k = 0; k < 2; k++) {
+		mail_cfg_t c = *mail_cfg();
+		c.way = k ? ML_70CM : ML_DMR;
+		c.level = 0;
+		CHECK(!mail_cfg_set(&c));
+		hm_way = c.way;
+		snprintf(FK.mode, sizeof(FK.mode), k ? "fm" : "dmr");
+		FK.rx_hz = FK.tx_hz = k ? 432575000 : 433550000;
+		FD.dg_deny = 0;
+		FD.lk_on_channel = true;
+		run(2500);
+		const int before = FK.level;
+		if (k) {
+			mail_draft_new("pat@example.com", "Another");
+			mail_draft_text("Over the link this time.");
+			CHECK(!mail_draft_send());
+			run(1500);
+		}
+		check_in();
+		CHECK(home_until(mail_goes, 60000));
+		CHECK(k ? FD.lk_on && FK.aprs_power == 1 : FD.dg_on && FK.level == 0);
+		shot(k ? "xl_dm32_mail_by_link" : "xk_dm32_mail_by_dmr");
+		CHECK(home_until(mail_over, 400000) && mail_is().state == MLS_DONE);
+		CHECK(hm.ngot == 2 + k && mail_count(MB_OUT, NULL) == 0);
+		home_for(12000);
+		CHECK(!FD.dg_on && !FD.lk_on && FK.level == before && FK.aprs_power == was_power);
+		if (!k)
+			CHECK(strstr(hm.hello, "\"want\":[515]") && strstr(hm.hello, "\"rest\":[502]") && mail_at(MB_SENT, 1, &m) && m.state == MS_MAILED);
+	}
+	ui_scroll_to(9999);
+	run(300);
+	shot("xm_dm32_mail_gone");
+	{
+		mail_cfg_t c = *mail_cfg();
+		c.way = ML_FM;
+		c.level = -1;
+		CHECK(!mail_cfg_set(&c));
+	}
+	hm_way = ML_FM;
+	FK.rx_hz = FK.tx_hz = 144650000;
+	run(6000);
+	// (the P4 is switched off, later, before its list is written with the last one in it: test_again)
+	CHECK(copy_file("/tmp/dm32mail.bin", "/tmp/dm32mail.was"));
+	home_mail(530, "Pat <pat@example.com>", "The last one", "It has been written down by itself, whatever the list says.", 0, true, 0);
+	check_in();
+	CHECK(home_until(mail_over, 200000) && mail_is().state == MLS_DONE && mail_at(MB_IN, 0, &m) && m.num == 530);
+	home_for(6000);
+	// ---- nobody answers; and it is stopped ----
+	hm.deaf = true;
+	check_in();
+	CHECK(home_until(mail_over, 200000) && mail_is().state == MLS_FAILED && strstr(mail_is().why, "No answer"));
+	ui_scroll_to(0);
+	run(500);
+	shot("xn_dm32_mail_no_answer");
+	check_in();
+	CHECK(home_until(mail_calls, 15000));
+	press(10, -1);
+	run(600);
+	CHECK(mail_is().state == MLS_STOPPED);
+	hm.deaf = false;
+	// ---- a relay: a field station's frames go on to the home, and back ----
+	press(UI_ACT0, -1);
+	run(200);
+	press(1, -1);
+	run(200);
+	press(O_SHEET, 2);
+	run(300);
+	press(O_YES, -1);
+	run(6000);
+	CHECK(mail_cfg()->role == MLR_RELAY && FK.pkt_on);
+	shot("xo_dm32_mail_relay_set");
+	press(O_BACK, -1);
+	run(400);
+	shot("xp_dm32_mail_relay");
+	{
+		static uint8_t f[ML_FRAME];
+		pk_frame_t g = { .command = true, .control = PK_UI, .pid = AX25_PID_NONE, .info = (const uint8_t *)"MAIL\1H\0\5\0\0\0\1x", .len = 13, .ndigi = 1 };
+		ax25_addr_parse("ZL1TST-7", 8, &g.src);
+		ax25_addr_parse("ZL1TST-10", 9, &g.dst);
+		ax25_addr_parse("ZL1TST-2", 8, &g.digi[0]);
+		hm_frames = 0;
+		fake_pkt_hear(f, pk_encode(&g, f, sizeof(f)));
+		home_for(4000);
+		CHECK(hm_frames == 1 && mail_is().state == MLS_PASSING);
+		shot("xq_dm32_mail_passing");
+		press(10, -1);
+		run(500);
+	}
+	press(UI_ACT0, -1);
+	run(200);
+	press(1, -1);
+	run(200);
+	press(O_SHEET, 1);			// and in the field again
+	run(500);
+	press(O_BACK, -1);
+	run(300);
+	CHECK(mail_cfg()->role == MLR_FIELD);
+	home_for(8000);
+	CHECK(!FK.pkt_on);
+	// ---- one that isn't finished stays as it is ----
+	press(9, -1);
+	run(300);
+	shot("xr_dm32_mail_write");
+	press(3, -1);
+	run(200);
+	shot("xs_dm32_mail_text");
+	type("Half of it");
+	press(O_BACK, -1);
+	run(300);
+	press(O_BACK, -1);
+	run(3000);
+	CHECK(ui_depth() == 2 && !strcmp(mail_draft()->text, "Half of it"));
+	reach(5, -1);				// (it has a row of its own, further down)
+	run(300);
+	CHECK(ui_depth() == 3 && !strcmp(ui_top()->title, "Write"));
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	run(300);
+	CHECK(host_kv_file("/tmp/p4mail.bin", "dmmail", false));	// (its settings, for the next start)
+	CHECK(mail_count(MB_IN, &unread) == 9 && unread == 7 && mail_count(MB_OUT, NULL) == 0 && mail_count(MB_SENT, NULL) == 3);
+	fh_free(&hm);
+	FK.pkt_air = NULL;
+	FD.dg_air = NULL;
+	FD.lk_air = NULL;
+	FK.rx_hz = rx;
+	FK.tx_hz = tx;
+	memcpy(FK.mode, mode, sizeof(mode));
+	run(3000);
+}
+
+// Mail in the random runs: how it is set up, what waits at home, a check-in with a home station that hears most of it
+static void wild_hm_pkt(const uint8_t *f, int n)
+{
+	if (rnd(12))
+		hm_heard(f, n);
+}
+static void wild_hm_dg(uint32_t dst, const uint8_t *b, int n, bool confirmed)
+{
+	const uint8_t *nl = memchr(b, '\n', (size_t)n);
+	if (!nl || nl - b < 6 || memcmp(nl - 5, "TP1 E", 5))
+		wild_dg(dst, b, n, confirmed);
+	else if (rnd(12))
+		hm_heard(nl + 1, n - (int)(nl + 1 - b));
+}
+static void wild_hm_lk(int kind, int no, int flags, int nblk, int blen, const char *dst, const uint8_t *stage)
+{
+	if (kind != 1 || !nblk || stage[2] != 2)
+		wild_lk(kind, no, flags, nblk, blen, dst, stage);
+	else if (rnd(12))
+		hm_burst(kind, no, flags, nblk, blen, dst, stage);
+}
+static void wild_mail(int what)
+{
+	static bool begun;
+	static uint16_t num = 700;
+	static uint8_t seen[300];
+	static int nseen;
+	if (!mail_cfg()->version)
+		return;				// (the DM-32's app hasn't been opened yet)
+	if (!begun)
+		fh_init(&hm, "ZL1TST-10", "ZL1TST-7");
+	begun = hm_wild = true;
+	FK.pkt_air = wild_hm_pkt;
+	FD.dg_air = wild_hm_dg;
+	FD.lk_air = wild_hm_lk;
+	hm_way = mail_cfg()->role == MLR_RELAY ? ML_FM : mail_cfg()->way;
+	switch (what) {
+	case 0: {				// set up in some way
+		mail_cfg_t c = *mail_cfg();
+		c.role = rnd(6) ? MLR_FIELD : (uint8_t)rnd(3);
+		c.way = (uint8_t)rnd(3);
+		c.through = (uint8_t)rnd(3);
+		c.level = (int8_t)((int)rnd(6) - 1);
+		c.ssid = rnd(9) ? 7 : (uint8_t)rnd(16);
+		c.hz = rnd(9) ? 144650000 : 146500000;
+		snprintf(c.home, sizeof(c.home), "%s", rnd(9) ? "ZL1TST-10" : rnd(2) ? "" : "ZL9XYZ-10");
+		snprintf(c.relay, sizeof(c.relay), "%s", rnd(9) ? "ZL1TST-2" : "");
+		(void)mail_cfg_set(&c);
+		break;
+	}
+	case 1:					// the radio where that is, most of the time
+		FK.on = FK.tropo = FD.has_dg = FD.has_lk = true;
+		sim_usb = USB_SERIAL;
+		snprintf(FK.call, sizeof(FK.call), rnd(9) ? "ZL1TST" : "ZL9XYZ");
+		snprintf(FK.mode, sizeof(FK.mode), hm_way == ML_DMR ? "dmr" : "fm");
+		FK.rx_hz = FK.tx_hz = !rnd(9) ? 146500000 : hm_way == ML_DMR ? 433550000 : hm_way == ML_70CM ? 432575000 : 144650000;
+		FD.dg_deny = 0;
+		FD.lk_on_channel = true;
+		FD.own_id = 5300101;
+		FD.dg_budget = 150000;
+		break;
+	case 2:					// one more waits at home, and then another
+		for (int i = (int)rnd(3); i >= 0 && hm.nwait < FH_MAILS; i--)
+			home_mail(num++, rnd(2) ? "Kim Hill <kim.h@example.co.nz>" : "=?no?= \xC4\x81 \"quoted\" <a-very-long-name-indeed@some.very.long.example.org>",
+				  rnd(4) ? "Re: \xC4\x81 thing\xE2\x80\xA6 and more" : "", rnd(3) ? "Some lines of it,\nand of it,\n\nto the end." : "", rnd(3) ? 0 : 10 + (int)rnd(20), rnd(3) == 0,
+				  rnd(2) ? 0 : rnd(90000));
+		hm.held = (int)rnd(3);
+		hm.deaf = rnd(12) == 0;
+		snprintf(hm.results, sizeof(hm.results), rnd(2) ? "[%u,\"mailed\",\"\"]" : "[%u,\"failed\",\"no such person at \\u0101ll\"]", 1 + rnd(20));
+		break;
+	case 3:					// a check-in, for some of its time or all of it
+		(void)mail_checkin();
+		home_for((int)rnd(rnd(3) ? 90000 : 9000));
+		break;
+	case 4:					// onto its pages
+		ui_app(&app_dm32);
+		run(300);
+		dm_mail_show();
+		break;
+	case 5: {				// one is written, with something in it, and goes into the outbox
+		static photo_t pic;
+		static inbox_ent_t in[60];
+		mail_draft_new(rnd(3) ? "sam@example.com" : "kim.h@example.co.nz, not one", rnd(3) ? "What it is about" : "");
+		mail_draft_text(rnd(3) ? "Two lines\nof it" : "");
+		if (rnd(2) && photo_get((int)rnd(5), &pic))
+			mail_draft_photo(&pic.id, (int)rnd(3), -1);
+		const int k = inbox_list(sim_sd, in, 60);
+		run(3000);
+		if (rnd(2) && k)
+			mail_draft_file(in[rnd((unsigned)k)].name);
+		run(1000);
+		if (rnd(3))
+			(void)mail_draft_send();
+		run(rnd(2) ? 1500 : 50);
+		break;
+	}
+	default: {				// its frames, damaged
+		if (!nseen || rnd(2)) {
+			const int n = fh_say(&hm, seen);
+			nseen = n ? n : nseen;
+		}
+		for (int i = (int)rnd(6); i >= 0 && nseen > 20; i--) {
+			static uint8_t f[300], d[320];
+			memcpy(f, seen, sizeof(f));
+			for (int x = (int)rnd(4); x > 0; x--)
+				f[14 + rnd((unsigned)nseen - 14)] = (uint8_t)rnd(256);
+			memcpy(d, "ZL1TST TP1 E\n", 13);
+			memcpy(d + 13, f, (size_t)nseen);
+			if (hm_way == ML_FM)
+				fake_pkt_hear(f, nseen);
+			else if (hm_way == ML_DMR)
+				fake_dg_hear(5300102, d, 13 + nseen);
+			else
+				(void)fake_lk_burst("ZL1TST-10", FK.call, (int)rnd(99), (int)rnd(99), 2, f, nseen, 0, nseen <= 100 ? 1 : (nseen + 99) / 100, (int)rnd(2) * (int)rnd(4));
+			run(300);
+		}
+		break;
+	}
+	}
+}
+
 static void test_dm32(void)
 {
 	int x, y;
@@ -5539,6 +6192,7 @@ static void test_dm32(void)
 	test_dm32_packet();
 	test_dm32_memo();
 	test_dm32_data();
+	test_dm32_mail();
 
 	// ---- the cable pulled out, the radio switched off ----
 	press(O_TAB, 0);
@@ -6361,7 +7015,6 @@ extern char sim_net_pw[65], sim_net_asked[65];
 extern bool sim_net_lost;
 extern uint64_t sim_net_time;
 bool sim_sta_up(void);
-bool host_kv_file(const char *path, const char *key, bool put_back);
 static bool reach_to(int id, int arg, int *x, int *y)	// scrolled to, and where it is then
 {
 	ui_scroll_to(0);
@@ -6766,6 +7419,8 @@ static void test_again(void)
 	fake_reset();
 	CHECK(host_kv_file("/tmp/p4nets.bin", "wifinets", true));
 	CHECK(host_kv_file("/tmp/p4tides.bin", "tides", true));
+	CHECK(host_kv_file("/tmp/p4mail.bin", "dmmail", true));
+	CHECK(!rename("/tmp/dm32mail.was", "/tmp/dm32mail.bin"));	// (the list, as it was before the last email came)
 	sim_nets[0] = (wifi_net_t){ "Hill Road", -63, WA_WPA2 };
 	sim_nnets = 1;
 	snprintf(sim_net_pw, sizeof(sim_net_pw), "hamilton2468");
@@ -6829,6 +7484,33 @@ static void test_again(void)
 		run(1500);
 		CHECK(ui_depth() == 3 && ui_find(4, -1, &x, &y));
 		shot(way ? "q4_again_link" : "q4_again_dmr_data");
+		press(O_BACK, -1);
+		press(O_BACK, -1);
+	}
+	// ... and mail: what the list had, and one that came after it was last written; how it is set up; the one that was half written
+	{
+		mail_t m;
+		int unread = 0;
+		CHECK(mail_cfg()->role == MLR_FIELD && !strcmp(mail_cfg()->home, "ZL1TST-10"));
+		CHECK(mail_count(MB_IN, &unread) == 9 && unread == 7 && mail_count(MB_OUT, NULL) == 0 && mail_count(MB_SENT, NULL) == 3);
+		CHECK(mail_at(MB_IN, 0, &m) && m.num == 530 && !m.read && m.file && !m.photo && !strcmp(m.name, "Pat") && !strcmp(m.who, "pat@example.com") && !strcmp(m.subject, "The last one"));
+		CHECK(mail_at(MB_SENT, 2, &m) && m.state == MS_MAILED);
+		reach(10, -1);
+		run(400);
+		CHECK(!strcmp(ui_top()->title, "Mail") && !dm32_pkt_wanted() && !mail_asking());
+		shot("q4_again_mail");
+		CHECK(mail_at(MB_IN, 0, &m));
+		reach(3, (int)m.id);
+		for (int i = 0; i < 30 && !mail_view(); i++)
+			run(100);
+		CHECK(mail_view() && !mail_view()->gone && !strncmp(mail_view()->e.text, "It has been written down", 24) && mail_view()->kept[0][0]);
+		press(O_BACK, -1);
+		run(200);
+		ui_scroll_to(0);
+		reach(5, -1);
+		run(400);
+		CHECK(!strcmp(ui_top()->title, "Write") && !strcmp(mail_draft()->text, "Half of it"));
+		shot("q4_again_mail_draft");
 		press(O_BACK, -1);
 		press(O_BACK, -1);
 	}
@@ -7589,6 +8271,10 @@ int main(int argc, char **argv)
 		remove("/tmp/dm32msgs.new");
 		remove("/tmp/dm32box.bin");
 		remove("/tmp/dm32box.new");
+		remove("/tmp/dm32mail.bin");
+		remove("/tmp/dm32mail.new");
+		remove("/tmp/dm32draft.bin");
+		remove("/tmp/dm32draft.new");
 		remove("/tmp/web/marks");
 		remove("/tmp/web/past");
 		remove("/tmp/web/tabs");
@@ -7600,7 +8286,7 @@ int main(int argc, char **argv)
 			remove(m);
 		}
 	}
-	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/sent", sim_sd);
+	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/mail/*.m1 /tmp/sent", sim_sd);
 	if (!again && system(old))
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();
