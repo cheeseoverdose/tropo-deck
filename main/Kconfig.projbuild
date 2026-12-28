@@ -23,10 +23,10 @@ config KD_BOARD_SUPREME
 endchoice
 
 config KD_EMULATOR
-	bool "For Espressif's emulator: nothing on the USB socket"
+	bool "For Espressif's emulator: no radio, and nothing on the USB socket"
 	depends on KD_BOARD_SUPREME
 	default n
 	help
-		The emulator has no USB socket, and a program that uses one waits for its clock for ever (host/emulator.py).
+		The emulator has neither, and a program that uses them waits for an answer for ever (host/emulator.py).
 
 endmenu

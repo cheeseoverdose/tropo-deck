@@ -827,6 +827,10 @@ void radio_start(void)
 	app_mycall(call);
 	snprintf(c.mycall, sizeof(c.mycall), "%s", call[0] ? call : "NOCALL");
 	tl_link_init(&LINK, &c);
+#if CONFIG_KD_EMULATOR			// (nothing is on its wires there, and what is sent on them never ends: host/emulator.py)
+	snprintf(R.err, sizeof(R.err), "No radio chip");
+	return;
+#endif
 	spi_device_interface_config_t dev = { .clock_speed_hz = 8000000, .mode = 0, .spics_io_num = PIN_CS, .queue_size = 2 };
 	if (spi_bus_add_device(hw_spi_host, &dev, &sx) != ESP_OK)
 		return;
