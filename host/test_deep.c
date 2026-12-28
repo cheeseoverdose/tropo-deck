@@ -25,6 +25,7 @@ bool hw_frame_keeps(void) { return false; }
 void hw_flush(void) {}
 uint32_t hw_ms(void) { return 1000; }
 int hw_button(void) { return HW_BTN_NONE; }
+bool hw_button_down(void) { return false; }
 void hw_buzz(int ms) { (void)ms; }
 void hw_backlight(uint8_t l) { (void)l; }
 void hw_screen_on(bool on) { (void)on; }

@@ -97,9 +97,9 @@ opens from Home. A swipe in from the left edge goes back, like the arrow at the 
 | The layers button | the topo map, the aerial photos or the sea floor, in its light colors or its dark ones; and stations, waypoints, the track and photos on or off. In the GPS and maps app, the sea floor in 3D too: see **The sea floor in 3D**, below |
 | The waves button | the sea floor, on a map with no contour lines (`docs/maps.md`), and back again. It is there when the sea floor is on the card; with none of it in view, the map goes to it. It comes in the colors it had last |
 
-- **The P4 BOOT button** on the side turns the screen off and on. It also goes off by itself after two minutes
-  (**Settings**). The radio and the track carry on, and a message still beeps and buzzes; the GPS rests when nothing
-  needs it (**The battery**, below).
+- **The P4 BOOT button** on the side turns the screen off and on (on the camera's page it takes the photo). It also goes
+  off by itself after two minutes (**Settings**). The radio and the track carry on, and a message still beeps and
+  buzzes; the GPS rests when nothing needs it (**The battery**, below).
 - **Night colors** (Settings): red lines on black, the map too.
 - **The battery switch** on the other side is the way to turn the radio off (on LilyGO's keyboard there is another:
   **LilyGO's keyboard**, below). There is no "off" on the screen: LilyGO warns that this board can wake from deep sleep into
@@ -276,14 +276,21 @@ with this firmware in it.
 Home > **Camera**. It is on the front, over the screen, so the page shows you what it sees as a mirror does. The photo
 is the right way round, and upright however you held the radio.
 
-- The round button takes it, and so does the BOOT button on the side. The clock beside it waits 3 or 10 seconds first.
+- The round button takes it, and so does the P4's **BOOT** button on the side, so the radio can be turned away from you,
+  to what is in front of you. The **Photo** tab at the edge of the screen points to it: of the four buttons at the left
+  it is the third from the top (the one below it is Reset, which starts the radio again). It takes the photo as it goes
+  down. A click and a short buzz: it is taken. A low note and a long buzz: it isn't, and the screen says why. The hand
+  that holds the radio presses nothing on the glass meanwhile. (**Settings > Beep** turns the click off, not the buzz.)
+- The clock beside the round button waits 3 or 10 seconds first, with a tick each second.
+- Pressed while the camera still starts, or while the last photo is being saved, it is taken as soon as that is over.
 - A photo is 1280 x 720, a JPEG file in `photos/` on the card (without a card the radio keeps 30 in itself). Its file
   says when it was taken, where, if the GPS had a fix, and the callsign, the way phones write it: photo programs and
   maps on a computer read it.
 - **Photos** on Home has them all, and the JPEG files other stations sent. Tap one to send it, see it on the map, go to
   where it was taken, turn it or delete it; tap the picture for the whole screen, swipe for the next one.
 - The phone app shows them too, and saves them to the phone (`docs/companion.md`).
-- The camera is off unless its page is open, and rests after three minutes there with nobody touching it.
+- The camera is off unless its page is open, and rests after three minutes there with nobody touching it. The screen stays
+  on for as long, whatever its own time is, unless the battery saver is at work.
 
 ### Sending a photo
 

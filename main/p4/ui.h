@@ -43,6 +43,7 @@ enum {
 	SCR_STAYS = 16,			// it doesn't turn while it is up, however the radio is held (the compass being calibrated)
 	SCR_ARROWS = 32,		// the keyboard's arrows move what it shows: nothing on it is marked until they are asked to (ui_mark)
 	SCR_WIDE = 64,			// held sideways it is one column across the screen, not two beside each other: for long lines
+	SCR_LINGERS = 128,		// the screen stays on for UI_LINGER_MS over it, if its own time is shorter
 };
 
 typedef struct scr scr_t;
@@ -60,7 +61,8 @@ struct scr {
 	void (*show)(scr_t *s);					// it comes on top: opened, or come back to
 	void (*close)(scr_t *s);				// it is gone
 	bool (*back)(scr_t *s);					// true: dealt with, it stays
-	bool (*button)(scr_t *s);				// the side button. True: it had a use for it (else: sleep)
+	bool (*button)(scr_t *s);				// the side button, as it goes down. True: it had a use for it (else:
+								// sleep, once it is let go)
 	bool (*key)(scr_t *s, const hw_key_t *k);		// LilyGO's keyboard: a key went down or came up, with no sheet
 								// over it. True: it had a use for it (else what they always do, below);
 								// for one that is held and comes again it asks itself for what is to be drawn
@@ -72,6 +74,7 @@ struct scr {
 	float scroll;			// how far down its body is, pixels (past its end: to its end)
 	int content;			// ... of this much
 };
+#define UI_LINGER_MS 180000u
 enum { UI_ACT0 = 9000, UI_ACT1 = 9001 };
 
 void ui_start(scr_t *const roots[TAB_N]);

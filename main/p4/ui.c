@@ -142,6 +142,8 @@ static void sleep_check(uint32_t now)
 		return;
 	}
 	uint32_t idle = since(now, used_ms), limit = (uint32_t)sleep_s * 1000u;
+	if ((ui_top()->flags & SCR_LINGERS) && limit < UI_LINGER_MS)
+		limit = UI_LINGER_MS;
 	if (idle >= limit) {
 		go_to_sleep();
 	} else if (!dimmed && idle + DIM_MS >= limit) {
@@ -772,9 +774,23 @@ static void finger_up(int f, int x, int y, uint32_t ms)
 	}
 }
 
+// While the side button is pressed on a page that has a use for it, the hand round the radio is on the glass as well,
+// and the radio may be turned away from who holds it: what touches it then, and until so long after, presses nothing
+#define HANDS_OFF_MS 600u
+static uint32_t hands_ms;
+static void hands_off(uint32_t now)
+{
+	drop_fingers();
+	for (int f = 0; f < FINGERS; f++)
+		fing[f].held = true;	// (nor does it scroll or go back when it slides along the edge)
+	hands_ms = ms_mark(now);
+}
+
 static void fingers(uint32_t now)
 {
 	hw_touch_t t;
+	if (hands_ms && now - hands_ms > HANDS_OFF_MS)
+		hands_ms = 0;
 	while (hw_touch_next(&t)) {
 		for (int f = 0; f < HW_FINGERS; f++) {
 			int x = t.x[f], y = t.y[f];
@@ -788,12 +804,13 @@ static void fingers(uint32_t now)
 		for (int f = 0; f < HW_FINGERS; f++)	// (one that was there all along is still doing what it was)
 			woke &= !fing[f].on;
 		ui_wake();
-		if (woke) {		// that touch only kept the screen on
+		if (woke || hands_ms) {	// that touch only kept the screen on; or it is the hand that presses the side button
 			for (int f = 0; f < HW_FINGERS; f++) {
 				memset(&fing[f], 0, sizeof(fing[f]));
 				fing[f].on = t.on[f];
 				fing[f].own = OWN_ZONE_;
 				fing[f].z.id = -1;
+				fing[f].held = hands_ms != 0;
 				fing[f].x0 = fing[f].x = t.x[f];
 				fing[f].y0 = fing[f].y = t.y[f];
 			}
@@ -2070,16 +2087,24 @@ bool ui_loop(void)
 {
 	uint32_t now = hw_ms(), dt = now - last_ms;
 	last_ms = now;
-	int b = hw_button();
-	if (b == HW_BTN_PRESS) {	// the side button: the screen off, or on; on the camera's page a photo
+	static bool used;		// the page had a use for this press as it began: how long it lasts is nothing to anybody
+	if (hw_button_down()) {		// the side button: on the camera's page a photo, at once
 		scr_t *t = ui_top();
-		if (asleep) {
+		used = !asleep && !sheet.kind && t->button && t->button(t);
+		if (used) {
+			hands_off(now);
 			ui_wake();
-		} else if (!sheet.kind && t->button && t->button(t)) {
-			ui_wake();
-		} else {
-			go_to_sleep();
 		}
+	}
+	int b = hw_button();
+	if (b != HW_BTN_NONE && used) {
+		used = false;
+		hands_off(now);
+	} else if (b == HW_BTN_PRESS) {	// anywhere else the screen off, or on
+		if (asleep)
+			ui_wake();
+		else
+			go_to_sleep();
 	} else if (b == HW_BTN_LONG && asleep) {
 		ui_wake();
 	}

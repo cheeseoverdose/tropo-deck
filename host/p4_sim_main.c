@@ -66,6 +66,7 @@ extern bool sim_cam_there, sim_cam_room, sim_save_bad[SAVE_N], sim_slow, sim_gps
 extern uint8_t sim_light;
 extern sstv_job_t sim_tv_job;
 bool sim_cam_on(void);
+extern bool sim_cam_waits;
 bool sim_cam_held(void);
 void sim_scene(int x, int y, uint8_t c[3]);
 extern bool sim_screen_on, sim_ext_antenna, sim_c6, sim_dot, sim_dash;
@@ -109,6 +110,8 @@ extern int sim_kiss_apps, sim_kiss_heard;
 extern bool (*sim_kiss_out)(const uint8_t *f, int n);
 extern uint32_t sim_usb_plugs;
 extern bool sim_usb_on;
+extern int sim_beeps, sim_beep_hz, sim_buzz_ms;
+extern bool sim_button_down;
 extern int sim_web_clients, sim_buzzes, sim_button, sim_frames, sim_tone, sim_ma, sim_locked;
 extern wifi_net_t sim_nets[8];
 extern int sim_nnets, sim_joins;
@@ -1588,23 +1591,63 @@ static void test_camera(void)
 	press(7, T_PHOTOS);
 	run(100);
 	shot("c01_photos_none");
+	sim_cam_waits = true;
 	press(2, -1);			// Take one
 	run(100);
 	CHECK(sim_cam_on() && sim_cam_starts == 1);
 	shot("c02_camera_starting");
-	press(1, -1);			// too soon: it says so
-	CHECK(photo_taken(NULL, NULL, 0) == SHOT_NONE);
+	sim_buzzes = sim_beeps = 0;
+	press(1, -1);			// too soon: it is taken as soon as the camera has started
+	CHECK(photo_taken(NULL, NULL, 0) == SHOT_NONE && !strcmp(ui_toast_text(), "Once the camera has started") && !sim_buzzes);
+	sim_cam_waits = false;
 	run(3200);
 	shot("c03_camera");
-	press(1, -1);
-	run(1500);
 	CHECK(photo_taken(NULL, NULL, 0) == SHOT_SAVED && photo_count() == 1 && !sim_cam_held());
+	CHECK(sim_buzzes == 1 && sim_buzz_ms == 60 && sim_beeps == (S.beep_msg ? 2 : 0));	// (a click and a short buzz: it is taken)
 	CHECK(photo_get(0, &p) && p.ok && !p.id.came && p.i.pos && labs((long)(p.i.lat + 391990000)) < 2000 && p.i.turn == 0 &&
 	      !strcmp(p.i.who, "ZL0TST-7") && p.i.year == 2026 && p.size > 20000);
 	shot("c04_camera_taken");
-	sim_button = HW_BTN_PRESS;	// the side button is the shutter here
+	// the side button is the shutter here, for a radio that is turned away: as it goes down, and once however long it is held
+	sim_buzzes = 0;
+	sim_button_down = true;
+	run(24);
+	CHECK(sim_buzzes == 1 && sim_buzz_ms == 60);
+	run(700);
+	CHECK(photo_count() == 2);
+	sim_button = HW_BTN_LONG;
 	run(1500);
-	CHECK(photo_count() == 2 && !ui_asleep());
+	CHECK(photo_count() == 2 && !ui_asleep() && sim_buzzes == 1);
+	{	// the hand that presses it is on the glass as well: on the way back, and it slides in from the edge
+		finger(0, true, 60, 90, 0);
+		run(40);
+		sim_button_down = true;
+		run(40);
+		sim_button = HW_BTN_PRESS;
+		run(40);
+		finger(0, false, 60, 90, 0);
+		run(40);
+		finger(0, true, 4, 700, 0);
+		run(40);
+		for (int k = 1; k < 9; k++) {
+			finger(0, true, 4.0f + 30.0f * (float)k, 700, 0);
+			run(24);
+		}
+		finger(0, false, 250, 700, 0);
+		run(1300);
+		CHECK(!strcmp(ui_top()->title, "Camera") && photo_count() == 3 && !ui_asleep());
+		sim_button = HW_BTN_PRESS;	// two at once
+		run(24);
+		sim_button = HW_BTN_PRESS;
+		run(3000);
+		CHECK(photo_count() == 5);
+		photo_t gone;
+		for (int k = 0; k < 3; k++) {
+			CHECK(photo_get(0, &gone));
+			photo_delete(&gone.id);
+			run(400);
+		}
+		CHECK(photo_count() == 2);
+	}
 	press(2, -1);			// the timer: 3 seconds
 	press(1, -1);
 	run(900);
@@ -1637,10 +1680,10 @@ static void test_camera(void)
 	shot("c06_camera_no_fix");
 	fix(-39.1990, 175.5690, t_now(), 1385, 0);
 	// it is on for this page only, while the screen is, and not for ever
-	sim_button = HW_BTN_LONG;
-	run(40);
 	ui_sleep_after(30);
 	run(31000);
+	CHECK(!ui_asleep() && sim_cam_on());	// (it may have been turned away: the screen's own half a minute is too short for that)
+	run(150500);
 	CHECK(ui_asleep() && !sim_cam_on());
 	sim_button = HW_BTN_PRESS;
 	run(600);
@@ -1653,6 +1696,17 @@ static void test_camera(void)
 	press(6, -1);
 	run(800);
 	CHECK(sim_cam_on());
+	run(180500);			// it rests again, and the side button wakes it: the photo is taken once it has started
+	CHECK(!sim_cam_on());
+	sim_button = HW_BTN_PRESS;
+	run(4500);
+	CHECK(sim_cam_on() && photo_count() == 5);
+	{
+		CHECK(photo_get(0, &p));
+		photo_delete(&p.id);
+		run(400);
+		CHECK(photo_count() == 4);
+	}
 	home();
 	CHECK(!sim_cam_on());
 	// one that isn't there
@@ -1660,9 +1714,10 @@ static void test_camera(void)
 	press(7, T_CAM);
 	run(1000);
 	shot("c08_camera_failed");
+	sim_beeps = 0;
 	sim_button = HW_BTN_PRESS;
 	run(100);
-	CHECK(photo_count() == 4);
+	CHECK(photo_count() == 4 && sim_buzz_ms == 400 && (!S.beep_msg || (sim_beeps == 1 && sim_beep_hz == 420)));	// (a low note: none taken)
 	sim_cam_there = true;
 	press(6, -1);
 	run(1200);

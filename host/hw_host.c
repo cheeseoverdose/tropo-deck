@@ -83,7 +83,13 @@ int hw_gps_read(char *buf, int max)
 	return n;
 }
 void hw_gps_write(const char *s) { (void)s; }
-void hw_beep(int hz, int ms) { (void)hz; (void)ms; }
+int sim_beeps, sim_beep_hz;		// how many there were, and how high the last one was
+void hw_beep(int hz, int ms)
+{
+	(void)ms;
+	sim_beeps++;
+	sim_beep_hz = hz;
+}
 #if !KD_TDP4
 bool sim_cw_key;
 bool hw_cw_key(void) { return sim_cw_key; }

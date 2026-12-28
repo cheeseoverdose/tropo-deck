@@ -47,11 +47,22 @@ bool hw_key_next(hw_key_t *k) { return kbd_next(&kb_keys, k); }
 int hw_kb_contacts(void) { return atomic_load(&kb_keys.contacts); }
 void hw_kb_quick(bool on) { sim_kb_quick = on; }
 void hw_kb_lamps(bool sending, bool news) { sim_kb_lamps = (sending ? 1 : 0) | (news ? 2 : 0); }
+// sim_button: HW_BTN_*, a press from its beginning to its end; sim_button_down: only its beginning, the rest to come
 int sim_button;
+bool sim_button_down;
+static bool button_told;
+bool hw_button_down(void)
+{
+	const bool d = (sim_button_down || sim_button != HW_BTN_NONE) && !button_told;
+	button_told = sim_button_down || sim_button != HW_BTN_NONE;
+	return d;
+}
 int hw_button(void)
 {
 	int b = sim_button;
 	sim_button = HW_BTN_NONE;
+	if (b != HW_BTN_NONE)
+		sim_button_down = button_told = false;
 	return b;
 }
 
@@ -140,7 +151,12 @@ bool sim_ext_antenna;
 int sim_buzzes, sim_ma = -180;
 uint32_t sim_clock;
 void hw_antenna(bool external) { sim_ext_antenna = external; }
-void hw_buzz(int ms) { (void)ms; sim_buzzes++; }
+int sim_buzz_ms;			// how long the last one was
+void hw_buzz(int ms)
+{
+	sim_buzzes++;
+	sim_buzz_ms = ms;
+}
 int hw_battery_ma(void) { return sim_ma; }
 bool hw_clock_get(uint32_t *t) { *t = sim_clock; return sim_clock != 0; }
 void hw_clock_set(uint32_t t) { sim_clock = t; }
@@ -219,6 +235,7 @@ bool hw_motion(hw_motion_t *m)
 // back to front, and blue first
 bool sim_cam_there = true;
 int sim_cam_starts;
+bool sim_cam_waits;		// it goes on starting for as long as this is set
 static bool cam_on, cam_held;
 static uint32_t cam_since;
 static uint8_t *cam_px;
@@ -270,6 +287,8 @@ int hw_cam_state(char *why, size_t n)
 		why[0] = 0;
 	if (!cam_on)
 		return CAM_OFF;
+	if (sim_cam_waits)
+		cam_since = sim_ms;
 	if (sim_ms - cam_since < 400u)
 		return CAM_STARTING;
 	if (!sim_cam_there) {

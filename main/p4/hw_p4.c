@@ -394,8 +394,9 @@ void hw_paddles(bool *dot, bool *dash)
 }
 
 // ---- Fingers, the button, and what is looked at now and then ------------------------------------------------------
-static int button;			// written there, taken here: each in one go
+static int button, button_down;		// written there, taken here: each in one go
 int hw_button(void) { return __atomic_exchange_n(&button, HW_BTN_NONE, __ATOMIC_RELAXED); }
+bool hw_button_down(void) { return __atomic_exchange_n(&button_down, 0, __ATOMIC_RELAXED) != 0; }
 int hw_key(void) { return K_NONE; }	// (the T-Deck's keyboard; this one's, when it is on, is hw_key_next)
 
 static void input_task(void *arg)
@@ -435,6 +436,7 @@ static void input_task(void *arg)
 			if (d && !down_ms) {
 				down_ms = ms_mark(now);
 				held = false;
+				__atomic_store_n(&button_down, 1, __ATOMIC_RELAXED);
 			} else if (!d && down_ms) {
 				if (!held)
 					__atomic_store_n(&button, HW_BTN_PRESS, __ATOMIC_RELAXED);

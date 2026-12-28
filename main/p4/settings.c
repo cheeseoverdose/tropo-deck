@@ -454,8 +454,8 @@ static void set_draw(scr_t *s)
 	ui_row(S_TURNS, 0, &(row_t){ .icon = IC_TURN, .label = "Turns", .value = turn_names[P4.turns < TURNS_N ? P4.turns : 0],
 				    .flags = R_NEXT });
 	ui_card_end();
-	ui_note("The P4 BOOT button on the side turns the screen off and on. The radio and the track go on without it; "
-		"the GPS rests when nothing needs it.");
+	ui_note("The P4 BOOT button on the side turns the screen off and on, and takes the photo on the camera's page. The radio "
+		"and the track go on without the screen; the GPS rests when nothing needs it.");
 
 	if (hw_kb_there()) {		// LilyGO's keyboard board is on
 		const int l = kb_light_set();

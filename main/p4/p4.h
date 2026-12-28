@@ -26,7 +26,8 @@ bool hw_touch_waiting(void);		// ... whether one is
 
 // ---- The side button (BOOT on the case) ---------------------------------------------------------------------------
 enum { HW_BTN_NONE, HW_BTN_PRESS, HW_BTN_LONG };
-int hw_button(void);			// what was pressed since the last call
+int hw_button(void);			// what was pressed since the last call: a press when it is let go, a long one when it is held
+bool hw_button_down(void);		// it has gone down since the last call, whichever of the two it will be
 
 // ---- LilyGO's keyboard board --------------------------------------------------------------------------------------
 // It goes on the header and the two sockets at the P4's right side, so the P4 lies on its side over the keys, its top to

@@ -8,6 +8,7 @@
 #include "tcache.h"
 #include "../companion.h"
 #include "../cw.h"
+#include "../voice.h"
 #include "navigate/nav_geo.h"
 #include "navigate/nav_nz.h"
 #include <math.h>
@@ -67,11 +68,13 @@ static void size_text(char *b, size_t n, uint32_t bytes)
 static scr_t cam, grid, one, wide, snd;
 static char cam_for[TL_CALL_LEN], cam_title[40];
 static uint32_t cam_seen, shot_ms, count_ms;	// shot_ms: when the last photo was taken; count_ms: when the timer's is
+static uint32_t want_ms;		// one was asked for before one could be taken: since when. It is taken as soon as it can
+#define WANT_MS 8000u			// ... within so long
 static int shot_was;			// what photo_taken said last
 static photo_id_t last;
 static bool have_last;
 enum { C_SHOOT = 1, C_TIMER, C_LAST, C_SEND, C_ALL, C_AGAIN, C_BACK };
-#define CAM_IDLE_MS 180000u		// nobody has touched it for so long: it goes off, whatever the screen's own time is
+#define CAM_IDLE_MS UI_LINGER_MS	// nobody has touched it for so long: it goes off, whatever the screen's own time is
 
 static bool cam_rests(void) { return ui_idle_ms() > CAM_IDLE_MS; }
 
@@ -89,6 +92,21 @@ static uint8_t held(void)
 	return m.a[0] < -0.75f ? 2 : 0;
 }
 
+// What became of it, for somebody who can't see the screen: the radio may be turned to what is in the photo. A click and a
+// short buzz: it is taken, and the radio may be moved. A low note and a long buzz: it isn't
+static void tell(bool taken)
+{
+	hw_buzz(taken ? 60 : 400);
+	if (!S.beep_msg || voice_busy())
+		return;
+	if (taken) {
+		hw_beep(2100, 22);
+		hw_beep(1500, 34);
+	} else {
+		hw_beep(420, 260);
+	}
+}
+
 static void shoot(void)
 {
 	nav_view_t v;
@@ -102,18 +120,21 @@ static void shoot(void)
 			s.alt = v.pos.alt_m;
 	}
 	count_ms = 0;
-	int st = hw_cam_state(why, sizeof(why));
-	if (st != CAM_RUNNING) {
-		ui_toast("%s", st == CAM_FAILED ? why : "The camera is still starting");
-		return;
+	const uint32_t now = hw_ms();
+	const int st = hw_cam_state(why, sizeof(why));
+	if (st == CAM_RUNNING && photo_take(&s)) {
+		want_ms = 0;
+		shot_ms = ms_mark(now);
+		tell(true);
+		ui_dirty();
+	} else if (st == CAM_FAILED || (want_ms && now - want_ms > WANT_MS)) {
+		want_ms = 0;
+		ui_toast("%s", st == CAM_FAILED ? why : st == CAM_RUNNING ? "The last one is still being saved" : "The camera hasn't started");
+		tell(false);
+	} else if (!want_ms) {		// it starts, or the last one is being saved: this one after that
+		want_ms = ms_mark(now);
+		ui_toast(st == CAM_RUNNING ? "Once the last one is saved" : "Once the camera has started");
 	}
-	if (!photo_take(&s)) {
-		ui_toast("The last one is still being saved");
-		return;
-	}
-	shot_ms = ms_mark(hw_ms());
-	hw_buzz(30);
-	ui_dirty();
 }
 
 static void shutter(void)
@@ -173,6 +194,33 @@ static void cam_view(box_t at, int st, const char *why)
 		snprintf(b, sizeof(b), "%d", left < 1 ? 1 : left);
 		d_disc((float)mid, (float)at.y + (float)(at.h / 2), 100, d_mix(dark.back, dark.plate, 16));
 		d_text_c(&f128b, mid, at.y + at.h / 2 - f128b.ascent + f128b.cap / 2, b, dark.ink);
+	}
+}
+
+// Which of the four buttons on the radio's side takes the photo, when it is turned away and only fingers can find it: the P4's
+// BOOT, third from the top at the left. By LilyGO's drawings of the case it is beside this row of the glass (give or take 15):
+// a tab at the edge there, pointing to it
+#define BUTTON_ROW 262
+static void cam_points(void)
+{
+	static const char word[] = "Photo";
+	int x = 0, y = BUTTON_ROW;
+	d_from_glass(&x, &y);
+	const uint16_t c = dark.ink, back = dark.back;
+	const float fx = (float)x, fy = (float)y;
+	const int w = d_textw(&f24, word);
+	if (!ui_wide()) {
+		d_round(x - 20, y - 27, 20 + 34 + w + 16, 54, 20, back);
+		d_tri(fx + 8, fy, fx + 26, fy - 13, fx + 26, fy + 13, c);
+		d_text(&f24, x + 34, y - f24.ascent + f24.cap / 2, word, c);
+	} else if (y == 0) {
+		d_round(x - w / 2 - 16, UI_STATUS - 20, w + 32, 20 + 66, 20, back);
+		d_tri(fx, UI_STATUS + 6.0f, fx - 13, UI_STATUS + 24.0f, fx + 13, UI_STATUS + 24.0f, c);
+		d_text(&f24, x - w / 2, UI_STATUS + 30, word, c);
+	} else {
+		d_round(x - w / 2 - 16, D_H - 66, w + 32, 20 + 66, 20, back);
+		d_tri(fx, (float)D_H - 6, fx - 13, (float)D_H - 24, fx + 13, (float)D_H - 24, c);
+		d_text(&f24, x - w / 2, D_H - 62, word, c);
 	}
 }
 
@@ -268,6 +316,8 @@ static void cam_draw(scr_t *s)
 		x = d_way == D_RIGHT ? 0 : at.x + at.w;
 		cam_view(at, st, why);
 		d_clip(0, y, D_W, h);
+		if (st == CAM_RUNNING)
+			cam_points();
 		ui_icon_button(C_BACK, x + 20, y + 14, 72, IC_BACK, false);
 		d_text_fit(&f34b, x + 112, y + 28, 410, s->title, dark.ink);
 		cam_says(x + 26, y + 120, 490);
@@ -280,6 +330,8 @@ static void cam_draw(scr_t *s)
 	}
 	cam_view((box_t){ 0, y, LCD_W, CAM_VIEW_H }, st, why);
 	d_clip(0, y, LCD_W, h);
+	if (st == CAM_RUNNING)
+		cam_points();
 	y += CAM_VIEW_H + 16;
 	cam_says(26, y, LCD_W - 50);
 	y += 52;
@@ -294,7 +346,8 @@ static void cam_draw(scr_t *s)
 
 static void cam_ready(scr_t *s)		// sideways it has no bar of its own: the picture is as high as there is room for
 {
-	s->flags = SCR_PLAIN | SCR_NOTABS | SCR_ARROWS | (ui_wide() ? SCR_FULL : 0);
+	// (and it may be turned away and waited with: the screen stays on for as long as the camera does, but for the saver's sake)
+	s->flags = (uint8_t)(SCR_PLAIN | SCR_NOTABS | SCR_ARROWS | (ui_wide() ? SCR_FULL : 0) | (saver_on() ? 0 : SCR_LINGERS));
 }
 static bool cam_key(scr_t *s, const hw_key_t *k)	// the space bar, Enter unless something is marked, or the key with the microphone
 {
@@ -350,17 +403,23 @@ static void cam_tick(scr_t *s)
 		if (left != beat) {
 			beat = left;
 			hw_buzz(15);
+			if (S.beep_msg && !voice_busy())
+				hw_beep(900, 25);
 			ui_dirty();
 		}
 		if ((int32_t)(now - count_ms) >= 0)
 			shoot();
 	}
+	if (want_ms)
+		shoot();
 	if (shot_ms && now - shot_ms >= 90u && now - shot_ms < 200u)
 		ui_dirty();
 	photo_id_t id;
 	int shot = photo_taken(&id, NULL, 0);
 	if (shot != shot_was) {
 		bool mine = shot_was == SHOT_SAVING && shot == SHOT_SAVED;
+		if (shot_was == SHOT_SAVING && shot == SHOT_FAILED)
+			tell(false);	// it was taken, and couldn't be kept
 		shot_was = shot;
 		ui_dirty();
 		if (mine) {
@@ -385,7 +444,7 @@ static void cam_show(scr_t *s)
 	photo_id_t id;
 	photo_look();
 	shot_was = photo_taken(&id, NULL, 0);
-	count_ms = 0;
+	count_ms = want_ms = 0;
 	if (shot_was == SHOT_SAVED) {	// the page was left while it was being saved
 		last = id;
 		have_last = true;
@@ -396,7 +455,7 @@ static void cam_close(scr_t *s)
 {
 	(void)s;
 	cam_for[0] = 0;
-	count_ms = 0;
+	count_ms = want_ms = 0;
 }
 
 void scr_camera_open(const char *to)
