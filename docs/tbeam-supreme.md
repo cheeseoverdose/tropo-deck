@@ -9,7 +9,9 @@ with its GPS track, APRS, link, files, mail, packet radio and settings on the ta
 
 **Not yet run on a T-Beam Supreme.** It builds without a warning, every screen has been drawn and driven button by
 button on a computer (`make -C host supreme-shots`), and the firmware's own code, run on a computer as two radios on
-two serial ports, passes Tropo Pi's end-to-end tests. The pins, supplies and addresses are from LilyGO's own files for
+two serial ports, passes Tropo Pi's end-to-end tests. The firmware also starts in Espressif's emulator (QEMU, built with
+its flash in DIO mode, the one that has): it lays out its storage, finds a pretend u-blox, sets it up and has a fix
+from it. The pins, supplies and addresses are from LilyGO's own files for
 the board. What only the board can show is the rest: the screen, the buttons, the battery, the GPS and the radio.
 
 ## Who it can talk to
