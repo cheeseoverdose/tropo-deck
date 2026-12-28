@@ -1442,7 +1442,7 @@ static void talk_tap(scr_t *s, int id, int arg)
 			ui_toast("%s", why);
 			break;
 		}
-		dm_files_pick("Which file?", NULL, NULL);
+		dm_files_pick("Which file?", NULL, NULL, 0, NULL);
 		break;
 	}
 	case T_MSG: msg_open((uint32_t)arg); break;
@@ -1546,16 +1546,24 @@ static void look_open(const photo_id_t *id)
 
 // ---- A file to send ---------------------------------------------------------------------------------------------------
 static void (*picked)(const char *name);	// it is for something else than a message: whoever asked has it
-static const char *picked_note;
-void dm_files_pick(const char *title, const char *note, void (*cb)(const char *name))
+static const char *picked_note, *picked_ends;
+static uint32_t picked_most;
+void dm_files_pick(const char *title, const char *note, const char *ends, uint32_t most, void (*cb)(const char *name))
 {
 	picked = cb;
+	picked_ends = ends;
+	picked_most = most ? most : READ_MOST;
 	picked_note = note;
 	files.title = title;
 	nlisted = -1;
 	list_due = true;
 	photo_poke();
 	ui_push(&files);
+}
+static bool ends_so(const char *name)
+{
+	const size_t n = strlen(name), k = picked_ends ? strlen(picked_ends) : 0;
+	return n >= k && !strcasecmp(name + n - k, picked_ends ? picked_ends : "");
 }
 static void files_draw(scr_t *s)
 {
@@ -1566,15 +1574,30 @@ static void files_draw(scr_t *s)
 		ui_para("Reading inbox/ ..");
 		return;
 	}
+	if (picked && picked_ends) {
+		snprintf(kb, sizeof(kb), "%s", picked_ends);
+		int k = 0;
+		for (int i = 0; i < n; i++)
+			k += ends_so(listed[i].name);
+		if (!k) {
+			char t[80];
+			snprintf(t, sizeof(t), "There is no %s file in inbox/.", kb);
+			ui_para(t);
+			ui_note(picked_note);
+			return;
+		}
+	}
 	if (!n)
 		ui_para("There are no files in inbox/. What other stations send is there, and what the P4 writes: a day of the DM-32UV's track as a GPX file, a "
 			"packet terminal's text. A card's inbox folder can have others put in it.");
 	else
 		ui_card();
 	for (int i = 0; i < n; i++) {
+		if (picked && !ends_so(listed[i].name))
+			continue;
 		kb_text(kb, sizeof(kb), listed[i].size);
 		// what is packed may get much smaller: only one that never could be small enough is left out
-		const bool big = listed[i].size > (picked || tw == DDW_DMR ? (uint32_t)READ_MOST : (uint32_t)W[tw].file) || !listed[i].size;
+		const bool big = listed[i].size > (picked ? picked_most : tw == DDW_DMR ? (uint32_t)READ_MOST : (uint32_t)W[tw].file) || !listed[i].size;
 		ui_row(1, i, &(row_t){ .icon = IC_LIST, .label = listed[i].name, .value = kb, .flags = (uint16_t)(big ? R_OFF : R_NEXT) });
 	}
 	if (n)

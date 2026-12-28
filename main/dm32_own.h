@@ -46,6 +46,8 @@ bool dm_pkt_step(uint32_t *wait);
 bool dm_dg_step(uint32_t *wait);
 bool dm_lk_step(uint32_t *wait);
 bool dm_power_step(uint32_t *wait);
+bool dm_cps_step(uint32_t *wait);
+bool dm_cps_first(void);		// the codeplug is being written: that goes before everything, and is over soon
 bool dm_tv_busy(void);
 bool dm_say_busy(void);
 void dm_sat_view(bool on, int index, int status);	// what its view says it follows
@@ -71,5 +73,7 @@ void dm_lk_found(void);
 void dm_lk_lost(void);
 void dm_power_found(const char *number);
 void dm_power_lost(void);
+void dm_cps_found(void);
+void dm_cps_lost(void);
 
 #endif

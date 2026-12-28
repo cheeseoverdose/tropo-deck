@@ -485,9 +485,9 @@ a CH343) are known. Any other is named on the page, with its USB numbers, as not
 | **Messages** | APRS text messages through the radio's own APRS, on its APRS frequency and under its callsign: conversations by station, a new one to any callsign, how each of yours went (waiting, sending, delivered, not delivered, refused), with or without asking the station to acknowledge. One that didn't get there goes again at a tap. Hold a message to delete it; the bin deletes the conversation, from the radio's list too. One that comes is said over whatever is up, and counted on the tab |
 | **Pictures** | Slow scan TV through the radio: the picture it is hearing as it comes, in color, or the last one; **Send a photo**; **All photos**. See below |
 | **GPS** | The radio's own position (grid reference, height, speed, satellites, how old its fix is, how far it is from the P4), **Show on map** and **Go to it**; its waypoints and its courses, each to show on the map, go to, or copy into the P4's own; **Its track by the day**: see below; its trip computer |
-| **More** | **Mail**: email through your home station: see below. **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **DMR data** and **70 cm link**: messages, photos and files: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
+| **More** | **Mail**: email through your home station: see below. **Packet radio**: a terminal, a mailbox, and who is on the channel: see below. **Voice memos** sent as packets: see below. **DMR data** and **70 cm link**: messages, photos and files: see below. **Satellites**: when they pass, and the radio on one: see below. **Voice on FM**: see below. **APRS beacon**: the radio's callsign, frequency, position and path, and **Send position now**, followed until the radio says it went, waited for a clear channel, or failed and why. A radio on another country's APRS frequency sends nothing, and can be set to New Zealand's 144.575 MHz from here. **Weather station**: a Kestrel DROP's readings sent on down the cable as they come, for the radio to show and to put in its beacons. **Codeplug**: its channels, zones, contacts and RX groups, backed up, changed and written: see below. **The cable and the radio**: what is in the socket, the radio's Tropo, how many questions were answered |
 
-**Still to come**, listed on More: installing firmware, and the codeplug's backups and editor. Tropo Pi has both.
+**Still to come**, listed on More: installing Tropo on the radio. Tropo Pi has that.
 
 Good to know:
 
@@ -729,6 +729,34 @@ Which satellites are working changes from day to day, and Tropo Pi's list of wha
 `status.amsat.org` has it. Frequencies and tones are AMSAT's as they were on the day the page shows. Satellites in high
 orbits aren't worked out.
 
+### The codeplug
+
+More > **Codeplug** has what the radio works with: its channels, zones, contacts (talkgroups and people, for DMR) and RX groups (the
+talkgroups that a DMR channel lets you hear), and its name and DMR ID. It is what Tropo Pi's **Codeplug** page is, on the P4.
+
+- **It is backed up by itself.** A few seconds after the radio is found on the cable, and every ten minutes after that, the P4 asks it
+  whether anything is another than it was, which takes a moment, and keeps a copy when it is. **Read it from the radio** does that
+  now. The VFO, and the channel you were last on in each zone, don't count. The newest 30 of each radio stay, in the P4's own memory.
+- **It can be changed with the radio on the cable or not.** Tap a channel, a zone, a contact or a group to change it, **+** for a new
+  one, and the glass to find one by a part of its name. A channel has its frequencies (what it sends on goes along when you change
+  what it hears), mode, power and time-out; for FM its tones, bandwidth and 1750 Hz burst; for DMR its color code, timeslot, contact
+  and RX group. What the radio couldn't have isn't taken, and the page says why. Names are sixteen letters, eight for the radio's own,
+  and written without macrons: the radio has none.
+- **Your changes stay on the P4 until Write**, over a restart too, and the page counts them. **Discard** goes back to what the radio
+  has. **Write** first reads the radio's codeplug again and keeps that as a backup, then writes only the parts that differ and checks
+  them. A DM-32UV takes all of it before it puts any of it in: with the cable pulled out or either of them switched off in the middle,
+  it has the old one or the new one, never some of each.
+- **If the radio's codeplug has changed since you began**, on its keys say, nothing is written and the page asks. **Write anyway** puts
+  each channel, zone, contact and group that you changed in whole, and leaves everything else as the radio has it now.
+- **Backups** lists them, with why each was made. One can be written to the radio it came from, whole, after what that has now is kept
+  as well; or opened, to look at or to change; or saved as a file.
+- **Files** go through `inbox/`: **Save as a file** makes a `.bin` that the Codeplug Editor and RadioFoundry's tools on a computer
+  open, and **Open a file** brings one of theirs in as changes, so that you see what it would change before you write it.
+
+What this doesn't show (APRS settings, locations, talker alias, quick keys) stays as it is, and so do the settings that the radio keeps
+in there for itself, but for a backup that goes back whole. The radio needs a Tropo with the fast codeplug protocol; the page says so
+when it is too old.
+
 ### The P4's own radio, and a 5 W radio beside it
 
 A DM-32UV sends 5 W. A cable's length from the P4, on 70 cm, that puts more into the P4's receiver than the +10 dBm
@@ -862,6 +890,13 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
   frames, lists and emails, and the power with the P4 and the radio switched off in the middle. The same engine then checked in with
   Tropo Pi's own code, as its field station and as its relay, 1,680 times by all three ways, and 9,000 emails were packed by one and
   read by the other.
+- Its codeplug: `p4/cplug.c` is the records, Tropo Pi's `codeplug_edit.py` in C; `dm32_cps.c` is the way down the cable, Tropo's fast
+  codeplug protocol (its `docs/spec/cps-fast.md`); `p4/dmcps.c` has the backups and the order in which things are done, so that the
+  radio is never written to before its own codeplug is in a file here; `p4/dmcpsscr.c` has the pages. `host/test_cps.c` reads and
+  writes a radio made up from the specification (`host/fake_cps.c`), with answers lost and spoilt, its memory locked or failing, its
+  codeplug changed meanwhile, and the cable pulled out after each request of a write in turn; edits of every kind on both sides are
+  merged 400 times and each record looked at. With `CPSSIM=` the path of Tropo's own `tests/host/cpsSim`, the radio's real code is read
+  and written as well. Random edits, some 12,000, made by Tropo Pi's editor and by this one left the same codeplug, byte for byte.
 - Its satellites: `p4/satcalc.c` is Tropo Pi's sums in C (SGP4), `p4/sats.c` keeps the elements and works the passes out a
   piece at a time in the task that writes the photos, `p4/satlist.inc` is Tropo Pi's list (`tools/satlist.py` makes it),
   `dm32_sat.c` is the radio's side and `p4/dmsat.c` the pages. `host/test_sat.c` checks the sums against two references that

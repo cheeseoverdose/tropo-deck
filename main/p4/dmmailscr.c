@@ -748,7 +748,7 @@ static void wr_tap(scr_t *s, int id, int arg)
 		if (d->natt == MF_ATTS)
 			ui_toast("%d is the most", MF_ATTS);
 		else
-			dm_files_pick("Which file?", "5 KB is the most, once it is packed: a GPX file or a text packs to a fraction of its size. Photos are made smaller instead.", file_picked);
+			dm_files_pick("Which file?", "5 KB is the most, once it is packed: a GPX file or a text packs to a fraction of its size. Photos are made smaller instead.", NULL, 0, file_picked);
 		break;
 	case W_ATT: {
 		att_at = arg;

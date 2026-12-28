@@ -27,7 +27,7 @@ typedef struct {
 	bool on;			// switched on: it answers
 	bool tropo;			// ... the debug link (false: another firmware, which doesn't)
 	bool has_nav, has_pkt, has_aprs;
-	char board[20], git[16], release[12], features[200];
+	char board[20], git[16], release[12], features[900];
 	uint32_t ms;			// its own clock
 	// ---- the radio now ----
 	char state[12], mode[8], zone[20], channel[20];

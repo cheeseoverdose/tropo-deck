@@ -9,6 +9,8 @@
 #include "fake_dm32.h"
 #include "fake_data.h"
 #include "fake_home.h"
+#include "fake_cps.h"
+#include "../main/p4/dmcps.h"
 #include "p4/dmrdata.h"
 #include "p4/linkdata.h"
 #include "p4/pack.h"
@@ -2340,11 +2342,12 @@ static void wild_data(int what)
 }
 
 static void wild_mail(int what);
+static void wild_cps(void);
 
 static void any_app(void)
 {
 	static const char *const who[] = { "ZL1AAA-1", "ZL2BBB", "ZL3CCC-15", "ZL4ZZZ-9" };
-	switch (rnd(98)) {
+	switch (rnd(104)) {
 	case 0: case 1: apps_open(); break;
 	case 2: ui_app(&app_radio); break;
 	case 3: ui_app(&app_maps); break;
@@ -2480,6 +2483,7 @@ static void any_app(void)
 	case 94: case 95: wild_mail(4); break;
 	case 96: wild_mail(5); break;
 	case 97: wild_mail(6); break;
+	case 98: case 99: case 100: case 101: case 102: case 103: wild_cps(); break;
 	case 75: P4.map_show ^= (uint8_t)(1u << rnd(6)); break;
 	case 76: sea3d_prefer(1u << 31 | (uint32_t)rnd(6) << 16 | (uint32_t)rnd(4) << 8 | rnd(256)); break;
 	case 44: case 45: ui_app(&app_tides); ui_tab((int)rnd(3)); break;
@@ -5695,6 +5699,374 @@ static void test_dm32_mail(void)
 	run(3000);
 }
 
+// ---- The codeplug: read, backed up, edited, and written, against the made-up radio's (fake_cps.c) ------------------------------------
+static void type_num(const char *t)
+{
+	for (; *t; t++)
+		*t == '.' ? press(2, -1) : press(1, *t - '0');
+	press(7, -1);
+	run(250);
+}
+static bool job_over(void) { return !cps_job()->going; }
+static bool job_for(int ms)
+{
+	for (int t = 0; t < ms && !job_over(); t += 100)
+		run(100);
+	return job_over();
+}
+static bool in_radio(int n, cp_chan_t *c)	// a channel as the radio has it
+{
+	static uint8_t img[CP_SIZE];
+	for (int i = 0; i < CP_BLOCKS; i++)
+		memcpy(img + (uint32_t)i * CP_BLOCK, FC.img + cp_addr(i), CP_BLOCK);
+	return cp_chan(img, n, c);
+}
+static void test_dm32_codeplug(void)
+{
+	int x, y;
+	cp_chan_t c;
+	cb_t b;
+	reach(11, -1);
+	for (int i = 0; i < 200 && !cps_now()->live; i++)	// (it is read by itself, a moment after the radio was found)
+		run(100);
+	run(500);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "Codeplug") && cps_now()->there && cps_now()->live && !cps_now()->d.all);
+	CHECK(cps_now()->r.channels == 9 && cps_now()->r.zones == 2 && cps_now()->r.contacts == 4 && cps_now()->r.lists == 1 && cb_count() == 1 && cb_at(0, &b) && b.reason == CBR_FOUND && b.channels == 9);
+	shot("y0_dm32_codeplug");
+	// ---- channels ----
+	press(2, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Channels") && ui_find(1, 1, &x, &y));
+	shot("y1_dm32_cp_channels");
+	press(1, 3);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Channel"));
+	shot("y2_dm32_cp_channel");
+	press(1, -1);
+	run(200);
+	type(" up");
+	press_key_done();
+	run(200);
+	press(3, -1);
+	run(300);
+	shot("y3_dm32_cp_offset");
+	press(O_SHEET, 2);
+	run(200);
+	CHECK(cp_chan(cps_img(), 3, &c) && !strcmp(c.name, "Repeater 675 up") && c.tx == 147350000 && cps_now()->d.ch.changed == 1 && cps_now()->d.all == 1);
+	reach(6, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Tone sent"));
+	shot("y4_dm32_cp_tones");
+	reach(1, 9);				// 88.5
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Channel") && cp_chan(cps_img(), 3, &c) && c.tx_tone == 0x0885);
+	reach(15, -1);				// how long it may send
+	run(200);
+	press(O_SHEET, 6);
+	run(200);
+	reach(17, -1);				// not in scans
+	run(200);
+	CHECK(cp_chan(cps_img(), 3, &c) && c.tot == 180 && c.skip);
+	press(O_BACK, -1);
+	// one for DMR, with somebody and a group to it
+	reach(1, 6);
+	run(300);
+	ui_scroll_to(9999);
+	run(200);
+	shot("y5_dm32_cp_dmr");
+	reach(12, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Which contact?"));
+	shot("y6_dm32_cp_who");
+	press(1, 3);
+	run(300);
+	CHECK(cp_chan(cps_img(), 6, &c) && c.contact == 3 && c.dmr);
+	press(O_BACK, -1);
+	// a new one: it isn't there until it could be
+	press(UI_ACT0, -1);
+	run(300);
+	shot("y7_dm32_cp_new");
+	press(1, -1);
+	run(200);
+	type("Hut");
+	press_key_done();
+	run(200);
+	CHECK(cps_now()->r.channels == 9);
+	press(2, -1);
+	run(200);
+	type_num("146.525");
+	CHECK(cps_now()->r.channels == 10 && cp_chan(cps_img(), 10, &c) && c.rx == 146525000 && c.tx == 146525000 && !strcmp(c.name, "Hut"));
+	press(2, -1);				// what it sends on goes with it
+	run(200);
+	type_num("156.8");
+	CHECK(cp_chan(cps_img(), 10, &c) && c.rx == 156800000 && c.tx == 156800000);
+	press(2, -1);
+	run(200);
+	type_num("230");			// (the radio can't send there)
+	run(200);
+	CHECK(cp_chan(cps_img(), 10, &c) && c.rx == 156800000);
+	shot("y8_dm32_cp_cannot");
+	press(16, -1);				// ... so it only listens there
+	run(200);
+	CHECK(cp_chan(cps_img(), 10, &c) && c.rx == 230000000 && c.rx_only);
+	press(O_BACK, -1);
+	// looked for by a part of the name
+	press(UI_ACT1, -1);
+	run(200);
+	type("sim");
+	press_key_done();
+	run(300);
+	CHECK(ui_find(1, 1, &x, &y) && ui_find(1, 7, &x, &y) && !ui_find(1, 3, &x, &y));
+	shot("y9_dm32_cp_find");
+	press(990, -1);
+	run(200);
+	press(O_BACK, -1);
+	// ---- zones ----
+	press(3, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Zones"));
+	shot("ya_dm32_cp_zones");
+	press(1, 1);
+	run(300);
+	shot("yb_dm32_cp_zone");
+	reach(4, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Which channels?"));
+	reach(1, 10);				// one more; and one less
+	run(200);
+	reach(1, 8);
+	run(200);
+	ui_scroll_to(0);
+	run(200);
+	shot("yc_dm32_cp_pick");
+	press(O_BACK, -1);
+	run(300);
+	static cp_zone_t z;
+	CHECK(cp_zone(cps_img(), 1, &z) && z.n == 5 && z.ch[4] == 10 && z.ch[0] == 4 && z.ch[3] == 7);
+	reach(3, 4);				// up a place
+	run(200);
+	press(O_SHEET, 1);
+	run(200);
+	CHECK(cp_zone(cps_img(), 1, &z) && z.ch[3] == 10 && z.ch[4] == 7);
+	ui_scroll_to(0);
+	press(2, -1);				// and the zone before the other
+	run(200);
+	press(O_SHEET, 0);
+	run(200);
+	CHECK(cp_zone(cps_img(), 0, &z) && !strcmp(z.name, "Tramping") && cp_zone(cps_img(), 1, &z) && !strcmp(z.name, "At home"));
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	// ---- contacts, and RX groups ----
+	press(4, -1);
+	run(300);
+	shot("yd_dm32_cp_contacts");
+	press(UI_ACT0, -1);
+	run(200);
+	press(1, -1);
+	run(200);
+	type("South Island");
+	press_key_done();
+	run(200);
+	press(3, -1);
+	run(200);
+	type_num("5302");
+	CHECK(cps_now()->r.contacts == 5);
+	shot("ye_dm32_cp_contact");
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	press(5, -1);
+	run(300);
+	press(1, 1);
+	run(300);
+	press(3, -1);
+	run(300);
+	press(1, 5);
+	run(200);
+	press(O_BACK, -1);
+	run(300);
+	shot("yf_dm32_cp_group");
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	press(1, -1);
+	run(200);
+	shot("yg_dm32_cp_radio");
+	press(O_BACK, -1);
+	run(2500);
+	CHECK(ui_depth() == 2 && cps_now()->d.all == 7 && cb_count() == 1 && FC.commits == 0);
+	shot("yh_dm32_cp_changes");
+	// ---- into the radio ----
+	press(7, -1);
+	run(300);
+	shot("yi_dm32_cp_ask");
+	press(O_YES, -1);
+	for (int i = 0; i < 200 && !(cps_job()->of && cps_job()->done); i++)
+		run(20);
+	shot("yj_dm32_cp_writing");
+	CHECK(job_for(60000) && cps_job()->ok && FC.commits == 1 && !cps_now()->d.all && cb_count() == 2 && cb_at(0, &b) && b.reason == CBR_AFTER);
+	CHECK(in_radio(3, &c) && !strcmp(c.name, "Repeater 675 up") && in_radio(10, &c) && c.rx_only && in_radio(1, &c));
+	run(300);
+	shot("yk_dm32_cp_written");
+	// ---- somebody has been at the radio's keys meanwhile: that is said, and nothing is written until it is wanted all the same ----
+	press(2, -1);
+	run(200);
+	press(1, 1);
+	run(200);
+	press(1, -1);
+	run(200);
+	type_any("!");
+	press_key_done();
+	run(200);
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	{
+		static uint8_t img[CP_SIZE];
+		for (int i = 0; i < CP_BLOCKS; i++)
+			memcpy(img + (uint32_t)i * CP_BLOCK, FC.img + cp_addr(i), CP_BLOCK);
+		CHECK(cp_chan(img, 2, &c));
+		snprintf(c.name, sizeof(c.name), "At its keys");
+		cp_chan_put(img, 2, &c);
+		for (int i = 0; i < CP_BLOCKS; i++)
+			memcpy(FC.img + cp_addr(i), img + (uint32_t)i * CP_BLOCK, CP_BLOCK);
+	}
+	CHECK(cps_now()->d.all == 1);
+	press(7, -1);
+	run(200);
+	press(O_YES, -1);
+	CHECK(job_for(60000) && !cps_job()->ok && cps_job()->ask && FC.commits == 1 && cps_now()->d.all == 1 && cb_count() == 3);
+	run(300);
+	shot("yl_dm32_cp_changed_there");
+	press(9, -1);
+	CHECK(job_for(60000) && cps_job()->ok && FC.commits == 2 && in_radio(1, &c) && !strcmp(c.name, "VHF simplex!") && cb_count() == 4);
+	CHECK(in_radio(2, &c) && !strcmp(c.name, "At its keys"));	// (that stays)
+	run(300);
+	// ---- a backup goes back whole ----
+	ui_scroll_to(9999);
+	run(200);
+	press(6, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Backups"));
+	shot("ym_dm32_cp_backups");
+	CHECK(cb_at(3, &b) && b.reason == CBR_FOUND);
+	press(1, (int)b.id);
+	run(300);
+	shot("yn_dm32_cp_backup");
+	press(1, -1);
+	run(300);
+	shot("yo_dm32_cp_restore");
+	press(O_YES, -1);
+	run(200);
+	CHECK(ui_depth() == 2 && job_for(60000) && cps_job()->ok && in_radio(1, &c) && !strcmp(c.name, "VHF simplex") && in_radio(2, &c) && !strcmp(c.name, "UHF simplex") && !in_radio(10, &c));
+	CHECK(cps_now()->r.channels == 9 && !cps_now()->d.all && FC.commits == 3);
+	// ---- as a file for an editor on a computer, and back from there: as changes, until they are written ----
+	ui_scroll_to(9999);
+	run(200);
+	press(14, -1);
+	for (int i = 0; i < 50 && !strstr(ui_toast_text(), "inbox/"); i++)
+		run(100);
+	CHECK(strstr(ui_toast_text(), "It is inbox/ZL1TST-"));
+	run(5000);
+	press(6, -1);
+	run(200);
+	CHECK(cb_at(1, &b) && b.channels == 10);
+	press(1, (int)b.id);
+	run(200);
+	press(2, -1);				// one of the others, to look at
+	for (int i = 0; i < 50 && !cps_now()->d.all; i++)
+		run(100);
+	CHECK(ui_depth() == 2 && cps_now()->r.channels == 10 && cps_now()->d.all >= 5 && FC.commits == 3);
+	ui_scroll_to(9999);
+	run(200);
+	press(13, -1);
+	run(200);
+	press(O_YES, -1);
+	run(700);
+	CHECK(!strcmp(ui_top()->title, "Which file?"));
+	{
+		static inbox_ent_t in[60];
+		int at = -1, k = 0;
+		for (int i = 0, n = inbox_list(sim_sd, in, 60); i < n; i++) {
+			at = !strncmp(in[i].name, "ZL1TST-", 7) ? k : at;
+			k += !photo_is(in[i].name);
+		}
+		CHECK(at >= 0);
+		shot("yp_dm32_cp_file");
+		reach(1, at);
+	}
+	run(2500);
+	CHECK(ui_depth() == 2 && !cps_now()->file && cps_now()->r.channels == 9 && !cps_now()->d.all && strstr(ui_toast_text(), "nothing in it"));	// (it is the radio's)
+	run(5000);
+	// ---- the radio is off the cable: what it had is here, and can be changed; and is there when the P4 is switched on again ----
+	sim_usb = USB_NONE;
+	run(3000);
+	ui_scroll_to(0);
+	press(1, -1);
+	run(200);
+	press(1, -1);
+	run(200);
+	type("X");
+	press_key_done();
+	run(200);
+	press(O_BACK, -1);
+	run(5000);
+	CHECK(cps_now()->d.radio && cps_now()->d.all == 1 && !cps_now()->live);
+	shot("yq_dm32_cp_no_radio");
+	sim_usb = USB_SERIAL;
+	press(O_BACK, -1);
+	run(4000);
+}
+
+// ... and in the random runs: its pages, with somebody at the radio's keys, the radio in every state, and jobs begun at any moment
+static void wild_cps(void)
+{
+	switch (rnd(12)) {
+	case 0: case 1: case 2: case 3:		// onto its pages, with the radio there or not
+		ui_app(&app_dm32);
+		if (rnd(3)) {
+			FK.on = FK.tropo = true;
+			sim_usb = USB_SERIAL;
+		}
+		run(rnd(2) ? 9000 : 300);
+		dm_show(dm_cps_open);
+		break;
+	case 4:					// at the radio's keys
+		if (FC.img) {
+			static uint8_t img[CP_SIZE];
+			cp_chan_t c;
+			for (int i = 0; i < CP_BLOCKS; i++)
+				memcpy(img + (uint32_t)i * CP_BLOCK, FC.img + cp_addr(i), CP_BLOCK);
+			cp_chan_new(&c);
+			snprintf(c.name, sizeof(c.name), "Keys %u", rnd(1000));
+			c.rx = c.tx = 144000000u + rnd(400000) * 10u;
+			rnd(3) ? cp_chan_put(img, 1 + (int)rnd(40), &c) : cp_chan_delete(img, 1 + (int)rnd(40));
+			for (int i = 0; i < CP_BLOCKS; i++)
+				memcpy(FC.img + cp_addr(i), img + (uint32_t)i * CP_BLOCK, CP_BLOCK);
+			if (rnd(9) == 0)	// ... or it is any bytes at all
+				for (int i = 0; i < 3000; i++)
+					FC.img[cp_addr((int)rnd(CP_BLOCKS)) + rnd(4096)] = (uint8_t)rnd(256);
+		}
+		break;
+	case 5:
+		FC.no_staging = rnd(4) == 0;
+		FC.locked = rnd(8) == 0;
+		FC.waiting = rnd(8) == 0;
+		FC.bad_end = rnd(4) ? 0 : 1 + (int)rnd(5);
+		FC.slow = (int)rnd(6);
+		FC.cut = rnd(12) == 0;
+		break;
+	case 6: (void)cps_read(); run((int)rnd(3000)); break;
+	case 7: case 8: (void)cps_write(rnd(2)); run((int)rnd(rnd(2) ? 9000 : 700)); break;
+	case 9: {
+		cb_t b;
+		if (cb_count() && cb_at((int)rnd((unsigned)cb_count()), &b))
+			rnd(3) ? cps_from_backup(b.id) : rnd(4) ? (void)cps_restore(b.id) : cb_delete(b.id);
+		run((int)rnd(4000));
+		break;
+	}
+	case 10: cps_stop(); break;
+	default: rnd(2) ? cps_to_file(0) : cps_discard(); break;
+	}
+}
+
 // Mail in the random runs: how it is set up, what waits at home, a check-in with a home station that hears most of it
 static void wild_hm_pkt(const uint8_t *f, int n)
 {
@@ -6193,6 +6565,7 @@ static void test_dm32(void)
 	test_dm32_memo();
 	test_dm32_data();
 	test_dm32_mail();
+	test_dm32_codeplug();
 
 	// ---- the cable pulled out, the radio switched off ----
 	press(O_TAB, 0);
@@ -7514,6 +7887,21 @@ static void test_again(void)
 		press(O_BACK, -1);
 		press(O_BACK, -1);
 	}
+	// ... and the codeplug's backups, and what was changed in it and hasn't been written
+	{
+		cb_t b;
+		CHECK(cb_count() >= 4 && cb_at(0, &b) && b.channels == 9 && !strcmp(b.name, "ZL1TST"));
+		reach(11, -1);
+		run(1500);
+		CHECK(!strcmp(ui_top()->title, "Codeplug") && cps_now()->there && cps_now()->d.all == 1 && cps_now()->d.radio && !strcmp(cps_now()->r.name, "ZL1TSTx"));
+		shot("q4_again_codeplug");
+		press(8, -1);
+		run(200);
+		press(O_YES, -1);
+		run(3000);
+		CHECK(!cps_now()->d.all);
+		press(O_BACK, -1);
+	}
 	press(O_TAB, 1);
 	press(1, 0);
 	press(O_BACK, -1);
@@ -8286,7 +8674,7 @@ int main(int argc, char **argv)
 			remove(m);
 		}
 	}
-	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/mail/*.m1 /tmp/sent", sim_sd);
+	snprintf(old, sizeof(old), "cd %s && rm -rf tdeck_msgs.bin voice inbox photos dm32 sat /tmp/dm32 /tmp/sats.txt /tmp/sats.new /tmp/dm32data.bin /tmp/dm32data.new /tmp/mail/*.m1 /tmp/cplug/*.cp /tmp/sent", sim_sd);
 	if (!again && system(old))
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();

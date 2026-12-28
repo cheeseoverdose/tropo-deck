@@ -36,7 +36,7 @@ static dl_t link;
 static bool inited, want;
 static int watch;
 static dm_view_t V;			// what the screens copy: changed under the lock
-static char features[512];		// VERSION's, commas at both ends: ",FM,DMR,"
+static EXT_BSS char features[DL_REPLY_MAX];	// VERSION's, commas at both ends: ",FM,DMR,". (A DM-32UV's is some 450 letters now)
 static int misses;
 static uint32_t next_ping, next_view, next_bat, next_nav, next_pkt, next_aprs;
 
@@ -148,6 +148,7 @@ static void lost(int state)
 	dm_dg_lost();
 	dm_lk_lost();
 	dm_power_lost();
+	dm_cps_lost();
 	features[0] = 0;
 	misses = 0;
 	radio_serial_known = false;
@@ -308,7 +309,7 @@ static void find(void)
 	kv(text, "board", board, sizeof(board));
 	kv(text, "git", git, sizeof(git));
 	kv(text, "release", release, sizeof(release));
-	char f[sizeof(features) - 2];
+	static EXT_BSS char f[sizeof(features) - 2];
 	kv(text, "features", f, sizeof(f));
 	const int chip = ask(DL_INFO_CHIP, NULL, 0, r, DL_REPLY_MAX, &got);
 	if (chip < 0 || chip == DL_BUSY) {	// (its number is what its track is kept under: not now isn't the same as having none)
@@ -328,6 +329,7 @@ static void find(void)
 	dm_dg_found();
 	dm_lk_found();
 	dm_power_found(uid[0] ? uid : "radio");
+	dm_cps_found();
 	lock();
 	snprintf(features, sizeof(features), ",%s,", f);
 	V.state = DM_READY;
@@ -1384,7 +1386,7 @@ uint32_t dm32_step(void)
 	weather_step();
 	// what goes out on the air, or is heard on it, doesn't wait: it has the first turn at each step
 	uint32_t wait = 100;
-	if (dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait) || dm_power_step(&wait) || dm_pkt_step(&wait) || dm_dg_step(&wait) || dm_lk_step(&wait))
+	if ((dm_cps_first() && dm_cps_step(&wait)) || dm_tv_step(&wait) || dm_say_step(&wait) || dm_sat_step(&wait) || dm_power_step(&wait) || dm_pkt_step(&wait) || dm_dg_step(&wait) || dm_lk_step(&wait))
 		return wait < 5 ? wait : 5;
 	const uint32_t soon = wait < 20 ? wait : 20;
 	lock();
@@ -1444,6 +1446,8 @@ uint32_t dm32_step(void)
 		read_msgs();
 	} else if (outbox_step()) {
 		;
+	} else if (!dm_tv_busy() && !dm_say_busy() && dm_cps_step(&wait)) {
+		return wait;
 	} else if (reading.on) {
 		lists_step();
 	} else if (due(next_view)) {

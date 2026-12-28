@@ -150,6 +150,7 @@ void dm32_app_boot(void)
 	dm_pkt_start();
 	dm_data_start();
 	dm_mail_start();
+	dm_cps_start();
 	cfg_load();
 	if (cfg.keep)
 		link_set(true);
@@ -1081,7 +1082,7 @@ static void co_show(scr_t *s)
 }
 
 // ---- More: the rest, each a page of its own ------------------------------------------------------------------------
-enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY, MO_SATS, MO_PKT, MO_MEMO, MO_DATA, MO_MAIL };
+enum { MO_APRS = 1, MO_WX, MO_CABLE, MO_LATER, MO_SAY, MO_SATS, MO_PKT, MO_MEMO, MO_DATA, MO_MAIL, MO_CPS };
 
 static void more_draw(scr_t *s)
 {
@@ -1102,12 +1103,13 @@ static void more_draw(scr_t *s)
 	ui_card_end();
 	ui_head("Radio");
 	ui_card();
+	dm_cps_row(MO_CPS);
 	ui_row(MO_CABLE, 0, &(row_t){ .icon = IC_USB, .label = "The cable and the radio", .flags = R_NEXT });
 	own_radio_row();
 	ui_card_end();
 	ui_head("Still to come");
 	static const struct { uint8_t icon; const char *name, *what; } later[] = {
-		{ IC_DOWNLOAD, "Firmware and codeplug", "Installing, backups, editing" },
+		{ IC_DOWNLOAD, "Firmware", "Installing Tropo on the radio" },
 	};
 	ui_card();
 	for (size_t i = 0; i < sizeof(later) / sizeof(later[0]); i++)
@@ -1125,6 +1127,7 @@ static void more_tap(scr_t *s, int id, int arg)
 	case MO_MEMO: dm_memo_open(); break;
 	case MO_DATA: dm_data_open(arg); break;
 	case MO_MAIL: dm_mail_open(); break;
+	case MO_CPS: dm_cps_open(); break;
 	case MO_SATS: dm_sats_open(); break;
 	case MO_SAY: dm_say_open(); break;
 	case MO_APRS: ui_push(&d_aprs); break;
@@ -1413,6 +1416,7 @@ void dm32_app_poll(void)
 	dm_pkt_poll();
 	dm_data_poll();
 	dm_mail_poll();
+	dm_cps_poll();
 	if (here && V.uid[0] && strcmp(V.uid, last_uid)) {	// (whose track is shown when there is no radio)
 		snprintf(last_uid, sizeof(last_uid), "%s", V.uid);
 		hw_kv_set("dm32id", last_uid, sizeof(last_uid));

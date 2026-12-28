@@ -3,6 +3,7 @@
 // A DM-32UV running Tropo, as far as its programming cable goes (fake_dm32.h)
 #include "fake_dm32.h"
 #include "fake_data.h"
+#include "fake_cps.h"
 #include "dm32_link.h"
 #include "p4/satcalc.h"
 #include <math.h>
@@ -203,6 +204,7 @@ void fake_reset(void)
 		 "HOSTLINK,DEBUGLINK,SATELLITE_TLE,SATELLITE_HOST_TRACK,HOST_DGRAM,LINK_DATA");
 	FK.ms = 754321;
 	fake_data_reset();
+	fake_cps_reset();
 	snprintf(FK.state, sizeof(FK.state), "idle");
 	snprintf(FK.mode, sizeof(FK.mode), "fm");
 	snprintf(FK.zone, sizeof(FK.zone), "Waikato");
@@ -1325,6 +1327,7 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 				 "display=160x128x16\ninset=0,0,0,0\nuptime_ms=%u\nreq_max=64\nreply_max=1024\n"
 				 "inject_max_ms=10000\nstart=en\npreset=tropo\noff=\n", FK.git, FK.release[0] ? "release=" : "",
 				 FK.release, FK.release[0] ? "\n" : "", FK.board, FK.features, (unsigned)FK.ms);
+		n = n > DL_REPLY_MAX ? DL_REPLY_MAX : n;
 		break;
 	case DL_INFO_CHIP:		// the HR_C7000's: the UID alone
 		memset(p + 1, 0, 29);
@@ -1350,6 +1353,7 @@ static void request(uint8_t cmd, uint8_t seq, const uint8_t *q, int len)
 	case DL_SATELLITE: n = satellite(q, len, p); break;
 	case DL_DGRAM: n = fake_dgram(q, len, p); break;
 	case DL_LINK: n = fake_link(q, len, p); break;
+	case DL_CODEPLUG: n = fake_cps(q, len, p); break;
 	default:
 		p[0] = DL_UNKNOWN;
 		break;

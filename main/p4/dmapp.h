@@ -82,7 +82,8 @@ int dm_data_new(void);			// what has come and hasn't been looked at
 void dm_data_want(void);		// whether the radio's data modes have to be on: for their owner, or for mail
 const char *dm_data_cant_mail(int way);	// why a check-in can't go that way now, or NULL
 void dm_data_unpost(void);		// with the lock held: mail's frame that the link's engine has doesn't go
-void dm_files_pick(const char *title, const char *note, void (*cb)(const char *name));	// one of the files in inbox/
+// One of the files in inbox/: those that end so (NULL: any), and that are no bigger (0: than what can be packed for the air)
+void dm_files_pick(const char *title, const char *note, const char *ends, uint32_t most, void (*cb)(const char *name));
 
 // ---- dmmail.c, dmmailscr.c: mail, by way of a home station --------------------------------------------------------------
 struct dg_out;
@@ -91,6 +92,11 @@ void dm_mail_start(void);		// once, before the cable's task
 void dm_mail_poll(void);		// behind every screen
 void dm_mail_row(int id);		// the row on the More page
 void dm_mail_open(void);
+// ... and the codeplug (dmcps.c, dmcpsscr.c)
+void dm_cps_start(void);
+void dm_cps_poll(void);
+void dm_cps_row(int id);
+void dm_cps_open(void);
 void dm_mail_show(void);		// ... from whatever app is up
 int dm_mail_new(void);
 // How the radio is, each time it has been asked: from the cable's task, without the lock

@@ -401,6 +401,26 @@ void dm32_power_want(int level, int way);	// mail's level, or -1: the radio's ow
 bool dm32_power_wait(void);		// one of mail's is about to go. True: its level isn't on the radio yet, and it waits a moment
 void dm32_power(dm_power_t *p);
 
+// ---- Its codeplug (dm32_cps.c), as the blocks of 4 KB that p4/cplug.h has --------------------------------------------------
+// A block that is here already, by its check, isn't read again; and only those that differ are written. A DM-32UV takes all of a write
+// first and puts it in at once: cut off in the middle, none of it is there. The buffers are the caller's, CP_SIZE each, and are the
+// cable's until it is over
+enum { CPJ_NONE, CPJ_READ, CPJ_WRITE };
+enum { CPJ_WAITS, CPJ_GOES, CPJ_DONE, CPJ_FAILED };
+typedef struct {
+	uint8_t what, state;		// CPJ_*, and how it stands
+	bool changed;			// ... it failed because the radio's isn't what was read before
+	bool in;			// ... or all of it is with the radio: it is putting it in, or will when it is next switched on
+	uint16_t done, of;		// blocks
+	char uid[26];			// whose it is, as V.uid
+	char why[120];
+} dm_cps_t;
+bool dm32_cps_can(void);		// the radio is there, and its firmware can do this
+const char *dm32_cps_read(uint8_t *img, bool known);	// known: it has an earlier reading in it. NULL, or why not
+const char *dm32_cps_write(const uint8_t *want, const uint8_t *has);	// has: as it was read just before
+void dm32_cps_stop(void);		// a reading, or a write that isn't with the radio whole yet
+void dm32_cps(dm_cps_t *c);
+
 // ---- Satellites: the ones it holds, and having it follow one (dm32_sat.c) ------------------------------------------
 #define DM_SATS_MAX	10
 #define DM_SAT_NAME	48		// letters of a name, at the most
