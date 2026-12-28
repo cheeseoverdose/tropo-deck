@@ -2,8 +2,9 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The hardware as the rest of the firmware sees it. hw_tdeck.c is the LilyGO T-Deck and T-Deck Plus,
-// tbeam/hw_tbeam1w.c the LilyGO T-Beam 1W (built with KD_TBEAM1W=1); host/hw_host.c stands in for either so the
-// screens can be drawn and tested on a computer.
+// tbeam/hw_tbeam1w.c the LilyGO T-Beam 1W (built with KD_TBEAM1W=1), tbeam/hw_supreme.c the LilyGO T-Beam Supreme
+// (built with KD_SUPREME=1 as well: the 1W's small screen, two buttons and screens on another board and band);
+// host/hw_host.c stands in for any of them so the screens can be drawn and tested on a computer.
 #ifndef HW_H
 #define HW_H
 
@@ -21,6 +22,19 @@
 #define KD_TBEAM1W 0			// the board: main/CMakeLists.txt sets it from main/Kconfig.projbuild
 #endif
 
+#ifndef KD_SUPREME
+#define KD_SUPREME 0			// ... the T-Beam Supreme, which sets KD_TBEAM1W too: a T-Beam's screens
+#endif
+
+// A T-Beam's two buttons, as they are marked on the board: the first is next and, held, OK; the other back
+#if KD_SUPREME
+#define BTN_A "BOOT"
+#define BTN_B "PWR"
+#else
+#define BTN_A "IO17"
+#define BTN_B "BOOT"
+#endif
+
 #if KD_TBEAM1W
 #define OLED_W 128
 #define OLED_H 64
@@ -35,11 +49,11 @@ enum {
 	K_ENTER = 0x0D,			// keyboard Enter (also OK)
 	K_BKSP = 0x08,			// keyboard Backspace (also Back)
 	K_UP = 0x100, K_DOWN, K_LEFT, K_RIGHT,
-	K_OK,				// trackball press; the T-Beam's IO17 button held
+	K_OK,				// trackball press; a T-Beam's first button held (BTN_A)
 	K_MENU,				// trackball held, or the $ key
-	K_BACK,				// Backspace outside a text field; the T-Beam's BOOT button held
-	K_NEXT,				// the T-Beam's IO17 button pressed: next, down, more
-	K_PREV,				// the T-Beam's BOOT button pressed: previous, up, less
+	K_BACK,				// Backspace outside a text field; a T-Beam's other button held (BTN_B)
+	K_NEXT,				// a T-Beam's first button pressed: next, down, more
+	K_PREV,				// a T-Beam's other button pressed: previous, up, less
 };
 
 void hw_init(void);
@@ -120,9 +134,19 @@ int8_t hw_rf_max_dbm(void);
 bool hw_rf_tx_ok(void);
 
 #if KD_TBEAM1W
-int hw_pa_temp_c10(void);		// the amplifier's temperature, 0.1 degree C; INT16_MIN unknown
+int hw_pa_temp_c10(void);		// the amplifier's temperature, 0.1 degree C; INT16_MIN unknown (none on a Supreme)
 bool hw_fan_on(void);
 void hw_led(bool on);
+#endif
+#if KD_SUPREME
+bool hw_usb_power(void);		// 5 V on the USB socket
+bool hw_charging(void);			// ... and its 18650 taking charge
+// The USB socket's other end is a tablet or a computer that runs on a battery of its own: the 18650 isn't charged from
+// it, until the plug comes out or this is taken back
+void hw_spare_usb(bool on);
+const char *hw_gps_name(void);		// "u-blox MAX-M10S", "L76K", or "" while it is being looked for
+bool hw_gps_southpan(void);		// it took the settings for SouthPAN's corrections
+uint64_t hw_chip_id(void);		// this ESP32's own number
 #endif
 
 // One lock for the shared state (navigation, weather, messages, settings) between the UI, GPS and radio tasks

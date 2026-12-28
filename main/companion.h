@@ -47,6 +47,8 @@ const char *companion_err(int e);	// a sentence for the page
 // A callsign as typed: trimmed and in capitals. False: not one the link can address
 bool companion_call(const char *typed, char out[TL_CALL_LEN]);
 
+// Can this radio send to station to now? COMP_OK and call, to as the link addresses it; or why not. to NULL: to anybody
+int companion_ready(const char *to, char call[TL_CALL_LEN]);
 // May a file of len bytes go to station to now? COMP_OK, or why not
 int companion_file_check(const char *to, uint32_t len);
 // Sends one. msg: the whole file message (inbox_file_begin, the content, inbox_file_end), msg_len its bytes. COMP_OK

@@ -194,9 +194,9 @@ static void en_draw(tscreen_t *s)
 	o_fill(cx - 1, y - 1, O8.w + 1, O8.h + 2, C_INV);
 	if (uw)
 		o_text(&O5, x + n * O8.w + 4, y + 7, en.unit, C_ON);
-	o_text(&O5, 1, 38, "IO17 +    BOOT -", C_ON);
-	o_text(&O5, 1, 47, "Hold IO17: next digit", C_ON);
-	o_text(&O5, 1, 56, "Hold BOOT: digit before", C_ON);
+	o_text(&O5, 1, 38, BTN_A " +    " BTN_B " -", C_ON);
+	o_text(&O5, 1, 47, "Hold " BTN_A ": next digit", C_ON);
+	o_text(&O5, 1, 56, "Hold " BTN_B ": digit before", C_ON);
 }
 
 static void en_finish(void)
@@ -341,7 +341,7 @@ static void et_draw(tscreen_t *s)
 			xl -= bw + 4;
 		}
 	}
-	o_text(&O5, 1, 55, "Hold IO17: use it", C_ON);
+	o_text(&O5, 1, 55, "Hold " BTN_A ": use it", C_ON);
 }
 
 static void et_finish(void)

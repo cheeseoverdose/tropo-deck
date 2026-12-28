@@ -3,13 +3,14 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 //
 // The SX1262 and the radio task. The driver is written from Semtech's SX1261/2 datasheet (command set, the TX clamp
-// and IQ notes in its errata section); register numbers were checked against RadioLib (MIT). Both boards' modules
+// and IQ notes in its errata section); register numbers were checked against RadioLib (MIT). All the boards' modules
 // have a TCXO on DIO3 and switch to transmit on DIO2:
 //   T-Deck: CS 9, BUSY 13, RESET 17, DIO1 45, on the bus it shares with the display and the microSD.
 //   T-Beam 1W: CS 15, BUSY 38, RESET 3, DIO1 1, on the bus it shares with the microSD. DIO2 switches in its 1 W
 //   amplifier, which LilyGO says needs more than 800 us to settle (the ramp here is 1.7 ms) and is damaged if driven
 //   before the switch is over; the board's GPIO 21 runs its LNA, on only to receive (hw_rf_mode). LilyGO's own
 //   firmware drives it with the SX1262 at 22 dBm, the most this driver sets, for its 32 dBm out.
+//   T-Beam Supreme: CS 10, BUSY 4, RESET 5, DIO1 1, on a bus of its own. The chip by itself: 22 dBm at most.
 //
 // The task is the link's PHY (docs/air-link.md): it listens on the calling level, hands each header to tl_link,
 // switches to the level a header announces for its blocks, and sends what tl_link_poll gives it after listening
@@ -28,7 +29,13 @@
 #include "rom/ets_sys.h"
 
 static const char *TAG = "radio";
-#if KD_TBEAM1W
+#if KD_SUPREME
+#define PIN_CS 10
+#define PIN_BUSY 4
+#define PIN_RST 5
+#define PIN_DIO1 1
+#define PA_RAMP 0x04	// 200 us
+#elif KD_TBEAM1W
 #define PIN_CS 15
 #define PIN_BUSY 38
 #define PIN_RST 3

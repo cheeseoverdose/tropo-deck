@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Copyright (c) 2026 The Tropo Deck Authors
-// Draws the T-Beam 1W's screens on a computer, with a walk from a fake GPS and a few stations and messages heard, by
-// pressing its two buttons: host/build/tbeam-shots/*.ppm (make -C host tbeam-shots turns them into PNGs). Each OLED
-// pixel is drawn 4 x 4, lit pixels a pale blue, as the panel looks.
+// Draws a T-Beam's screens on a computer (the 1W's; the Supreme's when it is built with KD_SUPREME=1), with a walk from a
+// fake GPS and a few stations and messages heard, by pressing its two buttons: host/build/tbeam-shots/*.ppm, or
+// supreme-shots (make -C host tbeam-shots supreme-shots turns them into PNGs). Each OLED pixel is drawn 4 x 4, lit
+// pixels a pale blue, as the panel looks.
 #include "app.h"
 #include "wspr_svc.h"
 #include "cw.h"
@@ -15,6 +16,13 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 
+#if KD_SUPREME
+#define SHOTS "build/supreme-shots"
+#define MENU_LAST 13	// Switch off
+#else
+#define SHOTS "build/tbeam-shots"
+#define MENU_LAST 13	// CW
+#endif
 extern uint32_t sim_ms;
 extern int sim_pa_c10;
 void sim_key(int k);
@@ -80,7 +88,7 @@ static void shot(const char *name)
 	tb_dirty();
 	tb_ui_run_once();
 	char p[160];
-	snprintf(p, sizeof(p), "build/tbeam-shots/%02d_%s.ppm", ++shots, name);
+	snprintf(p, sizeof(p), SHOTS "/%02d_%s.ppm", ++shots, name);
 	FILE *f = fopen(p, "wb");
 	const int S4 = 4, W = OLED_W * S4, H = OLED_H * S4;
 	fprintf(f, "P6\n%d %d\n255\n", W, H);
@@ -113,7 +121,7 @@ static void splash(void)
 	o_noclip();
 	o_clear();
 	o_text_c(&O8, OLED_W / 2, 6, "Tropo Beam", C_ON);
-	o_text_c(&O5, OLED_W / 2, 26, "for the T-Beam 1W", C_ON);
+	o_text_c(&O5, OLED_W / 2, 26, "for the " TB_BOARD_SHORT, C_ON);
 	o_text_c(&O5, OLED_W / 2, 40, "Starting", C_ON);
 	o_text_c(&O5, OLED_W / 2, 55, "v" APP_VERSION, C_ON);
 }
@@ -121,7 +129,7 @@ static void splash(void)
 int main(void)
 {
 	mkdir("build", 0755);
-	mkdir("build/tbeam-shots", 0755);
+	mkdir(SHOTS, 0755);
 	remove("/tmp/tdeck_msgs.bin");
 	remove("/tmp/messages.bin");
 	hw_init();
@@ -133,14 +141,16 @@ int main(void)
 	app_wx_sources();
 	gps_start();
 	aprs_start();
+#if HAS_WSPR
 	wspr_start();
+#endif
 	cw_start();
 	radio_start();
 
 	// the splash, as the firmware draws it at start-up
 	splash();
 	{
-		char p[] = "build/tbeam-shots/00_splash.ppm";
+		char p[] = SHOTS "/00_splash.ppm";
 		FILE *f = fopen(p, "wb");
 		fprintf(f, "P6\n%d %d\n255\n", OLED_W * 4, OLED_H * 4);
 		for (int y = 0; y < OLED_H * 4; y++)
@@ -310,14 +320,37 @@ int main(void)
 	shot("trip");
 	KEYS(K_BACK, K_NEXT, K_OK);	// About
 	shot("about");
+#if HAS_WSPR
 	KEYS(K_BACK, K_NEXT, K_OK);	// WSPR beacon
 	shot("wspr");
+#endif
 	KEYS(K_BACK, K_NEXT, K_OK);	// CW
 	shot("cw");
 	tb_home();
+#if KD_SUPREME
+	KEYS(K_OK);			// the menu's last row: Switch off, and its question
+	for (int i = 0; i < MENU_LAST; i++)
+		KEYS(K_NEXT);
+	KEYS(K_OK);
+	shot("switch_off");
+	tb_home();
+	// the frequencies it offers, and one in the gap between its two bands refused
+	KEYS(K_OK);
+	for (int i = 0; i < 6; i++)
+		KEYS(K_NEXT);
+	KEYS(K_OK, K_NEXT, K_NEXT, K_NEXT, K_OK);
+	shot("frequencies");
+	if (tb_set_freq(869500000u) || tb_set_freq(864000000u) || tb_set_freq(432650000u) || tb_set_freq(928000000u) ||
+	    !tb_set_freq(926500000u) || !tb_set_freq(867000000u) || !tb_set_freq(865000000u)) {
+		printf("a frequency outside its bands was taken, or one inside refused\n");
+		return 1;
+	}
+	tb_home();
+#else
 	sim_pa_c10 = 735;		// the amplifier too hot: HOT in the bar
 	shot("too_hot");
 	sim_pa_c10 = 312;
+#endif
 	printf("%d screens\n", shots + 1);
 	return 0;
 }

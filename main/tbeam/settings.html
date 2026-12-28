@@ -8,7 +8,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
-<!-- The T-Beam 1W's settings page, served by the T-Beam over its own Wi-Fi (main/tbeam/tb_web.c). Tropo Pi's look. -->
+<!-- The T-Beams' settings page, served by the T-Beam over its own Wi-Fi (main/tbeam/tb_web.c). Tropo Pi's look. -->
 <style>
 :root { --bg:#101418; --card:#1a2026; --line:#2a323a; --fg:#e6eee9; --dim:#8a969e; --accent:#66bb6a; --warn:#ffb74d;
   --bad:#ef5350; --radius:14px; }
@@ -61,7 +61,7 @@ a.go { display:block; color:var(--accent); text-decoration:none; font-weight:600
       <div><b>Battery</b><span id="s-bat">-</span></div>
       <div><b>GPS</b><span id="s-gps">-</span></div>
       <div><b>Radio</b><span id="s-radio">-</span></div>
-      <div><b>Amplifier</b><span id="s-pa">-</span></div>
+      <div id="s-pabox"><b>Amplifier</b><span id="s-pa">-</span></div>
     </div>
   </div>
   <div class="card"><h2>Radio</h2>
@@ -120,7 +120,8 @@ function fill(c) {
   for (let i = 0; i < 16; i++) opt(ss, i, i === 0 ? "None" : "-" + i);
   ss.value = c.ssid;
   $("freq_mhz").value = c.freq_mhz;
-  $("f-range").textContent = "MHz, " + c.freq_min + " to " + c.freq_max;
+  $("f-range").textContent = c.freq_range;
+  if (c.dm32 === false) $("f-note").textContent = "864 to 868 MHz needs no licence. 915 to 928 MHz is the 33 cm ham band, and wants a 915 aerial. Every radio on the link has to be on the same frequency.";
   // the band plan's frequencies, one press each: the one in use is marked
   const fp = $("f-picks"); fp.innerHTML = "";
   (c.freq_spots || []).forEach((s) => {
@@ -204,6 +205,7 @@ function markTop() {
 // A reminder beside the calling level: only the shared one is heard by a DM-32UV
 function markCalling() {
   const l = cfg && (cfg.callings || []).find((x) => String(x.id) === $("calling").value), n = $("c-note");
+  if (cfg && cfg.dm32 === false) { n.textContent = "The same on every radio"; return; }
   n.textContent = !l || l.dm32 ? "Shared works with DM-32UVs" : "DM-32UVs can't hear this level: LilyGO radios only";
   n.className = !l || l.dm32 ? "" : "warn";
 }
@@ -232,9 +234,10 @@ async function status() {
   try {
     const r = await fetch("/api/status", { cache: "no-store" });
     const s = await r.json();
-    $("s-bat").textContent = s.battery_mv > 0 ? (s.battery_mv / 1000).toFixed(2) + " V, " + s.battery_pct + "%" : "USB power";
+    $("s-bat").textContent = s.battery_mv > 0 ? (s.battery_mv / 1000).toFixed(2) + " V, " + s.battery_pct + "%" + (s.charging ? ", charging" : "") : "USB power";
     $("s-gps").textContent = s.gps === "fix" ? "Fix, " + s.sats + " sats" : (s.gps === "looking" ? "Looking, " + s.sats + " sats" : "None");
     $("s-radio").textContent = s.radio + (s.unread ? ", " + s.unread + " unread" : "");
+    $("s-pabox").hidden = s.pa_c === undefined;
     $("s-pa").textContent = (s.pa_c !== undefined ? s.pa_c.toFixed(0) + " \u00B0C" : "-") + (s.fan ? ", fan on" : "");
     const m = Math.floor(s.left_s / 60), sec = String(s.left_s % 60).padStart(2, "0");
     $("left").textContent = "Wi-Fi off in " + m + ":" + sec;

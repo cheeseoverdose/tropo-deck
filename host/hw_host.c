@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
-// The radio's hardware on a computer (the T-Deck's, or the T-Beam's with KD_TBEAM1W=1): a frame in RAM, keys from a
-// script, a fake GPS, settings in RAM
+// The radio's hardware on a computer (the T-Deck's, or the T-Beam's with KD_TBEAM1W=1, or the T-Beam Supreme's with
+// KD_SUPREME=1 as well): a frame in RAM, keys from a script, a fake GPS, settings in RAM
 #include "hw.h"
 #include <stdio.h>
 #include <string.h>
@@ -17,16 +17,33 @@ bool hw_oled_is_on(void) { return oled_on; }
 void hw_oled_contrast(uint8_t level) { (void)level; }
 void hw_oled_flip(bool flip) { (void)flip; }
 int sim_pa_c10 = 312;
-int hw_pa_temp_c10(void) { return sim_pa_c10; }
 bool hw_fan_on(void) { return false; }
 void hw_led(bool on) { (void)on; }
 void hw_rf_mode(int mode) { (void)mode; }
+int hw_battery_pct(void) { return 67; }
+#if KD_SUPREME
+int hw_pa_temp_c10(void) { return INT16_MIN; }
+int8_t hw_rf_drive_dbm(int8_t out_dbm) { return out_dbm; }
+int8_t hw_rf_min_dbm(void) { return -9; }
+int8_t hw_rf_max_dbm(void) { return 22; }
+bool hw_rf_tx_ok(void) { return true; }
+int hw_battery_mv(void) { return 3910; }
+bool sim_spare;		// what the tablet's end of the cable asked for
+bool hw_usb_power(void) { return true; }
+bool hw_charging(void) { return !sim_spare; }
+void hw_spare_usb(bool on) { sim_spare = on; }
+const char *hw_gps_name(void) { return "u-blox M10 SPG 5.10"; }
+bool hw_gps_southpan(void) { return true; }
+uint64_t sim_chip = 0xA1B2C3D4E5F6ull;
+uint64_t hw_chip_id(void) { return sim_chip; }
+#else
+int hw_pa_temp_c10(void) { return sim_pa_c10; }
 int8_t hw_rf_drive_dbm(int8_t out_dbm) { return (int8_t)(out_dbm - 10); }
 int8_t hw_rf_min_dbm(void) { return 1; }
 int8_t hw_rf_max_dbm(void) { return 32; }
 bool hw_rf_tx_ok(void) { return sim_pa_c10 < 700; }
 int hw_battery_mv(void) { return 7820; }
-int hw_battery_pct(void) { return 67; }
+#endif
 #else
 static uint16_t fb[LCD_W * LCD_H];
 uint16_t *hw_fb(void) { return fb; }

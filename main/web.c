@@ -434,6 +434,7 @@ static esp_err_t h_cw_set(httpd_req_t *r)
 	return web_send_json(r, "{\"ok\":true}");
 }
 
+#if HAS_WSPR
 // The WSPR beacon's settings: whichever are in the query. All are checked before any is kept
 static esp_err_t h_wspr(httpd_req_t *r)
 {
@@ -473,6 +474,7 @@ static esp_err_t h_wspr_stop(httpd_req_t *r)
 	wspr_stop();
 	return web_send_json(r, "{\"ok\":true}");
 }
+#endif
 
 static esp_err_t h_other(httpd_req_t *r)
 {
@@ -557,9 +559,11 @@ bool web_start(const char *password)
 			{ .uri = "/api/cw/send", .method = HTTP_POST, .handler = h_cw_send },
 			{ .uri = "/api/cw/stop", .method = HTTP_POST, .handler = h_cw_stop },
 			{ .uri = "/api/cw/set", .method = HTTP_POST, .handler = h_cw_set },
+#if HAS_WSPR
 			{ .uri = "/api/wspr", .method = HTTP_POST, .handler = h_wspr },
 			{ .uri = "/api/wspr/once", .method = HTTP_POST, .handler = h_wspr_once },
 			{ .uri = "/api/wspr/stop", .method = HTTP_POST, .handler = h_wspr_stop },
+#endif
 			{ .uri = "/*", .method = HTTP_GET, .handler = h_other },	// the last: whatever nothing above took
 		};
 		for (unsigned i = 0; i < sizeof(u) / sizeof(u[0]); i++)

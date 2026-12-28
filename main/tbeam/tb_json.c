@@ -5,6 +5,7 @@
 #include "tb_json.h"
 #include "tb_settings.h"
 #include "app.h"
+#include "cable.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,14 +17,22 @@ cJSON *tb_json_settings(void)
 	cJSON *j = cJSON_CreateObject();
 	char b[24];
 	app_lock();
-	cJSON_AddStringToObject(j, "board", "LilyGO T-Beam 1W");
+	cJSON_AddStringToObject(j, "board", TB_BOARD);
 	cJSON_AddStringToObject(j, "version", APP_VERSION);
 	cJSON_AddStringToObject(j, "call", S.call);
 	cJSON_AddNumberToObject(j, "ssid", S.ssid);
 	snprintf(b, sizeof(b), "%lu.%04lu", (unsigned long)(S.freq_hz / 1000000), (unsigned long)(S.freq_hz % 1000000 / 100));
 	cJSON_AddStringToObject(j, "freq_mhz", b);
-	cJSON_AddNumberToObject(j, "freq_min", TB_FREQ_MIN / 1000000);
-	cJSON_AddNumberToObject(j, "freq_max", TB_FREQ_MAX / 1000000);
+	cJSON_AddNumberToObject(j, "freq_min", FREQ_MIN / 1e6);
+	cJSON_AddNumberToObject(j, "freq_max", FREQ_MAX / 1e6);
+	cJSON_AddStringToObject(j, "freq_range", FREQ_RANGE_TEXT);
+	// ... the same as numbers: each stretch it may be set in
+	const double from_to[2][2] = { { FREQ_MIN / 1e6, FREQ_GAP_FROM / 1e6 }, { FREQ_GAP_TO / 1e6, FREQ_MAX / 1e6 } };
+	cJSON *fr = cJSON_AddArrayToObject(j, "freq_ranges");
+	for (int i = 0; i < 2; i++)
+		if (from_to[i][0] < from_to[i][1])
+			cJSON_AddItemToArray(fr, cJSON_CreateDoubleArray(from_to[i], 2));
+	cJSON_AddBoolToObject(j, "dm32", BAND_HAS_DM32);	// may a DM-32UV be on the channel at all
 	cJSON_AddNumberToObject(j, "power_dbm", S.power_dbm);
 	cJSON_AddNumberToObject(j, "power_min", hw_rf_min_dbm());
 	cJSON_AddNumberToObject(j, "power_max", hw_rf_max_dbm());
@@ -35,7 +44,7 @@ cJSON *tb_json_settings(void)
 		cJSON *o = cJSON_CreateObject();
 		cJSON_AddNumberToObject(o, "id", calling_levels[i]);
 		cJSON_AddStringToObject(o, "name", calling_name(calling_levels[i]));
-		cJSON_AddBoolToObject(o, "dm32", calling_levels[i] == TL_L_SHARED);
+		cJSON_AddBoolToObject(o, "dm32", BAND_HAS_DM32 && calling_levels[i] == TL_L_SHARED);
 		cJSON_AddItemToArray(cl, o);
 	}
 	cJSON *sp = cJSON_AddArrayToObject(j, "freq_spots");
@@ -64,6 +73,10 @@ cJSON *tb_json_settings(void)
 	cJSON_AddNumberToObject(j, "contrast", T.contrast);
 	cJSON_AddBoolToObject(j, "flip", T.flip);
 	cJSON_AddBoolToObject(j, "blink", T.blink);
+#if KD_SUPREME
+	cJSON_AddBoolToObject(j, "usb_charge", T.usb_charge);
+	cJSON_AddBoolToObject(j, "beacon_wx", T.beacon_wx);
+#endif
 	cJSON *rp = cJSON_AddArrayToObject(j, "replies");
 	for (int i = 0; i < TB_REPLIES; i++)
 		cJSON_AddItemToArray(rp, cJSON_CreateString(T.replies[i]));
@@ -122,7 +135,7 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 			snprintf(b, sizeof(b), "%.6f", v->valuedouble);
 		uint32_t hz = tb_parse_mhz(b);
 		if (hz != S.freq_hz && !tb_set_freq(hz))
-			refused(errs, "freq_mhz", "The frequency has to be 430 to 440 MHz");
+			refused(errs, "freq_mhz", "The frequency has to be " FREQ_RANGE_TEXT);
 	}
 	if ((v = cJSON_GetObjectItem(j, "power_dbm")) && cJSON_IsNumber(v) && v->valueint != S.power_dbm)
 		tb_set_power(v->valueint);
@@ -162,6 +175,16 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 		T.blink = cJSON_IsTrue(v);
 		tb_changed = true;
 	}
+#if KD_SUPREME
+	if ((v = cJSON_GetObjectItem(j, "usb_charge")) && cJSON_IsBool(v)) {
+		T.usb_charge = cJSON_IsTrue(v);
+		tb_changed = true;
+	}
+	if ((v = cJSON_GetObjectItem(j, "beacon_wx")) && cJSON_IsBool(v)) {
+		T.beacon_wx = cJSON_IsTrue(v);
+		tb_changed = true;
+	}
+#endif
 	if (tb_changed) {
 		tb_settings_save();
 		tb_settings_apply();
@@ -190,6 +213,11 @@ cJSON *tb_json_status(void)
 	cJSON_AddNumberToObject(j, "battery_pct", pct);
 	cJSON_AddStringToObject(j, "gps", G.present ? (G.fix ? "fix" : "looking") : "none");
 	cJSON_AddNumberToObject(j, "sats", G.sats);
+#if KD_SUPREME
+	cJSON_AddStringToObject(j, "gps_name", hw_gps_name());
+	cJSON_AddBoolToObject(j, "southpan", hw_gps_southpan());
+	cJSON_AddBoolToObject(j, "charging", hw_charging());
+#endif
 	if (t != INT16_MIN)
 		cJSON_AddNumberToObject(j, "pa_c", t / 10.0);
 	cJSON_AddBoolToObject(j, "fan", hw_fan_on());
@@ -198,3 +226,61 @@ cJSON *tb_json_status(void)
 	cJSON_AddNumberToObject(j, "heard", sta_count());
 	return j;
 }
+
+static char *text_of(cJSON *j)
+{
+	char *s = cJSON_PrintUnformatted(j);
+	cJSON_Delete(j);
+	return s;
+}
+
+char *tb_json_settings_text(void) { return text_of(tb_json_settings()); }
+
+char *tb_json_put_text(const char *json)
+{
+	cJSON *j = cJSON_Parse(json);
+	if (!j)
+		return NULL;
+	cJSON *errs = cJSON_CreateArray(), *out = cJSON_CreateObject();
+	tb_json_apply(j, errs);
+	cJSON_Delete(j);
+	cJSON_AddItemToObject(out, "refused", errs);
+	return text_of(out);
+}
+
+#if KD_SUPREME
+// ---- What the cable asks of this board (cable.h) -----------------------------------------------------------------------
+static bool host_battery;	// the tablet on the cable runs on its own battery
+static void spare(void) { hw_spare_usb(host_battery && !T.usb_charge); }
+
+const char *board_name(void) { return "T-BEAM-SUPREME"; }
+const char *board_radio(void) { return TB_RADIO; }
+void board_id(uint8_t out[BOARD_ID_LEN])
+{
+	uint64_t id = hw_chip_id();
+	memcpy(out, "TBSUPR", 6);
+	for (int i = 0; i < 6; i++)
+		out[6 + i] = (uint8_t)(id >> (40 - 8 * i));
+}
+char *board_settings(void) { return tb_json_settings_text(); }
+char *board_status(void) { return text_of(tb_json_status()); }
+char *board_settings_put(const char *json)
+{
+	char *s = tb_json_put_text(json);
+	spare();
+	return s;
+}
+void board_host(bool on_battery)
+{
+	host_battery = on_battery;
+	spare();
+}
+bool board_set_ssid(int ssid) { tb_set_ssid(ssid); return true; }
+bool board_set_freq(uint32_t hz) { return tb_set_freq(hz); }
+bool board_beacon_wx(void) { return T.beacon_wx; }
+void board_set_beacon_wx(bool on)
+{
+	T.beacon_wx = on;
+	tb_settings_save();
+}
+#endif

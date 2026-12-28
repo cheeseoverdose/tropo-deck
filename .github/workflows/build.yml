@@ -4,7 +4,7 @@
 #
 # Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox,
 # voice memos, and everything that takes bytes from outside given wrong ones by the thousand) and
-# the T-Beam's screens driven through on the computer, all of it a second time under the compiler's checks for
+# the T-Beams' screens driven through on the computer, all of it a second time under the compiler's checks for
 # misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with no compiler
 # warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
@@ -33,10 +33,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: The link, the soft modem, the map reader, the inbox, voice memos, wrong bytes from outside
         run: make -C host -j"$(nproc)" test
-      - name: The T-Beam's screens, every button press of host/tb_sim_main.c
+      - name: The T-Beams' screens, every button press of host/tb_sim_main.c
         run: |
-          make -C host build/tbeam-sim
-          cd host && ./build/tbeam-sim > /dev/null
+          make -C host build/tbeam-sim build/supreme-sim
+          cd host && ./build/tbeam-sim > /dev/null && ./build/supreme-sim > /dev/null
       - name: All of that again under the checks for misused memory and undefined behavior
         run: make -C host -j"$(nproc)" san
 
@@ -79,6 +79,10 @@ jobs:
             image: tropo-beam
             dir: build-tbeam1w
             args: -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w"
+          - name: T-Beam Supreme
+            image: tropo-supreme
+            dir: build-supreme
+            args: -B build-supreme -D SDKCONFIG=build-supreme/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.supreme"
     env:
       # Nothing from the component registry: the project's components and ESP-IDF's own are all it uses
       IDF_COMPONENT_MANAGER: "0"

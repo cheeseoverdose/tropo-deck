@@ -3,16 +3,16 @@
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
 # Tropo Deck and Tropo Beam
 
-Ham radio and maps firmware for LilyGO's 70 cm radios, the third part of **Tropo**:
+Ham radio and maps firmware for LilyGO's SX1262 radios, the third part of **Tropo**:
 
 | Part | What it is |
 |---|---|
 | [Tropo](https://github.com/cheeseoverdose/tropo) | Firmware for the Baofeng DM-32UV |
 | [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi) | A Raspberry Pi beside the DM-32UV, run from a phone, an iPad or a computer |
 | **Tropo Deck** (this) | The LilyGO T-Deck and T-Deck Plus (433 MHz): full Topo50 maps of the North and South Islands and LINZ's aerial photos, navigation, APRS messages, voice memos, stations and weather |
-| **Tropo Beam** (this, its other build) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`) |
+| **Tropo Beam** (this, its other builds) | The LilyGO T-Beam 1W (433 MHz): the same link, messages, stations and navigation on its small screen and two buttons, with a breadcrumb map (`docs/tbeam-1w.md`). And the T-Beam Supreme (868/915 MHz, u-blox GPS), by itself or as the radio of a tablet with [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab) over USB (`docs/tbeam-supreme.md`) |
 
-All of them share one 70 cm channel. A short **speed header** opens every transmission and says how fast the
+All of them but the T-Beam Supreme, which is on another band and talks to its own kind, share one 70 cm channel. A short **speed header** opens every transmission and says how fast the
 sender's radio can go, and the receiving radio picks the speed for the next one. So each pair runs as fast as both
 radios and the signal allow, and drops back on its own when it fades: a DM-32UV has one speed (1 kbit/s through its
 FM audio path), two LilyGO radios go from LoRa at 0.3 kbit/s up to 15 kbit/s. Messages and files sent from a Tropo
@@ -22,8 +22,8 @@ flash without a card).
 It grew from Kerchunk Deck (github.com/cheeseoverdose/kerchunk-deck, MIT) and speaks the same air protocol.
 
 **Status: not yet run on a T-Deck or a T-Beam.** The radio link, the modem for the DM-32UV's level, the map reader
-and the handling of what comes over the link pass their tests on a computer, where both boards' programs also build
-and every screen has been drawn. Both boards' firmware builds for the ESP32-S3 with ESP-IDF v5.5.7 without a
+and the handling of what comes over the link pass their tests on a computer, where the boards' programs also build
+and every screen has been drawn. All three boards' firmware builds for the ESP32-S3 with ESP-IDF v5.5.7 without a
 warning, which `.github/workflows/build.yml` checks on every push.
 
 ## What it does
@@ -38,6 +38,7 @@ warning, which `.github/workflows/build.yml` checks on every push.
 | Weather | the APRS weather stations heard, the nearest within 30 km (a Tropo Pi's Kestrel among them), on Home and the Weather page |
 | Kestrel (T-Deck) | a Kestrel DROP read over Bluetooth every 15 s (`docs/bluetooth.md`) as the radio's own weather, and in its position beacon when you turn that on |
 | Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
+| USB (T-Beam Supreme) | a tablet with Tropo Tab, or a Tropo Pi, on the USB cable runs through it: the GPS track, APRS, messages, photos and files of up to some 200 KB, mail, packet radio, and its settings (`docs/cable.md`) |
 | CW | real Morse on 70 cm (`docs/cw.md`): the carrier keyed from a key on a pin, the keyboard or the phone page; a carrier heard by its strength, decoded to text and played as a tone by the phone page. No key jack on these boards: the key goes on IO17 (T-Beam) or across the trackball switch (T-Deck). Not yet on a radio |
 | WSPR beacon | sends WSPR on 432.3015 MHz (`docs/wspr.md`): callsign, locator and power, on a schedule or one at a time, with a drift correction; sending only, a receiver with WSJT-X decodes it. Checked against the reference decoder on a computer, not yet on a radio |
 | From the link | a text from another station's computer in the Messages list; a file checked (CRC-32) and kept in `inbox/` on the card, or in the radio's flash without one |
@@ -53,7 +54,8 @@ give the T-Beam voice). SSTV, DMR and FM voice can't be done: the radio chip doe
 GitHub builds every push: the newest image is in the repository's **Actions** tab, **Build firmware**, the newest
 run, download **tropo-deck-firmware** (a zip, signed in to GitHub). `tropo-deck.bin` in it is the one to flash.
 For the T-Beam 1W it's **tropo-beam-firmware** and `tropo-beam.bin`, flashed the same way
-(`docs/tbeam-1w.md`).
+(`docs/tbeam-1w.md`); for the T-Beam Supreme **tropo-supreme-firmware** and `tropo-supreme.bin`
+(`docs/tbeam-supreme.md`).
 
 1. Plug the T-Deck into the PC by USB-C.
 2. Open https://espressif.github.io/esptool-js/ and press **Connect**; pick the T-Deck's port (USB JTAG/serial
@@ -79,7 +81,7 @@ topo or aerial photos, Enter marks a waypoint. Numbers without the Sym key: `w e
 ## Build it
 
 ESP-IDF 5.5 (`idf.py build`; `idf.py merge-bin` makes the one-file image). The T-Beam 1W build puts its own
-defaults on top, in a build folder of its own:
+defaults on top, in a build folder of its own (the T-Beam Supreme's the same way: `docs/tbeam-supreme.md`):
 
 ```
 idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
@@ -87,26 +89,28 @@ idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
 ```
 
 The radio link's, the modem's, the map reader's, the inbox's and the voice memos' tests and the screen drawings run on a PC: `make -C host test`,
-`make -C host shots` (the T-Deck's; needs zlib and Pillow) and `make -C host tbeam-shots` (the T-Beam's, by pressing
-its buttons). With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
+`make -C host shots` (the T-Deck's; needs zlib and Pillow), `make -C host tbeam-shots` (the T-Beam's, by pressing
+its buttons) and `make -C host supreme-shots` (the Supreme's). `make -C host build/cable-sim` makes the T-Beam Supreme
+a program with a serial port and a pretend air, which Tropo Pi's tests run two of (`docs/cable.md`; it takes cJSON from
+ESP-IDF: `IDF_PATH`). With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
 also checks the voice memos' files against them. One of the tests (`host/test_random.c`) gives everything that takes
 bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong ones by the thousand, and
 `make -C host san` runs all of them again under the compiler's checks for misused memory and undefined behavior.
 GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, twice,
-and the T-Beam's screens, then both boards' firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
+and the T-Beams' screens, then each board's firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
 and its parts with their SHA-256 sums. It also runs the map builder's own tests
 (`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ) on Windows and Linux.
 
 | Folder | |
 |---|---|
 | `main/` | the firmware: the T-Deck's hardware (`hw_tdeck.c`), SX1262 and the radio task for both boards (`radio.c`), what comes over the link (`aprs_svc.c`, `inbox.c`), services, screens |
-| `main/tbeam/` | the T-Beam 1W's hardware, OLED drawing, screens, settings and Wi-Fi page |
+| `main/tbeam/` | the T-Beams' hardware (`hw_tbeam1w.c`, `hw_supreme.c`), OLED drawing, screens, settings and Wi-Fi page |
 | `components/tlink/` | the link: frames, speed header, Reed-Solomon, the state machine, the shared level's audio modem (for the DM-32UV too) |
 | `components/tnb/` | the DM-32UV firmware's navigation, APRS, NMEA and weather modules, unchanged (`NOTICE.md` says from where) |
 | `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles |
 | `components/codec2/` | David Rowe's Codec2, the speech codec of the voice memos, unchanged (its `README.md` says from where; LGPL 2.1) |
 | `tools/mappack/` | the map pack builder |
-| `docs/` | the air protocol, maps, the T-Beam 1W |
+| `docs/` | the air protocol, the USB cable, maps, the T-Beams |
 | `host/` | tests and the screen simulator |
 
 MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`). Codec2 in `components/codec2/` is under

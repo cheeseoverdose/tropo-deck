@@ -14,7 +14,7 @@
 #include "wspr.h"
 
 #if KD_TBEAM1W
-#define APP_NAME "Tropo Beam"	// the T-Beam 1W's build
+#define APP_NAME "Tropo Beam"	// the T-Beams' builds
 #else
 #define APP_NAME "Tropo Deck"
 #endif
@@ -59,7 +59,38 @@ bool app_send_wx(void);			// the instrument's weather goes in this radio's posit
 // ---- The link's channel and calling level, as the radio screens offer them ----------------------------------------
 // The channel: any frequency the board works on, with New Zealand's band plan's own (NZART's 2 m / 70 cm band plan)
 // offered first. Every radio on the link has to be on the same one
+#if KD_SUPREME
+// The T-Beam Supreme's radio is the 868/915 MHz one, so its channels are in the two bands New Zealand has there: 864 to
+// 868 MHz, which anybody may use without a licence (RSM's general licence for short range devices: up to 1 W radiated,
+// and 4 W for digital modes), and 915 to 928 MHz, the amateurs' 33 cm band (shared with short range devices at 1 W). What
+// comes with it is an 868 aerial, so that is where it starts. Each end is 250 kHz inside the band: the widest level
+// is 450 kHz. 868 to 870 MHz is left out: 2 mW is all that is allowed there
+#define FREQ_DEFAULT_HZ 865000000u
+#define FREQ_MIN 864250000u
+#define FREQ_MAX 927750000u
+#define FREQ_GAP_FROM 867750000u		// nothing between these two
+#define FREQ_GAP_TO 915250000u
+#define FREQ_RANGE_TEXT "864.25 to 867.75 or 915.25 to 927.75 MHz"
+#define FREQ_RANGE_TAG "864.25-867.75, 915.25-927.75"
+#else
 #define FREQ_DEFAULT_HZ 432650000u
+#define FREQ_MIN 430000000u			// the 70 cm band
+#define FREQ_MAX 440000000u
+#define FREQ_GAP_FROM FREQ_MAX
+#define FREQ_GAP_TO FREQ_MAX
+#define FREQ_RANGE_TEXT "430 to 440 MHz"
+#define FREQ_RANGE_TAG FREQ_RANGE_TEXT
+#endif
+static inline bool freq_ok(uint32_t hz)
+{
+	return hz >= FREQ_MIN && hz <= FREQ_MAX && (hz <= FREQ_GAP_FROM || hz >= FREQ_GAP_TO);
+}
+// A DM-32UV is a 2 m and 70 cm radio: only a radio in 70 cm shares a channel with one
+#define BAND_HAS_DM32 (!KD_SUPREME)
+// WSPR's frequency is one of the 70 cm band's (wspr.h)
+#define HAS_WSPR (!KD_SUPREME)
+// Its USB socket answers a tablet or a computer (cable.h)
+#define HAS_CABLE KD_SUPREME
 typedef struct {
 	uint32_t hz;
 	const char *what;		// what the band plan keeps it for: 23 characters at most (a T-Deck row holds it)
@@ -69,14 +100,16 @@ typedef struct {
 extern const freq_spot_t freq_spots[FREQ_SPOTS];	// the default first
 const freq_spot_t *freq_spot(uint32_t hz);	// the band plan's entry for hz, or NULL
 void fmt_freq_mhz(char *b, int n, uint32_t hz);	// "432.650", "432.5625"
-// The calling levels (tl_calling_ok), slowest last. Only the shared one is heard by a DM-32UV
-#define CALLING_N 6
+// The calling levels (tl_calling_ok), slowest last. Only the shared one is heard by a DM-32UV: where none can be, it isn't
+// offered, as LoRa SF7 is as fast and gets through 13 dB further down
+#define CALLING_N (BAND_HAS_DM32 ? 6 : 5)
 extern const uint8_t calling_levels[CALLING_N];
 int calling_index(uint8_t level);		// its place in calling_levels (0 for one that isn't there)
 const char *calling_name(uint8_t level);	// "Weak signal: LoRa SF11 (no DM-32UV)"
 const char *calling_short(uint8_t level);	// "LoRa 11 (weak)"
 #define CALLING_NO_DM32 "DM-32UVs can't hear this level"
 const char *top_note(uint8_t level);		// a reminder for a wide level chosen as the fastest, or NULL
+#define CALLING_DEFAULT (calling_levels[0])	// the one a radio starts on
 
 // ---- Time ---------------------------------------------------------------------------------------------------------
 uint32_t app_time(void);		// seconds since 2000-01-01 UTC, 0 until the GPS has given it
@@ -135,7 +168,8 @@ void radio_wspr_cancel(void);		// the one waiting isn't sent; the one going stop
 
 // ---- APRS over the link: messages, stations, positions, weather ------------------------------------------------
 #define MSG_TEXT 67
-enum { MSG_IN = 1, MSG_ACKED = 2, MSG_FAILED = 4, MSG_READ = 8, MSG_SENT = 16, MSG_REJ = 32 };
+enum { MSG_IN = 1, MSG_ACKED = 2, MSG_FAILED = 4, MSG_READ = 8, MSG_SENT = 16, MSG_REJ = 32,
+       MSG_NOTE = 64 };		// not an APRS message: a line about a text or a file that came over the link
 typedef struct {
 	uint32_t time;			// app_time(), or 0
 	uint32_t ms;			// hw_ms() when stored
@@ -154,6 +188,8 @@ int msg_unread(void);
 void msg_mark_read(const char *peer);
 bool msg_send(const char *to, const char *text);
 void msg_delete_all(void);
+void msg_mark_one(int i);		// read; and gone (lock around these and the look that found i)
+void msg_delete_one(int i);
 
 #define STA_MAX 32
 typedef struct {
@@ -176,6 +212,14 @@ const station_t *sta_at(int i);		// most recently heard first
 void aprs_start(void);
 void aprs_poll(void);			// retries and beacons; called from the UI loop
 void aprs_beacon_now(void);
+typedef struct {			// this radio's own position beacons
+	uint32_t ms;			// hw_ms() when the last one was handed to the link (0: none yet)
+	int handle;			// ... the link's number for it
+	bool timer;			// ... by itself, not asked for
+	uint32_t sent, failed;		// since the start
+	char info[120];			// what it said
+} beacon_state_t;
+extern beacon_state_t BCN;
 // From the radio task: a message off the link (copied)
 void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len,
 		     uint8_t level, int rssi);

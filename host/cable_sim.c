@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// A T-Beam Supreme for a tablet's or a Pi's own programs to plug into: the firmware's cable, link, APRS, navigation and
+// settings (the same files the radio runs) on this computer, with a serial port of the system's for the USB cable, a fake
+// GPS on a walk, and a network port for the air, so that two or more of them talk (radio_air.c).
+//
+//   cable-sim --port /tmp/tbeam1 --air 47001 --to 47002 --call ZL0TST-7 [--speed 10] [--loss 0.1] [--dir D] [--chip N]
+//             [--nofix] [--freq HZ] [--calling LEVEL]
+//
+// --speed: its clock, and with it the air, runs this many times as fast. It prints a line for each thing worth knowing
+#define _GNU_SOURCE
+#include "app.h"
+#include "cable.h"
+#include "cw.h"
+#include "radio_air.h"
+#include "tb_settings.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+extern uint32_t sim_ms;
+extern const char *sim_sd;
+extern uint64_t sim_chip;
+extern bool sim_spare;
+void sim_gps(const char *line);
+bool tnb_glue_init(void);
+const char *board_build(void) { return "sim"; }
+
+static int pty = -1;
+static bool stop;
+static void on_stop(int s) { (void)s; stop = true; }
+
+static void to_host(const uint8_t *p, size_t n)
+{
+	while (n) {
+		ssize_t k = write(pty, p, n);
+		if (k < 0 && errno == EAGAIN) {
+			usleep(200);
+			continue;
+		}
+		if (k <= 0)
+			return;
+		p += k;
+		n -= (size_t)k;
+	}
+}
+
+static uint64_t us_now(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+static void nmea(const char *body)
+{
+	unsigned cs = 0;
+	for (const char *p = body; *p; p++)
+		cs ^= (unsigned char)*p;
+	char line[160];
+	snprintf(line, sizeof(line), "$%s*%02X\r\n", body, cs);
+	sim_gps(line);
+}
+
+int main(int argc, char **argv)
+{
+	const char *port = "/tmp/tbeam", *call = "", *dir = "/tmp/tbeam-files";
+	int air = 0, to[8], nto = 0;
+	double speed = 1;
+	bool gps = true;
+	uint32_t hz = 0;
+	int calling = -1;
+	for (int i = 1; i < argc; i++) {
+		const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
+		if (!strcmp(a, "--port")) port = v, i++;
+		else if (!strcmp(a, "--air")) air = atoi(v), i++;
+		else if (!strcmp(a, "--to") && nto < 8) to[nto++] = atoi(v), i++;
+		else if (!strcmp(a, "--call")) call = v, i++;
+		else if (!strcmp(a, "--speed")) speed = atof(v), i++;
+		else if (!strcmp(a, "--loss")) air_loss = atof(v), i++;
+		else if (!strcmp(a, "--dir")) dir = v, i++;
+		else if (!strcmp(a, "--chip")) sim_chip = strtoull(v, NULL, 0), i++;
+		else if (!strcmp(a, "--freq")) hz = (uint32_t)strtoul(v, NULL, 0), i++;
+		else if (!strcmp(a, "--calling")) calling = atoi(v), i++;
+		else if (!strcmp(a, "--nofix")) gps = false;
+		else {
+			fprintf(stderr, "cable-sim: %s?\n", a);
+			return 2;
+		}
+	}
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	signal(SIGTERM, on_stop);
+	signal(SIGINT, on_stop);
+	srand((unsigned)sim_chip ^ (unsigned)air);
+	mkdir(dir, 0755);
+	sim_sd = dir;
+	pty = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+	if (pty < 0 || grantpt(pty) || unlockpt(pty)) {
+		perror("pty");
+		return 1;
+	}
+	const char *slave = ptsname(pty);
+	int keep = open(slave, O_RDWR | O_NOCTTY);	// held open here, so the port stays when the program closes it
+	struct termios t;
+	tcgetattr(keep, &t);
+	cfmakeraw(&t);
+	tcsetattr(keep, TCSANOW, &t);
+	unlink(port);
+	if (symlink(slave, port)) {
+		perror(port);
+		return 1;
+	}
+	settings_load();
+	tb_settings_load();
+	char c[8] = "";
+	if (sscanf(call, "%7[A-Za-z0-9]", c) == 1) {
+		snprintf(S.call, sizeof(S.call), "%s", c);
+		S.ssid = strchr(call, '-') ? (uint8_t)atoi(strchr(call, '-') + 1) : 0;
+	}
+	if (hz)
+		S.freq_hz = hz;
+	if (calling >= 0)
+		S.calling = (uint8_t)calling;
+	tnb_glue_init();
+	navigate_init(hw_ms());
+	weather_init();
+	app_wx_sources();
+	gps_start();
+	aprs_start();
+	cw_start();
+	radio_start();
+	radio_reconfigure();
+	cable_init(to_host);
+	int air_fd = air_open(air, to, nto);
+	if (air_fd < 0) {
+		perror("air");
+		return 1;
+	}
+	printf("ready %s %s\n", port, slave);
+	uint64_t t0 = us_now();
+	uint32_t last_gps = 0, last_aprs = 0, step = 0;
+	bool spare = false, there = false;
+	time_t began = time(NULL);
+	while (!stop) {
+		struct pollfd p[2] = { { .fd = pty, .events = POLLIN }, { .fd = air_fd, .events = POLLIN } };
+		poll(p, 2, 2);
+		sim_ms = 1000u + (uint32_t)((double)(us_now() - t0) / 1000.0 * speed);
+		uint8_t b[4096];
+		ssize_t n;
+		while ((n = read(pty, b, sizeof(b))) > 0)
+			cable_feed(b, (size_t)n);
+		if (gps && sim_ms - last_gps >= 1000u) {	// a walk round a circle of 300 m near Hakarimata, at the computer's time
+			last_gps = sim_ms;
+			double w = step++ * 0.005, lat = 37.6620 + 0.0027 * sin(w), lon = 175.1300 + 0.0034 * cos(w);
+			time_t now = began + sim_ms / 1000u;
+			struct tm g;
+			gmtime_r(&now, &g);
+			char s[128];
+			snprintf(s, sizeof(s), "GNGGA,%02d%02d%02d.00,%02d%07.4f,S,%03d%07.4f,E,2,14,0.7,212.0,M,0.0,M,,", g.tm_hour, g.tm_min,
+				 g.tm_sec, (int)lat, (lat - (int)lat) * 60, (int)lon, (lon - (int)lon) * 60);
+			nmea(s);
+			snprintf(s, sizeof(s), "GNRMC,%02d%02d%02d.00,A,%02d%07.4f,S,%03d%07.4f,E,2.9,%.1f,%02d%02d%02d,,,D", g.tm_hour, g.tm_min,
+				 g.tm_sec, (int)lat, (lat - (int)lat) * 60, (int)lon, (lon - (int)lon) * 60, fmod(180.0 + w * 57.3, 360.0),
+				 g.tm_mday, g.tm_mon + 1, g.tm_year % 100);
+			nmea(s);
+		}
+		gps_poll();
+		navigate_poll(hw_ms());
+		air_step();
+		if (sim_ms - last_aprs >= 500u) {
+			last_aprs = sim_ms;
+			aprs_poll();
+		}
+		if (sim_spare != spare)
+			printf("%s\n", (spare = sim_spare) ? "the battery isn't charged from the cable" : "the battery is charged from the cable");
+		if (cable_there() != there)
+			printf("%s\n", (there = cable_there()) ? "a computer is there" : "nobody is there");
+	}
+	unlink(port);
+	return 0;
+}

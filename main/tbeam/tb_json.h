@@ -12,6 +12,10 @@ cJSON *tb_json_settings(void);		// every setting the page shows
 // {field, why})
 void tb_json_apply(const cJSON *j, cJSON *refused);
 cJSON *tb_json_status(void);		// battery, GPS, the amplifier, the radio
+// The same as text, and the changes in a text of the page's: every setting again, with "refused" (NULL: not JSON).
+// The caller frees them
+char *tb_json_settings_text(void);
+char *tb_json_put_text(const char *json);
 uint32_t tb_parse_mhz(const char *s);	// "432.65" -> 432650000; 0 when it isn't a frequency
 
 #endif

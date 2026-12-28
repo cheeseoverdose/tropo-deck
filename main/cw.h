@@ -16,7 +16,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if KD_SUPREME
+#define CW_HZ_DEFAULT	865100000u	// the T-Beam Supreme's licence-free band (app.h), beside the link's channel
+#else
 #define CW_HZ_DEFAULT	432400000u	// the band plan's "legacy modes" spot between the FM simplex blocks
+#endif
 #define CW_WPM_MIN	5
 #define CW_WPM_MAX	35
 #define CW_TEXT_MAX	120		// characters waiting to be keyed

@@ -99,7 +99,7 @@ bool companion_call(const char *typed, char out[TL_CALL_LEN])
 }
 
 // to as the link addresses it, or why this radio can't send to it now
-static int ready(const char *to, char call[TL_CALL_LEN])
+int companion_ready(const char *to, char call[TL_CALL_LEN])
 {
 	char me[TL_CALL_LEN];
 	app_mycall(me);
@@ -109,6 +109,8 @@ static int ready(const char *to, char call[TL_CALL_LEN])
 		return COMP_E_RADIO;
 	if (cw_on())
 		return COMP_E_CW;
+	if (!to)
+		return COMP_OK;
 	if (!companion_call(to, call))
 		return COMP_E_CALL;
 	if (tl_call_equal(call, me))
@@ -135,7 +137,7 @@ int companion_going(void)
 int companion_file_check(const char *to, uint32_t len)
 {
 	char call[TL_CALL_LEN];
-	int e = ready(to, call);
+	int e = companion_ready(to, call);
 	if (e)
 		return e;
 	if (len == 0)
@@ -154,7 +156,7 @@ int companion_file_check(const char *to, uint32_t len)
 int companion_send_file(const char *to, const uint8_t *msg, uint32_t msg_len, int *id)
 {
 	char call[TL_CALL_LEN];
-	int e = ready(to, call);
+	int e = companion_ready(to, call);
 	if (e)
 		return e;
 	if (msg_len < 7u || msg[0] != 1 || msg[1] == 0 || msg[1] > INBOX_NAME || msg_len < 6u + msg[1] + 1u)
@@ -259,7 +261,7 @@ static int msg_text(const char *in, char *out, int max)
 int companion_send_msg(const char *to, const char *text)
 {
 	char call[TL_CALL_LEN], t[MSG_TEXT + 1];
-	int e = ready(to, call);
+	int e = companion_ready(to, call);
 	if (e)
 		return e;
 	int n = msg_text(text, t, MSG_TEXT);
@@ -456,7 +458,8 @@ size_t companion_json(char *buf, size_t max)
 	jb_raw(&j, ",\"calling\":");
 	jb_str(&j, calling_name(S.calling));
 	jb_raw(&j, ",\"fm_hears\":");
-	jb_raw(&j, S.calling == TL_L_SHARED ? "true" : "false");
+	// (left out where no DM-32UV can be on the band at all: the page has nothing to say about them then)
+	jb_raw(&j, !BAND_HAS_DM32 ? "null" : S.calling == TL_L_SHARED ? "true" : "false");
 	jb_raw(&j, ",\"top\":");
 	jb_str(&j, tl_levels[LINK.cfg.top < TL_L_COUNT ? LINK.cfg.top : 0].name);
 	jb_raw(&j, ",\"err\":");
@@ -529,6 +532,7 @@ size_t companion_json(char *buf, size_t max)
 	}
 
 	// the WSPR beacon
+#if HAS_WSPR
 	{
 		char w[640];
 		if (wspr_json(w, sizeof(w))) {
@@ -536,6 +540,7 @@ size_t companion_json(char *buf, size_t max)
 			jb_raw(&j, w);
 		}
 	}
+#endif
 
 	// the sends
 	jb_raw(&j, ",\"jobs\":[");
