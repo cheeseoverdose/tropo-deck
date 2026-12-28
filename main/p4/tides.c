@@ -193,12 +193,14 @@ static int next_turn(uint32_t t)	// its place among them: the first that is stil
 	return -1;
 }
 
-void tides_line(char *b, size_t n, bool brief)	// for its button: what comes next
+void tides_line(char *b, size_t n, bool brief, char *where, size_t nw)	// for its button: what comes next
 {
 	char c[8], name[64];
 	const uint32_t t = app_time();
 	place_poll();
 	const int i = next_turn(t);
+	if (where)
+		where[0] = 0;
 	if (i < 0) {
 		snprintf(b, n, "%s", brief ? "" : at.by == BY_NOTHING ? "Waiting for a fix" : !t ? "Waiting for the time" : "None near here");
 		return;
@@ -207,6 +209,8 @@ void tides_line(char *b, size_t n, bool brief)	// for its button: what comes nex
 	name_of(at.place, name, sizeof(name));
 	if (brief)
 		snprintf(b, n, "%s %s", run[i].high ? "High" : "Low", c);
+	else if (where)
+		snprintf(b, n, "%s at %s", run[i].high ? "High" : "Low", c), snprintf(where, nw, "%s", name);
 	else
 		snprintf(b, n, "%s at %s, %s", run[i].high ? "High" : "Low", c, name);
 }

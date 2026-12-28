@@ -68,6 +68,7 @@ struct scr {
 	uint8_t flags;			// SCR_*
 	int foot_h;			// a strip kept at the bottom, over the tabs, that doesn't scroll: this tall,
 	void (*foot)(scr_t *s, int y);	// ... drawn by this
+	int low;			// how much of its body's foot is a bar that it draws itself: short messages stand above that
 	float scroll;			// how far down its body is, pixels (past its end: to its end)
 	int content;			// ... of this much
 };
@@ -216,6 +217,14 @@ const char *ui_types(const hw_key_t *k);
 // A whole number of 1 / 10^decimals: 432650 with 3 decimals is 432.650
 void ui_edit_num(const char *title, int32_t v, int32_t lo, int32_t hi, int32_t step, int decimals, const char *unit,
 		 void (*cb)(int32_t v, void *ctx), void *ctx);
+
+// The keyboard by itself, along the foot of a page that has something of its own to be typed into. That page has it drawn, last, and
+// gives it the fingers that come down on it. typed: a letter, 8 to erase one, '\n' for its last key, which says done
+void ui_keys_up(const char *done, void (*typed)(int c));	// each time it comes up, or the page is come back to
+int ui_keys_top(void);			// where it begins; D_H with LilyGO's keyboard on: there is none on the screen then
+void ui_keys_draw(void);
+bool ui_keys_touch(int finger, int ev, int x, int y, uint32_t ms);
+void ui_keys_tick(void);
 
 #ifndef ESP_PLATFORM
 // For the tests: the middle of the zone on the screen now with this id (arg -1: any)

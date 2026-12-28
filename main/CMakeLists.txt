@@ -20,7 +20,8 @@ elseif(CONFIG_KD_BOARD_TDP4)
     # The T-Display P4: the 540 x 1168 touch screen (p4/), a map moved with a finger, a keyboard on the screen or LilyGO's
     # own (p4/kbd.c), and what the T-Deck has: voice memos, the Kestrel, the phone app. And its camera, and the sea floor in
     # 3D (p4/deep.c, the page p4/sea3d.c, and what draws the ground, p4/relief.c). Its apps (p4/launch.c): the complete one,
-    # and one each for the radio inside, for where you are, and for a DM-32UV on its USB socket (dm32*.c, p4/dmscr.c)
+    # and one each for the radio inside, for where you are, and for a DM-32UV on its USB socket (dm32*.c, p4/dmscr.c).
+    # And one for the web (p4/web*.c, p4/httpc.c): the program that makes the pages is not in this one (browser/README.md)
     set(board p4/p4_main.c p4/hw_p4.c p4/hw_p4_lcd.c p4/hw_p4_touch.c p4/hw_p4_audio.c p4/hw_p4_motion.c p4/hw_p4_c6.c p4/hw_p4_wifi.c
               p4/hw_p4_cam.c p4/hw_p4_power.c p4/hw_p4_sd.c p4/sdcard.c
               p4/draw.c p4/ui.c p4/keys.c p4/home.c p4/map.c p4/tcache.c p4/nav.c p4/compass.c p4/msgs.c p4/stations.c
@@ -30,9 +31,11 @@ elseif(CONFIG_KD_BOARD_TDP4)
               dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_link.c
               p4/deep.c p4/sea3d.c p4/relief.c p4/rows.c p4/rows_p4.S p4/squares.c p4/sqpack.c p4/held.c
               p4/kbd.c p4/hw_p4_kb.c
+              p4/webscr.c p4/webtask.c p4/webkeep.c p4/webload.c p4/webnet.c p4/webwire.c p4/httpc.c ../browser/api/webfix.c
               tiles.c names.c kestrel.c kestrel_parse.c kestrel_nimble.c voice.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0 KD_TDP4=1)
+    set(board_include ../browser/api)
 else()
     # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md), the T-Deck's only Bluetooth device
     set(board app_main.c hw_tdeck.c tiles.c names.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c
@@ -44,7 +47,7 @@ endif()
 idf_build_get_property(target IDF_TARGET)
 if(target STREQUAL "esp32p4")
     set(chip_requires esp_driver_sdmmc esp_driver_ledc esp_lcd esp_psram esp_hosted
-                      esp_driver_cam esp_driver_isp esp_driver_ppa esp_pm esp_mm
+                      esp_driver_cam esp_driver_isp esp_driver_ppa esp_pm esp_mm mbedtls
                       usb usb_host_cdc_acm usb_host_ch34x_vcp usb_host_cp210x_vcp usb_host_ftdi_vcp)
 else()
     set(chip_requires esp_driver_sdspi)
@@ -52,10 +55,14 @@ endif()
 
 idf_component_register(
     SRCS ${shared} ${board}
-    INCLUDE_DIRS . ui tbeam
+    INCLUDE_DIRS . ui tbeam ${board_include}
     EMBED_TXTFILES ${embed}
     REQUIRES tlink tnb esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_i2s
              ${chip_requires} esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition esp_rom vfs log wear_levelling
              bt esp_hw_support esp_wifi esp_netif esp_event esp_http_server lwip json tjpgd codec2)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${board_def})
+if(CONFIG_KD_BOARD_TDP4)
+    # What the browser's engine does wrong in its own code is its own affair: it is closed, and the rest goes on (p4/webload.c)
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=xt_unhandled_exception")
+endif()

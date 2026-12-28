@@ -20,9 +20,19 @@ endif
 endif
 FF = $(BIN)/fatfs/fatfs/src
 
+# Its web browser. What it fetches and from whom is tested against pretend sites with certificates of their own
+# (web_server.py, which takes Python and openssl), by the mbedTLS that the radio has: ESP-IDF's, not in this repository
+# either. MBED says where it is, or IDF_PATH where ESP-IDF is; without them that test is left out
+MBED ?= $(IDF_PATH)/components/mbedtls/mbedtls
+ifneq ($(wildcard $(MBED)/library/ssl_tls.c),)
+ifneq ($(shell command -v openssl),)
+WEBNET = $(BIN)/test_webnet
+endif
+endif
+
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_photo $(BIN)/test_deep $(BIN)/p4-sim $(CARD)
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_http $(BIN)/p4-sim $(CARD) $(WEBNET)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -66,6 +76,9 @@ test: all
 	$(BIN)/test_pkt
 	$(BIN)/test_pkmemo
 	$(BIN)/test_photo $(BIN)/photo-state.json
+	$(BIN)/test_http
+	@if [ -n "$(WEBNET)" ]; then $(BIN)/test_webnet $(BIN)/webnet; \
+	else echo "webnet: not run (it takes openssl, and ESP-IDF's mbedTLS: IDF_PATH or MBED says where that is)"; fi
 	$(BIN)/test_deep
 	$(BIN)/p4-sim
 	$(BIN)/p4-sim --again
@@ -241,13 +254,35 @@ P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ..
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
 	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c launch.c dmscr.c dmair.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c pkt.c pkmemo.c sats.c satcalc.c tides.c tidecalc.c tvrx.c \
-	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c) \
+	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c webscr.c webtask.c webkeep.c webload.c) \
 	$(DM32SRC) fake_dm32.c ../components/tjpgd/tjpgd.c
-P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1
+P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1 -I../browser/api
 
-$(BIN)/p4-sim: p4_sim_main.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h quad_jpeg.h fake_dm32.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
+# What its web browser fetches. HTTP itself takes nothing but zlib
+WEBHDR = $(wildcard ../main/p4/web*.h ../main/p4/httpc.h ../browser/api/*.h)
+$(BIN)/test_http: test_http.c ../main/p4/httpc.c $(WEBHDR)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror $(filter-out %.h %.inc,$^) -lz -lm -o $@
+	$(CC) $(SIMFLAGS) -I../browser/api -Werror test_http.c ../main/p4/httpc.c -lz -o $@
+# ... and the rest the TLS that the radio has, several connections at a time
+$(BIN)/mbed/%.o: $(MBED)/library/%.c
+	@mkdir -p $(BIN)/mbed
+	$(CC) -O2 -w -DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD -I$(MBED)/include -I$(MBED)/library -c $< -o $@
+$(BIN)/libmbed.a: $(patsubst $(MBED)/library/%.c,$(BIN)/mbed/%.o,$(wildcard $(MBED)/library/*.c))
+	@rm -f $@
+	@$(AR) rcs $@ $^
+$(BIN)/test_webnet: test_webnet.c ../main/p4/webnet.c ../main/p4/webwire.c ../main/p4/httpc.c $(BIN)/libmbed.a $(WEBHDR)
+	$(CC) $(SIMFLAGS) -DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD -I../browser/api -I$(MBED)/include -Werror \
+		$(filter-out %.h,$^) -lz -lpthread -o $@
+
+# (the simulator brings the browser's engine in when the browser is opened, as the P4 does: its own Makefile knows what is to be made)
+WEBENGINE = ../browser/build/host/libweb.so
+.PHONY: engine
+engine:
+	$(MAKE) -C ../browser -s CC="$(firstword $(CC))" all
+$(BIN)/p4-sim: | engine
+$(BIN)/p4-sim: p4_sim_main.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c webnet_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h quad_jpeg.h fake_dm32.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
+	@mkdir -p $(BIN)
+	$(CC) $(P4FLAGS) -Werror $(filter-out %.h %.inc,$^) -lz -lm -ldl -o $@
 
 p4-shots: $(BIN)/p4-sim sdtest
 	mkdir -p $(BIN)/p4-shots

@@ -8,6 +8,7 @@
 //   DM-32          the DM-32UV on the USB socket, as Tropo Pi has it (dmscr.c)
 //   GPS and maps   where you are: its home (home.c), the map, navigation
 //   Tides          high and low water where you are (tides.c)
+//   Web browser    pages from the internet (webscr.c)
 //
 // The start screen here picks one. An app's own tabs have an Apps button at their left that comes back to it, and so
 // does a finger held on the bar at the very top, in any of them: Tropo complete has no button, so that it is unchanged.
@@ -34,11 +35,11 @@ static const ui_tabdef_t maps_tabs[3] = {
 const ui_app_t app_maps = { .name = "GPS and maps", .tabs = maps_tabs, .n = 3, .apps = true };
 
 // ---- The start screen ---------------------------------------------------------------------------------------------
-enum { APP_RADIO, APP_DM32, APP_MAPS, APP_TIDES, APP_ALL, APP_N };
+enum { APP_RADIO, APP_DM32, APP_MAPS, APP_TIDES, APP_WEB, APP_ALL, APP_N };
 enum { L_APP = 1 };
 
-// What an app has to say for itself before it is opened, in a line. hot: it is worth a look
-static void app_line(int i, char *b, size_t n, bool *hot)
+// What an app has to say for itself before it is opened, in a line. hot: it is worth a look. where: there is a line for the place too
+static void app_line(int i, char *b, size_t n, bool *hot, char *where, size_t nw)
 {
 	b[0] = 0;
 	*hot = false;
@@ -73,7 +74,8 @@ static void app_line(int i, char *b, size_t n, bool *hot)
 			snprintf(b, n, "Waiting for a fix");
 		}
 		break;
-	case APP_TIDES: tides_line(b, n, false); break;
+	case APP_TIDES: tides_line(b, n, false, where, nw); break;
+	case APP_WEB: web_line(b, n, hot); break;
 	default: break;
 	}
 }
@@ -81,26 +83,32 @@ static void app_line(int i, char *b, size_t n, bool *hot)
 static void pick_draw(scr_t *s)
 {
 	(void)s;
-	static const char *const name[APP_N] = { "433 radio", "DM-32", "GPS and maps", "Tides", "Tropo complete" };
+	static const char *const name[APP_N] = { "433 radio", "DM-32", "GPS and maps", "Tides", "Web browser", "Tropo complete" };
 	static const char *const what[APP_N] = {
-		"The radio inside: messages, stations, voice, CW, WSPR",
+		"The radio inside the P4",
 		"The DM-32UV on its cable",
-		"Where you are, the map, waypoints, courses, tracks",
-		"High and low water where you are, any day",
+		"Where you are, and the map",
+		"High and low water",
+		"Pages from the internet",
 		"Everything in one, as it was",
 	};
-	static const uint8_t icon[APP_N] = { IC_STATIONS, IC_HANDHELD, IC_MAP, IC_WAVES, IC_HOME };
+	static const uint8_t icon[APP_N] = { IC_STATIONS, IC_HANDHELD, IC_MAP, IC_WAVES, IC_WORLD, IC_HOME };
 	// one under the other; or, sideways, two and two, where there is only room for one line under each name
 	const bool side = ui_wide();
 	const int rows = side ? (APP_N + 1) / 2 : APP_N, gap = 12, y0 = UI_BODY_Y + (side ? 10 : 16), foot = side ? 70 : 140;
 	const int h = (D_H - foot - y0) / rows - gap, tx = UI_SIDE + 108, tw = UI_W - 108 - 56;
-	char b[80];
+	char b[80], where[64];
 	for (int i = 0; i < APP_N; i++) {
 		if (side)
 			ui_pane(i % 2);
 		const int x = UI_SIDE, y = y0 + (side ? i / 2 : i) * (h + gap);
 		bool hot;
-		app_line(i, b, sizeof(b), &hot);
+		where[0] = 0;
+		app_line(i, b, sizeof(b), &hot, side ? NULL : where, sizeof(where));
+		if (side && d_textw(&f24, b) > tw) {	// (a place with a long name: without it)
+			app_line(i, b, sizeof(b), &hot, where, sizeof(where));
+			where[0] = 0;
+		}
 		// as much as there is room for, in the middle of its height
 		const int lines = side ? 0 : (h - 92) / f24.line, need = 44 + (b[0] || side ? 34 : 0) + (side ? 0 : lines * f24.line);
 		int ty = y + (h - need) / 2 - 2;
@@ -113,7 +121,7 @@ static void pick_draw(scr_t *s)
 			ty += 32;
 		}
 		if (!side || !b[0])
-			d_wrap(&f24, tx, ty, tw, what[i], th.dim, side ? 1 : lines, false, true);
+			d_wrap(&f24, tx, ty, tw, where[0] ? where : what[i], th.dim, side ? 1 : lines, false, true);
 		d_icon(IC_NEXT, 32, x + UI_W - 46, y + h / 2 - 16, th.dim);
 		ui_zone(L_APP, i, x, y, UI_W, h, 0);
 	}
@@ -141,6 +149,7 @@ static void pick_tap(scr_t *s, int id, int arg)
 	case APP_DM32: ui_app(&app_dm32); break;
 	case APP_MAPS: ui_app(&app_maps); break;
 	case APP_TIDES: ui_app(&app_tides); break;
+	case APP_WEB: ui_app(&app_web); break;
 	default: ui_app(ui_app_complete()); break;
 	}
 }

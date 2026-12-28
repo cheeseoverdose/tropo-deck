@@ -1,0 +1,9 @@
+#define WT_BRANCHPATH "tropo"
+#define WT_REVID "0"
+#define WT_COMPILEDATE "0"
+#define WT_ROOT ""
+#define WT_HOSTNAME ""
+#define USERNAME ""
+#define GECOS ""
+#define WT_NO_SVN 1
+#define WT_MODIFIED 0

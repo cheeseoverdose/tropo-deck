@@ -2055,7 +2055,7 @@ bars:
 	if (banner.on)
 		draw_banner();
 	if (toast[0])
-		draw_toast(bottom);
+		draw_toast(bottom - s->low);
 	if (sheet.kind)
 		draw_sheet();
 	d_noclip();

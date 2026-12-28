@@ -2007,6 +2007,7 @@ static void map_tick(scr_t *s)
 static void map_show(scr_t *s)
 {
 	(void)s;
+	web_make_room();		// (its squares take up to 12 MB)
 	mode = F_NONE;
 	fg[0].on = fg[1].on = false;
 	down_arrows = 0;

@@ -122,6 +122,7 @@ sea-floor map against a made-up coast, and the names printed on a made-up map) o
 | `components/tjpgd/` | ChaN's TJpgDec, which decodes the aerial photo tiles |
 | `components/codec2/` | David Rowe's Codec2, the speech codec of the voice memos, unchanged (its `README.md` says from where; LGPL 2.1) |
 | `components_p4/` | Espressif's ESP-Hosted, for the T-Display P4's Wi-Fi and Bluetooth chip (its `README.md` says from where; Apache-2.0) |
+| `browser/` | the T-Display P4's web browser: NetSurf, its libraries and what ties them to the P4, a program of its own (its `README.md` says from where and what was changed; GPL 2) |
 | `tools/mappack/` | the map pack builder |
 | `tools/p4assets/` | makes the T-Display P4's letters and icons |
 | `tools/tides.py` | works the waves of each port's tide out of LINZ's tide tables |
@@ -134,3 +135,5 @@ T-Display P4 contains it. The P4's has Espressif's ESP-Hosted (`components_p4/`)
 camera (`main/p4/hi8561_init.inc`, `main/p4/ov2710_init.inc`) and the numbers for the camera's colors
 (`main/p4/camtune.c`) in it as well, all Apache-2.0. Its tides (`main/p4/tidedata.inc`) contain data sourced from Toitū Te
 Whenua Land Information New Zealand's tide tables and Nautical Almanac, licensed for reuse under CC BY 4.0 and worked up.
+The P4's image also carries a second program beside the firmware, the web browser's engine in `browser/`, which is under the
+GNU GPL 2 (`browser/COPYING`): its whole source is there.

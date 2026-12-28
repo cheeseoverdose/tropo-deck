@@ -78,6 +78,9 @@ ICONS = [
     ("wifi1", "wifi-1"), ("wifi2", "wifi-2"),
     # the tides
     ("calendar", "calendar"), ("rise", "arrow-up"), ("fall", "arrow-down"),
+    # the web browser
+    ("world", "world"), ("bookmark", "bookmark"), ("unlocked", "lock-open"), ("history", "history"), ("textsize", "text-size"),
+    ("newtab", "external-link"), ("keyshide", "keyboard-hide"), ("blocked", "ban"),
 ]
 ICON_SIZES = (32, 48, 64)
 

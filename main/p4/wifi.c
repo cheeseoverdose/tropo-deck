@@ -664,7 +664,7 @@ static void station_draw(const net_view_t *v)
 	ui_space(14);
 	ui_row(W_SELF, 0, &(row_t){ .icon = IC_REFRESH, .label = "Join by itself", .sub = "The networks kept here, whenever it finds one",
 				    .flags = (uint16_t)(R_SWITCH | (net_by_itself() ? R_ON : 0)) });
-	ui_note("For the web browser, which is still to come, and for the time when the GPS can't see the sky. The Wi-Fi chip is 2.4 GHz only: a network that is only on "
+	ui_note("For the web browser, and for the time when the GPS can't see the sky. The Wi-Fi chip is 2.4 GHz only: a network that is only on "
 		"5 GHz isn't seen. With the screen off and nothing using it, it goes off after five minutes, and on again with the screen.");
 }
 
@@ -684,7 +684,7 @@ static void wf_draw(scr_t *s)
 		phone_hotspot(&v);
 	} else {
 		ui_space(6);
-		ui_note("Wi-Fi: the P4 joins a network that is there already, at home or your phone's, for the web browser that is still to come.");
+		ui_note("Wi-Fi: the P4 joins a network that is there already, at home or your phone's, for the web browser.");
 		ui_note("Hotspot: the P4 makes a network of its own, which your phone joins for the phone app: files, messages, CW and the WSPR beacon.");
 		ui_note("One at a time. Off takes no power.");
 	}

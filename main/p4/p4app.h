@@ -68,7 +68,12 @@ extern scr_t scr_radio_home, scr_gps_home;			// the homes of the 433 radio's app
 // socket, and where you are. The start screen picks one; from any of them it is a touch, or a hold on the top bar, away
 void apps_start(void);			// once the screens have started: the start screen, and the ways back to it
 void apps_open(void);			// to the start screen
-extern const ui_app_t app_radio, app_maps, app_dm32, app_tides, app_picker;
+extern const ui_app_t app_radio, app_maps, app_dm32, app_tides, app_web, app_picker;
+// The web browser's (webscr.c)
+extern scr_t scr_web;
+void web_poll(void);			// from the main loop
+void web_make_room(void);		// before much memory is asked for: what the browser has of it is given back, if it isn't up. Waits for that
+void web_line(char *b, size_t n, bool *hot);	// what the start screen says of it
 // The DM-32UV's (dmscr.c)
 bool dm32_app_up(void);			// its app is the one that is up
 bool dm32_app_linked(void);		// the USB port and the link are on: its app is up, or they are left on
@@ -77,7 +82,8 @@ void dm32_app_boot(void);		// once the screens have started: the port and the li
 void dm32_app_line(char *b, size_t n, bool *hot);	// what the start screen says of it, "" with the port off
 extern scr_t scr_tides, scr_tide_days, scr_tide_places;	// the tides' three tabs (tides.c)
 void scr_tides_open(void);
-void tides_line(char *b, size_t n, bool brief);	// what comes next, for a button: "High at 14:32, Whitianga"; brief: "High 14:32"
+void tides_line(char *b, size_t n, bool brief, char *where, size_t nw);	// what comes next, for a button: "High at 14:32, Whitianga"; brief: "High 14:32".
+					// where isn't NULL: the place goes there, or nothing where there isn't one
 void dm32_app_poll(void);		// from the main loop
 // The radio is on: switched on in Settings, and not held off for a DM-32UV on its cable (dmscr.c). What to say if not
 static inline bool p4_radio_on(void) { return S.radio_on && !radio_parked(); }

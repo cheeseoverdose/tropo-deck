@@ -1,0 +1,16 @@
+<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Boxes</title><style>
+body{font-family:sans-serif;margin:16px}
+.a input{display:block;width:100%;box-sizing:border-box;margin:6px 0 16px;padding:10px;font-size:16px}
+.a input[type=checkbox]{display:inline;width:auto}
+.b input{display:inline;width:auto}
+.c input{width:auto}
+.d input{display:block}
+.e input{width:30px;height:30px}
+</style>
+<p class=a><label><input type=checkbox> a: inline, width auto, padding 10</label></p>
+<p class=b><label><input type=checkbox checked> b: inline, width auto</label></p>
+<p class=c><label><input type=checkbox> c: width auto</label></p>
+<p class=d><label><input type=checkbox> d: block</label></p>
+<p class=e><label><input type=checkbox checked> e: 30 x 30</label></p>
+<p><label><input type=checkbox> f: as it is</label> <label><input type=radio name=r checked> one</label> <label><input type=radio name=r> two</label></p>
+</html>

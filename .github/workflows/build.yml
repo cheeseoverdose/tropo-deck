@@ -4,9 +4,10 @@
 #
 # Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, the map reader, the inbox,
 # voice memos, everything that takes bytes from outside given wrong ones by the thousand, the T-Display P4's
-# screens worked with a finger, and its card handling under the firmware's own file system code against cards of 32 GB
-# to 2 TB made by other programs) and the T-Beam's screens driven through on the computer, all of it a second time under
-# the compiler's checks for misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with
+# screens worked with a finger, its web browser against pretend sites, and its card handling under the firmware's own file
+# system code against cards of 32 GB to 2 TB made by other programs) and the T-Beam's screens driven through on the
+# computer, all of it a second time under the compiler's checks for misused memory and undefined behavior, as is the
+# program that reads the browser's pages, by itself; then the firmware for each board with ESP-IDF, with
 # no compiler warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts,
 # their offsets (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of
 # your own (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too,
@@ -33,25 +34,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The T-Display P4's card is tested under the file system code of the ESP-IDF the firmware is built with (the
-      # release named for the firmware job below), on cards that the programs a computer uses format, fill and check
-      - name: For the card test, ESP-IDF's FatFs and a computer's own card tools
+      # release named for the firmware job below), on cards that the programs a computer uses format, fill and check; and
+      # what its browser fetches, by the TLS of the same release
+      - name: For the card test, ESP-IDF's FatFs and a computer's own card tools; for the browser's, its mbedTLS
         run: |
           git clone --depth 1 --branch v5.5.7 --filter=blob:none --sparse https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/esp-idf"
-          git -C "$RUNNER_TEMP/esp-idf" sparse-checkout set components/fatfs
+          git -C "$RUNNER_TEMP/esp-idf" sparse-checkout set components/fatfs components/mbedtls
+          git -C "$RUNNER_TEMP/esp-idf" submodule update --init --depth 1 components/mbedtls/mbedtls
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends exfatprogs exfat-fuse dosfstools mtools gdisk e2fsprogs
           echo "FATFS=$RUNNER_TEMP/esp-idf/components/fatfs" >> "$GITHUB_ENV"
+          echo "MBED=$RUNNER_TEMP/esp-idf/components/mbedtls/mbedtls" >> "$GITHUB_ENV"
       - name: The link, the soft modem, the map reader, the inbox, voice memos, wrong bytes, the T-Display P4's screens and card
         run: |
           make -C host -j"$(nproc)" test 2>&1 | tee "$RUNNER_TEMP/host.log"
-          # (the card test leaves itself out where it hasn't what it needs. Here it has)
-          ! grep -q "^card: not run" "$RUNNER_TEMP/host.log"
+          # (these two leave themselves out where they haven't what they need. Here they have)
+          ! grep -q "^card: not run\|^webnet: not run" "$RUNNER_TEMP/host.log"
       - name: The T-Beam's screens, every button press of host/tb_sim_main.c
         run: |
           make -C host build/tbeam-sim
           cd host && ./build/tbeam-sim > /dev/null
       - name: All of that again under the checks for misused memory and undefined behavior
         run: make -C host -j"$(nproc)" san
+
+  browser:
+    name: The web browser's engine
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Its pages, and what is meant to break it
+        run: make -C browser -s -j"$(nproc)" test
+      - name: The same under the checks for misused memory and undefined behavior, with storms of random taps
+        run: make -C browser -s -j"$(nproc)" san-test
 
   mapbuilder:
     name: Map builder (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -80,7 +94,7 @@ jobs:
 
   firmware:
     name: Firmware (${{ matrix.name }})
-    needs: host
+    needs: [host, browser]
     runs-on: ubuntu-24.04
     # The ESP-IDF release the firmware is built and tested with (README.md, Build it)
     container: espressif/idf:v5.5.7
@@ -124,6 +138,8 @@ jobs:
           cp ${{ matrix.dir }}/merged-binary.bin out/${{ matrix.image }}.bin
           cp ${{ matrix.dir }}/bootloader/bootloader.bin ${{ matrix.dir }}/partition_table/partition-table.bin \
              ${{ matrix.dir }}/tropo_deck.bin ${{ matrix.dir }}/flasher_args.json out/
+          # (the T-Display P4's web browser is a program of its own)
+          if [ -f ${{ matrix.dir }}/browser/web.bin ]; then cp ${{ matrix.dir }}/browser/web.bin out/; fi
           cd out
           sha256sum *.bin > SHA256SUMS
           {

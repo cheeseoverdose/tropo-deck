@@ -372,7 +372,7 @@ static void app_note(int i, char *b, size_t n, bool *hot)
 			fmt_freq_mhz(b, (int)n, S.freq_hz);
 		}
 		break;
-	case A_TIDES: tides_line(b, n, true); break;
+	case A_TIDES: tides_line(b, n, true, NULL, 0); break;
 	default: break;
 	}
 }
@@ -745,6 +745,7 @@ void p4_poll(void)
 	photos_poll();
 	card_poll();
 	net_poll();
+	web_poll();
 	cw_poll();
 	kestrel_poll();
 	voice_ui_poll();

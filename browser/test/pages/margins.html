@@ -1,0 +1,57 @@
+<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Margins</title><style>body{margin:0;font:14px/20px sans-serif;color:rgba(0,0,0,.01)}*{border-color:#c00}.c{height:200px;overflow:hidden;background:#fff;position:relative;border-bottom:2px solid #000}p{background:#9cf}h2{background:#9c9;font-size:20px;line-height:26px}.x{background:#fea}.y{background:#cfc}.p{padding:10px}.b{border:3px solid #c00}li{background:#fcf}td{padding:0}table{border-spacing:0}dt,dd{background:#ccf}ul{list-style:none}</style><div class=c><div class=x><p>a</p></div><p>b</p></div>
+<div class=c><div class="x p"><p>a</p></div><p>b</p></div>
+<div class=c><div class="x b"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="padding-bottom:10px"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="padding-top:10px"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="border-bottom:4px solid red"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="border-top:4px solid red"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="height:60px"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="min-height:60px"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="min-height:10px"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="max-height:10px"><p>a</p></div><p>b</p></div>
+<div class=c><div class="x p"><p style="margin-bottom:-5px">a</p></div><p>b</p></div>
+<div class=c><div class=x style="overflow:hidden"><p>a</p></div><p>b</p></div>
+<div class=c><div class="x p"><div class=y><p>a</p></div></div><p>b</p></div>
+<div class=c><div class=x>text<p>a</p></div><p>b</p></div>
+<div class=c><div class="x p">text<p>a</p></div><p>b</p></div>
+<div class=c><div class=x><p>a</p>text</div><p>b</p></div>
+<div class=c><p>a</p><div style="border-bottom:4px solid red;margin:20px 0"></div><p>b</p></div>
+<div class=c><p>a</p><hr><p>b</p></div>
+<div class=c><p>a</p><div style="height:20px;background:#fc0"></div><p>b</p></div>
+<div class=c><p>a</p><div class=x style="margin:30px 0"></div><p>b</p></div>
+<div class=c><p>a</p><div class="x p" style="margin:30px 0"></div><p>b</p></div>
+<div class=c><div class="x p"><p></p></div><p>b</p></div>
+<div class=c><div class=x><p></p><p></p></div><p>b</p></div>
+<div class=c><div class="x b"><p></p>a<p></p></div><p>b</p></div>
+<div class=c><ul><li>one<ul><li>two</li></ul></li><li>three</li></ul><p>b</p></div>
+<div class=c><div class="x p"><ul><li>one</li><li>two</li></ul></div><p>b</p></div>
+<div class=c><div class=x style="height:50px"><div class=y style="margin:12px 0">a</div></div><p>b</p></div>
+<div class=c><div class=x style="height:50px">text<p>b</p></div><p>b</p></div>
+<div class=c><img src="pics/a.png" width=60 height=30 style="display:block;margin:0 auto 24px"><h2>b</h2></div>
+<div class=c><img src="pics/a.png" width=60 height=30 style="display:block;margin:0 auto 24px;height:auto"><h2>b</h2></div>
+<div class=c><p>a</p><img src="pics/a.png" width=60 height=30 style="display:block"><p style="margin-top:40px">b</p></div>
+<div class=c><div class="x p"><img src="pics/a.png" width=60 height=30 style="display:block;margin:10px 0 24px"></div><p>b</p></div>
+<div class=c><div class="x p"><div style="float:left;width:30px;height:40px;background:red"></div><p>a</p></div><p>b</p></div>
+<div class=c><div class="x p"><p>a</p><div style="position:absolute;margin-bottom:50px">z</div></div><p>b</p></div>
+<div class=c><div class="x p"><p>a</p><div style="clear:both"></div></div><p>b</p></div>
+<div class=c><div class=x><p>a</p><div style="clear:both"></div></div><p>b</p></div>
+<div class=c><div class="x p"><table class=y style="margin:10px 0"><tr><td>a</table></div><p>b</p></div>
+<div class=c><div class="x p"><div style="display:flex;margin:10px 0" class=y><p>a</p></div></div><p>b</p></div>
+<div class=c><div class="x p" style="display:flex"><div class=y><p>a</p></div></div><p>b</p></div>
+<div class=c><div style="display:grid;gap:10px" class=x><div class="y p"><p>a</p></div><div class=y><p>a</p></div></div><p>b</p></div>
+<div class=c><div class="x p" style="margin-bottom:-10px"><p>a</p></div><p>b</p></div>
+<div class=c><div class=x style="margin-top:-6px"><p style="margin-top:-8px">a</p></div><p>b</p></div>
+<div class=c><p>a</p><div class=x style="margin-top:-6px"><p style="margin-top:30px">a</p></div><p>b</p></div>
+<div class=c><blockquote class=x><p>a</p><p>b</p></blockquote><p>b</p></div>
+<div class=c><dl class=x><dt>a<dd>b<dt>a<dd>b</dl><p>b</p></div>
+<div class=c><div class="x p"><h2>a</h2><p>a</p><p>b</p></div><div class="x p"><h2>a</h2><p>b</p></div></div>
+<div class=c><fieldset class=x><legend>a</legend><p>b</p></fieldset><p>b</p></div>
+<div class=c><div class=x><div class=y><div class="x p"><p>a</p></div></div></div><p>b</p></div>
+<div class=c><div class="x p"><div class=y><div><p>a</p></div></div></div><p>b</p></div>
+<div class=c><div class="x p" style="height:100px"><div class=y style="height:50%"><p>a</p></div><p>b</p></div><p>b</p></div>
+<div class=c><form class="x p"><p>a</p><input style="display:block;margin:10px 0 20px;height:24px;box-sizing:border-box"></form><p>b</p></div>
+<div class=c><div class="x p"><button style="display:block;margin:10px 0;height:24px">a</button></div><p>b</p></div>
+<div class=c><div class="x p"><pre>a</pre></div><p>b</p></div>
+<div class=c><table class=x><tr><td class=y><p>a</p><p>b</p></td></tr></table><p>b</p></div>
+<div class=c><div class=x style="display:inline-block"><p>a</p></div><p>b</p></div>
+<div class=c><section class=x><article class="y p"><p>a</p></article><article class="y p"><p>a</p></article></section><p>b</p></div>

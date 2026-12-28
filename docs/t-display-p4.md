@@ -62,7 +62,7 @@ flashing mode. Unplug the USB, turn the battery switch off, press Reset, wait a 
 
 ## The apps
 
-It starts on a screen with five of them:
+It starts on a screen with six of them:
 
 | App | What it is | Its tabs |
 |---|---|---|
@@ -70,6 +70,7 @@ It starts on a screen with five of them:
 | **DM-32** | a DM-32UV on the USB socket, through its programming cable | **Radio**, **Messages**, **Pictures**, **GPS**, **More**: see **The DM-32 app**, below |
 | **GPS and maps** | where you are | **GPS** (your position, mark it, waypoints, courses, the trip, the map's layers, the tides, the camera and photos, the weather), **Map**, **Navigate** |
 | **Tides** | high and low water where you are, today and on any other day | **Tides**, **Days**, **Places**: see **The tides**, below |
+| **Web browser** | pages from the internet, over Wi-Fi | none: its own buttons, at the foot of the page. See **The web browser**, below |
 | **Tropo complete** | everything in one, as it was before there were apps | **Home**, **Map**, **Nav**, **Messages**, **Stations** |
 
 The apps are made of the same screens as Tropo complete where it has them, under tabs of their own: a message is the same
@@ -363,8 +364,8 @@ speaker; start with the volume low.
 The Wi-Fi sign at the top of the start screen, or Settings > **Wi-Fi and hotspot**. One of three, at the top of the page:
 
 - **Off.** It takes no power.
-- **Wi-Fi**: the P4 joins a network that is there already, at home or your phone's own hotspot, for the web browser
-  (still to come). Pick it from the list and type its password once; the P4 keeps eight networks and goes back to one by
+- **Wi-Fi**: the P4 joins a network that is there already, at home or your phone's own hotspot, for the web browser.
+  Pick it from the list and type its password once; the P4 keeps eight networks and goes back to one by
   itself whenever it finds it (**Join by itself** turns that off), also after it has been switched off. It then has the
   time from the internet too, for when the GPS can't see the sky. A network whose password wasn't taken isn't tried
   again until you ask, and one you left stays left.
@@ -397,6 +398,48 @@ socket on top marked C6 UART, and LilyGO's helper firmware in the P4 for a momen
   there tries the chip again.
 - With neither Wi-Fi nor the Kestrel on, the chip is off. If it stops answering, the radio carries on without it and
   starts it afresh the next time one of them is wanted.
+
+## The web browser
+
+It wants a network: **Wi-Fi**, above. Touch the bar at the top and type an address, or what you are looking for
+(DuckDuckGo looks for it; Settings has Mojeek and Wikipedia too). Pages come out as they do on a phone, laid out for the
+P4's own width, upright or sideways. Two fingers apart or together make everything bigger or smaller, for every page
+until you change it back.
+
+- **The buttons at the foot**: back, forward, bookmarks and history, tabs, the menu, and the apps. They and the address go
+  away as you read down a page, and come back when you go up a little. Sideways they are all in the one bar at the top.
+- **Tabs**: up to twelve. One page is in memory at a time: another tab's is fetched again when you go to it, and is where
+  you left it. **Hold a finger on a link** to open it in a new tab, bookmark it or download it.
+- **Files** go in the `inbox` folder on the card, or in the P4 itself without one, with what came over the radio: the phone
+  app has them, and so has a computer with the card in it. A photo is among the P4's own photos too.
+- **Forms** work: the keyboard comes up, lists open as a page of their own. With LilyGO's keyboard you type straight into
+  the page; the arrows and space move it, Tab goes from button to button, Ctrl and L is the address, Ctrl and T a new tab,
+  Ctrl and F finds words on it.
+- Leave the browser and come back, and it is as it was. After a minute and a half its memory is given back to the rest,
+  and the page is fetched again when you return.
+
+**Pop-ups.** What comes up over a page and covers it, to ask for your e-mail address or whether you agree to be watched,
+isn't shown. A strip says how many were blocked, and **Show** brings them up when you want them after all. The switch is in
+the browser's settings (the menu, **Settings**), and so are the ones for advertisements and trackers, which aren't fetched
+at all, and for pictures.
+
+**What it does to be safe:**
+
+- It runs no scripts. That is where most of what is wrong with browsers is, and most of what watches you. It is also what
+  some sites can't do without: ones that are really programs (maps, banks, chats, webmail) won't work here. News,
+  Wikipedia, forums, weather, club and shop pages mostly do.
+- Everything goes by HTTPS wherever the site can, tried first even where the address says otherwise, and the site's
+  certificate is checked against the same list of authorities other browsers have. The lock beside the address says so,
+  **Not private** warns when it isn't, and touching either says who vouches for it. A certificate that is wrong stops the
+  page; you can open it all the same, once, after a warning. It is there for a router or a camera of your own.
+- A page from outside gets nothing from your own network, so it can't try your router's password.
+- Sites know you by their cookies. Those are gone when the browser closes, unless you turn on **Stay signed in**. **Forget
+  everything** is under it.
+- What reads the page is a program of its own, with no way to the network, the card or the radio but through the P4's own
+  code (`browser/README.md`). If a page upsets it, only it is closed, and it says so; the radio goes on.
+
+A very long page stops short when the memory for it is used up, and says that it did. Letters that the P4 has none for
+(Chinese and Japanese among them) are shown as boxes. Video and sound aren't played.
 
 ## The DM-32 app
 
@@ -667,6 +710,16 @@ chip inside; FM voice and SSTV both ways can be with a DM-32UV on the USB socket
   `tools/tides.py` works them back out of its tables, by fitting them to the times and heights of some 4,000 highs and lows
   a port. `host/test_tides.c` holds the result against 3,255 of those (0.9 minutes and 3.2 cm off, rms), and against LINZ's
   table for a month of 2028 at Tauranga that wasn't used (within 3 minutes and 8 cm).
+- The web browser: the program that reads and draws pages is NetSurf, changed for this screen and memory, built by itself
+  (`browser/`, GPL 2) and kept in a partition of its own. `webload.c` reads it into memory when the browser is opened and puts
+  it where a program may be run from; `webtask.c` is the task it runs in, on the second core, with a stack and memory of its
+  own, and catches it when it falls. It draws the page in strips of 64 rows, those that are seen first, so that moving a page
+  is only copying. `webscr.c` has the pages and buttons, `webkeep.c` the bookmarks, history and settings. All that is
+  fetched goes through `webnet.c` (what may be fetched, four at a time, HTTPS before HTTP), `webwire.c` (one connection, its
+  TLS and the look at its certificate, by ESP-IDF's mbedTLS) and `httpc.c` (HTTP itself). `host/test_http.c` gives that last
+  one answers cut at every byte and spoilt at random; `host/test_webnet.c` speaks to pretend sites on the same computer with
+  good, old, forged and mislabelled certificates (`host/web_server.py`), under the thread checker too. In the simulator the
+  real engine reads pages from a pretend web (`host/webnet_host.c`), or from files of your own (`WEBMAP=`).
 - The DM-32UV: `main/dm32_link.c` is the radio's debug link from the computer's side (Tropo's
   `docs/spec/debuglink.md`): a request in a frame, and the wait for its answer, one at a time. `main/dm32.c` is the
   cable's one owner, as Tropo Pi's `pi/radio_link.py` is: it finds the radio, keeps asking it how it is, and does what

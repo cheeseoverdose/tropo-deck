@@ -6,6 +6,7 @@
 // is shown above it), or as soon as another finger goes down, so two thumbs can be quick. A tap in the text puts the
 // cursor there. Held sideways the keyboard is as wide and lower, with the figures in a block of their own at its right.
 // With LilyGO's keyboard board on there is none on the screen, and all of the text is in view.
+// The keyboard is there by itself too, for a page that has something of its own to be typed into (the web browser's).
 #include "ui.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -40,6 +41,7 @@ static int nkey;
 static struct { int key; bool on, spent; uint32_t t0, rep; } kf[HW_FINGERS];
 static int16_t px[TXT + 2], py[TXT + 2];
 static int first;			// the line of the text that is at the top of the field
+static void (*typed_)(int c);		// the keyboard is there by itself: what is typed goes there
 
 static bool places(void)		// true: they have changed
 {
@@ -222,8 +224,17 @@ static void type(uint8_t c)
 		shift_ms = hw_ms();
 		return;
 	case KEY_SYM: sym = !sym; return;
-	case KEY_DONE: finish(); return;
+	case KEY_DONE:
+		if (typed_)
+			typed_('\n');
+		else
+			finish();
+		return;
 	case KEY_ERASE:
+		if (typed_) {
+			typed_(8);
+			return;
+		}
 		if (cur > 0) {
 			memmove(txt + cur - 1, txt + cur, (size_t)(n - cur + 1));
 			cur--;
@@ -231,6 +242,13 @@ static void type(uint8_t c)
 		auto_shift();
 		return;
 	default: break;
+	}
+	if (typed_) {
+		if (c == ' ')
+			sym = false;
+		shift = 0;
+		typed_(c);
+		return;
 	}
 	if (n >= max) {
 		hw_buzz(30);
@@ -323,27 +341,14 @@ static bool ed_key(scr_t *s, const hw_key_t *k)
 	return true;
 }
 
-static bool ed_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
+// A finger on the keys. False: it isn't any concern of theirs
+static bool on_keys(int f, int ev, int x, int y, uint32_t ms)
 {
-	(void)s;
 	if (ev == TOUCH_DOWN) {
-		if (y < at.ky - 10) {	// in the text: the cursor goes to the letter nearest
-			int line = (y - at.y - 14) / f34.line + first, best = -1, bd = 1 << 30, n = (int)strlen(txt);
-			for (int i = 0; i <= n; i++) {
-				int d = abs(px[i] - (x - at.x - 18)) + (abs(py[i] - line) << 12);
-				if (d < bd) {
-					bd = d;
-					best = i;
-				}
-			}
-			cur = best < 0 ? n : best;
-			ui_dirty();
-			return false;
-		}
 		for (int k = 0; k < HW_FINGERS; k++)
 			if (k != f)
 				commit(k);
-		if (!ui_shown(&ed))	// that was Done
+		if (!typed_ && !ui_shown(&ed))	// that was Done
 			return false;
 		kf[f].on = true;
 		kf[f].spent = false;
@@ -361,16 +366,37 @@ static bool ed_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
 		}
 		return true;
 	}
-	if (ui_top() == &ed)
+	if (typed_ || ui_top() == &ed)
 		commit(f);
 	kf[f].on = false;
 	ui_dirty();
 	return true;
 }
 
-static void ed_tick(scr_t *s)
+static bool ed_touch(scr_t *s, int f, int ev, int x, int y, uint32_t ms)
 {
 	(void)s;
+	if (ev == TOUCH_DOWN) {
+		if (y < at.ky - 10) {	// in the text: the cursor goes to the letter nearest
+			int line = (y - at.y - 14) / f34.line + first, best = -1, bd = 1 << 30, n = (int)strlen(txt);
+			for (int i = 0; i <= n; i++) {
+				int d = abs(px[i] - (x - at.x - 18)) + (abs(py[i] - line) << 12);
+				if (d < bd) {
+					bd = d;
+					best = i;
+				}
+			}
+			cur = best < 0 ? n : best;
+			ui_dirty();
+			return false;
+		}
+		return on_keys(f, ev, x, y, ms);
+	}
+	return on_keys(f, ev, x, y, ms);
+}
+
+static void keys_tick(void)
+{
 	uint32_t now = hw_ms();
 	if (at.real != hw_kb_there()) {		// put on, or pulled off, in the middle of it
 		memset(kf, 0, sizeof(kf));
@@ -388,12 +414,20 @@ static void ed_tick(scr_t *s)
 			ui_dirty();
 		}
 	}
+}
+
+static void ed_tick(scr_t *s)
+{
+	(void)s;
 	static uint32_t blink;
-	if (now / 530u != blink) {
-		blink = now / 530u;
+	keys_tick();
+	if (hw_ms() / 530u != blink) {
+		blink = hw_ms() / 530u;
 		ui_dirty();
 	}
 }
+
+static void draw_keys(void);
 
 static void ed_draw(scr_t *s)
 {
@@ -438,7 +472,11 @@ static void ed_draw(scr_t *s)
 	} else if (n >= max - 20) {
 		d_plate(&f24, at.x + at.w - 26 - d_textw(&f24, b), at.y + fh - 20, b, n >= max ? th.warn : th.dim, th.card);
 	}
-	// the keyboard
+	draw_keys();
+}
+
+static void draw_keys(void)
+{
 	if (!at.real) {
 		d_fill(0, at.ky, D_W, D_H - at.ky, th.panel);
 		d_fill(0, at.ky, D_W, 2, th.line);
@@ -489,11 +527,39 @@ static void ed_draw(scr_t *s)
 static void ed_show(scr_t *s)
 {
 	(void)s;
+	typed_ = NULL;
 	memset(kf, 0, sizeof(kf));
 	at.way = -1;
 	first = 0;
 	put_keys();
 }
+
+// ---- The keyboard by itself -----------------------------------------------------------------------------------------
+void ui_keys_up(const char *done, void (*typed)(int c))
+{
+	snprintf(done_word, sizeof(done_word), "%s", done);
+	mode = ED_PLAIN;
+	sym = lock = false;
+	shift = 0;
+	typed_ = typed;
+	memset(kf, 0, sizeof(kf));
+	at.way = -1;
+	put_keys();
+}
+int ui_keys_top(void)
+{
+	if (at.way != d_way || at.real != hw_kb_there())
+		put_keys();
+	return at.real ? D_H : at.ky;
+}
+void ui_keys_draw(void)
+{
+	if (ui_keys_top() < D_H)
+		draw_keys();
+}
+bool ui_keys_touch(int finger, int ev, int x, int y, uint32_t ms) { return on_keys(finger, ev, x, y, ms); }
+void ui_keys_tick(void) { keys_tick(); }
+
 #ifndef ESP_PLATFORM
 bool ui_find_key(int c, int *x, int *y)	// c: a letter, a figure or a mark, 8 to erase, 14 for the shift, 15 for the marks, '\n' for the last one
 {
@@ -502,7 +568,7 @@ bool ui_find_key(int c, int *x, int *y)	// c: a letter, a figure or a mark, 8 to
 		if (keys[i].c == k) {
 			*x = keys[i].x + keys[i].w / 2;
 			*y = keys[i].y + at.kh / 2;
-			return ui_top() == &ed;
+			return typed_ || ui_top() == &ed;
 		}
 	return false;
 }

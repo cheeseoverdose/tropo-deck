@@ -76,6 +76,7 @@ void d_tint(int x, int y, int w, int h, uint16_t c, int a);	// c over what is th
 // light on dark, its lines and names bright on black; and one that is light on dark already stays that way, as bright
 enum { RED_PHOTO, RED_PAPER, RED_DARK };
 void d_redden(int x, int y, int w, int h, int what);
+void d_redden_dots(uint16_t *px, int n, int what);	// ... in a picture that isn't the screen's
 void d_round(int x, int y, int w, int h, int r, uint16_t c);	// a box with round corners, filled
 void d_round_tint(int x, int y, int w, int h, int r, uint16_t c, int a);
 void d_frame(int x, int y, int w, int h, int r, int t, uint16_t c);	// its outline, t thick

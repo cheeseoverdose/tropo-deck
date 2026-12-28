@@ -1,0 +1,3 @@
+/* What the browser itself wants of every page, whatever the page says.
+   Many pages stop themselves from being moved until a script of theirs lets go again */
+html, body { overflow-y: visible !important; }

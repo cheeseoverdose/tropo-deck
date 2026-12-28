@@ -1041,9 +1041,10 @@ void scr_photo_for(const char *to)
 }
 
 // ---- Behind every screen ---------------------------------------------------------------------------------------------
-// The map's tiles and the 3D sea floor make room for the camera: they are read again when they are looked at. False: in a moment
+// The map's tiles, the 3D sea floor and the browser make room for the camera: they are read again when they are looked at. False: in a moment
 static bool make_room(void)
 {
+	web_make_room();
 	tc_trim();
 	deep_close();
 	return deep_state() != DEEP_ON && deep_state() != DEEP_OPENING;

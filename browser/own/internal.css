@@ -1,0 +1,21 @@
+/* What the browser says itself: that a page can't be had, or that a site asks for a name and a password (own/, MIT) */
+html, body { margin: 0; padding: 0; }
+body { font: 16px/1.5 sans-serif; margin: 28px 20px; color: #1b1b1b; background: #fff; }
+h1 { font-size: 24px; line-height: 1.25; margin: 0 0 12px; }
+p { margin: 0 0 12px; overflow-wrap: anywhere; }
+.where { color: #5a5a5a; font-size: 14px; }
+table, tbody, tr, th, td { display: block; padding: 0; margin: 0; text-align: left; font-weight: normal; }
+th { margin-top: 12px; }
+input[type=text], input[type=password] { display: block; box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid #8a8a8a; border-radius: 8px;
+	font-size: 16px; background: #fff; color: #1b1b1b; }
+#buttons { margin-top: 20px; }
+a.button, input[type=submit] { display: inline-block; padding: 12px 20px; margin: 0 8px 8px 0; border: 1px solid #005ca4; border-radius: 8px; background: #005ca4;
+	color: #fff; font-size: 16px; line-height: 1.25; text-decoration: none; }
+input#cancel { background: #fff; color: #005ca4; }
+@media (prefers-color-scheme: dark) {
+	body { color: #ececec; background: #121212; }
+	.where { color: #a8a8a8; }
+	input[type=text], input[type=password] { background: #1e1e1e; color: #ececec; border-color: #7a7a7a; }
+	a.button, input[type=submit] { background: #4da3ff; border-color: #4da3ff; color: #06121f; }
+	input#cancel { background: #121212; color: #4da3ff; }
+}

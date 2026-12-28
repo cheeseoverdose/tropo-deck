@@ -16,3 +16,8 @@ if("${IDF_TARGET}" STREQUAL "esp32p4")
 endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(tropo_deck)
+if("${IDF_TARGET}" STREQUAL "esp32p4")
+    # The web browser's engine is a program of its own, under another license: made with this one, and flashed with it into
+    # a partition of its own (browser/README.md)
+    include(${CMAKE_CURRENT_LIST_DIR}/browser/browser.cmake)
+endif()

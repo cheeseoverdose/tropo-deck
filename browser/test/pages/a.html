@@ -1,0 +1,20 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Controls</title><style>
+body{margin:8px} nav{background:#eef;padding:6px} nav ul{list-style:none;margin:0;padding:0} .top>li{display:inline-block;position:relative;padding:6px 10px;background:#cde}
+.top li ul{display:none;position:absolute;left:0;top:100%;background:#fff;border:1px solid #888;z-index:5;width:140px} .top li:hover ul{display:block}
+#burger{display:none} .menu{display:none;background:#ffd;padding:8px} #burger:checked~.menu{display:block}
+.box{display:none;background:#dfd;padding:8px} .box:target{display:block} a:hover{color:red}
+.own{appearance:none;width:20px;height:20px;border:2px solid #080;border-radius:50%;background:#fff} .own:checked{background:#080}
+.scroll{overflow-x:auto;white-space:nowrap;background:#eee;padding:8px} .scroll b{display:inline-block;width:120px;background:#fff;margin-right:8px;height:40px}
+.tall{height:80px;overflow-y:auto;background:#efe} input:disabled{background:#ccc}
+</style>
+<nav><ul class=top><li><a href="/s/">Products</a><ul><li><a href="/s/">Tents</a><li>Packs</ul><li>About</ul></nav>
+<label for=burger>&#9776; Menu</label><input type=checkbox id=burger><div class=menu>Opened by a check box</div>
+<p><a href="#b1">Open the box</a><div class=box id=b1>Opened by a jump</div>
+<p><input type=checkbox> plain <input type=checkbox checked> on <input type=checkbox class=own> own <input type=checkbox class=own checked> own on
+<br><input type=radio name=r> one <input type=radio name=r checked> two <input type=checkbox disabled checked> off
+<p><input type=text value="Some text"> <input type=text placeholder="Name"> <button>Button</button> <input type=submit value=Send> <input disabled value=no>
+<p><select><option>Auckland<option selected>Hamilton<option>Wellington</select> <textarea rows=2 cols=20>Two
+lines</textarea>
+<div class=scroll><b>1</b><b>2</b><b>3</b><b>4</b><b>5</b><b>6</b></div>
+<div class=tall>one<br>two<br>three<br>four<br>five<br>six<br>seven</div>
+<details><summary>More of it</summary>Inside it</details>

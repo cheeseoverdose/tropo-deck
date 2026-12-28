@@ -11,6 +11,8 @@
 #include "p4/sstv.h"
 #include "p4/tcache.h"
 #include "p4/wifi.h"
+#include "p4/webkeep.h"
+#include "p4/webtask.h"
 #include "web.h"
 #include "p4/dmapp.h"
 #include "p4/dmtrk.h"
@@ -43,7 +45,6 @@
 #include <unistd.h>
 
 extern uint32_t sim_ms, sim_clock, sim_ms_step;
-extern int sim_web_clients, sim_buzzes, sim_button, sim_frames, sim_tone, sim_ma, sim_locked;
 extern uint16_t sim_stripes;
 extern int sim_bt_starts, sim_bt_stops, sim_cam_starts, sim_pct, sim_tv_jobs, sim_motion_how;
 extern bool sim_cam_there, sim_cam_room, sim_save_bad[SAVE_N], sim_slow, sim_gps_rests, sim_c6_up, sim_sd_in;
@@ -91,6 +92,12 @@ static void air(void)			// the radio's own task: what is waiting goes out, and n
 extern int sim_usb, sim_usb_starts, sim_usb_stops;
 extern uint32_t sim_usb_plugs;
 extern bool sim_usb_on;
+extern int sim_web_clients, sim_buzzes, sim_button, sim_frames, sim_tone, sim_ma, sim_locked;
+extern wifi_net_t sim_nets[8];
+extern int sim_nnets, sim_joins;
+extern int sim_web_asks, sim_web_late;
+extern char sim_web_last[1200], sim_web_head[4000], sim_web_body[2000], sim_web_saved[400];
+extern const char *webtask_try_fall;
 void dm32_task_start(void) {}
 static void cable(void)
 {
@@ -135,6 +142,8 @@ static void run(int ms)			// the radio's loop, for that long
 			;
 		while (photo_work())
 			;
+		for (int i = 0; i < 4; i++)
+			webtask_work();
 		sim_kb_pass();
 #ifdef DEEP_THREADS		// (the 3D map's reader and second core are threads then, and need a moment of the real clock)
 		usleep(ui_top() == &scr_map ? 500 : 0);
@@ -453,6 +462,17 @@ static int missing(const what_t *a, int na, const what_t *b, int nb, bool args, 
 	}
 	return n;
 }
+enum { WB_ADDR = 1, WB_LOCK, WB_AGAIN, WB_BACK, WB_ON, WB_MARKS, WB_TABS, WB_MENU, WB_APPS, WB_MARK = 11, WB_WIFI = 13, WB_STRIP, WB_STRIP_NO, WB_FELL, WB_FELL2, WB_FIND,
+       WB_FIND_UP, WB_FIND_DOWN, WB_FIND_NO, WB_NEXT, WB_HIDE };	// webscr.c's
+static bool web_typed_in(bool keys)	// something is typed into a page: with the keys up on the screen, or even without
+{
+	static web_view_t v;
+	int x, y;
+	if (ui_top() != &scr_web)
+		return false;
+	webtask_view(&v);
+	return ui_find(WB_HIDE, -1, &x, &y) || (!keys && v.typing);
+}
 static bool deep_page(void) { return ui_top() == &scr_map && (P4.map_show & MAPS_DEEP) && ui_app_now() == &app_maps; }
 static void turned(const char *name)
 {
@@ -472,8 +492,15 @@ static void turned(const char *name)
 	cut_on = name;
 	d_cut_short = cut_short;
 	cut_to = cut_up;
-	const int n = gather(up, name);
+	int n = gather(up, name);
 	cut_to = NULL;
+	if (web_typed_in(true)) {	// (sideways the address's bar makes room for what is typed)
+		int k = 0;
+		for (int i = 0; i < n; i++)
+			if (up[i].id > WB_AGAIN)
+				up[k++] = up[i];
+		n = k;
+	}
 	for (int way = D_LEFT; way <= D_RIGHT; way++) {
 		ui_held(way);
 		ui_redraw();
@@ -500,7 +527,7 @@ static void keyed(const char *name)
 {
 	static what_t on[WHATS], met[WHATS + 1];
 	static int far[WHATS + 1];		// how far down the page was when that was come to
-	if (d_way != D_UP || ui_asleep() || deep_page())
+	if (d_way != D_UP || ui_asleep() || deep_page() || web_typed_in(false))	// (what is typed into has the keys)
 		return;
 	ui_held(D_RIGHT);
 	ui_redraw();
@@ -2285,6 +2312,27 @@ static void any_app(void)
 	case 67: sim_room = (size_t)(rnd(4) ? 24 : rnd(16)) << 20; break;
 	case 68: deep_close(); break;
 	case 44: case 45: ui_app(&app_tides); ui_tab((int)rnd(3)); break;
+	case 48: case 49: case 50: ui_app(&app_web); break;
+	case 51: case 52: case 53: case 54: {	// a page that something led to, whether the browser is up or not
+		static const char *const at[] = { "https://paper.test/", "https://paper.test/two", "https://form.test/", "https://popup.test/", "https://wide.test/",
+						  "https://files.test/", "https://poison.test/", "https://nowhere.test/", "http://plain.test/", "https://files.test/manual.pdf" };
+		if (rnd(3))
+			ui_app(&app_web);
+		webtask_open(at[rnd(sizeof(at) / sizeof(at[0]))], rnd(4) != 0);
+		break;
+	}
+	case 55:				// on a Wi-Fi network, or not
+		sim_nets[0] = (wifi_net_t){ "Coffee Cart", -66, WA_OPEN };
+		sim_nnets = 1;
+		if (rnd(3)) {
+			net_mode(NET_WIFI);
+			net_join("Coffee Cart", "");
+		} else {
+			net_mode((int)rnd(3));
+		}
+		break;
+	case 56: webtask_try_fall = rnd(2) ? "fell" : "memory"; break;
+	case 57: sim_web_late = (int)rnd(3) * 700; break;
 	case 46: case 47: fix(-34 - (double)rnd(140) / 10, 166 + (double)rnd(130) / 10, t_now(), 3, 0); break;	// anywhere round the country
 	default: break;
 	}
@@ -2837,7 +2885,7 @@ static void to_apps(void)
 	run(2700);
 }
 
-enum { PK_RADIO, PK_DM32, PK_MAPS, PK_TIDES, PK_ALL, PK_N };	// the start screen's buttons, from the top
+enum { PK_RADIO, PK_DM32, PK_MAPS, PK_TIDES, PK_WEB, PK_ALL, PK_N };	// the start screen's buttons, from the top
 static void test_apps(void)
 {
 	// the start screen: the apps, none of them up yet
@@ -2997,8 +3045,8 @@ static bool says_next(const char *place)
 	const int p = tide_find(place);
 	const uint32_t t = app_time();
 	const int n = tide_turns(p, t, t + 86400, q, 8);
-	tides_line(b, sizeof(b), false);
-	tides_line(brief, sizeof(brief), true);
+	tides_line(b, sizeof(b), false, NULL, 0);
+	tides_line(brief, sizeof(brief), true, NULL, 0);
 	if (n < 3)
 		return false;
 	app_fmt_time(q[0].t + 30, hm, sizeof(hm));
@@ -3014,7 +3062,7 @@ static bool says_next(const char *place)
 static bool tides_say(const char *what)	// that is in what its button says
 {
 	char b[96];
-	tides_line(b, sizeof(b), false);
+	tides_line(b, sizeof(b), false, NULL, 0);
 	return strstr(b, what) != NULL;
 }
 
@@ -4849,6 +4897,658 @@ static void test_dm32(void)
 	run(100);
 }
 
+// ---- The web browser ------------------------------------------------------------------------------------------------
+void web_where(int *x, int *y, int *top, int *foot);
+enum { WM_NEW, WM_MARK, WM_FIND, WM_SIZE, WM_SITE, WM_SAVE, WM_SET };	// its menu's
+static web_view_t wv;
+static const char *web_at(void) { webtask_view(&wv); return wv.url; }
+static int web_y(void) { int x, y, t, f; web_where(&x, &y, &t, &f); return y; }
+static void web_bars(void)		// they are out of the way: a little up again brings them back
+{
+	int x, y, t, f;
+	web_where(&x, &y, &t, &f);
+	if (t < UI_STATUS + 60) {
+		drag(D_W / 2, t + 100, D_W / 2, t + 220, 200);
+		run(1500);
+	}
+}
+static void web_keys(const char *what)	// with the marks' keys, where one is among those
+{
+	for (; *what; what++) {
+		const char c[2] = { *what, 0 };
+		int x, y;
+		if (!ui_find_key(*what, &x, &y) && !(*what >= 'a' && *what <= 'z' && ui_find_key(*what - 32, &x, &y)) && ui_find_key(15, &x, &y))
+			tap(x, y);
+		type(c);
+	}
+}
+static void web_type(const char *what)	// ... and the last key
+{
+	int x, y;
+	web_keys(what);
+	CHECK(ui_find_key('\n', &x, &y));
+	tap(x, y);
+}
+static void web_go(const char *what)
+{
+	web_bars();
+	press(WB_ADDR, -1);
+	run(200);
+	web_type(what);
+	run(1200);
+	webtask_view(&wv);
+}
+// Where on the screen there is a link that has part in its address, or a field to type in: from the top of what is seen. n: the so manyth
+static bool web_find(const char *part, int n, int *x, int *y)
+{
+	int sx, sy, top, foot;
+	uint32_t was = 0;
+	char last[1024] = "";
+	web_where(&sx, &sy, &top, &foot);
+	for (int py = top + 6; py < foot - 4; py += 9) {
+		bool any = false;
+		for (int px = 40; px < D_W - 30; px += 34) {
+			const uint32_t k = webtask_look(px + sx, py - top + sy);
+			for (int i = 0; i < 6 && was != k; i++) {
+				webtask_work();
+				webtask_view(&wv);
+				was = wv.looked;
+			}
+			const bool is = part ? strstr(wv.there.link, part) != NULL : wv.there.field;
+			if (is && !any && !last[0]) {
+				if (n-- == 0) {
+					*x = px;
+					*y = py + (part ? 4 : 14);
+					return true;
+				}
+				snprintf(last, sizeof(last), "x");
+			}
+			any = any || is;
+		}
+		if (!any)
+			last[0] = 0;
+	}
+	return false;
+}
+// A finger moves the page until that row of it is in the middle of what is seen, or as near to there as it goes: slowly, so that it doesn't
+// go on by itself. Where it is on the screen then
+static int web_bring(int row)
+{
+	int sx, sy, top, foot, was = -1;
+	for (int i = 0; i < 40; i++) {
+		web_where(&sx, &sy, &top, &foot);
+		const int most = (foot - top) * 6 / 10, mid = (top + foot) / 2, want = row - sy - (foot - top) / 2, by = want > most ? most : want < -most ? -most : want;
+		if (abs(by) < 30 || sy == was)
+			break;
+		was = sy;
+		drag(D_W / 2, mid + by / 2, D_W / 2, mid - by / 2, abs(by) * 9);
+		run(500);
+	}
+	web_where(&sx, &sy, &top, &foot);
+	return row - sy + top;
+}
+static bool web_seek(const char *part, int n, int *x, int *y)	// on what is seen of the page, or farther down it: sideways that isn't much
+{
+	int sx, sy, top, foot, was = -1;
+	while (!web_find(part, n, x, y)) {
+		web_where(&sx, &sy, &top, &foot);
+		if (d_way == D_UP || sy == was)
+			return false;
+		was = sy;
+		web_bring(sy + (foot - top) * 11 / 10);
+	}
+	return true;
+}
+#define web_tap(part, n) web_tap_(__LINE__, part, n)
+static void web_tap_(int line, const char *part, int n)
+{
+	int x = 0, y = 0;
+	if (!web_seek(part, n, &x, &y)) {
+		bad++;
+		int sx, sy, t, f;
+		web_where(&sx, &sy, &t, &f);
+		printf("FAILED %s:%d: no %s %d on that page (at %d, from %d to %d of the screen, %s)\n", __FILE__, line, part ? part : "field", n, sy, t, f, web_at());
+		char nm[40];
+		snprintf(nm, sizeof(nm), "zz_web_%d", line);
+		shot(nm);
+		return;
+	}
+	tap(x, y);
+	run(900);
+}
+static void web_go_keys(const char *what)	// LilyGO's keyboard: Ctrl and L, and it is typed
+{
+	web_bars();
+	ui_try_key('l', KB_CTRL);
+	run(200);
+	for (; *what; what++)
+		ui_try_key(*what, 0);
+	ui_try_key(K_ENTER, 0);
+	run(1200);
+}
+static void web_menu(int what)
+{
+	web_bars();
+	press(WB_MENU, -1);
+	run(250);
+	press(O_SHEET, what);
+	run(250);
+}
+static bool web_says(const char *what)	// a strip at the page's foot is there, or not (NULL)
+{
+	int x, y;
+	(void)what;
+	return ui_find(WB_STRIP_NO, -1, &x, &y);
+}
+
+static void test_web(void)
+{
+	int x, y, x2, y2;
+	net_view_t nv;
+	net_view(&nv);
+	CHECK(net_up());
+	apps_open();
+	run(600);
+	shot("y0_apps_web");
+	press(1, PK_WEB);
+	run(500);
+	CHECK(ui_app_now() == &app_web && ui_top() == &scr_web && !web_at()[0] && wv.state == WT_UP && ui_find(WB_MARK, 2, &x, &y) && !ui_find(WB_AGAIN, -1, &x, &y));
+	shot("y1_web_start");
+	press(WB_ADDR, -1);
+	run(200);
+	shot("y1_web_address");
+	press(O_BACK, -1);
+	run(100);
+
+	// an address: HTTPS is what it is had by. The page is moved, and what is round it gets out of the way
+	web_go("paper.test");
+	CHECK(!strcmp(web_at(), "https://paper.test/") && strstr(wv.title, "Waikato Paper") && !wv.busy && wv.h > 2000 && wv.w <= D_W);
+	shot("y2_web_page");
+	drag_at(270, 800, 270, 500, 200);
+	run(1500);
+	CHECK(web_y() > (d_way == D_UP ? 200 : 100) && !ui_find(WB_ADDR, -1, &x, &y));
+	shot("y2_web_moved");
+	drag_at(270, 400, 270, d_way == D_UP ? 460 : 540, 300);
+	run(100);
+	CHECK(ui_find(WB_ADDR, -1, &x, &y));
+	drag_at(270, 300, 270, 1000, 120);	// a flick goes on by itself, to the very top
+	run(3000);
+	CHECK(web_y() == 0 && ui_find(WB_BACK, -1, &x, &y));
+	// a link, and back to where it was; and on again
+	drag_at(270, 700, 270, 420, 300);
+	run(1500);
+	web_bars();
+	CHECK(web_seek("/two", 0, &x, &y));
+	const int was = web_y();
+	CHECK(was > 100);
+	web_tap("/two", 0);
+	CHECK(!strcmp(web_at(), "https://paper.test/two") && web_y() == 0 && strstr(sim_web_head, "Referer: https://paper.test/"));
+	press(WB_BACK, -1);
+	run(900);
+	CHECK(!strcmp(web_at(), "https://paper.test/") && abs(web_y() - was) < 3);
+	press(WB_ON, -1);
+	run(900);
+	CHECK(!strcmp(web_at(), "https://paper.test/two") && web_y() == 0);
+	drag(3, d_way == D_UP ? 600 : 300, 300, d_way == D_UP ? 600 : 300, 150);	// (a swipe from the edge goes back too)
+	run(900);
+	CHECK(!strcmp(web_at(), "https://paper.test/") && abs(web_y() - was) < 3);
+	// to another place on the same page, and back from it. It isn't fetched for that
+	int asks = sim_web_asks;
+	drag_at(270, 800, 270, 300, 300);
+	run(1000);
+	web_bars();
+	CHECK(web_seek("#foot", 0, &x, &y));
+	const int from = web_y();
+	web_tap("#foot", 0);
+	CHECK(!strcmp(web_at(), "https://paper.test/#foot") && web_y() > from + 1000 && sim_web_asks == asks);
+	shot("y3_web_foot");
+	web_bars();
+	press(WB_BACK, -1);
+	run(400);
+	CHECK(abs(web_y() - from) < 3 && sim_web_asks == asks);
+	// one that wants a window of its own is gone to in this one, and back from
+	web_tap("other.test", 0);
+	CHECK(!strcmp(web_at(), "https://other.test/") && !strcmp(wv.title, "Other site"));
+	press(WB_BACK, -1);
+	run(900);
+	CHECK(!strncmp(web_at(), "https://paper.test/", 19) && abs(web_y() - from) < 3);
+	// tabs: another one, empty at first, and back to the first, which is where it was
+	web_menu(WM_NEW);
+	run(500);
+	CHECK(ui_top() == &scr_web && ui_find(WB_MARK, 0, &x, &y));
+	web_go("other.test");
+	press(WB_TABS, -1);
+	run(250);
+	CHECK(!strcmp(ui_top()->title, "Tabs") && ui_find(1, 1, &x, &y) && !ui_find(1, 2, &x, &y));
+	shot("y4_web_tabs");
+	press(1, 0);
+	run(1000);
+	CHECK(ui_top() == &scr_web && !strncmp(web_at(), "https://paper.test/", 19) && abs(web_y() - from) < 3);
+	press(WB_TABS, -1);
+	run(250);
+	press(2, 1);
+	run(250);
+	CHECK(!ui_find(1, 1, &x, &y));
+	press(UI_ACT1, -1);			// an empty one
+	run(500);
+	CHECK(ui_top() == &scr_web && ui_find(WB_MARK, 0, &x, &y));
+
+	// held: what can be done with a link
+	press(WB_TABS, -1);
+	run(250);
+	press(1, 0);
+	run(1000);
+	CHECK(web_seek("/two", 0, &x, &y));
+	hold(x, y, 700);
+	run(250);
+	CHECK(ui_sheet_up() && !strcmp(web_at(), "https://paper.test/"));
+	shot("y5_web_held");
+	press(O_SHEET, 0);
+	run(300);
+	web_bars();
+	press(WB_TABS, -1);
+	run(250);
+	CHECK(ui_find(1, 2, &x, &y));
+	press(1, 1);
+	run(1000);
+	CHECK(!strcmp(web_at(), "https://paper.test/two"));
+
+	// words are looked for
+	web_go("whitebait & chips");
+	CHECK(!strcmp(sim_web_last, "https://html.duckduckgo.com/html/?q=whitebait+%26+chips") && !strcmp(wv.title, "whitebait & chips"));
+	// only by HTTP: that is said
+	web_go("plain.test");
+	CHECK(!strcmp(web_at(), "http://plain.test/"));
+	shot("y6_web_plain");
+	press(WB_LOCK, -1);
+	run(250);
+	CHECK(ui_sheet_up());
+	shot("y6_web_plain_site");
+	ui_sheet_close();
+	run(200);
+
+	// a form: typed into, chosen in, and sent
+	web_go("form.test");
+	CHECK(web_find(NULL, 0, &x, &y));
+	tap(x, y);
+	run(400);
+	CHECK(ui_find(WB_HIDE, -1, &x2, &y2) && !ui_find(WB_BACK, -1, &x2, &y2));
+	type("zl0tst");
+	run(200);
+	shot("y7_web_typing");
+	press(WB_NEXT, -1);
+	run(300);
+	type("s3cret");
+	run(300);
+	shot("y7_web_password");
+	press(WB_HIDE, -1);
+	run(300);
+	CHECK(!ui_find(WB_HIDE, -1, &x2, &y2) && ui_find(WB_BACK, -1, &x2, &y2));
+	web_bring(0);				// (what is typed in was in the middle)
+	run(800);
+	{	// the lists are boxes of their own: under the second field
+		int sx, sy, top, foot;
+		CHECK(web_find(NULL, 1, &x, &y));
+		web_where(&sx, &sy, &top, &foot);
+		const int row = y - top + sy;
+		tap(x, web_bring(row + 124));
+		run(400);
+		CHECK(!strcmp(ui_top()->title, "Choose one") && ui_find(1, 3, &x2, &y2) && !ui_find(1, 4, &x2, &y2));
+		shot("y7_web_choose");
+		press(1, 0);
+		run(400);
+		CHECK(ui_top() == &scr_web);
+		tap(x, web_bring(row + 254));
+		run(400);
+		CHECK(!strcmp(ui_top()->title, "Choose any"));
+		press(1, 3);
+		run(200);
+		shot("y7_web_choose_more");
+		press(UI_ACT1, -1);
+		run(400);
+		CHECK(ui_top() == &scr_web);
+	}
+	web_bring(wv.h);
+	{				// the last of its fields
+		int n = 0;
+		while (web_find(NULL, n, &x2, &y2)) {
+			x = x2;
+			y = y2;
+			n++;
+		}
+		CHECK(n > 0);
+	}
+	tap(x, y);
+	run(400);
+	type("born");
+	CHECK(ui_find_key('\n', &x2, &y2));
+	tap(x2, y2);
+	type("in 1970");
+	run(200);
+	shot("y7_web_words");
+	press(WB_HIDE, -1);
+	run(300);
+	webtask_view(&wv);
+	const int last = web_bring(wv.h - 55);	// (the button is the last thing on it)
+	shot("y7_web_filled");
+	tap(D_W == LCD_W ? 60 : 124, last);
+	run(1000);
+	CHECK(!strcmp(web_at(), "https://form.test/got") && !strcmp(sim_web_body, "call=zl0tst&word=s3cret&branch=Hamilton&band=40+m&band=2+m&about=born%0D%0Ain+1970"));
+	if (strcmp(sim_web_body, "call=zl0tst&word=s3cret&branch=Hamilton&band=40+m&band=2+m&about=born%0D%0Ain+1970"))
+		printf("  (posted: %s, at %s)\n", sim_web_body, web_at());
+	CHECK(strstr(sim_web_head, "Cookie: who=me"));
+	web_menu(WM_SITE);
+	CHECK(ui_sheet_up());
+	shot("y7_web_site");
+	press(O_SHEET, 1);
+	run(400);
+	web_go("form.test");
+	CHECK(!strstr(sim_web_head, "Cookie:"));
+
+	// what comes up over a page isn't shown, until it is asked for
+	web_go("popup.test");
+	webtask_view(&wv);
+	CHECK(wv.popups == 1 && web_says("blocked"));
+	shot("y8_web_popup");
+	press(WB_STRIP, -1);
+	run(600);
+	webtask_view(&wv);
+	CHECK(!wv.popups && !web_says(NULL));
+	shot("y8_web_popup_shown");
+	web_go("popup.test");
+	webtask_view(&wv);
+	CHECK(wv.popups == 1);
+	press(WB_STRIP_NO, -1);
+	run(200);
+	CHECK(!web_says(NULL));
+	web_menu(WM_SET);
+	shot("y9_web_settings");
+	press(1, -1);
+	run(200);
+	CHECK(!WEB.no_popups);
+	press(O_BACK, -1);
+	run(600);
+	webtask_view(&wv);
+	CHECK(!wv.popups);
+	WEB.no_popups = 1;
+
+	// a part of a page that is moved by itself, and a page that is wider than the screen
+	web_go("wide.test");
+	shot("ya_web_wide");
+	asks = web_y();
+	drag(270, 420, 90, 420, 200);
+	run(400);
+	drag(270, 480, 270, 330, 200);
+	run(400);
+	CHECK(web_y() == asks);
+	shot("ya_web_wide_part");
+	drag(270, 900, 100, 890, 200);
+	run(400);
+	web_where(&x, &y, &x2, &y2);
+	CHECK(x > 100 && wv.w > D_W);
+	shot("ya_web_wide_side");
+
+	// what isn't a page: a file, and addresses of other kinds
+	web_go("files.test");
+	web_tap("manual.pdf", 0);
+	CHECK(ui_sheet_up());
+	shot("yb_web_file");
+	press(O_YES, -1);
+	run(400);
+	CHECK(strstr(sim_web_saved, "/inbox/") && strstr(sim_web_saved, "manual.pdf") && web_says("manual.pdf") && !strcmp(web_at(), "https://files.test/"));
+	shot("yb_web_saving");
+	run(2500);
+	shot("yb_web_saved");
+	press(WB_STRIP_NO, -1);
+	run(200);
+	CHECK(!web_says(NULL));
+	web_tap("mailto:", 0);
+	CHECK(ui_sheet_up());
+	shot("yb_web_mail");
+	ui_sheet_close();
+	run(200);
+	web_tap("tel:", 0);
+	CHECK(ui_sheet_up());
+	ui_sheet_close();
+	run(200);
+
+	// turned down: a certificate that has run out; and opened all the same
+	web_go("https://old.test/");
+	CHECK(web_says(NULL));
+	shot("yc_web_old");
+	press(WB_STRIP, -1);
+	run(250);
+	CHECK(ui_sheet_up());
+	shot("yc_web_old_ask");
+	press(O_YES, -1);
+	run(900);
+	webtask_view(&wv);
+	CHECK(!strcmp(wv.title, "Old") && !web_says(NULL));
+	shot("yc_web_old_open");
+	// one's own router: by hand it is opened
+	web_go("192.168.1.1");
+	CHECK(!strcmp(web_at(), "http://192.168.1.1/") && !strcmp(wv.title, "Router"));
+	web_go("gone.test");
+	shot("yc_web_gone");
+
+	// found on the page
+	web_go("paper.test");
+	web_menu(WM_FIND);
+	web_type("light");
+	run(500);
+	webtask_view(&wv);
+	CHECK(wv.found == 1 && wv.of > 60);
+	shot("yd_web_find");
+	press(WB_FIND_DOWN, -1);
+	run(300);
+	webtask_view(&wv);
+	CHECK(wv.found == 2);
+	press(WB_FIND_UP, -1);
+	press(WB_FIND_UP, -1);
+	run(400);
+	webtask_view(&wv);
+	CHECK(wv.found == wv.of && web_y() > 1500);
+	press(WB_FIND_NO, -1);
+	run(300);
+	CHECK(ui_find(WB_ADDR, -1, &x, &y));
+
+	// how big: two fingers, or the menu
+	const int tall = wv.h, size = WEB.size;
+	pinch(270, 600, 120, 330, 200);
+	run(900);
+	webtask_view(&wv);
+	CHECK(WEB.size == size + 1 && wv.h > tall);
+	shot("ye_web_bigger");
+	web_menu(WM_SIZE);
+	CHECK(ui_sheet_up());
+	shot("ye_web_sizes");
+	press(O_SHEET, 0);
+	run(900);
+	webtask_view(&wv);
+	CHECK(!WEB.size && wv.h < tall);
+	shot("ye_web_smallest");
+	WEB.size = (uint8_t)size;
+	run(900);
+
+	// bookmarks, and the pages that were looked at
+	web_go("paper.test/two");
+	web_menu(WM_MARK);
+	CHECK(webkeep_find(KEPT_MARKS, "https://paper.test/two") == 3);
+	press(WB_MARKS, -1);
+	run(300);
+	CHECK(!strcmp(ui_top()->title, "Bookmarks") && webkeep_n(KEPT_PAST) > 6 && !strcmp(webkeep_at(KEPT_PAST, 0)->url, "https://paper.test/two"));
+	shot("yf_web_marks");
+	CHECK(ui_find(1, 3, &x, &y));
+	hold(x, y, 700);
+	run(250);
+	CHECK(ui_sheet_up());
+	press(O_SHEET, 0);
+	run(250);
+	type(" bridge");
+	CHECK(ui_find_key('\n', &x, &y));
+	tap(x, y);
+	run(300);
+	CHECK(strstr(webkeep_at(KEPT_MARKS, 3)->title, "bridge"));
+	hold(270, 160 + 100 * 3, 20);
+	if (ui_top() != &scr_web)
+		press(O_BACK, -1);
+	run(900);
+
+	// it falls over a page: only it is closed, and it can be opened again
+	web_go("paper.test");
+	webtask_try_fall = "fell";
+	run(300);
+	webtask_view(&wv);
+	CHECK(wv.state == WT_FELL && ui_find(WB_FELL, -1, &x, &y));
+	shot("yg_web_fell");
+	press(WB_FELL, -1);
+	run(1500);
+	CHECK(!strcmp(web_at(), "https://paper.test/") && wv.state == WT_UP);
+	webtask_try_fall = "memory";
+	run(300);
+	webtask_view(&wv);
+	CHECK(wv.state == WT_FELL && strstr(wv.why, "memory"));
+	press(WB_FELL2, -1);
+	run(1000);
+	CHECK(ui_find(WB_MARK, 0, &x, &y) && !ui_find(WB_AGAIN, -1, &x, &y));
+
+	// left for a moment it is as it was; left for long its memory is given back, and the page is fetched again, at the same place
+	web_go("paper.test");
+	drag(270, 800, 270, 500, 300);
+	run(1500);
+	const int at = web_y();
+	asks = sim_web_asks;
+	ui_app(&app_radio);
+	run(5000);
+	ui_app(&app_web);
+	run(800);
+	CHECK(!strcmp(web_at(), "https://paper.test/") && abs(web_y() - at) < 3 && sim_web_asks == asks);
+	ui_app(&app_radio);
+	run(95000);
+	webtask_view(&wv);
+	CHECK(wv.state == WT_OFF);
+	ui_app(&app_web);
+	run(2500);
+	CHECK(!strcmp(web_at(), "https://paper.test/") && abs(web_y() - at) < 3 && sim_web_asks == asks + 1);
+	ui_app(&app_maps);			// (the map wants its memory at once)
+	ui_tab(1);
+	run(300);
+	webtask_view(&wv);
+	CHECK(wv.state == WT_OFF);
+	ui_app(&app_web);
+	run(2000);
+
+	// at night, and held sideways
+	web_bars();
+	S.night = 1;
+	d_theme(true);
+	run(900);
+	shot("yh_web_night");
+	WEB.light = WEB_LIGHT;
+	run(900);
+	shot("yh_web_night_light");
+	WEB.light = WEB_LIGHT_AS_SCREEN;
+	S.night = 0;
+	d_theme(false);
+	run(900);
+	const uint8_t turns = P4.turns, side = P4.side;
+	P4.turns = TURNS_SIDE;
+	for (int way = D_LEFT; way <= D_RIGHT; way++) {
+		P4.side = way;
+		run(1200);
+		CHECK(d_way == way);
+		web_bars();
+		run(300);
+		webtask_view(&wv);
+		CHECK(wv.w <= D_W - 128 && wv.w > LCD_W);
+		if (dir)
+			shot(way == D_LEFT ? "yi_web_side" : "yi_web_side_right");
+		drag(600, 400, 600, 200, 200);
+		run(1200);
+		web_go("form.test");
+		CHECK(web_find(NULL, 0, &x, &y));
+		tap(x, y);
+		run(500);
+		CHECK(ui_find(WB_HIDE, -1, &x2, &y2));
+		type("zl1tst");
+		run(300);
+		if (dir)
+			shot("yi_web_side_typing");
+		press(WB_HIDE, -1);
+		run(200);
+		web_go("paper.test");
+	}
+	P4.turns = turns;
+	P4.side = side;
+	run(1200);
+	CHECK(d_way == D_UP || turns == TURNS_SIDE);
+
+	// with LilyGO's keyboard: typed straight into the page, and moved with its arrows
+	sim_kb_on(true);
+	run(300);
+	web_go_keys("form.test");
+	CHECK(!strcmp(web_at(), "https://form.test/"));
+	CHECK(web_find(NULL, 0, &x, &y));
+	tap(x, y);
+	run(400);
+	CHECK(!ui_find(WB_HIDE, -1, &x2, &y2));
+	ui_try_key('z', 0);
+	ui_try_key('l', 0);
+	run(300);
+	shot("yj_web_keys");
+	ui_try_key(KB_ESC, 0);
+	run(100);
+	ui_try_key(KB_END, 0);
+	run(300);
+	CHECK(web_y() > 0);
+	ui_try_key(KB_HOME, 0);
+	run(300);
+	CHECK(web_y() == 0);
+	CHECK(web_find(NULL, 0, &x, &y));
+	tap(x, y);
+	run(300);
+	ui_try_key('1', 0);
+	run(200);
+	sim_kb_on(false);			// pulled off in the middle of it: the keys come up on the screen
+	run(300);
+	shot("yj_web_keys_off");
+	press(WB_HIDE, -1);
+	run(300);
+	CHECK(ui_find(WB_BACK, -1, &x2, &y2));
+
+	// nothing is to be kept; and all of it forgotten
+	web_menu(WM_SET);
+	reach(9, -1);
+	run(250);
+	CHECK(ui_sheet_up());
+	shot("yk_web_forget");
+	press(O_YES, -1);
+	run(1500);
+	press(O_BACK, -1);
+	run(800);
+	webtask_view(&wv);
+	CHECK(!webkeep_n(KEPT_PAST) && webkeep_n(KEPT_MARKS) == 4 && wv.state == WT_UP && ui_find(WB_MARK, 3, &x, &y));
+	shot("yk_web_start");
+
+	// with no network it says so
+	net_mode(NET_OFF);
+	run(1500);
+	shot("yl_web_no_net");
+	web_go("paper.test");
+	CHECK(web_says(NULL));
+	shot("yl_web_no_net_page");
+	net_mode(NET_WIFI);
+	run(9000);
+	CHECK(net_up());
+	press(WB_AGAIN, -1);
+	run(900);
+	CHECK(!strcmp(wv.title, "x") || strstr((web_at(), wv.title), "Waikato Paper"));
+	webkeep_drop(KEPT_MARKS, 3);
+	run(16000);
+	apps_open();
+	run(400);
+}
+
 // What is there when the P4 is switched off: p4-sim --again then switches it on
 static void leave_behind(void)
 {
@@ -4883,8 +5583,6 @@ static void leave_behind(void)
 }
 
 // The Wi-Fi (p4/wifi.c): off, on a network that is there, a hotspot; one at a time
-extern wifi_net_t sim_nets[8];
-extern int sim_nnets, sim_joins;
 extern char sim_net_pw[65], sim_net_asked[65];
 extern bool sim_net_lost;
 extern uint64_t sim_net_time;
@@ -4965,7 +5663,7 @@ static void test_tides(void)
 	app_set_time(q[0].t + 5);
 	run(2000);
 	CHECK(says_next("Tairua"));
-	tides_line(b, sizeof(b), true);
+	tides_line(b, sizeof(b), true, NULL, 0);
 	CHECK(!strncmp(b, q[1].high ? "High" : "Low", 3));
 	app_set_time(t0);
 	run(1500);
@@ -5588,6 +6286,8 @@ static void test_keys(void)
 	shot("k1_apps_marked");
 	hit(K_LEFT);
 	hit(K_DOWN);
+	CHECK(marked(1, PK_WEB));
+	hit(K_RIGHT);
 	CHECK(marked(1, PK_ALL));
 	hit(K_ENTER);
 	CHECK(ui_app_now() == ui_app_complete() && ui_top() == &scr_home && marked(1, -1));
@@ -6070,6 +6770,11 @@ int main(int argc, char **argv)
 		remove("/tmp/dm32msgs.new");
 		remove("/tmp/dm32box.bin");
 		remove("/tmp/dm32box.new");
+		remove("/tmp/web/marks");
+		remove("/tmp/web/past");
+		remove("/tmp/web/tabs");
+		remove("/tmp/web/cookies");
+		remove("/tmp/web/strict");
 		for (int i = 0; i < 16; i++) {
 			char m[40];
 			snprintf(m, sizeof(m), "/tmp/dm32m%02d.bin", i);
@@ -6139,7 +6844,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_wifi, test_dm32, test_deep, test_keys, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_wifi, test_web, test_dm32, test_deep, test_keys, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (side)		// (one that held it the other way round has left it so)

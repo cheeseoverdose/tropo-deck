@@ -208,9 +208,8 @@ static void tint(int x, int y, int w, int h, uint16_t c, int a)
 	}
 }
 
-void d_redden(int x, int y, int w, int h, int what)
+void d_redden_dots(uint16_t *px, int n, int what)
 {
-	turn_box(&x, &y, &w, &h);
 	static uint16_t red[3][64];	// for each brightness
 	if (!red[RED_PAPER][0])
 		for (int i = 0; i < 64; i++) {
@@ -218,15 +217,18 @@ void d_redden(int x, int y, int w, int h, int what)
 			red[RED_DARK][i] = red[RED_PAPER][63 - i] = RGB(5 + i * 222 / 63, i * i * 88 / 3969, i * i * 66 / 3969);
 		}
 	const uint16_t *to = red[what];
-	int x1 = x + w > cx1 ? cx1 : x + w, y1 = y + h > cy1 ? cy1 : y + h;
-	uint16_t *fb = hw_fb();
-	for (y = y < cy0 ? cy0 : y; y < y1; y++) {
-		uint16_t *p = fb + y * LCD_W;
-		for (int i = x < cx0 ? cx0 : x; i < x1; i++) {
-			uint32_t c = p[i], l = ((c >> 11) * 10u + (c >> 5 & 63u) * 9u + (c & 31u) * 4u) >> 4;
-			p[i] = to[l > 63 ? 63 : l];
-		}
+	for (int i = 0; i < n; i++) {
+		uint32_t c = px[i], l = ((c >> 11) * 10u + (c >> 5 & 63u) * 9u + (c & 31u) * 4u) >> 4;
+		px[i] = to[l > 63 ? 63 : l];
 	}
+}
+void d_redden(int x, int y, int w, int h, int what)
+{
+	turn_box(&x, &y, &w, &h);
+	int x1 = x + w > cx1 ? cx1 : x + w, y1 = y + h > cy1 ? cy1 : y + h;
+	x = x < cx0 ? cx0 : x;
+	for (y = y < cy0 ? cy0 : y; y < y1; y++)
+		d_redden_dots(hw_fb() + y * LCD_W + x, x1 - x, what);
 }
 
 void d_fill(int x, int y, int w, int h, uint16_t c)

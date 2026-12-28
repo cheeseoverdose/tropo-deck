@@ -1,0 +1,29 @@
+# The browser's own words, in the place of NetSurf's (own/, MIT). name:text
+LoginTitle:Sign in
+LoginDescription:%s asks for a name and a password. It calls itself "%s".
+LoginAgain:%s didn't take that name and password. It calls itself "%s".
+Username:Name
+Password:Password
+Login:Sign in
+Cancel:Cancel
+FetchErrorTitle:The page can't be opened
+FetchErrorDescription:Something went wrong at %s.
+TryAgain:Try again
+Backtoprevious:Back
+Not2xx:The site has no such thing.
+CyclicRedirect:The site sends the browser round in circles. Forgetting its cookies may help.
+UnsupportedRedirect:The site sends the browser on to an address that isn't one.
+UnsafeRedirect:The site sends the browser on to somewhere that a site can't.
+BadURL:That address can't be read.
+FetchFailed:It couldn't be fetched.
+Timeout:The site took too long.
+TimeoutTitle:The site doesn't answer
+TimeoutDescription:%s took too long. It may be better in a while.
+ParsingFail:The page can't be read.
+NoMemory:There is no memory left for it.
+ErrorPage:<!doctype html><html><head><title>The page can't be shown</title></head><body><h1>The page can't be shown</h1><p>%s</p></body></html>
+UnknownType:The browser can't show this kind of thing.
+Form_Submit:Send
+Form_Reset:Clear
+Form_Many:(several)
+Form_Drop:No file can be sent from here
