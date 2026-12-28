@@ -364,7 +364,7 @@ void chatnet_start(const chat_cfg_t *c, bool (*up)(void))
 		G_[i].s = -1;
 	chat_start(&mine);
 #ifdef ESP_PLATFORM
-	if (xTaskCreatePinnedToCore(chat_task, "chat", 6144, NULL, 3, NULL, 0) != pdPASS)
+	if (xTaskCreatePinnedToCore(chat_task, "chat", 8192, NULL, 3, NULL, 0) != pdPASS)
 		is_up = NULL;
 #endif
 }
