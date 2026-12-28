@@ -86,6 +86,8 @@ void app_main(void)
 		ESP_LOGE("app", "no memory for the voice task");
 	ui_init();
 	screens_start();
+	ESP_LOGI("tropo", "running: %u KB free inside the chip, %u KB outside", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+		 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 	uint32_t last = 0;
 	for (;;) {
 		ui_run_once();

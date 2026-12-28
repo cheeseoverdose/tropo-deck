@@ -17,6 +17,8 @@
 #endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
 
 bool tnb_glue_init(void);
 
@@ -70,6 +72,8 @@ void app_main(void)
 	net_boot();
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
 	tb_screens_start();
+	ESP_LOGI("tropo", "running: %u KB free inside the chip, %u KB outside", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+		 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 	uint32_t last = 0;
 	for (;;) {
 		tb_ui_run_once();
