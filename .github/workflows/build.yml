@@ -137,8 +137,7 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  # Its own start, on the chip's own kind of processor: the services, their tasks and what they keep in the flash. The emulator has
-  # no radio, no Wi-Fi, no screen and no GPS: those are found missing. Its flash can't be read on four wires
+  # Its own start, on the chip's own kind of processor: the services, their tasks and what they keep in the flash (host/emulator.py)
   starts:
     name: The T-Beam Supreme's firmware starts in Espressif's emulator
     needs: host
@@ -162,20 +161,9 @@ jobs:
           args=(-B build-emulator -D SDKCONFIG=build-emulator/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.supreme;$RUNNER_TEMP/emulator.defaults")
           idf.py "${args[@]}" build > build.log 2>&1 || { tail -40 build.log; exit 1; }
           idf.py "${args[@]}" merge-bin > /dev/null
-          python3 - build-emulator/merged-binary.bin flash.bin <<'END'
-          import sys
-          b = open(sys.argv[1], "rb").read()
-          open(sys.argv[2], "wb").write(b + b"\xff" * ((8 << 20) - len(b)))
-          END
-      - name: Forty seconds of it, twice (the second time with what the first has written)
+      - name: Two starts of it on one flash
         shell: bash
         run: |
+          . "$IDF_PATH/export.sh" > /dev/null
           PATH="$PATH:$(dirname "$(find "${IDF_TOOLS_PATH:-$HOME/.espressif}/tools/qemu-xtensa" -name qemu-system-xtensa -type f | head -1)")"
-          for run in 1 2; do
-            timeout 40 qemu-system-xtensa -M esp32s3 -m 8M -display none -monitor none -serial "file:run$run.log" -no-reboot \
-              -drive file=flash.bin,if=mtd,format=raw -global driver=timer.esp32s3.timg,property=wdt_disable,value=true || true
-            echo "--- $run"
-            tr -d '\r' < "run$run.log" | cut -c1-200 | tail -60
-            grep -q "running: [0-9]* KB free" "run$run.log"
-            if grep -E "Guru Meditation|abort\(\)|assert failed|Stack smashing|stack overflow" "run$run.log"; then exit 1; fi
-          done
+          python3 host/emulator.py build-emulator
