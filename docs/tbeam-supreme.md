@@ -69,7 +69,10 @@ itself without the tablet, and hands over what came meanwhile (up to 40 messages
 
 ## Flash it
 
-From a computer, in Chrome or Edge:
+**From the tablet:** put the aerial on, plug the T-Beam into it by USB-C, and go to More > **T-Beam and T-Deck firmware**. It fetches the
+newest image and writes it. With Tropo on the T-Beam already its settings, tracks and messages stay; other firmware is wiped.
+
+**From a computer**, in Chrome or Edge:
 
 1. Put the aerial on. Plug the T-Beam in by USB-C.
 2. Open https://espressif.github.io/esptool-js/ and press **Connect**; pick **USB JTAG/serial debug unit**. If it
@@ -78,7 +81,7 @@ From a computer, in Chrome or Edge:
 4. Flash address `0x0`, file `tropo-supreme.bin`, **Program**. Then press **RST**.
 5. Menu > Radio > Callsign, or on the tablet's page. It won't send without one.
 
-GitHub builds the image on every push: **Actions**, **Build firmware**, the newest run, **tropo-supreme-firmware**.
+The image is in the [newest release](https://github.com/cheeseoverdose/tropo-deck/releases/latest). Flashed like this it takes the settings with it.
 Meshtastic or LilyGO's own can always be flashed back.
 
 ## Build it

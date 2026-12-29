@@ -51,13 +51,14 @@ Not yet: picking a file to send on the radio's own screen (the phone app sends t
 elevation page, CW's tone from the T-Deck's own speaker, live voice, voice on the phone page (which is what would
 give the T-Beam voice). SSTV, DMR and FM voice can't be done: the radio chip doesn't do FM audio.
 
-## Flash it (Windows, Chrome or Edge)
+## Flash it
 
-GitHub builds every push: the newest image is in the repository's **Actions** tab, **Build firmware**, the newest
-run, download **tropo-deck-firmware** (a zip, signed in to GitHub). `tropo-deck.bin` in it is the one to flash.
-For the T-Beam 1W it's **tropo-beam-firmware** and `tropo-beam.bin`, flashed the same way
-(`docs/tbeam-1w.md`); for the T-Beam Supreme **tropo-supreme-firmware** and `tropo-supreme.bin`
-(`docs/tbeam-supreme.md`).
+**From the tablet:** plug the radio into one with [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab), and go to More >
+**T-Beam and T-Deck firmware**. It fetches the newest image and writes it; the settings stay.
+
+**From a computer** (Windows, Chrome or Edge): GitHub builds every push to `main`, and the newest images are in the
+[newest release](https://github.com/cheeseoverdose/tropo-deck/releases/latest): `tropo-deck.bin` for the T-Deck, `tropo-beam.bin`
+for the T-Beam 1W (`docs/tbeam-1w.md`), `tropo-supreme.bin` for the T-Beam Supreme (`docs/tbeam-supreme.md`). All are flashed the same way:
 
 1. Plug the T-Deck into the PC by USB-C.
 2. Open https://espressif.github.io/esptool-js/ and press **Connect**; pick the T-Deck's port (USB JTAG/serial
@@ -65,7 +66,7 @@ For the T-Beam 1W it's **tropo-beam-firmware** and `tropo-beam.bin`, flashed the
    button on the side), then let go and connect again.
 3. Flash address `0x0`, file `tropo-deck.bin`, **Program**. Then press reset.
 
-This replaces whatever firmware is on it; LilyGO's or Meshtastic can always be flashed back.
+This replaces whatever firmware is on it, and the settings with it; LilyGO's or Meshtastic can always be flashed back.
 
 ## First steps
 

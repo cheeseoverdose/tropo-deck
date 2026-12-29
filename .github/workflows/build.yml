@@ -7,6 +7,7 @@
 # the T-Beams' screens driven through on the computer, all of it a second time under the compiler's checks for
 # misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with no compiler
 # warnings, the T-Beam Supreme's started in Espressif's emulator, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
+# (on main a release has the three images too, which Tropo Tab fetches and puts on a radio)
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
 # (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too, where
 # it's mostly run
@@ -165,3 +166,28 @@ jobs:
           . "$IDF_PATH/export.sh" > /dev/null
           PATH="$PATH:$(dirname "$(find "${IDF_TOOLS_PATH:-$HOME/.espressif}/tools/qemu-xtensa" -name qemu-system-xtensa -type f | head -1)")"
           python3 host/emulator.py build-emulator
+
+  # What is on main, when all of the above is well: each board's image where anybody can fetch it. Tropo Tab does, and puts it on a radio that is on the
+  # tablet's cable: it goes by the names of the files, their SHA-256 and the commit
+  release:
+    name: The release
+    needs: [host, mapbuilder, firmware, starts]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: got
+      - name: One file for each board, and their sums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          for b in tropo-deck tropo-beam tropo-supreme; do cp "got/$b-firmware/$b.bin" out/; done
+          cd out
+          sha256sum *.bin > SHA256SUMS
+          gh release create "v$GITHUB_RUN_NUMBER" *.bin SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Tropo Deck and Tropo Beam 1.$GITHUB_RUN_NUMBER" --notes "$(git -C .. log -1 --format=%B)"
