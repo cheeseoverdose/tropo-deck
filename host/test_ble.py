@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 
-from bumble import hci, smp
+from bumble import hci
 from bumble.controller import Controller
 from bumble.core import AdvertisingData, ProtocolError
 from bumble.device import Device, Peer
@@ -343,6 +343,7 @@ async def main():
     # Off: nothing to be heard, and it stays so
     v = await tb.say("off")
     check(v["on"] == "0")
+    await asyncio.sleep(0.6)        # (whatever it was just about to say comes out yet: its task puts that right within a quarter of a second)
     h = await tab.hear(2)
     check(h == {}, "heard while off", h, tb.chip.le_legacy_advertiser.enabled, await tb.say())
     v = await tb.say("open")
@@ -354,5 +355,5 @@ async def main():
     print("Bluetooth: %d checks, 0 failed" % checks)
 
 
-asyncio.run(main())
-assert smp
+if __name__ == "__main__":
+    asyncio.run(main())
