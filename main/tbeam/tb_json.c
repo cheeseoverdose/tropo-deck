@@ -9,6 +9,7 @@
 #include "cable_ble.h"
 #include "chat.h"
 #include "net.h"
+#include "still.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -286,6 +287,13 @@ cJSON *tb_json_status(void)
 #if KD_SUPREME
 	cJSON_AddStringToObject(j, "gps_name", hw_gps_name());
 	cJSON_AddBoolToObject(j, "southpan", hw_gps_southpan());
+	// How far off its place may be, whether the radio sits still (and so gives one place), and what the motion sensor says of it (still.h)
+	hw_gps_sure_t sure;
+	if (G.fix && hw_gps_sure(&sure))
+		cJSON_AddNumberToObject(j, "acc_m", sure.acc_dm / 10.0);
+	cJSON_AddBoolToObject(j, "still", G.fix && G.still);
+	static const char *const body[] = { [BODY_UNKNOWN] = "none", [BODY_STILL] = "lies still", [BODY_STIRS] = "stirs", [BODY_WALKS] = "is carried" };
+	cJSON_AddStringToObject(j, "motion", body[still_body(hw_ms())]);
 	cJSON_AddBoolToObject(j, "charging", hw_charging());
 #endif
 	if (t != INT16_MIN)

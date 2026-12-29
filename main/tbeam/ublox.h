@@ -13,8 +13,8 @@
 
 #define UBX_KEEP 360		// of a message's payload, what is kept (a version message is 40 bytes and 30 a line)
 
-enum { UBX_ACK = 0x05, UBX_CFG = 0x06, UBX_MON = 0x0A };	// classes
-enum { UBX_ACK_NAK = 0x00, UBX_ACK_ACK = 0x01, UBX_CFG_VALSET = 0x8A, UBX_MON_VER = 0x04 };
+enum { UBX_NAV = 0x01, UBX_ACK = 0x05, UBX_CFG = 0x06, UBX_MON = 0x0A };	// classes
+enum { UBX_NAV_PVT = 0x07, UBX_ACK_NAK = 0x00, UBX_ACK_ACK = 0x01, UBX_CFG_VALSET = 0x8A, UBX_MON_VER = 0x04 };
 
 // A setting by its key (u-blox's interface description, "Configuration interface"): the key's top digits say how many
 // bytes its value has
@@ -38,10 +38,20 @@ typedef struct {
 bool ubx_feed(ubx_rx_t *r, uint8_t c);
 // What a version message (UBX-MON-VER) says it is: "u-blox M10 SPG 5.10". False: it isn't one
 bool ubx_version(const ubx_rx_t *r, char *out, size_t max);
+// What it says of its fix and its sentences don't (UBX-NAV-PVT): how far off its place may be (two times of three it is less),
+// its speed from the satellites' Doppler, and how far off that may be. False: not that message, or no fix that it stands by
+typedef struct {
+	uint32_t acc_mm;
+	int32_t vn, ve;		// north and east, mm/s
+	uint32_t v_acc;		// mm/s
+} ubx_pvt_t;
+bool ubx_pvt(const ubx_rx_t *r, ubx_pvt_t *out);
 
 // What it is told, a group at a time, as one setting it doesn't know refuses all those sent with it:
-extern const ubx_kv_t ubx_say[];	// RMC and GGA once a second and nothing else: what gps.c reads
+extern const ubx_kv_t ubx_say[];	// RMC and GGA once a second and no other sentence: what gps.c reads
 extern const size_t ubx_say_n;
+extern const ubx_kv_t ubx_sure[];	// UBX-NAV-PVT with them, for still.c
+extern const size_t ubx_sure_n;
 // SouthPAN, New Zealand's and Australia's own corrections, off its satellite (SBAS PRN 122): the settings are LINZ's
 // for u-blox's generation 10 (linz.govt.nz, SouthPAN receiver configuration, u-blox)
 extern const ubx_kv_t ubx_southpan[];

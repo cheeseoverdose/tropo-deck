@@ -34,6 +34,10 @@ bool hw_charging(void) { return !sim_spare; }
 void hw_spare_usb(bool on) { sim_spare = on; }
 const char *hw_gps_name(void) { return "u-blox M10 SPG 5.10"; }
 bool hw_gps_southpan(void) { return true; }
+bool sim_sure;			// it says how sure it is
+hw_gps_sure_t sim_sure_of;
+bool hw_gps_sure(hw_gps_sure_t *s) { *s = sim_sure_of; return sim_sure; }
+bool hw_motion_there(void) { return true; }
 uint64_t sim_chip = 0xA1B2C3D4E5F6ull;
 uint64_t hw_chip_id(void) { return sim_chip; }
 #else

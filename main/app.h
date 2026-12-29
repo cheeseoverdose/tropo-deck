@@ -128,6 +128,7 @@ typedef struct {
 	uint8_t sats;
 	uint16_t hdop10;
 	uint32_t last_ms;		// the last sentence
+	bool still;			// the radio sits still (still.h): it gives one place, and no speed
 } gps_state_t;
 extern gps_state_t G;
 void gps_start(void);

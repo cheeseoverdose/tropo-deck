@@ -5,7 +5,7 @@
 // and addresses from LilyGO's own files for it (LilyGo-LoRa-Series: utilities.h, T_BEAM_S3_SUPREME_SX1262, LoRaBoards.cpp
 // and t_beam_supreme_hw.md), as Meshtastic's tbeam-s3-core has them too:
 //   SPI (SCK 12, MOSI 11, MISO 13): the SX1262 module alone (CS 10, radio.c)
-//   the second SPI (SCK 36, MOSI 35, MISO 37): the microSD (CS 47) and the motion sensor (CS 34), both held high: unused
+//   the second SPI (SCK 36, MOSI 35, MISO 37): the motion sensor (a QMI8658, CS 34), and the microSD (CS 47), held high: unused
 //   I2C 0 (SDA 17, SCL 18): the SH1106 OLED, with the magnetometer and the BME280, which nothing here uses yet. The OLED
 //   is at 0x3C, or at 0x3D on the boards whose magnetometer (a QMC6310N) has 0x3C
 //   I2C 1 (SDA 42, SCL 41): the AXP2101, which makes every supply from the USB socket and the 18650, charges it and has
@@ -20,6 +20,7 @@
 #include "hw.h"
 #include "hw_bus.h"
 #include "sh1106.h"
+#include "still.h"
 #include "ublox.h"
 #include <string.h>
 #include <stdio.h>
@@ -47,6 +48,9 @@ static const char *TAG = "hw";
 #define PIN_LORA_CS	10
 #define PIN_SD_CS	47
 #define PIN_IMU_CS	34
+#define PIN_IMU_SCK	36
+#define PIN_IMU_MOSI	35
+#define PIN_IMU_MISO	37
 #define PIN_SDA		17
 #define PIN_SCL		18
 #define PIN_PMU_SDA	42
@@ -368,6 +372,11 @@ bool hw_gps_present(void) { return gps_state != GPS_NONE; }
 const char *hw_gps_name(void) { return gps_state == GPS_THERE ? gps_name : ""; }
 bool hw_gps_southpan(void) { return gps_southpan; }
 
+static ubx_rx_t ubx;
+static uint8_t ubx_out[220];
+static ubx_pvt_t pvt;		// what it said last beside its sentences, and when (0: never)
+static uint32_t pvt_ms;
+
 int hw_gps_read(char *buf, int max)
 {
 	if (gps_state != GPS_THERE)
@@ -378,8 +387,15 @@ int hw_gps_read(char *buf, int max)
 
 void hw_gps_write(const char *s) { uart_write_bytes(GPS_UART, s, strlen(s)); }
 
-static ubx_rx_t ubx;
-static uint8_t ubx_out[220];
+static uint16_t u16_of(uint32_t v) { return (uint16_t)(v < 1 ? 1 : v > 0xFFFFu ? 0xFFFFu : v); }
+static int16_t cm_of(int32_t mm) { return (int16_t)(mm < -320000 ? -32000 : mm > 320000 ? 32000 : mm / 10); }
+bool hw_gps_sure(hw_gps_sure_t *s)
+{
+	if (!pvt_ms || hw_ms() - pvt_ms > 2500u)
+		return false;
+	*s = (hw_gps_sure_t){ .acc_dm = u16_of(pvt.acc_mm / 100u), .vn = cm_of(pvt.vn), .ve = cm_of(pvt.ve), .v_acc = u16_of(pvt.v_acc / 10u) };
+	return true;
+}
 
 // Bytes from the GPS for up to ms, until a message of cls and id has come (True). *talks: it is talking NMEA at this speed
 static bool gps_hear(uint8_t cls, uint8_t id, uint32_t ms, bool *talks)
@@ -443,7 +459,7 @@ static void gps_task(void *arg)
 		vTaskDelete(NULL);
 	}
 	if (ublox) {
-		bool said = gps_set(ubx_say, ubx_say_n);
+		bool said = gps_set(ubx_say, ubx_say_n), sure = gps_set(ubx_sure, ubx_sure_n);
 		gps_southpan = gps_set(ubx_southpan, ubx_southpan_n);
 		bool orbits = gps_set(ubx_orbits, ubx_orbits_n);
 		if (at != 38400u) {	// faster, and heard there before it is believed
@@ -461,13 +477,14 @@ static void gps_task(void *arg)
 				uart_set_baudrate(GPS_UART, at);
 			}
 		}
-		ESP_LOGI(TAG, "GPS: %s (sentences %s, SouthPAN %s, orbits %s)", gps_name, said ? "set" : "as they were",
-			 gps_southpan ? "on" : "refused", orbits ? "on" : "refused");
+		ESP_LOGI(TAG, "GPS: %s (sentences %s, how sure it is %s, SouthPAN %s, orbits %s)", gps_name, said ? "set" : "as they were",
+			 sure ? "on" : "refused", gps_southpan ? "on" : "refused", orbits ? "on" : "refused");
 	} else {
 		uart_set_baudrate(GPS_UART, talking);
 		snprintf(gps_name, sizeof(gps_name), "L76K");
 		ESP_LOGI(TAG, "GPS: one that talks NMEA at %lu", (unsigned long)talking);
 	}
+	memset(&ubx, 0, sizeof(ubx));
 	gps_state = GPS_THERE;
 	vTaskDelete(NULL);
 }
@@ -481,6 +498,80 @@ static void gps_init(void)
 	uart_set_pin(GPS_UART, PIN_GPS_TX, PIN_GPS_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
 	xTaskCreatePinnedToCore(gps_task, "gps-find", 4096, NULL, 4, NULL, 0);
 }
+
+// ---- The motion sensor -------------------------------------------------------------------------------------------------
+// Its accelerometer alone, for whether the radio lies still (still.h). The registers are those of QST's data sheet for the QMI8658, as
+// LilyGO's SensorLib uses them on this board. Which of a number's two bytes comes first is found out: the right way round it weighs 1 g
+enum { M_WHO = 0x00, M_CTRL1 = 0x02, M_CTRL2 = 0x03, M_CTRL7 = 0x08, M_AX = 0x35, M_RESET = 0x60 };
+#define M_IT_IS 0x05		// what M_WHO says
+static volatile bool imu_there;
+bool hw_motion_there(void) { return imu_there; }
+
+#if !CONFIG_KD_EMULATOR
+static spi_device_handle_t imu;
+static bool imu_put(uint8_t reg, uint8_t v)
+{
+	spi_transaction_t t = { .flags = SPI_TRANS_USE_TXDATA, .length = 16, .tx_data = { reg, v } };
+	return spi_device_polling_transmit(imu, &t) == ESP_OK;
+}
+
+static bool imu_get(uint8_t reg, uint8_t *b, size_t n)
+{
+	uint8_t tx[8] = { (uint8_t)(reg | 0x80u) }, rx[8] = { 0 };
+	spi_transaction_t t = { .length = 8u * (n + 1u), .tx_buffer = tx, .rx_buffer = rx };
+	if (n > 7u || spi_device_polling_transmit(imu, &t) != ESP_OK)
+		return false;
+	memcpy(b, rx + 1, n);
+	return true;
+}
+
+static void imu_task(void *arg)
+{
+	(void)arg;
+	const spi_bus_config_t bus = { .mosi_io_num = PIN_IMU_MOSI, .miso_io_num = PIN_IMU_MISO, .sclk_io_num = PIN_IMU_SCK, .quadwp_io_num = -1,
+				       .quadhd_io_num = -1, .max_transfer_sz = 32 };
+	const spi_device_interface_config_t dc = { .clock_speed_hz = 1000000, .mode = 0, .spics_io_num = PIN_IMU_CS, .queue_size = 1 };
+	uint8_t who = 0, b[6];
+	if (spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_DISABLED) == ESP_OK && spi_bus_add_device(SPI3_HOST, &dc, &imu) == ESP_OK)
+		for (int i = 0; i < 10 && who != M_IT_IS; i++) {
+			imu_put(M_RESET, 0xB0);
+			hw_delay_ms(50);
+			imu_get(M_WHO, &who, 1);
+		}
+	if (who != M_IT_IS) {
+		ESP_LOGW(TAG, "no motion sensor (%02x)", who);
+		vTaskDelete(NULL);
+	}
+	imu_put(M_CTRL7, 0);
+	imu_put(M_CTRL1, 0x60);		// a reading's numbers one after another
+	imu_put(M_CTRL2, 0x08);		// 2 g at most, 28 times a second
+	imu_put(M_CTRL7, 0x01);		// the accelerometer on, and the gyroscope not
+	hw_delay_ms(200);
+	ESP_LOGI(TAG, "the motion sensor answers");
+	int one_g[2] = { 0, 0 }, tried = 0;
+	TickType_t last = xTaskGetTickCount();
+	for (;;) {
+		vTaskDelayUntil(&last, pdMS_TO_TICKS(1000 / STILL_HZ));
+		if (!imu_get(M_AX, b, sizeof(b)))
+			continue;
+		float a[2][3];
+		for (int way = 0; way < 2; way++) {
+			float g2 = 0;
+			for (int k = 0; k < 3; k++) {
+				a[way][k] = (float)(int16_t)(way ? b[2 * k] << 8 | b[2 * k + 1] : b[2 * k + 1] << 8 | b[2 * k]) / 16.384f;
+				g2 += a[way][k] * a[way][k];
+			}
+			if (tried < 100)
+				one_g[way] += g2 > 700.0f * 700.0f && g2 < 1300.0f * 1300.0f;
+		}
+		tried += tried < 100;
+		const float *g = a[one_g[1] > one_g[0]];
+		imu_there = one_g[0] >= 10 || one_g[1] >= 10;
+		if (imu_there)
+			still_shake(g[0], g[1], g[2], hw_ms());
+	}
+}
+#endif
 
 // ---- Bring-up -------------------------------------------------------------------------------------------------------
 static i2c_master_bus_handle_t i2c_start(int port, int sda, int scl)
@@ -533,4 +624,7 @@ void hw_init(void)
 	xTaskCreatePinnedToCore(input_task, "input", 3072, NULL, 6, NULL, 0);
 	xTaskCreatePinnedToCore(monitor_task, "monitor", 3072, NULL, 3, NULL, 0);
 	gps_init();
+#if !CONFIG_KD_EMULATOR
+	xTaskCreatePinnedToCore(imu_task, "motion", 3072, NULL, 2, NULL, 0);
+#endif
 }

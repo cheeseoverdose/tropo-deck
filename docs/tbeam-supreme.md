@@ -7,12 +7,12 @@ Supreme with the SX1262 for 868/915 MHz and a u-blox MAX-M10S or an L76K. And it
 one with [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab) (or into a Tropo Pi) it takes the DM-32UV's place,
 with its GPS track, APRS, link, files, mail, packet radio and settings on the tablet's pages (`docs/cable.md`).
 
-**Not yet run on a T-Beam Supreme.** It builds without a warning, every screen has been drawn and driven button by
-button on a computer (`make -C host supreme-shots`), and the firmware's own code, run on a computer as two radios on
-two serial ports, passes Tropo Pi's end-to-end tests. The firmware also starts in Espressif's emulator (QEMU, built with
-its flash in DIO mode, the one that has): it lays out its storage, finds a pretend u-blox, sets it up and has a fix
-from it. The pins, supplies and addresses are from LilyGO's own files for
-the board. What only the board can show is the rest: the screen, the buttons, the battery, the GPS and the radio.
+**It runs on a T-Beam Supreme** since 29 December 2026, with a fix from its GPS. Not confirmed on one yet: Bluetooth, the
+motion sensor, and the radio's reach. Everything is tried on a computer first: it builds without a warning, every screen
+has been drawn and driven button by button (`make -C host supreme-shots`), and the firmware's own code, run as two radios
+on two serial ports, passes Tropo Pi's end-to-end tests. The firmware also starts in Espressif's emulator (QEMU, built with
+its flash in DIO mode, the one that has): it lays out its storage, finds a pretend u-blox, sets it up and has a fix from
+it. The pins, supplies and addresses are from LilyGO's own files for the board.
 
 ## Who it can talk to
 
@@ -51,6 +51,22 @@ L76K is left as it is.
 
 The GPS remembers where the satellites were from the 18650: without a battery in, every start is a cold one, half a
 minute or more under open sky.
+
+**When it sits still it goes nowhere.** Indoors a GPS wanders by tens of meters at a walking pace, and what adds that up
+makes kilometers of a day on a table. So the T-Beam works out whether it moves at all (`main/still.c`): from how far off
+the u-blox says that it may be, from its speed by the satellites' Doppler, and from the board's motion sensor, which
+knows a table from a hand. While it sits still the trip computer adds nothing, the track gets no points, and everything
+that asks gets one place and no speed. A walk is noticed within some 10 seconds, and the way since it began still counts.
+About shows what the motion sensor feels: **lies still**, **moves a little** or **is carried**. In a simulated GPS
+(`host/test_still.c`) eight hours on a table came to:
+
+| | Before | Now | Now, with no motion sensor |
+|---|---|---|---|
+| Under open sky | 0 | 0 | 0 |
+| By a window | 13 km | 20 m | 350 m |
+| In a room | 29 km | 110 m | 1.8 km |
+
+The T-Beam 1W and the T-Deck have no motion sensor in use, and go by the GPS alone: the last column.
 
 ## Power
 
@@ -101,5 +117,5 @@ idf.py -B build-supreme -D SDKCONFIG=build-supreme/sdkconfig \
 `build-supreme/merged-binary.bin` is the one-file image. The board's file is `main/tbeam/hw_supreme.c`, the GPS's
 `main/tbeam/ublox.c`.
 
-Not used yet: the microSD slot, the magnetometer, the motion sensor, the BME280 (its place in the weather is the
-Kestrel's) and the two M.2 sockets.
+Not used yet: the microSD slot, the magnetometer, the BME280 (its place in the weather is the Kestrel's) and the two M.2
+sockets. Of the motion sensor (QMI8658) only the accelerometer is.

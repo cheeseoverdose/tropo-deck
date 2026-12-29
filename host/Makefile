@@ -10,7 +10,7 @@ BIN = build
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion \
 	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random \
-	$(BIN)/test_ublox $(BIN)/test_cable $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat
+	$(BIN)/test_ublox $(BIN)/test_still $(BIN)/test_cable $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -38,6 +38,7 @@ test: all
 	$(BIN)/test_voice_ui
 	$(BIN)/test_random
 	$(BIN)/test_ublox
+	$(BIN)/test_still
 	$(BIN)/test_cable
 	rm -rf $(BIN)/chat && mkdir -p $(BIN)/chat && $(BIN)/test_chat $(BIN)/chat
 	if [ -n "$(CHATPY)" ]; then python3 test_chat.py $(BIN)/test_chat $(CHATPY); fi
@@ -70,7 +71,7 @@ $(BIN)/libcodec2.a: $(C2OBJ)
 # The screens, drawn on the computer with a test map pack
 TNB = ../components/tnb
 CHATSRC = ../main/chat.c ../main/chatnet.c ../main/chatting.c ../main/letters.c ../main/net.c net_host.c
-APPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
+APPSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/scr_map.c \
 	../main/scr_main.c ../main/scr_extra.c ../main/scr_chat.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c \
 	../main/pics.c ../main/picture.c ../main/jpgdec.c ../main/jpgenc.c $(CHATSRC)
@@ -99,7 +100,7 @@ $(BIN)/test_chat: test_chat.c ../main/chat.c ../main/chat.h ../main/chatnet.c ..
 
 # The companion app's side of the radio, with the real link and the real services under it; voice memos likewise
 # (the T-Deck's, so they come with everything that is built for it)
-COMPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
+COMPSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tnb_glue.c
 $(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_kestrel $(BIN)/test_voice: $(BIN)/%: %.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
@@ -129,7 +130,7 @@ chat-shots: $(BIN)/test_chat_ui $(BIN)/test_tb_chat
 	python3 ppm2png.py $(BIN)/tb-chat-shots
 
 # The T-Beam 1W's screens, drawn on the computer by pressing its two buttons
-TBSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
+TBSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/tnb_glue.c ../main/tbeam/oled.c \
 	../main/tbeam/tb_ui.c ../main/tbeam/tb_edit.c ../main/tbeam/tb_screens.c ../main/tbeam/tb_settings.c ../main/tbeam/tb_chat.c $(CHATSRC)
 TBFLAGS = $(SIMFLAGS) -DKD_TBEAM1W=1 -I../main/tbeam
@@ -165,6 +166,10 @@ $(BIN)/cable-sim: cable_sim.c radio_air.c hw_host.c tb_web_host.c ble_host.c ../
 supreme-shots: $(BIN)/supreme-sim
 	cd $(BIN)/.. && ./build/supreme-sim
 	python3 ppm2png.py $(BIN)/supreme-shots
+# A radio that sits still goes nowhere (../main/still.c): a pretend GPS and motion sensor, the navigation's own odometer and track
+$(BIN)/test_still: test_still.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(SUPFLAGS) -O2 -Werror $^ -lm -o $@
 $(BIN)/test_ublox: test_ublox.c ../main/tbeam/ublox.c ../main/tbeam/ublox.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Wshadow test_ublox.c ../main/tbeam/ublox.c -o $@

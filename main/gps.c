@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
-// NMEA from the GPS into the navigation engine (the same nmea_parse and navigate_fix the DM-32UV uses)
+// NMEA from the GPS into the navigation engine (the same nmea_parse and navigate_fix the DM-32UV uses), by way of still.c: a
+// radio that sits still goes nowhere, whatever its GPS says
 #include "app.h"
 #include "position/nmea.h"
+#include "still.h"
+#include <math.h>
 #include <string.h>
 
 gps_state_t G;
@@ -49,6 +52,32 @@ static void push_fix(void)
 	f.hdop10 = G.hdop10;
 	f.sats = G.sats;
 	f.mode = f.alt_m != NAV_ALT_NONE ? 3 : 2;
+	still_fix_t w = { .ms = hw_ms(), .lat = f.lat, .lon = f.lon, .alt_m = f.alt_m != NAV_ALT_NONE ? f.alt_m : STILL_NO_ALT, .hdop10 = G.hdop10, .sats = G.sats };
+	hw_gps_sure_t sure;
+	if (hw_gps_sure(&sure)) {
+		w.acc_dm = sure.acc_dm;
+		w.has_v = true;
+		w.vn = sure.vn;
+		w.ve = sure.ve;
+		w.v_acc = sure.v_acc;
+	} else if (have_rmc && rmc.speed_kn10 != 0xFFFF) {
+		const float v = (float)rmc.speed_kn10 * 5.14444f, at = (float)rmc.course10 * 0.001745329f;	// cm/s; radians
+		w.has_v = rmc.course10 != 0xFFFF || v < 50.0f;	// (it gives no course once it hardly has a speed)
+		if (rmc.course10 != 0xFFFF && v < 30000.0f) {
+			w.vn = (int16_t)(v * cosf(at));
+			w.ve = (int16_t)(v * sinf(at));
+		}
+	}
+	still_place_t at;
+	still_fix(&w, &at);
+	G.still = at.still;
+	f.lat = at.lat;
+	f.lon = at.lon;
+	f.alt_m = at.alt_m != STILL_NO_ALT ? at.alt_m : NAV_ALT_NONE;
+	if (at.still) {
+		f.speed_kmh = 0;
+		f.course = NAV_COURSE_NONE;
+	}
 	app_lock();
 	navigate_fix(&f, hw_ms());
 	app_unlock();
@@ -57,6 +86,7 @@ static void push_fix(void)
 void gps_start(void)
 {
 	memset(&G, 0, sizeof(G));
+	still_reset();
 	G.present = hw_gps_present();
 }
 

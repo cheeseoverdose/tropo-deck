@@ -6,12 +6,13 @@
 # its own hardware layer and screens. The requirements are the same for all, as ESP-IDF reads them before it reads
 # the board choice.
 # web.c and companion.c: the radio's own Wi-Fi and the companion app's page on it (docs/companion.md), on both
+# still.c: whether the radio goes anywhere, as a GPS that sits still says that it does
 # wspr.c and wspr_svc.c: the WSPR beacon (docs/wspr.md); cw.c: CW (docs/cw.md)
 # net.c and net_sta.c: a Wi-Fi that is there already, for Tropo Chat (docs/chat.md): chat.c is its board, chatnet.c its sockets, and
 # chatting.c and letters.c what the screens say of it
 # voice.c: voice memos (docs/voice.md) on the board with a microphone and a speaker, the T-Deck; components/codec2
 # is the speech codec they are packed with
-set(shared radio.c tnb_glue.c app_common.c gps.c aprs_svc.c inbox.c companion.c web.c wspr.c wspr_svc.c cw.c
+set(shared radio.c tnb_glue.c app_common.c gps.c still.c aprs_svc.c inbox.c companion.c web.c wspr.c wspr_svc.c cw.c
            net.c net_sta.c chat.c chatnet.c chatting.c letters.c)
 if(CONFIG_KD_BOARD_TBEAM1W)
     # The T-Beam 1W: the 128 x 64 OLED and two buttons, a breadcrumb map, settings on the buttons or over its own Wi-Fi

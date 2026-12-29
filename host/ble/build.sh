@@ -39,7 +39,7 @@ T=../main/tbeam N=../components/tnb
 fw="-I../main -I../main/ui -I$N -I$N/shim -I../components/tlink/include -I../components/tjpgd -I../components/codec2/include -DKD_TBEAM1W=1 -DKD_SUPREME=1 -I$T -I$cjson -DSIM_CLOCK=1 -DSIM_BLE=1"
 bash -c "one ../main/cable_ble.c $ours $stack $fw"
 printf '%s\n' cable_sim.c radio_air.c hw_host.c tb_web_host.c net_host.c ../main/cable.c $T/{tb_json,oled,tb_ui,tb_edit,tb_screens,tb_settings,tb_chat}.c \
-	../main/{app_common,gps,aprs_svc,inbox,companion,wspr,wspr_svc,cw,tnb_glue,chat,chatnet,chatting,letters,net}.c $N/{navigate,aprs,position,weather}/*.c \
+	../main/{app_common,gps,still,aprs_svc,inbox,companion,wspr,wspr_svc,cw,tnb_glue,chat,chatnet,chatting,letters,net}.c $N/{navigate,aprs,position,weather}/*.c \
 	../components/tlink/src/*.c "$cjson/cJSON.c" | xargs -P "$(nproc)" -I{} bash -c "one {} -w $fw"
 gcc -m32 $san -o build/cable-ble-sim $out/*.o -lpthread -lm
 ls -l build/cable-ble-sim

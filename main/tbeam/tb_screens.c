@@ -17,6 +17,7 @@
 #include "wspr_svc.h"
 #include "cw.h"
 #include "companion.h"
+#include "still.h"
 #if HAS_CABLE
 #include "cable_ble.h"
 #endif
@@ -1427,7 +1428,7 @@ static void trip_open(void)
 // ---- About --------------------------------------------------------------------------------------------------------
 static void about_open(void)
 {
-	static char t[480];
+	static char t[560];
 	char call[TL_CALL_LEN];
 	app_mycall(call);
 	int mv = hw_battery_mv(), temp = hw_pa_temp_c10();
@@ -1444,6 +1445,8 @@ static void about_open(void)
 	if (hw_gps_name()[0])
 		o += snprintf(t + o, sizeof(t) - (size_t)o, "It is a %s%s\n", hw_gps_name(),
 			      hw_gps_southpan() ? ", with SouthPAN's corrections" : "");
+	static const char *const moves[] = { [BODY_UNKNOWN] = "none", [BODY_STILL] = "lies still", [BODY_STIRS] = "moves a little", [BODY_WALKS] = "is carried" };
+	o += snprintf(t + o, sizeof(t) - (size_t)o, "Motion sensor: %s\n", moves[still_body(hw_ms())]);
 #endif
 	snprintf(t + o, sizeof(t) - (size_t)o,
 		 "Keys: " BTN_A " next, hold for OK. " BTN_B " back a row, hold to go back.\nMIT licence. Maps: none (breadcrumbs).");

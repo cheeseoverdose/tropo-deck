@@ -15,6 +15,11 @@ const ubx_kv_t ubx_say[] = {
 };
 const size_t ubx_say_n = sizeof(ubx_say) / sizeof(ubx_say[0]);
 
+const ubx_kv_t ubx_sure[] = {
+	{ 0x20910007u, 1 },	// CFG-MSGOUT-UBX_NAV_PVT_UART1
+};
+const size_t ubx_sure_n = sizeof(ubx_sure) / sizeof(ubx_sure[0]);
+
 const ubx_kv_t ubx_southpan[] = {
 	{ 0x10360002u, 1 },	// CFG-SBAS-USE_TESTMODE: SouthPAN calls itself a test until it is certified for aircraft
 	{ 0x10360003u, 0 },	// CFG-SBAS-USE_RANGING
@@ -129,5 +134,21 @@ bool ubx_version(const ubx_rx_t *r, char *out, size_t max)
 		if (*q < 0x20 || *q > 0x7E)
 			*q = 0;
 	snprintf(out, max, "%s%s%s", gen, fw[0] ? " " : "", fw);
+	return true;
+}
+
+static uint32_t u32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+bool ubx_pvt(const ubx_rx_t *r, ubx_pvt_t *out)
+{
+	if (r->cls != UBX_NAV || r->id != UBX_NAV_PVT || r->len < 92u)
+		return false;
+	const uint8_t *p = r->buf;
+	if (p[20] < 2 || p[20] > 4 || !(p[21] & 1))	// the kind of fix, and whether it is within what the receiver takes for one
+		return false;
+	out->acc_mm = u32(p + 40);
+	out->vn = (int32_t)u32(p + 48);
+	out->ve = (int32_t)u32(p + 52);
+	out->v_acc = u32(p + 68);
 	return true;
 }

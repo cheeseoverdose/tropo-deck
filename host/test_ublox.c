@@ -36,6 +36,7 @@ int main(void)
 	n = ubx_valset(b, sizeof(b), ubx_say, ubx_say_n);
 	CHECK(n == 8u + 4u + 6u * 5u + 6u);
 	CHECK(ubx_valset(b, sizeof(b), ubx_orbits, ubx_orbits_n) == 8u + 4u + 5u);
+	CHECK(ubx_valset(b, sizeof(b), ubx_sure, ubx_sure_n) == 8u + 4u + 5u && b[10] == 0x07 && b[11] == 0x00 && b[12] == 0x91 && b[13] == 0x20 && b[14] == 1);
 	CHECK(ubx_valset(b, 20, ubx_say, ubx_say_n) == 0);
 	CHECK(ubx_valset(b, sizeof(b), (ubx_kv_t[]){ { 0x00360006u, 1 } }, 1) == 0);	// a key with no such size
 
@@ -87,6 +88,32 @@ int main(void)
 	memcpy(ver + 30, "00190000", 8);
 	memset(ver + 70, 0xFF, 30);
 	memset(&r, 0, sizeof(r));
+	// Its fix, and how sure it is of it: 3.4 m, 0.12 m/s north and 0.5 west, 0.3 m/s sure
+	uint8_t fix[92];
+	memset(fix, 0, sizeof(fix));
+	fix[20] = 3;
+	fix[21] = 0x01;
+	fix[40] = 0x48, fix[41] = 0x0D;				// 3400 mm
+	fix[48] = 120;
+	fix[52] = 0x0C, fix[53] = 0xFE, fix[54] = fix[55] = 0xFF;	// -500 mm/s
+	fix[68] = 0x2C, fix[69] = 0x01;
+	ubx_pvt_t pv;
+	n = ubx_frame(s, sizeof(s), UBX_NAV, UBX_NAV_PVT, fix, sizeof(fix));
+	CHECK(feed(&r, s, n) == 1 && ubx_pvt(&r, &pv) && pv.acc_mm == 3400 && pv.vn == 120 && pv.ve == -500 && pv.v_acc == 300);
+	CHECK(!ubx_version(&r, name, sizeof(name)));
+	fix[21] = 0;						// one that it doesn't stand by,
+	n = ubx_frame(s, sizeof(s), UBX_NAV, UBX_NAV_PVT, fix, sizeof(fix));
+	CHECK(feed(&r, s, n) == 1 && !ubx_pvt(&r, &pv));
+	fix[21] = 1;
+	fix[20] = 5;						// ... the time alone,
+	n = ubx_frame(s, sizeof(s), UBX_NAV, UBX_NAV_PVT, fix, sizeof(fix));
+	CHECK(feed(&r, s, n) == 1 && !ubx_pvt(&r, &pv));
+	fix[20] = 3;						// ... one of an older kind, and another message
+	n = ubx_frame(s, sizeof(s), UBX_NAV, UBX_NAV_PVT, fix, 84);
+	CHECK(feed(&r, s, n) == 1 && !ubx_pvt(&r, &pv));
+	n = ubx_frame(s, sizeof(s), UBX_MON, UBX_NAV_PVT, fix, sizeof(fix));
+	CHECK(feed(&r, s, n) == 1 && !ubx_pvt(&r, &pv));
+
 	n = ubx_frame(s, sizeof(s), UBX_MON, UBX_MON_VER, ver, sizeof(ver));
 	CHECK(feed(&r, s, n) == 1 && ubx_version(&r, name, sizeof(name)) && strcmp(name, "u-blox") == 0);
 	// Noise by the megabyte: nothing read past its end
