@@ -278,6 +278,7 @@ void board_host(bool on_battery)
 bool board_set_ssid(int ssid) { tb_set_ssid(ssid); return true; }
 bool board_set_freq(uint32_t hz) { return tb_set_freq(hz); }
 bool board_beacon_wx(void) { return T.beacon_wx; }
+bool board_keeps(void) { return true; }		// (this one is a tablet's radio first of all)
 void board_set_beacon_wx(bool on)
 {
 	T.beacon_wx = on;

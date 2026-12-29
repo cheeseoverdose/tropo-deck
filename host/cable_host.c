@@ -13,7 +13,6 @@ static bool wx = true;
 void board_id(uint8_t out[BOARD_ID_LEN]) { memcpy(out, "TBSUPR\1\2\3\4\5\6", BOARD_ID_LEN); }
 const char *board_name(void) { return "T-BEAM-SUPREME"; }
 const char *board_radio(void) { return "SX1262, 865 MHz"; }
-const char *board_build(void) { return "test"; }
 char *board_settings(void) { return strdup(sim_settings); }
 char *board_status(void) { return strdup("{\"battery_pct\":67}"); }
 char *board_settings_put(const char *json)
@@ -37,4 +36,11 @@ bool board_set_freq(uint32_t hz)
 	return true;
 }
 bool board_beacon_wx(void) { return wx; }
+#if !KD_TDP4			// (p4_host.c has the T-Display P4's)
+const char *board_build(void) { return "test"; }
+uint32_t sim_baud;		// what the port can do, if it is one with a speed
+uint32_t board_baud(void) { return sim_baud; }
+#endif
+bool sim_keeps = true;
+bool board_keeps(void) { return sim_keeps; }
 void board_set_beacon_wx(bool on) { wx = on; }

@@ -16,6 +16,7 @@
 static bool up;
 
 const char *board_build(void) { return esp_app_get_description()->version; }
+uint32_t board_baud(void) { return 0; }	// (a USB port of the chip's own has no speed)
 
 static void usb_write(const uint8_t *p, size_t n)
 {

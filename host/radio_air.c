@@ -64,6 +64,14 @@ int radio_send(const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len
 }
 bool radio_wspr(const wspr_job_t *job) { (void)job; return false; }
 void radio_wspr_cancel(void) {}
+#if KD_TDP4
+static bool parked;		// held off for a DM-32UV on its other socket
+void radio_park(bool on) { parked = on; }
+bool radio_parked(void) { return parked; }
+bool radio_guarded(void) { return parked || !S.radio_on; }
+bool radio_sstv(const sstv_job_t *job) { (void)job; return false; }
+void radio_sstv_cancel(void) {}
+#endif
 
 int air_open(int port, const int *to, int n)
 {
@@ -80,7 +88,7 @@ static void hear(const burst_t *b)
 {
 	static burst_t h;
 	h = *b;		// what reads it puts it right in place
-	if (R.state == RADIO_TX || !S.radio_on || h.hz != S.freq_hz || h.calling != S.calling)
+	if (R.state == RADIO_TX || !app_radio_on() || h.hz != S.freq_hz || h.calling != S.calling)
 		return;
 	tl_rxplan_t plan;
 	R.last_rssi = -70;
@@ -105,7 +113,7 @@ void air_step(void)
 	if (R.state == RADIO_TX) {
 		if ((int32_t)(now - going_until) < 0)
 			return;
-		R.state = S.radio_on ? RADIO_IDLE : RADIO_OFF;	// all of it has gone: now the others have heard it
+		R.state = app_radio_on() ? RADIO_IDLE : RADIO_OFF;	// all of it has gone: now the others have heard it
 		for (int i = 0; i < npeers; i++) {
 			struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)peers[i]), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
 			(void)!sendto(sock, &going, sizeof(going), 0, (struct sockaddr *)&a, sizeof(a));
@@ -114,8 +122,8 @@ void air_step(void)
 		tl_link_tx_done(&LINK, now);
 		return;
 	}
-	R.state = S.radio_on ? RADIO_IDLE : RADIO_OFF;
-	if (!S.radio_on)
+	R.state = app_radio_on() ? RADIO_IDLE : RADIO_OFF;
+	if (!app_radio_on())
 		return;
 	tl_tx_t *tx;
 	if (!tl_link_poll(&LINK, now, &tx))

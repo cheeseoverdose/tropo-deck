@@ -108,7 +108,7 @@ The radio link's, the modem's, the map reader's, the inbox's and the voice memos
 `make -C host shots` (the T-Deck's; needs zlib and Pillow), `make -C host tbeam-shots` (the T-Beam's, by pressing
 its buttons), `make -C host supreme-shots` (the Supreme's) and `make -C host p4-shots` (the T-Display P4's, worked with
 a finger). `make -C host build/cable-sim build/cable-sim-p4` makes the T-Beam Supreme and the T-Display P4 programs with a
-serial port and a pretend air, which Tropo Pi's tests run two of (`docs/cable.md`; they take cJSON from ESP-IDF: `IDF_PATH`).
+serial port and a pretend air, which Tropo Pi's tests run two of (`docs/cable.md`; the first takes cJSON from ESP-IDF: `IDF_PATH`).
 With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
 also checks the voice memos' files against them. One of the tests (`host/test_random.c`) gives everything that takes
 bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong ones by the thousand, another puts

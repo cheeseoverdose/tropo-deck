@@ -11,6 +11,7 @@
 #include "aprs/aprs_fmt.h"
 #include "position/nmea.h"
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,15 +58,22 @@ static void txt(txt_t *t, const char *fmt, ...)
 }
 
 // ---- The log: whole lines, the oldest thrown away when it is full ------------------------------------------------------
+// A line can come from any task, whatever locks that one holds, so it waits for nobody: one that comes just while the log is
+// read, or while another is put there, is lost
 #define LOG_MAX 4096u
 static EXT_BSS char lg[LOG_MAX];
 static size_t lg_n;
 static uint32_t lg_lost;
+static atomic_flag lg_busy = ATOMIC_FLAG_INIT;
+static atomic_uint lg_missed;
 
 void cable_log(const char *line)
 {
 	size_t n = strlen(line);
-	app_lock();
+	if (atomic_flag_test_and_set(&lg_busy)) {
+		atomic_fetch_add(&lg_missed, 1);
+		return;
+	}
 	if (n < LOG_MAX) {
 		while (lg_n + n > LOG_MAX) {
 			size_t cut = 0;
@@ -79,23 +87,27 @@ void cable_log(const char *line)
 		memcpy(lg + lg_n, line, n);
 		lg_n += n;
 	}
-	app_unlock();
+	atomic_flag_clear(&lg_busy);
 }
 
 static size_t c_log(uint8_t *o, size_t cap)
 {
-	app_lock();
+	if (atomic_flag_test_and_set(&lg_busy)) {	// (just while a line is put there: it is asked for again)
+		memset(o, 0, 6);
+		o[5] = 1;
+		return 6;
+	}
 	size_t n = lg_n < cap - 6u ? lg_n : cap - 6u;
 	while (n < lg_n && n && lg[n - 1] != '\n')
 		n--;
 	o[0] = ST_OK;
-	put32(o + 1, lg_lost);
+	put32(o + 1, lg_lost + atomic_exchange(&lg_missed, 0));
 	memcpy(o + 6, lg, n);
 	memmove(lg, lg + n, lg_n - n);
 	lg_n -= n;
 	lg_lost = 0;
 	o[5] = lg_n != 0;
-	app_unlock();
+	atomic_flag_clear(&lg_busy);
 	return n + 6u;
 }
 
@@ -107,6 +119,8 @@ static size_t c_version(uint8_t *o, size_t cap)
 	txt(&t, "proto=1\nview=6\ngit=%s\nboard=%s\nradio=%s\n", board_build(), board_name(), board_radio());
 	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", (unsigned long)hw_ms(),
 	    CABLE_REQ_MAX, CABLE_REPLY_MAX);
+	if (board_baud())
+		txt(&t, "baud_max=%lu\n", (unsigned long)board_baud());
 	return 1u + t.n;
 }
 
@@ -136,7 +150,7 @@ static size_t c_view(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 	case V_CORE:
 		o[5] = V_APRS;
 		txt(&t, "section=core\nview=6\nstate=%s\nrx_hz=%lu\ntx_hz=%lu\nrssi_dbm=%d\nnoise=%d\npower_dbm=%d\n",
-		    !S.radio_on || !R.present ? "off" : R.state == RADIO_TX ? "tx" : "rx", (unsigned long)S.freq_hz,
+		    !app_radio_on() || !R.present ? "off" : R.state == RADIO_TX ? "tx" : "rx", (unsigned long)S.freq_hz,
 		    (unsigned long)S.freq_hz, R.last_rssi, R.noise, S.power_dbm);
 		break;
 	case V_APRS:
@@ -144,7 +158,7 @@ static size_t c_view(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 		app_lock();
 		// way=link: its APRS goes over the link, on the link's channel, not on 144.575
 		txt(&t, "section=aprs\naprs.built=1\naprs.way=link\naprs.call=%s\naprs.block=%s\naprs.freq_hz=%lu\n", me,
-		    !me[0] ? "no_call" : !S.radio_on || !R.present ? "radio_off" : !v.fix ? "no_position" : "ok",
+		    !me[0] ? "no_call" : !app_radio_on() || !R.present ? "radio_off" : !v.fix ? "no_position" : "ok",
 		    (unsigned long)S.freq_hz);
 		txt(&t, "aprs.pos_valid=%u\naprs.last_ms=%lu\naprs.last_why=%s\naprs.last_info=%s\n", v.fix, (unsigned long)BCN.ms,
 		    BCN.ms ? BCN.timer ? "time" : "manual" : "", BCN.info);
@@ -171,7 +185,7 @@ static size_t c_aprs(const uint8_t *q, uint16_t n, uint8_t *o)
 	if (n == 1 && q[0] == OP_NOW) {
 		nav_view_t v;
 		navigate_view(&v);
-		if (!S.call[0] || !S.radio_on || !R.present || !v.fix)
+		if (!S.call[0] || !app_radio_on() || !R.present || !v.fix)
 			return status(o, ST_REFUSED);
 		aprs_beacon_now();
 		return status(o, ST_OK);
@@ -408,7 +422,7 @@ static bool pkt_asked;
 static int pkt_h[PKT_OUT];		// the link's handles of those waiting (0: free)
 static uint8_t stage[AX25_FRAME_MAX];
 
-static bool pkt_on(void) { return pkt_asked && S.radio_on && R.present && !cw_on() && (int32_t)(pkt_until - hw_ms()) > 0; }
+static bool pkt_on(void) { return pkt_asked && app_radio_on() && R.present && !cw_on() && (int32_t)(pkt_until - hw_ms()) > 0; }
 
 static void pkt_frame(const uint8_t *p, uint32_t n)	// (locked)
 {
@@ -535,7 +549,7 @@ static size_t c_pkt(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 			if (!pkt_asked)
 				fr_n = 0;
 		}
-		bool up = S.radio_on && R.present, can = up && me[0] && !cw_on();
+		bool up = app_radio_on() && R.present, can = up && me[0] && !cw_on();
 		int waiting = pkt_waiting();
 		o[0] = ST_OK;
 		o[1] = 1;
@@ -706,7 +720,7 @@ void cable_on_deliver(const char *src, const char *dst, uint8_t ptype, const uin
 	app_lock();
 	if (ptype == TL_PT_AX25)
 		pkt_frame(data, len);
-	else if (ptype != TL_PT_MAIL || cable_there())	// mail is a conversation with a computer: not for one that isn't there
+	else if (cable_there() || (ptype != TL_PT_MAIL && board_keeps()))	// (mail is a conversation: not with one that isn't there)
 		hold(src, dst, ptype, data, len, level, rssi);
 	app_unlock();
 }
@@ -801,7 +815,7 @@ static size_t link_poll(uint8_t *o)
 	char me[TL_CALL_LEN];
 	app_mycall(me);
 	app_lock();
-	bool on = S.radio_on && R.present && !cw_on();
+	bool on = app_radio_on() && R.present && !cw_on();
 	int going = 0, coming = 0;
 	for (int i = 0; i < JOBS; i++)
 		going += cj_going(&cj[i]);
@@ -1023,10 +1037,35 @@ static size_t c_link(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 	}
 }
 
+// ---- The speed of a serial port that has one (a USB serial chip's) ---------------------------------------------------------
+// It starts at CABLE_BAUD, and so does every program that looks for a radio on it. That may then ask for a faster one (BOARD
+// SPEED). When nothing good comes at the new one, as the chip between the two can't do it, or that program has gone and
+// another begins from the start, the port goes back by itself
+#define BAUD_TRY_MS	2500u		// so long for the first good frame at the new speed: two tries of a second
+#define BAUD_LOST_MS	1000u		// what comes is garbled, and nothing good has come for so long
+#define BAUD_QUIET_MS	15000u		// nothing at all for so long
+static uint32_t baud = CABLE_BAUD, baud_ms;
+static bool baud_good, baud_bad;
+static uint32_t asked_ms;
+static bool asked;
+
+uint32_t cable_baud(void)
+{
+	if (!board_baud())
+		return 0;
+	if (baud != CABLE_BAUD) {
+		const uint32_t quiet = hw_ms() - (baud_good ? asked_ms : baud_ms);
+		if (quiet > (baud_good ? BAUD_QUIET_MS : BAUD_TRY_MS) || (baud_good && baud_bad && quiet > BAUD_LOST_MS))
+			baud = CABLE_BAUD;
+	}
+	return baud;
+}
+void cable_garbled(void) { baud_bad = true; }
+
 // ---- BOARD: this radio's own settings and state ------------------------------------------------------------------------
 static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 {
-	enum { OP_GET, OP_PUT, OP_HOST, OP_TIME };
+	enum { OP_GET, OP_PUT, OP_HOST, OP_TIME, OP_SPEED };
 	static char *js;	// what is being read, from its first piece to its last
 	if (n < 1)
 		return status(o, ST_BAD_ARG);
@@ -1080,6 +1119,17 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 		if (n != 9)
 			return status(o, ST_BAD_ARG);
 		return status(o, app_time_from_phone((uint64_t)get32(q + 1) | (uint64_t)get32(q + 5) << 32) ? ST_OK : ST_REFUSED);
+	case OP_SPEED: {	// u32: how fast the serial port is to be, from when this answer has gone
+		const uint32_t v = n == 5 ? get32(q + 1) : 0;
+		if (n != 5)
+			return status(o, ST_BAD_ARG);
+		if (v < CABLE_BAUD || v > board_baud())
+			return status(o, board_baud() ? ST_REFUSED : ST_UNAVAILABLE);
+		baud = v;
+		baud_ms = hw_ms();
+		baud_good = baud_bad = false;
+		return status(o, ST_OK);
+	}
 	default: return status(o, ST_BAD_ARG);
 	}
 }
@@ -1094,8 +1144,6 @@ static struct {
 static uint8_t req[CABLE_REQ_MAX];
 static uint8_t out[6 + CABLE_REPLY_MAX + 2];
 static cable_write_fn wr;
-static uint32_t asked_ms;
-static bool asked;
 static char line[NMEA_LINE_MAX + 1];
 static size_t line_n;
 
@@ -1216,7 +1264,8 @@ void cable_feed(const uint8_t *p, size_t n)
 				refuse(ST_BAD_CRC);
 				break;
 			}
-			asked = true;
+			asked = baud_good = true;
+			baud_bad = false;
 			asked_ms = hw_ms();
 			answer((uint8_t)(rx.head[0] | REPLY), handle(rx.head[0], req, rx.len, out + 6, CABLE_REPLY_MAX));
 			break;
@@ -1226,10 +1275,13 @@ void cable_feed(const uint8_t *p, size_t n)
 
 bool cable_spoke(void) { return asked; }
 bool cable_there(void) { return asked && hw_ms() - asked_ms < CABLE_AWAY_MS; }
+uint32_t cable_quiet_ms(void) { return asked ? hw_ms() - asked_ms : UINT32_MAX; }
+int cable_held(void) { return nheld; }
 
 void cable_unplugged(void)
 {
 	asked = false;
+	baud = CABLE_BAUD;
 	rx.st = S_1;
 	line_n = 0;
 	app_lock();

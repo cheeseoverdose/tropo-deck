@@ -90,6 +90,18 @@ void hw_flush(void)
 }
 void hw_screen_on(bool on) { sim_screen_on = on; }
 
+// ---- The socket the board is flashed by, for a tablet (p4/hw_p4_cable.c, p4_main.c) ----------------------------------
+// What a tablet says and is told goes straight into ../main/cable.c and out of it (cable_feed and cable_init's), and here every
+// task is the screens' own
+#include "cable.h"
+#include "p4/p4app.h"
+uint32_t sim_baud_max = 921600;
+const char *board_build(void) { return "sim"; }
+uint32_t board_baud(void) { return sim_baud_max; }
+uint64_t sim_chip = 0xA1B2C3D4E5F6ull;
+uint64_t hw_chip_id(void) { return sim_chip; }
+void p4_on_ui(void (*fn)(void *arg), void *arg) { fn(arg); }
+
 // ---- The USB socket: a made-up DM-32UV on a made-up cable (fake_dm32.h) --------------------------------------------
 #include "fake_dm32.h"
 int sim_usb = USB_NONE;			// what is in the socket

@@ -40,7 +40,11 @@ const char *companion_err(int e)
 	switch (e) {
 	case COMP_OK: return "";
 	case COMP_E_NOCALL: return "Set this radio's callsign first";
+#if KD_TDP4
+	case COMP_E_RADIO: return radio_parked() ? "The radio is held off for the DM-32UV on its USB socket" : "The radio is off";
+#else
 	case COMP_E_RADIO: return "The radio is off";
+#endif
 	case COMP_E_CW: return "CW mode is on: the radio is off the link";
 	case COMP_E_CALL: return "That isn't a callsign";
 	case COMP_E_SELF: return "That is this radio's own callsign";
@@ -109,7 +113,7 @@ int companion_ready(const char *to, char call[TL_CALL_LEN])
 	app_mycall(me);
 	if (!me[0])
 		return COMP_E_NOCALL;
-	if (!S.radio_on || !R.present)
+	if (!app_radio_on() || !R.present)
 		return COMP_E_RADIO;
 	if (cw_on())
 		return COMP_E_CW;

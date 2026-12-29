@@ -339,7 +339,7 @@ What nothing is using is off:
 | | |
 |---|---|
 | Screen off | the panel and the touch chip are off, not only the light, and the processor runs at a quarter of its speed. The radio goes on listening, and a message still beeps |
-| GPS | rests with the screen off, unless something needs it: a target, position beacons, WSPR, the phone app. While a track is being recorded it rests only when the radio has lain still for five minutes, wakes when it is moved, and has a look every ten minutes |
+| GPS | rests with the screen off, unless something needs it: a target, position beacons, WSPR, the phone app, a tablet on the USB cable. While a track is being recorded it rests only when the radio has lain still for five minutes, wakes when it is moved, and has a look every ten minutes |
 | Wi-Fi and Bluetooth chip | on only for the Wi-Fi, the phone app's hotspot or the Kestrel. On a network, it goes off five minutes after the screen does |
 | Sound chip and amplifier | off four seconds after the last sound |
 | Compass, camera | on only while a page that needs them is open |
@@ -408,6 +408,28 @@ network with no password asks first. The chip is 2.4 GHz only, so a network that
 
 **Messages > Tropo Chat** is a message board for every Tropo device on the same Wi-Fi, the Pi and the tablet among them: words
 and photos, with your name, and nothing of it on the air. It is there with the radio off too. [chat.md](chat.md) has all of it.
+
+## With a tablet, or a Pi
+
+Plug the P4 into a tablet with [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab), or into a Raspberry Pi with
+[Tropo Pi](https://github.com/cheeseoverdose/tropo-pi), and it is that one's radio, in the DM-32UV's place: its GPS, its track
+and waypoints on the big map; APRS, messages, photos and files, email and packet radio over its link; and its settings, on
+the tablet's page **More > T-Display P4**. All of it goes on working on the P4 as well.
+
+- **The socket** is the USB-C one farther from the headphone socket, the one you flash the P4 by, and the cable has to be one
+  for data. A tablet needs an OTG adapter. The other sockets are for the DM-32's cable: a tablet isn't heard on them.
+- **Tropo Tab 1.58 or newer.** An older one keeps the P4 in reset for as long as it is plugged in, its screen dark; nothing
+  is harmed, and it starts again once it is unplugged. A Pi restarts it once each time it opens the port.
+- **It charges from the tablet**, which can't be stopped from here. With the P4's battery switch off it doesn't charge: it runs
+  from the tablet alone, and stops when the cable comes out. How much it takes from a tablet nobody has measured yet. If the
+  tablet lets go of it again and again, charge the P4 first, or put a USB hub with a supply of its own between them.
+- **While the cable is out** what comes over the link waits for the tablet, up to 40 messages and files, and is handed over
+  once it is back. That begins once a tablet has been on it; Settings > **Tablet** has the switch, and says what is on the
+  cable. The bar at the top has the USB sign in the battery's place while something is.
+- While a DM-32 is on the P4's other socket its own radio is held off, as below, and the tablet says so.
+
+How the two talk is in [cable.md](cable.md). Tested with this firmware's own code run on a computer, against Tropo Pi's
+and Tropo Tab's programs; not yet between a real P4 and a real tablet.
 
 ## Wi-Fi and Bluetooth: the second chip
 
@@ -1024,6 +1046,9 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
   was pulled out half way through a write, which FatFs as it comes can't get past.
 - The radio's reset and interrupt pins are on an I/O expander here, so `main/radio.c` asks the chip for its events
   over SPI instead of waiting for a pin: a thousand times a second while something is coming in, about 120 while not.
+- `hw_p4_cable.c` is the socket the board is flashed by, for a tablet or a Pi: UART 0, whose speed they may put up. What
+  they ask is answered by `main/cable.c`, as on the T-Beam Supreme, and `tablet.c` has what only this board can say: its
+  settings and its state, read and changed on the screens' task, which they belong to.
 - `battery.c` decides what is off, and `hw_p4_power.c` is the net under the savings that could stop the board: the first
   few times each is noted in flash before it is done and crossed off after.
 - The program runs from PSRAM, so saving a track point doesn't stop the screen or the radio.
@@ -1037,4 +1062,6 @@ idf.py -B build-tdp4 -D IDF_TARGET=esp32p4 -D SDKCONFIG=build-tdp4/sdkconfig \
 
 `build-tdp4/merged-binary.bin` is the one-file image. It is for the ESP32-P4 these boards have, older than revision 3;
 a newer chip refuses it, and needs `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` taken out of `sdkconfig.defaults.tdp4`. The log
-comes out of the Basic USB socket at 115200 baud.
+comes out of the Basic USB socket at 115200 baud, until a tablet or a Pi speaks to it there. A serial monitor has to keep
+that port's RTS and DTR off: they go straight to the processor's reset and to BOOT, so one that has RTS on keeps the P4 in
+reset, its screen dark, until it lets go.

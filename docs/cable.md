@@ -2,32 +2,46 @@
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
 # The USB cable: a LilyGO radio with a tablet or a computer
 
-A T-Beam Supreme on the USB cable of a tablet with
+A T-Beam Supreme or a T-Display P4 on the USB cable of a tablet with
 [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab), or of a Raspberry Pi with
 [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi), takes the DM-32UV's place there: the tablet copies its GPS
 track, shows its APRS, sends and gets messages, files and mail over its link, runs packet radio through it, and reads
-and changes its settings. This is how the two talk. `main/cable.c` answers, `main/cable_usb.c` is the USB socket, and
-Tropo Pi's `pi/radio_link.py` and `pi/radio_lily.py` ask.
+and changes its settings. This is how the two talk. `main/cable.c` answers, `main/cable_usb.c` (the T-Beam's) and
+`main/p4/hw_p4_cable.c` (the P4's) are the USB socket, and Tropo Pi's `pi/radio_link.py` and `pi/radio_lily.py` ask.
 
 It is the DM-32UV's own debug link (Tropo's `docs/spec/debuglink.md`), so most of what the tablet does needs nothing
 new. Two things differ, because this radio does more by itself: it runs the whole link (`LINK`, operations from 16
 up), and its settings are read and changed (`BOARD`).
 
 **Not yet run on a radio.** `host/test_cable.c` asks every command here, also with wrong and random bytes, and
-`host/cable_sim.c` runs the firmware's own code as a radio on a serial port of the computer: two of them, with a
-pretend air between, pass Tropo Pi's end-to-end tests (`tests/test_radio_lily_sim.py` there).
+`host/cable_sim.c` runs the firmware's own code as a radio on a serial port of the computer (`build/cable-sim` the
+T-Beam's, `build/cable-sim-p4` the P4's): two of either, with a pretend air between, pass Tropo Pi's end-to-end tests
+(`tests/test_radio_lily_sim.py` there).
 
-Which boards: the **T-Beam Supreme**. The code that isn't about its own settings (`cable.c`, `cable_usb.c`) knows no
-board, for the T-Deck and the others to take up; the `board_*` functions of `cable.h` are what each has to bring.
+Which boards: the **T-Beam Supreme** and the **T-Display P4**. `cable.c` knows no board, for the T-Deck and the others to
+take up; the `board_*` functions of `cable.h` are what each has to bring (`main/tbeam/tb_json.c`, `main/p4/tablet.c`).
 
 ## The port
 
-The ESP32-S3's own USB serial port: a CDC serial port, 303A:1001 on every such board, so which board it is comes from
-`VERSION`. It has no baud rate; any will do. DTR and RTS are the chip's boot and reset lines, and RTS up with DTR down
-restarts it: leave them alone, raise both at once (Linux does, as it opens the port) or DTR first (Tropo Tab does).
+**The T-Beam's** is the ESP32-S3's own USB serial port: a CDC serial port, 303A:1001 on every such board, so which board
+it is comes from `VERSION`. It has no baud rate; any will do. DTR and RTS are the chip's boot and reset lines, and RTS up
+with DTR down restarts it: leave them alone, raise both at once (Linux does, as it opens the port) or DTR first.
+
+**The P4's** is a USB serial chip's, a CH343P (1A86:55D3, plain CDC), on the processor's UART 0: the USB-C socket that
+LilyGO calls Basic USB. By LilyGO's circuit diagram (V1.0) the chip's **RTS goes straight to the processor's reset and DTR
+to BOOT**, the button on the side, with nothing between. RTS on holds the radio in reset, its screen dark, for as long
+as it is on; DTR on is the button held down. So **keep both off**, and where they were on let go of DTR first: a processor
+that comes out of reset with BOOT down waits to be flashed. Linux puts both on as it opens a port, until the program has
+set them, so the P4 starts again once each time a Pi opens it. The same goes for a serial monitor.
+
+This port has a speed: 115200 baud, 8N1. `VERSION` says how fast it goes (`baud_max=921600`), and `BOARD` operation 4
+changes it: the answer comes at the old speed, and what follows goes at the new one. It goes back to 115200 by itself
+when no good frame has come within 2.5 s of the change, when what comes is garbled and nothing good has come for a second
+(another program, that begins at the beginning), and after 15 s in which nobody asked for anything.
 
 Until a program speaks to the radio the firmware's log goes out here as text, for a person at a serial monitor. From
-the first good frame until the plug comes out only answers do, and the log is kept for `GET_LOG`.
+the first good frame until the plug comes out only answers do, and the log is kept for `GET_LOG`. The P4 can't tell that
+the plug has come out: there it is a minute in which nobody asked for anything.
 
 The computer asks and the radio answers. It never sends unasked.
 
@@ -55,10 +69,10 @@ reads): it becomes the radio's own weather.
 | | | |
 |---|---|---|
 | 01 | PING | what came, back |
-| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD`, `req_max`, `reply_max` |
+| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `T-DISPLAY-P4`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD`, `req_max`, `reply_max`, and `baud_max` where the port has a speed |
 | 06 | GET_LOG | lines lost u32, more to come u8, text |
 | 09 | GET_VIEW | sections 0 (core), 13 (aprs) and 14 (aprs_set), as the DM-32UV's. `aprs.way=link`: this radio's APRS goes over its link, on the link's channel |
-| 0B | INFO_CHIP | 30 bytes; its own number is the 12 at 7: "TBSUPR" and the chip's MAC address |
+| 0B | INFO_CHIP | 30 bytes; its own number is the 12 at 7: "TBSUPR" or "TDISP4", and the chip's MAC address |
 | 11 | APRS | 1: send the position now. 5: set a field: 3 the SSID, 27 the weather in the beacon (0 in it, 1 not), 29 the link's channel in Hz |
 | 29 | NAV | the track, waypoints and courses, and forgetting a time span of the track: as the DM-32UV's |
 | 2B | PKT | packet radio: as the DM-32UV's, the frames carried over the link to every station on it (type 1, AX.25). It ends 30 s after it was last asked |
@@ -92,7 +106,8 @@ radio does it itself, so a message is handed over whole and fetched whole:
   BEGIN.
 - **What comes** is kept for the computer until NEXT says it is safe there: up to 40 messages and 1 MB, the oldest
   thrown away past that. So a radio carried without its tablet hands over what came once it is plugged in again.
-  Texts and files are in the radio's own list and flash all the same. Mail is kept only while a computer is there.
+  Texts and files are in the radio's own list and flash all the same. Mail is kept only while a computer is there. A P4
+  keeps nothing until a computer has been on it once, nor when that is switched off (Settings > **Tablet**).
 - A computer that has asked nothing for 15 s is taken to be gone.
 
 ## BOARD: the radio's own settings and state
@@ -103,7 +118,23 @@ radio does it itself, so a message is handed over whole and fetched whole:
 | 1 | PUT | JSON: only the settings to change | JSON: `{"refused": [{"field": ..., "why": ...}]}` |
 | 2 | HOST | flags u8. 1: the computer runs on a battery | |
 | 3 | TIME | Unix time u64, ms | (refused while the GPS has the time) |
+| 4 | SPEED | how fast the port is to be u32 | (not available on a port that has no speed, refused above `baud_max` or below 115200) |
 
-The JSON is the one of the radio's own Wi-Fi settings page (`main/tbeam/tb_json.c`), and each setting is checked as
+The T-Beam's JSON is the one of its own Wi-Fi settings page (`main/tbeam/tb_json.c`), and each setting is checked as
 that page's and the buttons' are. `HOST` keeps a T-Beam from charging its 18650 out of a tablet's battery unless
-**Charge its battery from here** is on (`usb_charge`); a charger always charges it.
+**Charge its battery from here** is on (`usb_charge`); a charger always charges it. A P4 always charges: its charger can't
+be told.
+
+What every board has goes by the same names (`call`, `freq_mhz`, `freq_ranges`, `power_dbm`, `callings`, `levels`,
+`track_m` ...). What only one has can go as groups that say themselves what they are, so the tablet needs no page made for
+it. In the settings:
+
+```
+"own": [{"head": "Its screen", "rows": [
+  {"id": "brightness", "name": "Brightness", "kind": "range", "min": 1, "max": 16, "value": 12},
+  {"id": "night", "name": "Night colors", "note": "Red on black", "kind": "switch", "value": false},
+  {"id": "sleep_s", "name": "Turn off after", "kind": "choice", "options": [[30, "30 seconds"], [0, "Never"]], "value": 30}]}]
+```
+
+`PUT` takes them by their `id` beside the others: `{"night": true, "call": "ZL0TST"}`. In the state, `own` is lines to show as
+they are: `[["Antenna", "The one inside the case"]]`.

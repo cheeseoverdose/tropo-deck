@@ -183,23 +183,27 @@ const char *calling_short(uint8_t level)
 
 void app_wx_sources(void)
 {
-#if HAS_CABLE
+#if KD_SUPREME
 	// A weather meter's readings come down the cable, from the tablet or computer it talks to
 	weather_set_sources(true, app_wx_mode(), S.call);
 #elif KD_TBEAM1W
 	// No weather meter of its own: the APRS weather stations heard, the nearest (a Tropo Pi's Kestrel among them)
 	weather_set_sources(false, app_wx_mode(), S.call);
 #else
-	// The T-Deck's own Kestrel DROP when it is on (kestrel.h), and the APRS weather stations heard
+	// The T-Deck's own Kestrel DROP when it is on (kestrel.h), or the one of a tablet on the T-Display P4's cable; and the
+	// APRS weather stations heard
 	kes_dev_t d;
 	kestrel_dev(&d);
+#if HAS_CABLE
+	d.on |= cable_there();
+#endif
 	weather_set_sources(d.on, app_wx_mode(), S.call);
 #endif
 }
 
 bool app_send_wx(void)
 {
-#if HAS_CABLE
+#if KD_SUPREME
 	return board_beacon_wx();
 #elif KD_TBEAM1W
 	return false;

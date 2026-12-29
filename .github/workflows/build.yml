@@ -56,9 +56,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-pil
           curl -sSfL -o "$RUNNER_TEMP/chat.py" https://raw.githubusercontent.com/cheeseoverdose/tropo-pi/edf01450a63b25a1fb4d5ddbbb7a706c0b839f4c/pi/chat.py
           sudo python3 host/test_chat.py host/build/test_chat "$RUNNER_TEMP/chat.py"
+      # (and that the T-Display P4 on a serial port still builds, which Tropo Pi's tests plug into: docs/cable.md)
       - name: The T-Beams' screens, every button press of host/tb_sim_main.c
         run: |
-          make -C host build/tbeam-sim build/supreme-sim
+          make -C host build/tbeam-sim build/supreme-sim build/cable-sim-p4
           cd host && ./build/tbeam-sim > /dev/null && ./build/supreme-sim > /dev/null
       - name: All of that again under the checks for misused memory and undefined behavior
         run: make -C host -j"$(nproc)" san

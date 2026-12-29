@@ -195,7 +195,7 @@ void msg_note_out(const char *to, const char *line, int job)
 	snprintf(m->peer, sizeof(m->peer), "%s", to);
 	snprintf(m->text, sizeof(m->text), "%s", line);
 	snprintf(m->msgno, sizeof(m->msgno), "#%d", job % 10000);
-	m->flags = MSG_READ;
+	m->flags = MSG_READ | MSG_NOTE;
 	app_unlock();
 }
 

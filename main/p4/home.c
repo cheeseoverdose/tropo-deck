@@ -8,6 +8,7 @@
 #include "held.h"
 #include "wifi.h"
 #include "compass.h"
+#include "../cable.h"
 #include "../companion.h"
 #include "../kestrel.h"
 #include "../voice.h"
@@ -25,15 +26,15 @@
 
 // ---- This board's settings ----------------------------------------------------------------------------------------
 p4_cfg_t P4;
-#define P4_VERSION 3
+#define P4_VERSION 4
 
 void p4_load(void)
 {
 	memset(&P4, 0, sizeof(P4));
 	if (hw_kv_get("p4", &P4, sizeof(P4)) && P4.version == P4_VERSION)
 		return;
-	static const size_t was[2] = { offsetof(p4_cfg_t, saver), offsetof(p4_cfg_t, turns) };
-	for (unsigned v = 2; v >= 1; v--) {	// saved before there was more of it
+	static const size_t was[3] = { offsetof(p4_cfg_t, saver), offsetof(p4_cfg_t, turns), offsetof(p4_cfg_t, tablet) };
+	for (unsigned v = 3; v >= 1; v--) {	// saved before there was more of it
 		memset(&P4, 0, sizeof(P4));
 		if (hw_kv_get("p4", &P4, was[v - 1]) && P4.version == v) {
 			P4.version = P4_VERSION;
@@ -293,8 +294,8 @@ void app_status_bar(void)
 		right -= d_textw(&f24, b);
 		d_text(&f24, right, y - 1, b, c);
 		right -= 40;
-		if (hw_battery_ma() > 20) {	// charging
-			d_icon(IC_BOLT, 32, right + 4, y, c);
+		if (cable_there() || hw_battery_ma() > 20) {	// a tablet on the USB cable, which it charges from; or on a charger
+			d_icon(cable_there() ? IC_USB : IC_BOLT, 32, right + 4, y, c);
 		} else {			// a battery, as full as that
 			d_frame(right, y + 7, 30, 18, 4, 2, c);
 			d_round(right + 31, y + 12, 3, 8, 1, c);
@@ -742,6 +743,7 @@ void p4_poll(void)
 	clock_poll();
 	declination_poll();
 	msgs_poll();
+	tablet_poll();
 	chat_poll();
 	voice_poll();
 	photos_poll();

@@ -152,6 +152,7 @@ static void set_call(const char *t, void *c)
 		S.ssid = (uint8_t)(atoi(d + 1) & 15);
 	settings_save();
 	radio_reconfigure();
+	app_wx_sources();		// (the weather of "your own stations" goes by it)
 }
 static void set_ssid(int32_t v, void *c) { (void)c; S.ssid = (uint8_t)v; settings_save(); radio_reconfigure(); }
 static void set_power(int32_t v, void *c) { (void)c; S.power_dbm = (int8_t)v; settings_save(); radio_reconfigure(); }
@@ -341,45 +342,52 @@ static void card_size(char *b, size_t n, uint64_t bytes, bool tenths)	// as it s
 		snprintf(b, n, "%u GB", (unsigned)((bytes + 500000000ull) / 1000000000ull));
 }
 
-// What is in the slot, in a line (short enough for the second line of a row). brief: for its row in Settings, which
-// a tap looks into again; or for the Hardware page
-void card_text(char *t, size_t n, bool brief)
+// What is in the slot, in a line (short enough for the second line of a row), by what is known of it
+void card_line(char *t, size_t n, const sd_info_t *i)
 {
-	static const char *const kinds[] = { "", "FAT12", "FAT16", "FAT32", "exFAT" };
 	static const char *const seen[] = { "Unreadable", "Unreadable", "Blank", "NTFS", "Linux format", "Mac format" };
-	sd_info_t i;
 	char all[16], fr[16];
-	hw_sd_info(&i, brief);
-	switch (i.state) {
+	switch (i->state) {
 	case SD_OK:
-		if (!brief) {
-			card_size(all, sizeof(all), i.card, true);
-			// (and how many reads or writes had to be tried again or failed, or that it is no longer written)
-			int k = snprintf(t, n, "%s %s, %d MHz", all, kinds[i.fs <= SD_FS_EXFAT ? i.fs : 0], i.khz / 1000);
-			unsigned wrong = (unsigned)(i.put_right + i.failed);
-			if (k > 0 && (size_t)k < n && i.ro)
-				snprintf(t + k, n - (size_t)k, ", read only");
-			else if (k > 0 && (size_t)k < n && wrong)
-				snprintf(t + k, n - (size_t)k, ", %u slip%s", wrong > 999 ? 999 : wrong, wrong == 1 ? "" : "s");
-			break;
-		}
-		card_size(all, sizeof(all), i.size, false);
-		card_size(fr, sizeof(fr), i.free, true);
-		if (i.ro)		// (a card at the end of its life: the map on it still works)
+		card_size(all, sizeof(all), i->size, false);
+		card_size(fr, sizeof(fr), i->free, true);
+		if (i->ro)		// (a card at the end of its life: the map on it still works)
 			snprintf(t, n, "Worn out. It can only be read");
-		else if (i.free_known)
+		else if (i->free_known)
 			snprintf(t, n, "%s free of %s", fr, all);
 		else
 			snprintf(t, n, "%s. Counting what is free", all);
 		break;
 	case SD_FORMAT:		// (a computer formats it: nothing here wipes a card)
-		snprintf(t, n, "%s: use exFAT or FAT32", seen[i.seen <= SD_SEEN_MAC ? i.seen : 0]);
+		snprintf(t, n, "%s: use exFAT or FAT32", seen[i->seen <= SD_SEEN_MAC ? i->seen : 0]);
 		break;
-	case SD_FAULT:
-		snprintf(t, n, "%s", brief ? "It is failing. Tap to try again" : "It is failing");
-		break;
-	default:
-		snprintf(t, n, "%s", brief ? "None found. Put one in" : "None found");
+	case SD_FAULT: snprintf(t, n, "It is failing"); break;
+	default: snprintf(t, n, "None found");
+	}
+}
+
+// ... brief: for its row in Settings, which a tap looks into again; or for the Hardware page
+void card_text(char *t, size_t n, bool brief)
+{
+	static const char *const kinds[] = { "", "FAT12", "FAT16", "FAT32", "exFAT" };
+	sd_info_t i;
+	char all[16];
+	hw_sd_info(&i, brief);
+	if (brief && i.state == SD_FAULT) {
+		snprintf(t, n, "It is failing. Tap to try again");
+	} else if (brief && i.state != SD_OK && i.state != SD_FORMAT) {
+		snprintf(t, n, "None found. Put one in");
+	} else if (brief || i.state != SD_OK) {
+		card_line(t, n, &i);
+	} else {
+		card_size(all, sizeof(all), i.card, true);
+		// (and how many reads or writes had to be tried again or failed, or that it is no longer written)
+		int k = snprintf(t, n, "%s %s, %d MHz", all, kinds[i.fs <= SD_FS_EXFAT ? i.fs : 0], i.khz / 1000);
+		unsigned wrong = (unsigned)(i.put_right + i.failed);
+		if (k > 0 && (size_t)k < n && i.ro)
+			snprintf(t + k, n - (size_t)k, ", read only");
+		else if (k > 0 && (size_t)k < n && wrong)
+			snprintf(t + k, n - (size_t)k, ", %u slip%s", wrong > 999 ? 999 : wrong, wrong == 1 ? "" : "s");
 	}
 }
 
@@ -431,10 +439,12 @@ void card_poll(void)
 	was = i;
 }
 
-enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS, S_KEYS_LIGHT, S_KEYS, S_WIFI };
+enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS, S_KEYS_LIGHT, S_KEYS, S_WIFI, S_TABLET };
 static const char *const turn_names[TURNS_N] = { "With the radio", "Stays upright", "Stays sideways" };
 static const uint16_t sleeps[6] = { 30, 60, 120, 300, 600, 0 };
 static const char *const sleep_names[6] = { "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes", "Never" };
+const char *p4_turns_option(int i, int *v) { *v = i; return i < TURNS_N ? turn_names[i] : NULL; }
+const char *p4_sleep_option(int i, int *v) { *v = i < 6 ? sleeps[i] : 0; return i < 6 ? sleep_names[i] : NULL; }
 
 static void set_draw(scr_t *s)
 {
@@ -471,6 +481,10 @@ static void set_draw(scr_t *s)
 	ui_head("Wi-Fi");
 	net_line(b, sizeof(b));
 	ui_row(S_WIFI, 0, &(row_t){ .icon = IC_WIFI, .label = "Wi-Fi and hotspot", .sub = b, .flags = R_NEXT });
+
+	ui_head("USB cable");
+	tablet_line(b, sizeof(b));
+	ui_row(S_TABLET, 0, &(row_t){ .icon = IC_USB, .label = "Tablet", .sub = b, .flags = R_NEXT });
 
 	ui_head("When a message comes");
 	ui_card();
@@ -594,6 +608,7 @@ static void set_tap(scr_t *s, int id, int arg)
 	switch (id) {
 	case S_KEYS: kbp_open(); break;
 	case S_WIFI: scr_wifi_open(); break;
+	case S_TABLET: scr_tablet_open(); break;
 	case S_NIGHT:
 		S.night = !S.night;
 		d_theme(S.night);

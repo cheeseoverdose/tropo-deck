@@ -22,6 +22,8 @@
 #define CABLE_REPLY_MAX	1024u		// a reply's, its status byte included
 #define CABLE_AWAY_MS	15000u		// a computer that has asked nothing for this long has gone
 
+#define CABLE_BAUD	115200u		// where a serial port that has a speed starts, and what it goes back to
+
 typedef void (*cable_write_fn)(const uint8_t *p, size_t n);	// a whole frame, to go out
 void cable_init(cable_write_fn write);
 // Bytes that came. Frames are answered before it returns; a line beginning with $ is a sentence of a weather meter's
@@ -29,7 +31,13 @@ void cable_feed(const uint8_t *p, size_t n);
 void cable_unplugged(void);		// nobody is on the other end any more
 bool cable_there(void);			// a computer is, and has asked something within CABLE_AWAY_MS
 bool cable_spoke(void);			// one has, since the plug went in
-void cable_log(const char *line);	// a line of the firmware's log, kept for whoever asks (GET_LOG)
+int cable_held(void);			// messages and files that came and that it hasn't taken yet
+void cable_log(const char *line);	// a line of the firmware's log, kept for whoever asks (GET_LOG). From any task, and waits for none
+uint32_t cable_quiet_ms(void);		// since a computer last asked something; UINT32_MAX: since the plug went in none has
+// A serial port that has a speed (a USB serial chip's): the one it is to have now. Looked at after each cable_feed and a few
+// times a second; what was written goes out at the old one first. 0: it has none
+uint32_t cable_baud(void);
+void cable_garbled(void);		// told by that port: what came were no bytes, as from another speed
 
 // ---- From the link (aprs_svc.c hands on what it is told, the app's lock held) -----------------------------------------
 // A message that came whole: texts, files, mail and the rest wait here for the computer. An AX.25 frame: packet radio's
@@ -51,6 +59,8 @@ bool board_set_ssid(int ssid);			// for the APRS page
 bool board_set_freq(uint32_t hz);
 bool board_beacon_wx(void);			// the weather meter's readings go in the position beacons
 void board_set_beacon_wx(bool on);
+uint32_t board_baud(void);		// the fastest its serial port goes; 0: USB of its own, which has no speed
+bool board_keeps(void);			// what comes over the link is kept for a computer that isn't there at the moment
 
 // The USB socket (cable_usb.c): its driver, the task that listens, and the log, which goes out as text for a person at a
 // serial monitor until a program speaks

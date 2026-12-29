@@ -16,6 +16,7 @@ enum { KEYER_STRAIGHT, KEYER_IAMBIC_A, KEYER_IAMBIC_B, KEYER_N };
 enum { MAPS_STATIONS = 1, MAPS_WAYPOINTS = 2, MAPS_TRACK = 4, MAPS_NO_PHOTOS = 8, MAPS_SEA = 16, MAPS_DEEP = 32 };
 enum { SAVER_LOW, SAVER_ALWAYS, SAVER_NEVER, SAVER_N };		// when the battery saver is at work: below 20%, ..
 enum { TURNS_HELD, TURNS_UP, TURNS_SIDE, TURNS_N };	// how the screens are drawn: as the radio is held, always upright, always sideways
+enum { TABLET_NONE, TABLET_KEEP, TABLET_DONT };		// none has been on the USB cable yet; what comes while it is away is kept for it, or isn't
 typedef struct {
 	uint16_t version;
 	uint16_t sleep_s;		// the screen sleeps this long after the last touch; 0 never
@@ -38,6 +39,9 @@ typedef struct {
 	uint8_t side;			// D_LEFT or D_RIGHT, the way it was last held sideways; 0: not yet
 	uint8_t kb_light;		// LilyGO's keyboard: how bright its light is, 1 (off) to 11; 0: it hasn't been set
 	uint8_t kb_side;		// ... and D_LEFT or D_RIGHT, the way the P4 lies on it, once that has been felt; 0: not yet
+	// ... and since version 4:
+	uint8_t tablet;			// TABLET_*
+	uint8_t spare[3];
 } p4_cfg_t;
 extern p4_cfg_t P4;
 void p4_load(void);
@@ -45,6 +49,14 @@ void p4_save(void);
 void p4_poll(void);			// from the main loop: what each screen that closed has to turn off, new messages, the clock
 
 int kb_light_set(void);			// how bright LilyGO's keyboard is to be: 0 off .. 10
+// What the choices of a setting are: the i-th one's name, and in v its number. NULL: there are no more
+const char *p4_sleep_option(int i, int *v);
+const char *p4_turns_option(int i, int *v);
+const char *p4_saver_option(int i, int *v);
+
+// For another task: fn is run on the screens' task, which the settings and all that is drawn belong to, between two of its passes;
+// this waits until it has been. Never with the app's lock held
+void p4_on_ui(void (*fn)(void *arg), void *arg);
 
 // ---- Power (battery.c) --------------------------------------------------------------------------------------------
 void power_poll(void);			// what isn't wanted is turned off, and what is is turned on again
@@ -146,8 +158,12 @@ void scr_map_spot(int32_t lat, int32_t lon, const char *name);	// the map on a p
 // A sheet of the stations heard, and a callsign to type. now: the one it is now, or NULL. cb: the one chosen
 void scr_choose_station(const char *title, const char *now, void (*cb)(const char *call));
 void photos_poll(void);
+void scr_tablet_open(void);			// a tablet with Tropo Tab on the USB cable, with this as its radio (tablet.c)
+void tablet_line(char *b, size_t n);		// ... how that is, for a row that opens the page
+void tablet_poll(void);
 void card_poll(void);				// a card put in or taken out (settings.c)
 void card_text(char *t, size_t n, bool brief);	// what is in the slot, in a line
+void card_line(char *t, size_t n, const sd_info_t *i);	// ... by what is known of it already
 void msgs_poll(void);
 // Tropo Chat's board, for every Tropo device on the same Wi-Fi (chatscr.c, ../chat.h)
 void scr_chat_open(void);

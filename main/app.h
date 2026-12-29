@@ -92,7 +92,7 @@ static inline bool freq_ok(uint32_t hz)
 // WSPR's frequency is one of the 70 cm band's (wspr.h)
 #define HAS_WSPR (!KD_SUPREME)
 // Its USB socket answers a tablet or a computer (cable.h)
-#define HAS_CABLE KD_SUPREME
+#define HAS_CABLE (KD_SUPREME || KD_TDP4)
 typedef struct {
 	uint32_t hz;
 	const char *what;		// what the band plan keeps it for: 23 characters at most (a T-Deck row holds it)
@@ -169,6 +169,15 @@ void radio_park(bool on);
 bool radio_parked(void);
 bool radio_guarded(void);
 #endif
+// The radio is on, by its setting and as things are
+static inline bool app_radio_on(void)
+{
+#if KD_TDP4
+	return S.radio_on && !radio_parked();
+#else
+	return S.radio_on;
+#endif
+}
 // Queues a message on the link (locks inside); returns its handle or -1
 int radio_send(const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len, bool reliable);
 // A WSPR transmission for the radio task to send (wspr_svc.c builds it): a bare carrier stepped through the tones.

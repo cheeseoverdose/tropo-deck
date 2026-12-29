@@ -5,12 +5,15 @@
 #include "deep.h"
 #include "photo.h"
 #include "tcache.h"
+#include "../cable.h"
 #include "../kestrel.h"
 #include "../voice.h"
 #include "../wspr_svc.h"
 #include "../cw.h"
 #include "../dm32.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
@@ -102,6 +105,37 @@ void dm32_task_start(void)
 		ESP_LOGE("app", "no memory for the cable's task");
 }
 
+// What another task wants done by this one (p4app.h): one thing at a time
+typedef struct {
+	void (*fn)(void *arg);
+	void *arg;
+} job_t;
+static QueueHandle_t jobs;
+static SemaphoreHandle_t one_job, job_done;
+static TaskHandle_t screens_h;
+
+void p4_on_ui(void (*fn)(void *arg), void *arg)
+{
+	const job_t j = { fn, arg };
+	if (xTaskGetCurrentTaskHandle() == screens_h) {
+		fn(arg);
+		return;
+	}
+	xSemaphoreTake(one_job, portMAX_DELAY);
+	xQueueSend(jobs, &j, portMAX_DELAY);
+	xSemaphoreTake(job_done, portMAX_DELAY);
+	xSemaphoreGive(one_job);
+}
+
+static void do_jobs(void)
+{
+	job_t j;
+	if (xQueueReceive(jobs, &j, 0) == pdTRUE) {
+		j.fn(j.arg);
+		xSemaphoreGive(job_done);
+	}
+}
+
 static void splash(const char *line)
 {
 	hw_frame();
@@ -167,10 +201,17 @@ void app_main(void)
 	scr_t *const tabs[TAB_N] = { &scr_home, &scr_map, &scr_nav, &scr_msgs, &scr_stas };
 	ui_start(tabs);			// Tropo complete's five tabs ..
 	apps_start();			// .. and the start screen that picks it, or one of the three apps beside it
+	screens_h = xTaskGetCurrentTaskHandle();
+	jobs = xQueueCreate(1, sizeof(job_t));
+	one_job = xSemaphoreCreateMutex();
+	job_done = xSemaphoreCreateBinary();
+	if (jobs && one_job && job_done)
+		cable_usb_start();	// a tablet or a computer on the socket it is flashed by
 	uint32_t last = 0;
 	for (;;) {
 		bool busy = ui_loop();
 		p4_poll();
+		do_jobs();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

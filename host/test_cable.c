@@ -4,6 +4,7 @@
 // answers read as they read them, with the real link and services under it; and wrong bytes by the hundred thousand
 #include "app.h"
 #include "cable.h"
+#include "cable_ask.h"
 #include "companion.h"
 #include "cw.h"
 #include "inbox.h"
@@ -16,89 +17,14 @@
 extern uint32_t sim_ms;
 extern char sim_put[];
 extern int sim_host;
+extern uint32_t sim_baud;
+extern bool sim_keeps;
 extern const char *sim_settings, *sim_sd;
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
 
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; printf("cable: line %d: %s\n", __LINE__, #c); } } while (0)
-
-// ---- The computer's end ---------------------------------------------------------------------------------------------
-static uint8_t got[4096];
-static size_t ngot;
-static int frames;
-static void came(const uint8_t *p, size_t n)
-{
-	frames++;
-	if (ngot + n <= sizeof(got)) {
-		memcpy(got + ngot, p, n);
-		ngot += n;
-	}
-}
-
-static uint16_t crc(const uint8_t *p, size_t n)
-{
-	uint16_t c = 0xFFFF;
-	while (n--) {
-		c ^= (uint16_t)(*p++ << 8);
-		for (int b = 0; b < 8; b++)
-			c = c & 0x8000 ? (uint16_t)(c << 1 ^ 0x1021) : (uint16_t)(c << 1);
-	}
-	return c;
-}
-
-static size_t frame(uint8_t *b, uint8_t cmd, uint8_t seq, const void *p, size_t n)
-{
-	b[0] = 0xA5;
-	b[1] = 0x5A;
-	b[2] = cmd;
-	b[3] = seq;
-	b[4] = (uint8_t)n;
-	b[5] = (uint8_t)(n >> 8);
-	if (n)
-		memcpy(b + 6, p, n);
-	uint16_t c = crc(b + 2, n + 4);
-	b[6 + n] = (uint8_t)c;
-	b[7 + n] = (uint8_t)(c >> 8);
-	return n + 8;
-}
-
-// A request and its answer: its bytes after the status, *n of them. The status is returned (-1: no answer, or a broken one)
-static uint8_t seq;
-static const uint8_t *ans;
-static int ask(uint8_t cmd, const void *p, size_t n, size_t *len)
-{
-	static uint8_t b[1200];
-	ngot = 0;
-	frames = 0;
-	size_t k = frame(b, cmd, ++seq, p, n);
-	// in pieces, as USB hands them over
-	for (size_t at = 0; at < k; at += 64)
-		cable_feed(b + at, k - at < 64 ? k - at : 64);
-	if (frames != 1 || ngot < 9 || got[0] != 0xA5 || got[1] != 0x5A || got[2] != (cmd | 0x80) || got[3] != seq)
-		return -1;
-	size_t m = (size_t)(got[4] | got[5] << 8);
-	if (ngot != m + 8 || m > 1024 || crc(got + 2, m + 4) != (got[6 + m] | got[7 + m] << 8))
-		return -1;
-	ans = got + 7;
-	*len = m - 1;
-	return got[6];
-}
-#define ASK(cmd, len, ...) ask(cmd, (const uint8_t[]){ __VA_ARGS__ }, sizeof((const uint8_t[]){ __VA_ARGS__ }), len)
-static uint32_t u32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
-static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
-static void w32(uint8_t *p, uint32_t v)
-{
-	for (int i = 0; i < 4; i++)
-		p[i] = (uint8_t)(v >> (8 * i));
-}
-static bool has(const char *text, const char *key, const char *val)	// a line key=val
-{
-	char want[160];
-	snprintf(want, sizeof(want), "%s=%s\n", key, val);
-	const char *at = strstr(text, want);
-	return at && (at == text || at[-1] == '\n');
-}
 
 // ---- The world ------------------------------------------------------------------------------------------------------
 static void nmea(const char *body)
@@ -592,6 +518,48 @@ int main(void)
 	while (more < 20 && ask(0x06, NULL, 0, &n) == 0 && ans[4])
 		more++;
 	CHECK(more > 1 && more < 20 && ask(0x06, NULL, 0, &n) == 0 && n == 5);
+
+	// ---- a serial port that has a speed (the T-Display P4's); this board's has none
+	CHECK(ASK(0x70, &n, 4, 0, 0x10, 0x0E, 0) == 4 && cable_baud() == 0);
+	CHECK(ask(0x02, NULL, 0, &n) == 0);
+	got[7 + n] = 0;
+	CHECK(!strstr((const char *)ans, "baud_max"));
+	sim_baud = 921600;
+	CHECK(ask(0x02, NULL, 0, &n) == 0);
+	got[7 + n] = 0;
+	CHECK(has((const char *)ans, "baud_max", "921600") && cable_baud() == 115200);
+	CHECK(ASK(0x70, &n, 4, 0x80, 0x25, 0, 0) == 7 && ASK(0x70, &n, 4, 0xC0, 0xC6, 0x2D, 0) == 7 && ASK(0x70, &n, 4, 0, 0x10) == 2);
+	CHECK(cable_baud() == 115200);		// (9600, 3 million, and half a number)
+	CHECK(ASK(0x70, &n, 4, 0, 0x10, 0x0E, 0) == 0 && n == 0 && cable_baud() == 921600);
+	sim_ms += 2400;
+	CHECK(cable_baud() == 921600);		// nothing good comes at it: back
+	sim_ms += 200;
+	CHECK(cable_baud() == 115200);
+	CHECK(ASK(0x70, &n, 4, 0, 0x10, 0x0E, 0) == 0 && cable_baud() == 921600);
+	CHECK(ASK(0x01, &n, 7) == 0);
+	sim_ms += 14000;
+	cable_garbled();			// (one bad byte between good ones is nothing)
+	CHECK(ASK(0x01, &n, 7) == 0 && cable_baud() == 921600);
+	sim_ms += 900;
+	cable_garbled();
+	CHECK(cable_baud() == 921600);
+	sim_ms += 200;
+	CHECK(cable_baud() == 115200);		// another program, at the speed they begin with
+	CHECK(ASK(0x70, &n, 4, 0, 0x10, 0x0E, 0) == 0 && ASK(0x01, &n, 7) == 0);
+	sim_ms += 15100;
+	CHECK(cable_baud() == 115200);		// nobody asks any more
+	CHECK(ASK(0x70, &n, 4, 0, 0x10, 0x0E, 0) == 0 && ASK(0x01, &n, 7) == 0 && cable_baud() == 921600);
+	cable_unplugged();
+	CHECK(cable_baud() == 115200 && cable_quiet_ms() == UINT32_MAX);
+	sim_baud = 0;
+	// nothing is kept for a computer that isn't there, on a board that doesn't: what comes while it is there is, for as long
+	sim_keeps = false;
+	aprs_on_deliver("ZL2XYZ-9", "ZL0TST-7", TL_PT_TEXT, (const uint8_t *)"nobody there", 12, TL_L_FSK15K, -80);
+	CHECK(ASK(0x2F, &n, 21, 0xFF, 0xFF, 0xFF, 0x7F) == 0 && ans[0] == 0);
+	aprs_on_deliver("ZL2XYZ-9", "ZL0TST-7", TL_PT_TEXT, (const uint8_t *)"you are", 7, TL_L_FSK15K, -80);
+	CHECK(ASK(0x2F, &n, 21, 0, 0, 0, 0) == 0 && ans[0] == 1 && u32(ans + 13) == 7 && cable_quiet_ms() == 0);
+	CHECK(ASK(0x2F, &n, 21, 0xFF, 0xFF, 0xFF, 0x7F) == 0 && ans[0] == 0);
+	sim_keeps = true;
 
 	// ---- the plug out: nobody there, and what was half done forgotten
 	cable_unplugged();

@@ -2085,7 +2085,7 @@ static void test_battery(void)
 	old.tone_hz = 777;
 	hw_kv_set("p4", &old, offsetof(p4_cfg_t, saver));
 	p4_load();
-	CHECK(P4.sleep_s == 300 && P4.tone_hz == 777 && P4.saver == SAVER_LOW && P4.bat_mah == 0 && P4.turns == TURNS_HELD && P4.version == 3);
+	CHECK(P4.sleep_s == 300 && P4.tone_hz == 777 && P4.saver == SAVER_LOW && P4.bat_mah == 0 && P4.turns == TURNS_HELD && P4.tablet == TABLET_NONE && P4.version == 4);
 	P4 = keep;
 	p4_save();
 	S.brightness = bright;
@@ -8938,6 +8938,332 @@ static void test_tides(void)
 	run(1500);
 }
 
+// ---- A tablet on the USB cable (p4/tablet.c, docs/cable.md): asked as Tropo Tab asks, through ../main/cable.c ---------------------
+#include "cable_ask.h"
+#include "p4/json.h"
+
+static char tab_json[12288];
+static js_t tab_read(int which)		// its settings (0) or its state (1), whole
+{
+	const js_t none = { NULL, 0 };
+	uint32_t at = 0, len = 0;
+	do {
+		uint8_t req[6] = { 0, (uint8_t)which };
+		size_t n;
+		w32(req + 2, at);
+		if (ask(0x70, req, 6, &n) != 0 || n < 5 || u32(ans) >= sizeof(tab_json) || at + n - 4 >= sizeof(tab_json))
+			return none;
+		len = u32(ans);
+		memcpy(tab_json + at, ans + 4, n - 4);
+		at += (uint32_t)n - 4;
+	} while (at < len);
+	tab_json[at] = 0;
+	return at == len ? js_open(tab_json, len) : none;
+}
+
+static int tab_put(const char *json)	// how many of them it refuses. Below 0: it can't read that
+{
+	static uint8_t req[1100];
+	static char back[1100];
+	size_t n;
+	int c = 0;
+	req[0] = 1;
+	memcpy(req + 1, json, strlen(json));
+	if (ask(0x70, req, strlen(json) + 1, &n) != 0)
+		return -1;
+	memcpy(back, ans, n);
+	const js_t r = js_get(js_open(back, n), "refused");
+	js_t l = js_list(r), v;
+	while (js_next(&l, &v))
+		c++;
+	return r.n ? c : -2;
+}
+
+static int js_int(js_t v, const char *name)
+{
+	int64_t x;
+	return js_whole(js_get(v, name), INT32_MIN, INT32_MAX, &x) ? (int)x : -99999;
+}
+
+static bool js_is(js_t v, const char *name, const char *t)
+{
+	char b[120];
+	return js_text(js_get(v, name), b, sizeof(b)) && !strcmp(b, t);
+}
+
+static js_t own_row(js_t set, const char *id)	// one of the rows that say themselves what they are
+{
+	js_t g = js_list(js_get(set, "own")), group, l, row;
+	while (js_next(&g, &group)) {
+		l = js_list(js_get(group, "rows"));
+		while (js_next(&l, &row))
+			if (js_is(row, "id", id))
+				return row;
+	}
+	return (js_t){ NULL, 0 };
+}
+
+static void tab_asks(int ms)		// the tablet on the cable for that long: it asks after the state every five seconds
+{
+	size_t n;
+	for (; ms > 0; ms -= 5000) {
+		CHECK(ASK(0x70, &n, 0, 1, 0, 0, 0, 0) == 0);
+		run(ms < 5000 ? ms : 5000);
+	}
+}
+
+static void test_tablet(void)
+{
+	static char v[1024];
+	size_t n;
+	char b[80];
+	const settings_t was = S;
+	const p4_cfg_t p4_was = P4;
+	const voice_cfg_t voice_was = VOICE;
+	const bool wx_was = kestrel_send_wx();
+	P4.tablet = TABLET_NONE;
+	ui_app(ui_app_complete());
+	home();
+	press(7, T_SET);
+	reach(17, -1);
+	CHECK(!strcmp(ui_top()->title, "Tablet") && !cable_there() && !board_keeps());
+	shot("t1_tablet_none");
+	cable_on_deliver("ZL2XYZ-9", "ZL0TST-7", TL_PT_FILE, (const uint8_t *)"x", 1, TL_L_FSK15K, -80);
+	CHECK(cable_held() == 0);	// none has been on it yet: nothing is kept for one
+
+	// it is found: who it is, and how fast its port goes
+	cable_init(came);
+	CHECK(ask(0x01, "tropo", 5, &n) == 0 && n == 5);
+	CHECK(ask(0x02, NULL, 0, &n) == 0);
+	memcpy(v, ans, n);
+	v[n] = 0;
+	CHECK(has(v, "board", "T-DISPLAY-P4") && has(v, "radio", "SX1262, 433 MHz") && has(v, "baud_max", "921600") && strstr(v, "LINK_MSG") && strstr(v, "BOARD"));
+	CHECK(ask(0x0B, NULL, 0, &n) == 0 && n == 29 && memcmp(ans + 6, "TDISP4\xA1\xB2\xC3\xD4\xE5\xF6", 12) == 0);
+	CHECK(ASK(0x70, &n, 2, 1) == 0);
+	run(60);
+	CHECK(cable_there() && board_keeps() && !strcmp(ui_toast_text(), "Connected over USB"));
+	CHECK(ASK(0x70, &n, 4, 0, 0x10, 0x0E, 0) == 0 && cable_baud() == 921600);
+	tab_asks(3000);
+	CHECK(cable_baud() == 921600);
+	shot("t2_tablet_on");
+
+	// its settings, as they are
+	js_t j = tab_read(0);
+	CHECK(j.n && js_is(j, "board", "LilyGO T-Display P4") && js_is(j, "app", "Tropo P4") && js_is(j, "call", S.call) && js_int(j, "ssid") == S.ssid);
+	fmt_freq_mhz(b, sizeof(b), S.freq_hz);
+	CHECK(js_is(j, "freq_mhz", b) && js_int(j, "power_max") == 22 && js_int(j, "power_dbm") == S.power_dbm && js_true(js_get(j, "dm32")));
+	CHECK(js_int(j, "top") == S.top && js_int(j, "calling") == S.calling && js_int(j, "beacon_min") == S.beacon_min && js_int(j, "track_m") >= 5);
+	CHECK(!js_get(j, "replies").n && !js_get(j, "usb_charge").n);	// (a T-Beam's)
+	js_t l = js_list(js_get(j, "callings")), x;
+	int k = 0;
+	while (js_next(&l, &x))
+		k += js_int(x, "id") == calling_levels[k];
+	CHECK(k == CALLING_N);
+	l = js_list(js_get(j, "levels"));
+	for (k = 0; js_next(&l, &x);)
+		k += js_int(x, "id") == tl_ladder[TL_LADDER_FAST + k];
+	CHECK(k == TL_LADDER_FAST_LEN);
+	CHECK(js_int(own_row(j, "brightness"), "value") == S.brightness && js_int(own_row(j, "brightness"), "max") == 16 &&
+	      js_int(own_row(j, "volume"), "value") == VOICE.volume && js_true(js_get(own_row(j, "keep"), "value")));
+	static const char *const choices[3] = { "sleep_s", "turns", "saver" };
+	for (int i = 0; i < 3; i++) {	// what it is now is one of its choices
+		x = own_row(j, choices[i]);
+		l = js_list(js_get(x, "options"));
+		js_t o, one;
+		int64_t num;
+		bool there = false;
+		for (k = 0; js_next(&l, &o); k++) {
+			js_t p = js_list(o);
+			CHECK(js_next(&p, &one) && js_whole(one, 0, 100000, &num) && js_next(&p, &one) && js_text(one, b, sizeof(b)) && b[0]);
+			there |= num == js_int(x, "value");
+		}
+		CHECK(k >= 3 && there);
+	}
+
+	// ... and its state
+	j = tab_read(1);
+	CHECK(j.n && js_int(j, "battery_pct") == hw_battery_pct() && js_is(j, "gps", G.fix ? "fix" : "looking") && js_is(j, "radio", "listening"));
+	l = js_list(js_get(j, "own"));
+	CHECK(js_next(&l, &x) && x.n > 10 && js_next(&l, &x) && !js_next(&l, &x));
+
+	// changed from there: at once, with what is on its screen
+	CHECK(tab_put("{\"call\":\"zl2tdk\",\"ssid\":9,\"freq_mhz\":\"433.9125\",\"power_dbm\":14,\"beacon_text\":\"  On the {boat|~ \",\"beacon_min\":10}") == 0);
+	CHECK(!strcmp(S.call, "ZL2TDK") && S.ssid == 9 && S.freq_hz == 433912500u && S.power_dbm == 14 && !strcmp(S.beacon_text, "On the boat") && S.beacon_min == 10);
+	run(60);
+	CHECK(!strcmp(ui_toast_text(), "Set from the tablet"));
+	snprintf(v, sizeof(v), "{\"calling\":%d,\"top\":%d,\"trim_ppm\":-1.25,\"track_m\":25,\"beacon_wx\":%s}", calling_levels[CALLING_N - 1], tl_ladder[TL_LADDER_FAST + 1],
+		 wx_was ? "false" : "true");
+	CHECK(tab_put(v) == 0 && S.calling == calling_levels[CALLING_N - 1] && S.top == tl_ladder[TL_LADDER_FAST + 1] && S.trim_cppm == -125 && kestrel_send_wx() != wx_was);
+	nav_view_t nv;
+	navigate_poll(hw_ms());
+	here(&nv);
+	CHECK(nv.set.log_m == 25);
+	CHECK(tab_put("{\"brightness\":5,\"night\":true,\"sleep_s\":300,\"turns\":0,\"beep\":false,\"buzz\":false,\"volume\":9,\"saver\":2,\"gps_stays\":true}") == 0);
+	CHECK(S.brightness == 5 && sim_light == p4_backlight_level() && S.night && th_night && P4.sleep_s == 300 && P4.turns == TURNS_HELD && !S.beep_msg && !P4.buzz &&
+	      VOICE.volume == 9 && P4.saver == SAVER_NEVER && P4.gps_stays);
+	run(200);
+	shot("t3_tablet_night");
+	// what it can't be is refused, each with its reason, and the rest goes in; what isn't a setting is left out
+	CHECK(tab_put("{\"call\":\"ZL\",\"ssid\":16,\"freq_mhz\":\"868.0\",\"power_dbm\":30,\"calling\":99,\"top\":250,\"beacon_min\":3,\"brightness\":0,"
+		      "\"sleep_s\":31,\"turns\":7,\"volume\":4}") == 10);
+	CHECK(VOICE.volume == 4 && !strcmp(S.call, "ZL2TDK") && S.ssid == 9 && S.freq_hz == 433912500u && S.power_dbm == 14 && S.brightness == 5 && P4.sleep_s == 300);
+	CHECK(tab_put("{\"call\":\"ZL2TDKLONG\",\"freq_mhz\":true,\"screen_off\":3,\"ext_antenna\":true,\"version\":\"9\"}") == 2 && P4.ext_antenna == p4_was.ext_antenna);
+	CHECK(tab_put("[1,2]") < 0 && tab_put("{\"ssid\":}") < 0 && tab_put("{}") == 0);
+	CHECK(tab_put("{\"night\":false}") == 0 && !th_night);
+	// the APRS page's three, which it changes another way
+	CHECK(ASK(0x11, &n, 5, 3, 7, 0, 0, 0) == 0 && S.ssid == 7 && ASK(0x11, &n, 5, 3, 99, 0, 0, 0) != 0 && S.ssid == 7);
+	uint8_t aprs[6] = { 5, 29 };
+	w32(aprs + 2, 432562500u);
+	CHECK(ask(0x11, aprs, 6, &n) == 0 && S.freq_hz == 432562500u);
+	w32(aprs + 2, 144575000u);
+	CHECK(ask(0x11, aprs, 6, &n) != 0 && S.freq_hz == 432562500u);
+	CHECK(ASK(0x11, &n, 5, 27, 0, 0, 0, 0) == 0 && kestrel_send_wx() && ASK(0x11, &n, 5, 27, 1, 0, 0, 0) == 0 && !kestrel_send_wx());
+
+	// anything at all for its settings: nothing is ever put where it can't be
+	static const char *const names[] = { "call", "ssid", "freq_mhz", "power_dbm", "radio_on", "calling", "top", "beacon_min", "beacon_text", "trim_ppm", "track_m",
+					     "beacon_wx", "brightness", "night", "sleep_s", "turns", "beep", "buzz", "volume", "keep", "saver", "gps_stays", "own", "x" };
+	int took = 0;
+	srand(29);
+	for (int i = 0; i < 4000; i++) {
+		size_t o = 1;
+		v[0] = '{';
+		for (int q = 1 + rand() % 5; q > 0; q--) {
+			o += (size_t)snprintf(v + o, sizeof(v) - o, "\"%s\":", names[(unsigned)rand() % (sizeof(names) / sizeof(names[0]))]);
+			switch (rand() % 8) {
+			case 0: o += (size_t)snprintf(v + o, sizeof(v) - o, rand() % 2 ? "true" : "false"); break;
+			case 1: o += (size_t)snprintf(v + o, sizeof(v) - o, "\"%c%c%c%c\"", 'A' + rand() % 26, '0' + rand() % 10, rand() % 3 ? 'x' : '-', "7 .a"[rand() % 4]); break;
+			case 2: o += (size_t)snprintf(v + o, sizeof(v) - o, "%d.%02d", rand() % 1000 - 100, rand() % 100); break;
+			case 3: o += (size_t)snprintf(v + o, sizeof(v) - o, "%d", (int)((unsigned)rand() << 8 ^ (unsigned)rand())); break;
+			case 4: o += (size_t)snprintf(v + o, sizeof(v) - o, "[%d,{\"id\":null}]", rand() % 9); break;
+			case 5: o += (size_t)snprintf(v + o, sizeof(v) - o, "\"43%d.%03d\"", rand() % 12, rand() % 1000); break;
+			default: o += (size_t)snprintf(v + o, sizeof(v) - o, "%d", rand() % 40 - 3); break;
+			}
+			v[o++] = q > 1 ? ',' : '}';
+		}
+		if (rand() % 20 == 0)
+			o -= 1 + (size_t)rand() % (o / 2);
+		v[o] = 0;
+		took += tab_put(v) >= 0;
+		const size_t len = strlen(S.call);
+		int num;
+		bool sleep_ok = false;
+		for (k = 0; p4_sleep_option(k, &num); k++)
+			sleep_ok |= num == P4.sleep_s;
+		const bool ok = len >= 3 && len <= 6 && S.ssid <= 15 && freq_ok(S.freq_hz) && S.power_dbm >= hw_rf_min_dbm() && S.power_dbm <= hw_rf_max_dbm() &&
+			  calling_levels[calling_index(S.calling)] == S.calling && S.beacon_min <= 30 && strlen(S.beacon_text) < 36 && abs(S.trim_cppm) <= 2000 &&
+			  S.brightness >= 1 && S.brightness <= 16 && sleep_ok && P4.turns < TURNS_N && VOICE.volume >= 1 && VOICE.volume <= VOICE_VOL_MAX &&
+			  P4.saver < SAVER_N && (P4.tablet == TABLET_KEEP || P4.tablet == TABLET_DONT) && tab_read(0).n;
+		if (!ok || i == 3999)
+			CHECK(ok && took > 3000);
+		if (!ok)
+			break;
+	}
+	// as they were
+	S = was;
+	P4 = p4_was;
+	VOICE = voice_was;
+	P4.tablet = TABLET_KEEP;
+	kestrel_set_send_wx(wx_was);
+	settings_save();
+	p4_save();
+	voice_save();
+	d_theme(S.night);
+	hw_backlight(p4_backlight_level());
+	ui_sleep_after(p4_sleep_s());
+	app_wx_sources();
+
+	// the weather a Kestrel on the tablet sends
+	char body[] = "WIMDA,30.0594,I,1.0180,B,14.5,C,,,72.0,,9.5,C,,T,,M,,N,,M", line[100];
+	unsigned cs = 0;
+	for (const char *p = body; *p; p++)
+		cs ^= (unsigned char)*p;
+	snprintf(line, sizeof(line), "$%s*%02X\r\n", body, cs);
+	run(60);
+	cable_feed((const uint8_t *)line, strlen(line));
+	weather_t w;
+	CHECK(weather_local(&w, hw_ms()) && w.temp_c10 == 145 && w.press_hpa10 == 10180);
+
+	// with its own radio held off for a DM-32UV: it says so, and takes nothing for the air
+	const bool parked = radio_parked();
+	radio_park(true);
+	j = tab_read(1);
+	CHECK(js_text(js_get(j, "radio"), b, sizeof(b)) && !strncmp(b, "held off", 8));
+	uint8_t begin[27] = { 16, 1, 0, 0, 0, TL_PT_TEXT, 1, 0, 0, 0, 0, 5 };
+	memcpy(begin + 19, "ZL2XYZ-9", 8);
+	CHECK(ask(0x2F, begin, 27, &n) == 0 && ans[0] == COMP_E_RADIO && n > 20 && memmem(ans, n, "DM-32UV", 7));
+	radio_park(false);
+	CHECK(ask(0x2F, begin, 27, &n) == 0 && ans[0] == COMP_OK);
+	radio_park(parked);
+
+	// the screen off: its GPS goes on for as long as the tablet asks
+	home();
+	S.beacon_min = 0;
+	const uint16_t every = W.every_min;
+	W.every_min = 0;
+	P4.gps_stays = 0;
+	here(&nv);
+	const bool log = nv.log_on;
+	navigate_set_log(false);
+	navigate_stop();
+	navigate_poll(hw_ms());
+	tab_asks(5000);
+	if (!ui_asleep())
+		sim_button = HW_BTN_PRESS;
+	tab_asks(30000);
+	CHECK(ui_asleep() && cable_there() && !sim_gps_rests);
+	run(16000);
+	CHECK(!cable_there() && sim_gps_rests);
+	sim_button = HW_BTN_PRESS;
+	run(100);
+	CHECK(!ui_asleep() && !sim_gps_rests);
+	navigate_set_log(log);
+	W.every_min = every;
+	S = was;
+	settings_save();
+
+	// it is away: what comes waits for it, until it has it
+	cable_on_deliver("ZL2XYZ-9", "ZL0TST-7", TL_PT_FILE, (const uint8_t *)"notes.txt", 9, TL_L_FSK15K, -80);
+	CHECK(cable_held() == 1);
+	press(7, T_SET);
+	reach(17, -1);
+	run(1200);
+	tablet_line(b, sizeof(b));
+	CHECK(!strcmp(b, "1 message waits for it"));
+	shot("t4_tablet_waits");
+	CHECK(ASK(0x2F, &n, 21, 0, 0, 0, 0) == 0 && ans[0] == 1);
+	uint8_t next[5] = { 21, ans[1], ans[2], ans[3], ans[4] };
+	CHECK(ask(0x2F, next, 5, &n) == 0 && ans[0] == 0 && cable_held() == 0);
+	run(16000);
+	press(1, -1);			// nothing more is to wait
+	CHECK(P4.tablet == TABLET_DONT);
+	cable_on_deliver("ZL2XYZ-9", "ZL0TST-7", TL_PT_FILE, (const uint8_t *)"notes.txt", 9, TL_L_FSK15K, -80);
+	CHECK(cable_held() == 0);
+	CHECK(ASK(0x01, &n, 7) == 0);
+	run(60);
+	CHECK(P4.tablet == TABLET_DONT);	// (and it stays so when the tablet is back)
+	const int lines = msg_count();
+	aprs_on_deliver("ZL2XYZ-9", "ZL0TST-7", TL_PT_TEXT, (const uint8_t *)"You are there", 13, TL_L_FSK15K, -80);
+	CHECK(cable_held() == 1 && msg_count() == lines + 1);	// (off the link it goes both ways: to the tablet, and among the messages here)
+	msg_delete_one(0);
+	cable_unplugged();
+	run(60);
+	CHECK(!cable_there() && cable_baud() == 115200);
+	press(1, -1);
+	CHECK(P4.tablet == TABLET_KEEP);
+	// kept, with the rest of its settings; and one that was saved before there was this has none on it yet
+	p4_load();
+	CHECK(P4.tablet == TABLET_KEEP && P4.sleep_s == p4_was.sleep_s);
+	const p4_cfg_t now = P4;
+	P4.version = 3;
+	CHECK(hw_kv_set("p4", &P4, offsetof(p4_cfg_t, tablet)));
+	p4_load();
+	CHECK(P4.version == 4 && P4.tablet == TABLET_NONE && P4.sleep_s == now.sleep_s && P4.map_show == now.map_show);
+	P4 = p4_was;
+	p4_save();
+	home();
+	to_apps();
+}
+
 static void test_wifi(void)
 {
 	static const wifi_net_t around[6] = {
@@ -10101,7 +10427,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_wifi, test_chat, test_web, test_dm32, test_deep, test_keys, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_tablet, test_wifi, test_chat, test_web, test_dm32, test_deep, test_keys, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (side)		// (one that held it the other way round has left it so)

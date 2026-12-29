@@ -4,13 +4,14 @@
 // The battery: what is being taken from it, how long it will last at that, what is on, and what is turned off when
 // nothing needs it. The saving itself:
 //   the screen off    its electronics are off too, and the touch panel; the processor waits at a quarter of its speed;
-//                     the GPS rests, unless a target, a beacon, WSPR or the phone app needs it. A track needs it as
+//                     the GPS rests, unless a target, a beacon, WSPR, the phone app or a tablet needs it. A track needs it as
 //                     well, but not while the radio lies still
 //   nobody asks       the Wi-Fi and Bluetooth chip, the sound chip and its amplifier, the compass and the camera are off
 //   the saver         half the light and a screen that is off after 30 seconds, when the battery is low (or always)
 // The figures are what the battery's own gauge measures, so whether any of it helps can be seen here.
 #include "p4app.h"
 #include "wifi.h"
+#include "../cable.h"
 #include "../kestrel.h"
 #include "../web.h"
 #include "../wspr_svc.h"
@@ -159,7 +160,7 @@ static void gps_poll_rest(uint32_t now)
 		here(&v);
 		// something goes on that has to know where it is, or what time it is to the second
 		bool must = P4.gps_stays || v.target.kind != NAV_TARGET_NONE || S.beacon_min || W.every_min ||
-			WS.state != WSPR_ST_OFF || web_on() || !app_time();
+			WS.state != WSPR_ST_OFF || web_on() || cable_there() || !app_time();
 		track = !must && v.log_on;
 		rest = now - off_ms > GPS_AFTER_MS && !must && (!track || lies_still(now, &v));
 	}
@@ -222,6 +223,7 @@ void power_poll(void)
 static scr_t bat;
 enum { B_SAVER = 1, B_SLEEP, B_GPS, B_SIZE, B_AGAIN };
 static const char *const saver_names[SAVER_N] = { "Below 20%", "Always", "Never" };
+const char *p4_saver_option(int i, int *v) { *v = i; return i < SAVER_N ? saver_names[i] : NULL; }
 
 static void fmt_left(char *b, size_t n, float ma)	// how long what is in it lasts at that
 {
