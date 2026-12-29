@@ -418,7 +418,7 @@ the tablet's page **More > T-Display P4**. All of it goes on working on the P4 a
 
 - **The socket** is the USB-C one farther from the headphone socket, the one you flash the P4 by, and the cable has to be one
   for data. A tablet needs an OTG adapter. The other sockets are for the DM-32's cable: a tablet isn't heard on them.
-- **Tropo Tab 1.58 or newer.** An older one keeps the P4 in reset for as long as it is plugged in, its screen dark; nothing
+- **Tropo Tab 1.60 or newer.** An older one keeps the P4 in reset for as long as it is plugged in, its screen dark; nothing
   is harmed, and it starts again once it is unplugged. A Pi restarts it once each time it opens the port.
 - **It charges from the tablet**, which can't be stopped from here. With the P4's battery switch off it doesn't charge: it runs
   from the tablet alone, and stops when the cable comes out. How much it takes from a tablet nobody has measured yet. If the
