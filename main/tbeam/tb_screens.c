@@ -1647,7 +1647,11 @@ static void bt_draw(tscreen_t *s)
 		return;
 	}
 	if (!v.up) {
-		o_text(&O5, 0, TB_BODY_Y + 1, "It doesn't start.", C_ON);
+		o_text(&O5, 0, TB_BODY_Y + 1, v.crashed ? "The radio crashed" : "It doesn't start.", C_ON);
+		if (v.crashed) {
+			o_text(&O5, 0, 24, "twice with it on, so", C_ON);
+			o_text(&O5, 0, 33, "it is left off now.", C_ON);
+		}
 		hint("Hold " BTN_A ": more");
 		return;
 	}
@@ -1671,10 +1675,11 @@ static void bt_done(int i, void *c)
 	(void)c;
 	cable_ble_view(&v);
 	if (i == 0) {
-		cable_ble_set(!v.on);
-		if (!v.on)
+		const bool on = !v.on || v.crashed;
+		cable_ble_set(on);
+		if (on)
 			cable_ble_open(true);
-		tb_toast(v.on ? "Bluetooth off" : "Bluetooth on");
+		tb_toast(on ? "Bluetooth on" : "Bluetooth off");
 	} else if (i == 1) {
 		cable_ble_forget();
 		tb_toast("Each has to pair again");
@@ -1687,7 +1692,7 @@ static bool bt_key(tscreen_t *s, int k)
 	ble_view_t v;
 	cable_ble_view(&v);
 	if (k == K_OK) {
-		items[0] = v.on ? "Turn it off" : "Turn it on";
+		items[0] = !v.on ? "Turn it on" : v.crashed ? "Try it again" : "Turn it off";
 		items[1] = "Forget the tablets";
 		tb_pick("Bluetooth", items, v.paired ? 2 : 1, 0, bt_done, NULL);
 		return true;

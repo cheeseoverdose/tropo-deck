@@ -74,7 +74,9 @@ service of its own, which carries the bytes of the frames and nothing else:
   so one can be on the cable while another is connected by Bluetooth. A message that both hand over at once can be refused; it is offered again.
 - **In the settings** (`BOARD`, GET 0) `bt` has what the tablet needs to pair without anybody typing, while the radio is on
   its cable: `on`, `up`, `there` (a tablet is connected), `paired` (how many are remembered), `name`, `addr`, and `code` while one may pair. PUT takes
-  `bt_pair` (true: a tablet may pair for two minutes) and `bt_on`.
+  `bt_pair` (true: a tablet may pair for two minutes; it goes on for that) and `bt_on`.
+- Should the radio crash twice in a row with it on, it starts without it, and says so (`crashed`, and on its page), until somebody turns it on or
+  the power has been off: a radio with no Bluetooth is better than one that starts over and over.
 
 **Not yet tried with a real radio.** `host/test_ble.py` runs this file on ESP-IDF's own NimBLE on a computer, with a pretend
 tablet on a pretend air: heard, refused, paired, asked, gone and back, forgotten.

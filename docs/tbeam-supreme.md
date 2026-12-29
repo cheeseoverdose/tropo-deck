@@ -71,7 +71,8 @@ itself without the tablet, and hands over what came meanwhile (up to 40 messages
 T-Beam on the cable by one press, else with the six digits that Menu > **Bluetooth** shows, for two minutes at a time. From
 then on the tablet finds it whenever it is near, on, and has no cable in, and does all that it does over the cable but charge
 it and put new firmware on it. Up to four tablets are remembered, and one at a time is connected. Menu > Bluetooth, BOOT
-held, turns Bluetooth off, or has it forget them. How it works is in `docs/cable.md`.
+held, turns Bluetooth off, or has it forget them. (If the T-Beam ever crashes twice in a row with it on, it leaves it off by itself, and that page says
+so.) How it works is in `docs/cable.md`.
 
 ## Flash it
 

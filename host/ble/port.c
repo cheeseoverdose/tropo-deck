@@ -3,7 +3,7 @@
 //
 // ESP-IDF's NimBLE on a computer, for host/test_ble.py: what it has under it on the radio, stood in for. A chip that speaks HCI at a
 // TCP port (in place of the ESP32-S3's own), the events, locks and timers that it asks an operating system for, NVS as files
-// ($NVS_FILES), and the few calls of FreeRTOS that main/cable_ble.c makes.
+// ($NVS_FILES), and the few calls of FreeRTOS that main/cable_ble.c makes. With $CRASHED set it starts as after a crash.
 #include <arpa/inet.h>
 #include <assert.h>
 #include <pthread.h>
@@ -20,6 +20,7 @@
 #include "nimble/hci_common.h"
 #include "host/ble_hs.h"
 #include "esp_nimble_mem.h"
+#include "esp_system.h"
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
 #include "nvs.h"
@@ -420,6 +421,36 @@ esp_err_t nvs_get_blob(nvs_handle_t h, const char *k, void *v, size_t *n)
 	*n = len;
 	fclose(f);
 	return e;
+}
+
+// ---- The memory that outlives a crash: in a file too, a few milliseconds after each change ----------------------------------------------
+extern char __start_rtc_noinit[], __stop_rtc_noinit[];
+#define RTC_LEN ((size_t)(__stop_rtc_noinit - __start_rtc_noinit))
+static char was[64];
+static void *rtc(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		usleep(5000);
+		if (memcmp(was, __start_rtc_noinit, RTC_LEN)) {
+			memcpy(was, __start_rtc_noinit, RTC_LEN);
+			nvs_set_blob(1, "rtc", was, RTC_LEN);
+		}
+	}
+	return NULL;
+}
+esp_reset_reason_t esp_reset_reason(void)
+{
+	static pthread_t t;
+	size_t n = RTC_LEN;
+	if (!t) {
+		(void)nvs_get_blob(1, "rtc", __start_rtc_noinit, &n);
+		assert(RTC_LEN <= sizeof(was));
+		memcpy(was, __start_rtc_noinit, RTC_LEN);
+		pthread_create(&t, NULL, rtc, NULL);
+		pthread_detach(t);
+	}
+	return getenv("CRASHED") ? ESP_RST_PANIC : ESP_RST_POWERON;
 }
 
 // ---- FreeRTOS's -----------------------------------------------------------------------------------------------------------------

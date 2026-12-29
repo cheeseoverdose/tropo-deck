@@ -65,7 +65,7 @@ static void word(const char *w)
 	else if (!strcmp(w, "forget"))
 		cable_ble_forget();
 	cable_ble_view(&v);
-	printf("view on=%d up=%d there=%d open=%d paired=%d name=%s addr=%s code=%s\n", v.on, v.up, v.there, v.open, v.paired, v.name, v.addr, v.code);
+	printf("view on=%d up=%d crashed=%d there=%d open=%d paired=%d name=%s addr=%s code=%s\n", v.on, v.up, v.crashed, v.there, v.open, v.paired, v.name, v.addr, v.code);
 }
 static void words(void)
 {

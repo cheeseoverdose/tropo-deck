@@ -17,7 +17,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
+#include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
@@ -52,6 +54,26 @@ static uint16_t h_out;
 static uint8_t own_type;
 static char name[24], addr[18];
 static StreamBufferHandle_t in;
+
+// Twice in a row that the radio crashed with this running, and it starts without it, until somebody turns it on again or the
+// power has been off: one with no Bluetooth is better than one that starts over and over. (This memory outlives a crash)
+#define RUNS 0xB1E50A11u
+#define WELL_MS 600000u		// ... in a row: with less than this between them
+static RTC_NOINIT_ATTR uint32_t ran, crashes;
+static bool left_off;
+static uint32_t up_ms;
+
+static bool crashed_twice(void)
+{
+	const esp_reset_reason_t r = esp_reset_reason();
+	const bool crash = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == ESP_RST_BROWNOUT;
+	if (!crash || crashes > 100u)
+		crashes = 0;
+	else if (ran == RUNS)
+		crashes++;
+	ran = 0;
+	return crashes >= 2;
+}
 
 static void new_code(void) { code = hw_rand() % 1000000u; }
 
@@ -287,6 +309,8 @@ static void ble_task(void *arg)
 		if (n)
 			cable_in(CABLE_BLE, b, n);
 		const uint32_t t = hw_ms();
+		if (crashes && t - up_ms > WELL_MS)
+			crashes = 0;
 		if (open_ && t - open_ms > OPEN_MS)
 			cable_ble_open(false);
 		if (conn != NONE && !let_in && t - since_ms > LET_IN_MS)
@@ -311,6 +335,9 @@ static bool stack(void)
 #if CONFIG_KD_EMULATOR
 	return false;		// (it has no radio for it, and the chip's code would wait for one for ever)
 #endif
+	ran = RUNS;
+	left_off = false;
+	up_ms = hw_ms();
 	const uint64_t id = hw_chip_id();
 	snprintf(name, sizeof(name), "Tropo T-Beam %02X%02X", (unsigned)(id >> 8 & 0xFF), (unsigned)(id & 0xFF));
 	in = xStreamBufferCreate(IN_MAX, 1);
@@ -355,7 +382,10 @@ void cable_ble_start(void)
 	uint8_t on = 1;
 	(void)hw_kv_get("bt", &on, sizeof(on));
 	want_on = on;
-	if (on)
+	left_off = crashed_twice();
+	if (left_off)
+		ESP_LOGW(TAG, "left off: two crashes with it on");
+	else if (on)
 		stack();
 }
 
@@ -387,7 +417,7 @@ void cable_ble_open(bool open)
 	if (!open_)
 		new_code();
 	open_ms = hw_ms();
-	open_ = open && want_on;
+	open_ = open && want_on && up;
 	if (open_)
 		be_found();
 }
@@ -406,6 +436,7 @@ void cable_ble_view(ble_view_t *v)
 	memset(v, 0, sizeof(*v));
 	v->on = want_on;
 	v->up = up && synced;
+	v->crashed = left_off;
 	v->there = conn != NONE && let_in;
 	v->open = open_;
 	snprintf(v->name, sizeof(v->name), "%s", name);

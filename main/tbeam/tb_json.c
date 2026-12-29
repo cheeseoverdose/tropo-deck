@@ -115,6 +115,7 @@ cJSON *tb_json_settings(void)
 	cJSON *bt = cJSON_AddObjectToObject(j, "bt");
 	cJSON_AddBoolToObject(bt, "on", bv.on);
 	cJSON_AddBoolToObject(bt, "up", bv.up);
+	cJSON_AddBoolToObject(bt, "crashed", bv.crashed);
 	cJSON_AddBoolToObject(bt, "there", bv.there);
 	cJSON_AddNumberToObject(bt, "paired", bv.paired);
 	cJSON_AddStringToObject(bt, "name", bv.name);
@@ -248,8 +249,11 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 	}
 	if ((v = cJSON_GetObjectItem(j, "bt_on")) && cJSON_IsBool(v))
 		cable_ble_set(cJSON_IsTrue(v));
-	if ((v = cJSON_GetObjectItem(j, "bt_pair")) && cJSON_IsBool(v))		// a tablet may pair: the code is in "bt" then
+	if ((v = cJSON_GetObjectItem(j, "bt_pair")) && cJSON_IsBool(v)) {	// a tablet may pair: the code is in "bt" then
+		if (cJSON_IsTrue(v))
+			cable_ble_set(true);
 		cable_ble_open(cJSON_IsTrue(v));
+	}
 #endif
 	if (tb_changed) {
 		tb_settings_save();

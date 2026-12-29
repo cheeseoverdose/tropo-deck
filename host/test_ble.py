@@ -172,12 +172,12 @@ class TBeam:
     def __init__(self, link, port, files, address="7C:DF:A1:12:1A:2B"):
         self.link, self.port, self.files, self.address = link, port, files, address
 
-    async def start(self):
+    async def start(self, crashed=False):
         self.t = await open_transport("tcp-server:127.0.0.1:%d" % self.port)
         self.chip = Chip("t-beam", host_source=self.t.source, host_sink=self.t.sink, link=self.link, public_address=self.address)
         self.p = await asyncio.create_subprocess_exec(
             SIM, "--port", os.path.join(self.files, "tty"), "--dir", os.path.join(self.files, "sd"), "--call", "ZL0TST-7", "--air", "0", "--hci", str(self.port),
-            "--chip", "0x7CDFA1121A2B", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=dict(os.environ, NVS_FILES=self.files))
+            "--chip", "0x7CDFA1121A2B", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=dict(os.environ, NVS_FILES=self.files, **({"CRASHED": "1"} if crashed else {})))
         while not (await self.p.stdout.readline()).startswith(b"ready"):
             pass
 
@@ -351,6 +351,30 @@ async def main():
     v = await tb.say("on")
     check(list(await tab.hear(2)) == [tb.address], "not heard once it is on again")
     print("forgotten, off, and on again")
+
+    # The radio crashes with it on: once is once; twice in a row, and it comes up without it, until somebody turns it on or the power has been off
+    async def again(crashed, up):
+        nonlocal tb
+        await asyncio.sleep(0.1)
+        await tb.stop()
+        tb = TBeam(link, tb.port + 100, tmp)
+        await tb.start(crashed)
+        await asyncio.sleep(1)
+        v = await tb.say()
+        check((v["on"], v["up"], v["crashed"]) == ("1", "1" if up else "0", "0" if up else "1"), v)
+    await again(True, True)
+    await again(True, False)
+    check(await tab.hear(1) == {}, "heard though it was left off")
+    v = await tb.say("open")
+    check(v["open"] == "0" and v["code"] == "", v)
+    await again(True, False)
+    await tb.say("on")
+    await tb.until(up=1, crashed=0)
+    check(list(await tab.hear(1)) == [tb.address], "not heard once it is tried again")
+    await again(True, False)
+    await again(False, True)
+    await again(True, True)
+    print("left off after two crashes in a row")
     await tb.stop()
     print("Bluetooth: %d checks, 0 failed" % checks)
 

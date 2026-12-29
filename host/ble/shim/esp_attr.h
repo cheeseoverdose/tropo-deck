@@ -5,6 +5,7 @@
 #define IRAM_ATTR
 #define DRAM_ATTR
 #define EXT_RAM_BSS_ATTR
+#define RTC_NOINIT_ATTR __attribute__((section("rtc_noinit")))		// (port.c keeps it)
 #ifndef BIT
 #define BIT(n) (1UL << (n))
 #endif

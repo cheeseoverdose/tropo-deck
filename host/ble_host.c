@@ -12,6 +12,7 @@ void cable_ble_start(void) {}
 void cable_ble_set(bool on)
 {
 	sim_ble.on = sim_ble.up = on;
+	sim_ble.crashed = false;
 	if (!on)
 		sim_ble.there = sim_ble.open = false;
 }

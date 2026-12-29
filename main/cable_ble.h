@@ -15,6 +15,7 @@
 typedef struct {
 	bool on;		// switched on (kept)
 	bool up;		// ... and it runs
+	bool crashed;		// ... or it doesn't, as the radio crashed twice with it: cable_ble_set(true) tries it again
 	bool there;		// a tablet is connected, and may ask
 	bool open;		// a tablet may pair now, with the code
 	uint8_t paired;		// how many are remembered

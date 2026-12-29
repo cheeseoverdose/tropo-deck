@@ -343,6 +343,14 @@ int main(void)
 	KEYS(K_OK, K_NEXT, K_OK);	// each tablet forgotten
 	if (sim_ble.paired)
 		return printf("a tablet isn't forgotten\n"), 1;
+	sim_ble.up = sim_ble.open = false;	// left off, as the radio crashed with it
+	sim_ble.crashed = true;
+	shot("bluetooth_crashed");
+	KEYS(K_OK);
+	shot("bluetooth_try_again");
+	KEYS(K_OK);
+	if (!sim_ble.up || sim_ble.crashed || !sim_ble.open)
+		return printf("its Bluetooth isn't tried again\n"), 1;
 	KEYS(K_BACK);
 	if (sim_ble.open)
 		return printf("a tablet may pair with the page left\n"), 1;
