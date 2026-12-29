@@ -166,7 +166,7 @@ static void advertise(void)
 		rc = ble_gap_adv_rsp_set_fields(&r);
 	if (!rc)
 		rc = ble_gap_adv_start(own_type, NULL, BLE_HS_FOREVER, &p, on_gap, NULL);
-	if (rc && rc != BLE_HS_EALREADY)
+	if (rc && rc != BLE_HS_EALREADY && rc != BLE_HS_ENOMEM)	// (that: one has just connected, and word of it is on its way)
 		ESP_LOGW(TAG, "it can't say that it is here: %d", rc);
 }
 
