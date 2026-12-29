@@ -67,6 +67,12 @@ Any USB cable that carries data, with the tablet's OTG adapter if it needs one. 
 may use it. Everything else is on the tablet: the radio's page is More > **T-Beam Supreme**. The T-Beam goes on by
 itself without the tablet, and hands over what came meanwhile (up to 40 messages) once it is plugged in again.
 
+**Without the cable, by Bluetooth.** The two are paired once, on the tablet's page More > **T-Beam by Bluetooth**: with the
+T-Beam on the cable by one press, else with the six digits that Menu > **Bluetooth** shows, for two minutes at a time. From
+then on the tablet finds it whenever it is near, on, and has no cable in, and does all that it does over the cable but charge
+it and put new firmware on it. Up to four tablets are remembered, and one at a time is connected. Menu > Bluetooth, BOOT
+held, turns Bluetooth off, or has it forget them. How it works is in `docs/cable.md`.
+
 ## Flash it
 
 **From the tablet:** put the aerial on, plug the T-Beam into it by USB-C, and go to More > **T-Beam and T-Deck firmware**. It fetches the

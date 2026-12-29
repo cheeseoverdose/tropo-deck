@@ -6,7 +6,7 @@
 # voice memos, and everything that takes bytes from outside given wrong ones by the thousand) and
 # the T-Beams' screens driven through on the computer, all of it a second time under the compiler's checks for
 # misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with no compiler
-# warnings, the T-Beam Supreme's started in Espressif's emulator, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
+# warnings, the T-Beam Supreme's started in Espressif's emulator and its Bluetooth tried against a pretend tablet, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (on main a release has the three images too, which Tropo Tab fetches and puts on a radio)
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
 # (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too, where
@@ -170,11 +170,29 @@ jobs:
           PATH="$PATH:$(dirname "$(find "${IDF_TOOLS_PATH:-$HOME/.espressif}/tools/qemu-xtensa" -name qemu-system-xtensa -type f | head -1)")"
           python3 host/emulator.py build-emulator
 
+  # Its Bluetooth: the radio's own code on ESP-IDF's own Bluetooth stack, both built for this computer (host/ble/build.sh), and a pretend tablet
+  bluetooth:
+    name: The T-Beam Supreme's Bluetooth against a pretend tablet
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.7
+    steps:
+      - uses: actions/checkout@v4
+      - name: What it is built and tried with
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends gcc-multilib
+          python3 -m venv /tmp/bumble
+          /tmp/bumble/bin/pip install -q bumble==0.0.236
+      - name: The radio's code and its stack, for this computer
+        run: host/ble/build.sh "$IDF_PATH"
+      - name: Heard, refused, paired with the code, asked, gone, back again, forgotten
+        run: /tmp/bumble/bin/python host/test_ble.py host/build/cable-ble-sim
+
   # What is on main, when all of the above is well: each board's image where anybody can fetch it. Tropo Tab does, and puts it on a radio that is on the
   # tablet's cable: it goes by the names of the files, their SHA-256 and the commit
   release:
     name: The release
-    needs: [host, mapbuilder, firmware, starts]
+    needs: [host, mapbuilder, firmware, starts, bluetooth]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

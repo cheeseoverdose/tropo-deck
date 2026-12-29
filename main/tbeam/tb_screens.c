@@ -17,6 +17,9 @@
 #include "wspr_svc.h"
 #include "cw.h"
 #include "companion.h"
+#if HAS_CABLE
+#include "cable_ble.h"
+#endif
 #include "navigate/nav_geo.h"
 #include <stdio.h>
 #include <string.h>
@@ -1627,12 +1630,100 @@ static void wifi_open(void)
 	tb_push(&wifi);
 }
 
+#if HAS_CABLE
+// ---- Bluetooth: the tablet without its cable (../cable_ble.h) --------------------------------------------------------------
+// While it is open a tablet may pair, with the code on it: two minutes, and again for a press
+static tscreen_t bts;
+static void bt_draw(tscreen_t *s)
+{
+	(void)s;
+	ble_view_t v;
+	cable_ble_view(&v);
+	if (!v.on) {
+		o_text(&O5, 0, TB_BODY_Y + 1, "Bluetooth is off.", C_ON);
+		o_text(&O5, 0, 24, "With it on, a tablet", C_ON);
+		o_text(&O5, 0, 33, "needs no cable.", C_ON);
+		hint("Hold " BTN_A ": turn it on");
+		return;
+	}
+	if (!v.up) {
+		o_text(&O5, 0, TB_BODY_Y + 1, "It doesn't start.", C_ON);
+		hint("Hold " BTN_A ": more");
+		return;
+	}
+	o_text(&O5, 0, TB_BODY_Y, v.name, C_ON);
+	if (v.there) {
+		o_text(&O5, 0, 24, "A tablet is connected.", C_ON);
+	} else if (v.open) {
+		o_text(&O5, 0, 19, "Code for the tablet:", C_ON);
+		o_printf(&O8, 32, 29, C_ON, "%.3s %.3s", v.code, v.code + 3);
+	} else {
+		o_text(&O5, 0, 24, "Press " BTN_A " for a code to", C_ON);
+		o_text(&O5, 0, 33, "pair a tablet with.", C_ON);
+	}
+	if (v.paired)
+		o_printf(&O5, 0, 47, C_ON, "%u tablet%s remembered", v.paired, v.paired == 1 ? "" : "s");
+	hint("Hold " BTN_A ": more");
+}
+static void bt_done(int i, void *c)
+{
+	ble_view_t v;
+	(void)c;
+	cable_ble_view(&v);
+	if (i == 0) {
+		cable_ble_set(!v.on);
+		if (!v.on)
+			cable_ble_open(true);
+		tb_toast(v.on ? "Bluetooth off" : "Bluetooth on");
+	} else if (i == 1) {
+		cable_ble_forget();
+		tb_toast("Each has to pair again");
+	}
+}
+static bool bt_key(tscreen_t *s, int k)
+{
+	(void)s;
+	static const char *items[2];
+	ble_view_t v;
+	cable_ble_view(&v);
+	if (k == K_OK) {
+		items[0] = v.on ? "Turn it off" : "Turn it on";
+		items[1] = "Forget the tablets";
+		tb_pick("Bluetooth", items, v.paired ? 2 : 1, 0, bt_done, NULL);
+		return true;
+	}
+	if (k == K_NEXT && v.on && !v.there) {
+		cable_ble_open(true);
+		tb_dirty();
+		return true;
+	}
+	return false;
+}
+static void bt_tick(tscreen_t *s) { (void)s; tb_dirty(); }
+static void bt_leave(tscreen_t *s) { (void)s; cable_ble_open(false); }
+static void bt_open(void)
+{
+	memset(&bts, 0, sizeof(bts));
+	bts.title = "Bluetooth";
+	bts.draw = bt_draw;
+	bts.key = bt_key;
+	bts.tick = bt_tick;
+	bts.leave = bt_leave;
+	cable_ble_open(true);
+	tb_push(&bts);
+}
+#endif
+
 // ---- The menu -----------------------------------------------------------------------------------------------------
 static tlist_t menu;
-enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_CHAT, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_CW, M_OFF, M_N };
+enum { M_MARK, M_GOTO, M_SEND, M_MSG, M_CHAT, M_LOG, M_WIFI, M_BT, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT, M_WSPR, M_CW, M_OFF, M_N };
 // Its rows on this board, from the top. The T-Beam 1W is turned off by its slide switch
 static const uint8_t m_rows[] = {
-	M_MARK, M_GOTO, M_SEND, M_MSG, M_CHAT, M_LOG, M_WIFI, M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT,
+	M_MARK, M_GOTO, M_SEND, M_MSG, M_CHAT, M_LOG, M_WIFI,
+#if HAS_CABLE
+	M_BT,
+#endif
+	M_RADIO, M_SCREEN, M_REPLIES, M_TRACK, M_TRIP, M_ABOUT,
 #if HAS_WSPR
 	M_WSPR,
 #endif
@@ -1647,7 +1738,7 @@ static void menu_row(void *c, int i, trow_t *r)
 {
 	(void)c;
 	static const char *const n[M_N] = { "Mark waypoint", "Go to", "Send position", "New message", "Tropo Chat", "Record track",
-					    "Wi-Fi: phone app", "Radio", "Screen", "Replies", "Track, waypoints",
+					    "Wi-Fi: phone app", "Bluetooth", "Radio", "Screen", "Replies", "Track, waypoints",
 					    "Trip computer", "About", "WSPR beacon", "CW", "Switch off" };
 	i = m_rows[i];
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
@@ -1686,6 +1777,9 @@ static void menu_act(void *c, int i)
 		break;
 	}
 	case M_WIFI: wifi_open(); break;
+#if HAS_CABLE
+	case M_BT: bt_open(); break;
+#endif
 	case M_RADIO: radio_open(); break;
 	case M_SCREEN: screen_open(); break;
 	case M_REPLIES: replies_open(); break;

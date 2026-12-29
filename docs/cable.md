@@ -17,8 +17,9 @@ up), and its settings are read and changed (`BOARD`).
 `host/cable_sim.c` runs the firmware's own code as a radio on a serial port of the computer: two of them, with a
 pretend air between, pass Tropo Pi's end-to-end tests (`tests/test_radio_lily_sim.py` there).
 
-Which boards: the **T-Beam Supreme**. The code that isn't about its own settings (`cable.c`, `cable_usb.c`) knows no
-board, for the T-Deck and the others to take up; the `board_*` functions of `cable.h` are what each has to bring.
+Which boards: the **T-Beam Supreme**. The code that isn't about its own settings (`cable.c`, `cable_usb.c`,
+`cable_ble.c`) knows no board, for the T-Deck and the others to take up; the `board_*` functions of `cable.h` are what
+each has to bring.
 
 ## The port
 
@@ -49,6 +50,34 @@ the status and the command. The rest of a frame has to come within half a second
 
 A line beginning with `$` between frames is a weather meter's sentence (`$WIMDA...`, from a Kestrel DROP the tablet
 reads): it becomes the radio's own weather.
+
+## By Bluetooth
+
+A tablet with no cable in asks the same requests in the same frames over Bluetooth LE (`main/cable_ble.c`). The radio has a
+service of its own, which carries the bytes of the frames and nothing else:
+
+| | | |
+|---|---|---|
+| `383d0001-7ca6-4489-9efd-34e225a795d0` | the service | it is in what the radio says of itself on the air, and its name is in what it says when it is asked for more: `Tropo T-Beam 1A2B`, the last of the chip's own number |
+| `383d0002-…` | to the radio | write without response (or with one): a frame in as many pieces as it takes |
+| `383d0003-…` | from it | notifications: the answer, in pieces of 495 bytes at most |
+
+- **Who may ask:** what is asked for is this radio's track, its messages and its callsign on the air, so nothing is written
+  or notified before the two are paired: LE Secure Connections only, with a code of six digits that the radio shows and the
+  tablet types, and all of it encrypted. A tablet can pair only while the radio's **Bluetooth** page is open, for two minutes
+  each time (BOOT for two more), or after the `bt_pair` setting has come down the cable (below). A code is good for one try.
+  One that connects and isn't let in within 45 seconds is hung up on.
+- Four tablets are remembered, over a restart too; a fifth takes the place of the first. One at a time is connected, and
+  the radio isn't heard meanwhile. It says that it is there ten times a second for a minute after a start or a tablet's going, and while its
+  page is open; later every 0.7 seconds.
+- `HOST` does nothing by Bluetooth, as it is about the power on the cable. Each way in has frames of its own, and gets the answers to them,
+  so one can be on the cable while another is connected by Bluetooth. A message that both hand over at once can be refused; it is offered again.
+- **In the settings** (`BOARD`, GET 0) `bt` has what the tablet needs to pair without anybody typing, while the radio is on
+  its cable: `on`, `up`, `there` (a tablet is connected), `paired` (how many are remembered), `name`, `addr`, and `code` while one may pair. PUT takes
+  `bt_pair` (true: a tablet may pair for two minutes) and `bt_on`.
+
+**Not yet tried with a real radio.** `host/test_ble.py` runs this file on ESP-IDF's own NimBLE on a computer, with a pretend
+tablet on a pretend air: heard, refused, paired, asked, gone and back, forgotten.
 
 ## Commands
 

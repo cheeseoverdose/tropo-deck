@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The USB cable to a tablet or a computer (docs/cable.md): Tropo Tab on an Android tablet, Tropo Pi on a Raspberry Pi.
+// The USB cable to a tablet or a computer (docs/cable.md): Tropo Tab on an Android tablet, Tropo Pi on a Raspberry Pi. A tablet
+// asks the same without the cable, by Bluetooth (cable_ble.h).
 // They speak to a DM-32UV over its programming cable already, in Tropo's debug link (frames A5 5A, command, number,
 // length, payload, CRC), so this radio answers the same: who it is, the GPS track and waypoints (NAV), APRS and packet
 // (PKT, APRS, GET_VIEW), the weather sentences a Kestrel sends. Two things differ, as this radio does more by itself:
 // it runs the whole link, so messages and files are handed over whole and go at whatever level the other radio takes
 // (LINK, operations from 16 up), and its own settings are read and changed (BOARD).
 //
-// The computer asks and the radio answers; it never sends unasked. This file knows nothing of USB (cable_usb.c does), so
-// all of it runs in the host tests (host/test_cable.c), and against the tablet's own programs (host/cable_sim.c).
+// The computer asks and the radio answers; it never sends unasked. This file knows nothing of USB (cable_usb.c does) or of
+// Bluetooth (cable_ble.c), so all of it runs in the host tests (host/test_cable.c), and against the tablet's own programs
+// (host/cable_sim.c).
 #ifndef CABLE_H
 #define CABLE_H
 
@@ -22,13 +24,15 @@
 #define CABLE_REPLY_MAX	1024u		// a reply's, its status byte included
 #define CABLE_AWAY_MS	15000u		// a computer that has asked nothing for this long has gone
 
+// The ways in. Each has frames of its own, and gets the answers to them; the callers of these take turns (cable_in, cable_gone)
+enum { CABLE_USB, CABLE_BLE, CABLE_WAYS };
 typedef void (*cable_write_fn)(const uint8_t *p, size_t n);	// a whole frame, to go out
-void cable_init(cable_write_fn write);
+void cable_init(int way, cable_write_fn write);
 // Bytes that came. Frames are answered before it returns; a line beginning with $ is a sentence of a weather meter's
-void cable_feed(const uint8_t *p, size_t n);
-void cable_unplugged(void);		// nobody is on the other end any more
+void cable_feed(int way, const uint8_t *p, size_t n);
+void cable_unplugged(int way);		// nobody is on that way's other end any more
 bool cable_there(void);			// a computer is, and has asked something within CABLE_AWAY_MS
-bool cable_spoke(void);			// one has, since the plug went in
+bool cable_spoke(int way);		// one has, since it was plugged in
 void cable_log(const char *line);	// a line of the firmware's log, kept for whoever asks (GET_LOG)
 
 // ---- From the link (aprs_svc.c hands on what it is told, the app's lock held) -----------------------------------------
@@ -55,5 +59,7 @@ void board_set_beacon_wx(bool on);
 // The USB socket (cable_usb.c): its driver, the task that listens, and the log, which goes out as text for a person at a
 // serial monitor until a program speaks
 void cable_usb_start(void);
+void cable_in(int way, const uint8_t *p, size_t n);	// cable_feed and cable_unplugged, one task at a time
+void cable_gone(int way);
 
 #endif

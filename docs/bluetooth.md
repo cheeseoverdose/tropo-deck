@@ -5,7 +5,8 @@
 
 A T-Deck can read a Kestrel DROP D3 by Bluetooth and use it as its own weather meter: the reading shows on Home and
 the Weather page, and can go out in the radio's APRS position beacon. It is the only Bluetooth device the radio
-talks to, and the T-Deck only ever reads it. The T-Beam's build has no Bluetooth.
+talks to, and the T-Deck only ever reads it. (The T-Beam Supreme's Bluetooth is for something else, a tablet that has no
+cable in: `docs/cable.md`. The T-Beam 1W's build has none.)
 
 **Not yet run on a radio.** What the Kestrel sends, the app's side of it, the weather module and the beacon pass
 their tests on a computer (`make -C host test`). The part that drives the Bluetooth stack

@@ -40,7 +40,7 @@ warning, which `.github/workflows/build.yml` checks on every push.
 | Tropo Chat | a board of messages and photos that every Tropo device on the same Wi-Fi shares, a Tropo Pi, a tablet and a T-Display P4 with them: no radio, no internet, nothing on the air (`docs/chat.md`). The T-Beams have its words, and say where there is a photo |
 | Wi-Fi | off, or on a network that is there already, for Tropo Chat and for the time where the GPS has none; eight networks are kept |
 | Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
-| USB (T-Beam Supreme) | a tablet with Tropo Tab, or a Tropo Pi, on the USB cable runs through it: the GPS track, APRS, messages, photos and files of up to some 200 KB, mail, packet radio, and its settings (`docs/cable.md`) |
+| USB (T-Beam Supreme) | a tablet with Tropo Tab, or a Tropo Pi, on the USB cable runs through it: the GPS track, APRS, messages, photos and files of up to some 200 KB, mail, packet radio, and its settings (`docs/cable.md`). The tablet does the same by Bluetooth, with no cable in, once the two are paired |
 | CW | real Morse on 70 cm (`docs/cw.md`): the carrier keyed from a key on a pin, the keyboard or the phone page; a carrier heard by its strength, decoded to text and played as a tone by the phone page. No key jack on these boards: the key goes on IO17 (T-Beam) or across the trackball switch (T-Deck). Not yet on a radio |
 | WSPR beacon | sends WSPR on 432.3015 MHz (`docs/wspr.md`): callsign, locator and power, on a schedule or one at a time, with a drift correction; sending only, a receiver with WSJT-X decodes it. Checked against the reference decoder on a computer, not yet on a radio |
 | From the link | a text from another station's computer in the Messages list; a file checked (CRC-32) and kept in `inbox/` on the card, or in the radio's flash without one |
@@ -102,7 +102,8 @@ bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong 
 GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, twice,
 and the T-Beams' screens, then each board's firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
 and its parts with their SHA-256 sums. The T-Beam Supreme's is also started in Espressif's emulator, twice on one flash
-(`host/emulator.py`). It also runs the map builder's own tests
+(`host/emulator.py`), and its Bluetooth is tried against a pretend tablet (`host/ble/build.sh`, `host/test_ble.py`: the radio's own
+code on ESP-IDF's own Bluetooth stack, both built for a PC). It also runs the map builder's own tests
 (`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ) on Windows and Linux.
 
 | Folder | |

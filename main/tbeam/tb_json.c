@@ -6,6 +6,7 @@
 #include "tb_settings.h"
 #include "app.h"
 #include "cable.h"
+#include "cable_ble.h"
 #include "chat.h"
 #include "net.h"
 #include <string.h>
@@ -106,6 +107,30 @@ cJSON *tb_json_settings(void)
 		cJSON_AddItemToArray(nw, o);
 	}
 	free(n);
+#if KD_SUPREME
+	// Its Bluetooth (../cable_ble.h): what a tablet needs to pair with it, the code only while one may; and its switch, as a row of its own
+	// that says itself what it is ("own": a heading, and rows), so the tablet needs no page made for it
+	ble_view_t bv;
+	cable_ble_view(&bv);
+	cJSON *bt = cJSON_AddObjectToObject(j, "bt");
+	cJSON_AddBoolToObject(bt, "on", bv.on);
+	cJSON_AddBoolToObject(bt, "up", bv.up);
+	cJSON_AddBoolToObject(bt, "there", bv.there);
+	cJSON_AddNumberToObject(bt, "paired", bv.paired);
+	cJSON_AddStringToObject(bt, "name", bv.name);
+	cJSON_AddStringToObject(bt, "addr", bv.addr);
+	if (bv.code[0])
+		cJSON_AddStringToObject(bt, "code", bv.code);
+	cJSON *g = cJSON_CreateObject(), *row = cJSON_CreateObject();
+	cJSON_AddStringToObject(g, "head", "Bluetooth");
+	cJSON_AddItemToArray(cJSON_AddArrayToObject(g, "rows"), row);
+	cJSON_AddStringToObject(row, "id", "bt_on");
+	cJSON_AddStringToObject(row, "name", "Bluetooth for a tablet");
+	cJSON_AddStringToObject(row, "note", "It connects without the cable, once the two are paired");
+	cJSON_AddStringToObject(row, "kind", "switch");
+	cJSON_AddBoolToObject(row, "value", bv.on);
+	cJSON_AddItemToArray(cJSON_AddArrayToObject(j, "own"), g);
+#endif
 	return j;
 }
 
@@ -221,6 +246,10 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 		T.beacon_wx = cJSON_IsTrue(v);
 		tb_changed = true;
 	}
+	if ((v = cJSON_GetObjectItem(j, "bt_on")) && cJSON_IsBool(v))
+		cable_ble_set(cJSON_IsTrue(v));
+	if ((v = cJSON_GetObjectItem(j, "bt_pair")) && cJSON_IsBool(v))		// a tablet may pair: the code is in "bt" then
+		cable_ble_open(cJSON_IsTrue(v));
 #endif
 	if (tb_changed) {
 		tb_settings_save();

@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
@@ -15,9 +16,28 @@
 
 const char *board_build(void) { return esp_app_get_description()->version; }
 
+// The two ways in answer from tasks of their own (cable_ble.c has the other)
+static SemaphoreHandle_t turn;
+void cable_in(int way, const uint8_t *p, size_t n)
+{
+	xSemaphoreTake(turn, portMAX_DELAY);
+	cable_feed(way, p, n);
+	xSemaphoreGive(turn);
+}
+void cable_gone(int way)
+{
+	xSemaphoreTake(turn, portMAX_DELAY);
+	cable_unplugged(way);
+	xSemaphoreGive(turn);
+}
+
 #if CONFIG_KD_EMULATOR
 static void nowhere(const uint8_t *p, size_t n) { (void)p; (void)n; }
-void cable_usb_start(void) { cable_init(nowhere); }
+void cable_usb_start(void)
+{
+	turn = xSemaphoreCreateMutex();
+	cable_init(CABLE_USB, nowhere);
+}
 #else
 static bool up;
 
@@ -38,7 +58,7 @@ static int log_line(const char *fmt, va_list ap)
 		b[n - 1] = '\n';
 	}
 	cable_log(b);
-	if (up && !cable_spoke())
+	if (up && !cable_spoke(CABLE_USB))
 		usb_serial_jtag_write_bytes(b, (size_t)n, 0);
 	return n;
 }
@@ -52,7 +72,7 @@ static void usb_task(void *arg)
 	for (;;) {
 		int n = usb_serial_jtag_read_bytes(b, sizeof(b), pdMS_TO_TICKS(100));
 		if (n > 0)
-			cable_feed(b, (size_t)n);
+			cable_in(CABLE_USB, b, (size_t)n);
 		// The other end's frames stop when the plug comes out (or it sleeps): a second and a half without them
 		if (usb_serial_jtag_is_connected()) {
 			in = true;
@@ -62,7 +82,7 @@ static void usb_task(void *arg)
 				out_ms = hw_ms() ? hw_ms() : 1;
 			else if (hw_ms() - out_ms > 1500u) {
 				in = false;
-				cable_unplugged();
+				cable_gone(CABLE_USB);
 			}
 		}
 	}
@@ -71,7 +91,8 @@ static void usb_task(void *arg)
 void cable_usb_start(void)
 {
 	usb_serial_jtag_driver_config_t c = { .tx_buffer_size = 6144, .rx_buffer_size = 4096 };
-	cable_init(usb_write);
+	turn = xSemaphoreCreateMutex();
+	cable_init(CABLE_USB, usb_write);
 	if (usb_serial_jtag_driver_install(&c) != ESP_OK)
 		return;
 	up = true;

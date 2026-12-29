@@ -14,6 +14,7 @@
 #include "net.h"
 #if HAS_CABLE
 #include "cable.h"
+#include "cable_ble.h"
 #endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -67,6 +68,7 @@ void app_main(void)
 	cw_start();
 #if HAS_CABLE
 	cable_usb_start();
+	cable_ble_start();
 #endif
 	chatting_start();	// Tropo Chat's board, and the Wi-Fi for it if that was left on
 	net_boot();

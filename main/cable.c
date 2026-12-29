@@ -2,8 +2,8 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // Copyright (c) 2026 The Tramper Nav Basic Authors (NAV and PKT are their debug link's)
 //
-// The USB cable to a tablet or a computer: see cable.h and docs/cable.md. One task calls cable_feed; what the link tells
-// comes from the radio task, so everything the two share is under the app's lock.
+// The USB cable to a tablet or a computer: see cable.h and docs/cable.md. One task at a time calls cable_feed; what the link
+// tells comes from the radio task, so everything the two share is under the app's lock.
 #include "cable.h"
 #include "companion.h"
 #include "cw.h"
@@ -55,6 +55,8 @@ static void txt(txt_t *t, const char *fmt, ...)
 	if (n > 0)
 		t->n = t->n + (size_t)n < t->max ? t->n + (size_t)n : t->max - 1u;
 }
+
+static int now_way;		// which way in is being answered
 
 // ---- The log: whole lines, the oldest thrown away when it is full ------------------------------------------------------
 #define LOG_MAX 4096u
@@ -1027,7 +1029,8 @@ static size_t c_link(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 {
 	enum { OP_GET, OP_PUT, OP_HOST, OP_TIME };
-	static char *js;	// what is being read, from its first piece to its last
+	static char *each[CABLE_WAYS];
+	char **js = &each[now_way];	// what is being read, from its first piece to its last
 	if (n < 1)
 		return status(o, ST_BAD_ARG);
 	switch (q[0]) {
@@ -1036,19 +1039,19 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 			return status(o, ST_BAD_ARG);
 		uint32_t at = get32(q + 2);
 		if (at == 0) {
-			free(js);
-			js = q[1] ? board_status() : board_settings();
+			free(*js);
+			*js = q[1] ? board_status() : board_settings();
 		}
-		uint32_t len = js ? (uint32_t)strlen(js) : 0;
-		if (!js || at >= len)
-			return status(o, js ? ST_BAD_ARG : ST_UNAVAILABLE);
+		uint32_t len = *js ? (uint32_t)strlen(*js) : 0;
+		if (!*js || at >= len)
+			return status(o, *js ? ST_BAD_ARG : ST_UNAVAILABLE);
 		size_t k = len - at < cap - 5u ? len - at : cap - 5u;
 		o[0] = ST_OK;
 		put32(o + 1, len);
-		memcpy(o + 5, js + at, k);
+		memcpy(o + 5, *js + at, k);
 		if (at + k == len) {
-			free(js);
-			js = NULL;
+			free(*js);
+			*js = NULL;
 		}
 		return 5u + k;
 	}
@@ -1074,7 +1077,8 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 	case OP_HOST:		// flags u8: 1, it runs on a battery of its own
 		if (n != 2)
 			return status(o, ST_BAD_ARG);
-		board_host(q[1] & 1);
+		if (now_way == CABLE_USB)	// (it is about the power on the cable)
+			board_host(q[1] & 1);
 		return status(o, ST_OK);
 	case OP_TIME:		// Unix time u64, ms: taken while the GPS has none
 		if (n != 9)
@@ -1086,18 +1090,18 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 
 // ---- Frames ---------------------------------------------------------------------------------------------------------
 enum { S_1, S_2, S_HEAD, S_BODY, S_CRC };
-static struct {
+typedef struct {
+	cable_write_fn wr;
 	uint8_t st, head[4], crc[2], k;
 	uint16_t len, got;
-	uint32_t ms;
-} rx;
-static uint8_t req[CABLE_REQ_MAX];
+	uint32_t ms, asked_ms;
+	bool asked;
+	uint8_t req[CABLE_REQ_MAX];
+	char line[NMEA_LINE_MAX + 1];
+	size_t line_n;
+} way_t;
+static EXT_BSS way_t way[CABLE_WAYS];
 static uint8_t out[6 + CABLE_REPLY_MAX + 2];
-static cable_write_fn wr;
-static uint32_t asked_ms;
-static bool asked;
-static char line[NMEA_LINE_MAX + 1];
-static size_t line_n;
 
 static uint16_t crc16(uint16_t crc, const uint8_t *p, size_t n)
 {
@@ -1109,23 +1113,23 @@ static uint16_t crc16(uint16_t crc, const uint8_t *p, size_t n)
 	return crc;
 }
 
-static void answer(uint8_t cmd, size_t n)
+static void answer(const way_t *w, uint8_t cmd, size_t n)
 {
 	out[0] = 0xA5;
 	out[1] = 0x5A;
 	out[2] = cmd;
-	out[3] = rx.head[1];
+	out[3] = w->head[1];
 	put16(out + 4, (uint16_t)n);
 	put16(out + 6 + n, crc16(0xFFFF, out + 2, n + 4u));
-	if (wr)
-		wr(out, n + 8u);
+	if (w->wr)
+		w->wr(out, n + 8u);
 }
 
-static void refuse(uint8_t st)
+static void refuse(const way_t *w, uint8_t st)
 {
 	out[6] = st;
-	out[7] = rx.head[0];	// which request it was
-	answer(C_ERROR, 2);
+	out[7] = w->head[0];	// which request it was
+	answer(w, C_ERROR, 2);
 }
 
 static size_t handle(uint8_t cmd, const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
@@ -1151,97 +1155,109 @@ static size_t handle(uint8_t cmd, const uint8_t *q, uint16_t n, uint8_t *o, size
 }
 
 // A character that isn't in a frame: of a line, if it began with $
-static void loose(char c)
+static void loose(way_t *w, char c)
 {
 	if (c == '$')
-		line_n = 0;
+		w->line_n = 0;
 	if (c == '\r' || c == '\n') {
-		line[line_n] = 0;
-		if (line[0] == '$' && line_n > 6)
-			(void)weather_nmea(line, line_n, hw_ms());
-		line_n = 0;
-		line[0] = 0;
-	} else if (line_n < NMEA_LINE_MAX && (line_n || c == '$')) {
-		line[line_n++] = c;
+		w->line[w->line_n] = 0;
+		if (w->line[0] == '$' && w->line_n > 6)
+			(void)weather_nmea(w->line, w->line_n, hw_ms());
+		w->line_n = 0;
+		w->line[0] = 0;
+	} else if (w->line_n < NMEA_LINE_MAX && (w->line_n || c == '$')) {
+		w->line[w->line_n++] = c;
 	}
 }
 
-void cable_feed(const uint8_t *p, size_t n)
+void cable_feed(int from, const uint8_t *p, size_t n)
 {
+	way_t *w = &way[from];
 	uint32_t now = hw_ms();
-	if (rx.st != S_1 && now - rx.ms > 500u)
-		rx.st = S_1;	// the rest of it never came
-	rx.ms = now;
+	now_way = from;
+	if (w->st != S_1 && now - w->ms > 500u)
+		w->st = S_1;	// the rest of it never came
+	w->ms = now;
 	for (size_t i = 0; i < n; i++) {
 		uint8_t c = p[i];
-		switch (rx.st) {
+		switch (w->st) {
 		case S_1:
 			if (c == 0xA5)
-				rx.st = S_2;
+				w->st = S_2;
 			else
-				loose((char)c);
+				loose(w, (char)c);
 			break;
 		case S_2:
-			rx.st = c == 0x5A ? S_HEAD : c == 0xA5 ? S_2 : S_1;
-			rx.k = 0;
+			w->st = c == 0x5A ? S_HEAD : c == 0xA5 ? S_2 : S_1;
+			w->k = 0;
 			break;
 		case S_HEAD:
-			rx.head[rx.k++] = c;
-			if (rx.k < 4)
+			w->head[w->k++] = c;
+			if (w->k < 4)
 				break;
-			rx.len = get16(rx.head + 2);
-			rx.got = 0;
-			rx.k = 0;
-			rx.st = rx.len ? S_BODY : S_CRC;
-			if (rx.len > CABLE_REQ_MAX) {
-				refuse(ST_TOO_LONG);
-				rx.st = S_1;
+			w->len = get16(w->head + 2);
+			w->got = 0;
+			w->k = 0;
+			w->st = w->len ? S_BODY : S_CRC;
+			if (w->len > CABLE_REQ_MAX) {
+				refuse(w, ST_TOO_LONG);
+				w->st = S_1;
 			}
 			break;
 		case S_BODY: {	// as much of it as is here
-			size_t k = rx.len - rx.got < (int)(n - i) ? (size_t)(rx.len - rx.got) : n - i;
-			memcpy(req + rx.got, p + i, k);
-			rx.got = (uint16_t)(rx.got + k);
+			size_t k = w->len - w->got < (int)(n - i) ? (size_t)(w->len - w->got) : n - i;
+			memcpy(w->req + w->got, p + i, k);
+			w->got = (uint16_t)(w->got + k);
 			i += k - 1u;
-			if (rx.got == rx.len)
-				rx.st = S_CRC;
+			if (w->got == w->len)
+				w->st = S_CRC;
 			break;
 		}
 		default:
-			rx.crc[rx.k++] = c;
-			if (rx.k < 2)
+			w->crc[w->k++] = c;
+			if (w->k < 2)
 				break;
-			rx.st = S_1;
-			if (crc16(crc16(0xFFFF, rx.head, 4), req, rx.len) != get16(rx.crc)) {
-				refuse(ST_BAD_CRC);
+			w->st = S_1;
+			if (crc16(crc16(0xFFFF, w->head, 4), w->req, w->len) != get16(w->crc)) {
+				refuse(w, ST_BAD_CRC);
 				break;
 			}
-			asked = true;
-			asked_ms = hw_ms();
-			answer((uint8_t)(rx.head[0] | REPLY), handle(rx.head[0], req, rx.len, out + 6, CABLE_REPLY_MAX));
+			w->asked = true;
+			w->asked_ms = hw_ms();
+			answer(w, (uint8_t)(w->head[0] | REPLY), handle(w->head[0], w->req, w->len, out + 6, CABLE_REPLY_MAX));
 			break;
 		}
 	}
 }
 
-bool cable_spoke(void) { return asked; }
-bool cable_there(void) { return asked && hw_ms() - asked_ms < CABLE_AWAY_MS; }
-
-void cable_unplugged(void)
+bool cable_spoke(int from) { return way[from].asked; }
+bool cable_there(void)
 {
-	asked = false;
-	rx.st = S_1;
-	line_n = 0;
-	app_lock();
-	pkt_asked = false;
-	fr_n = 0;
-	msg_drop();
-	app_unlock();
-	board_host(false);
+	for (int i = 0; i < CABLE_WAYS; i++)
+		if (way[i].asked && hw_ms() - way[i].asked_ms < CABLE_AWAY_MS)
+			return true;
+	return false;
 }
 
-void cable_init(cable_write_fn write)
+void cable_unplugged(int from)
 {
-	wr = write;
-	cable_unplugged();
+	way_t *w = &way[from];
+	w->asked = false;
+	w->st = S_1;
+	w->line_n = 0;
+	if (!cable_there()) {	// (else the other one goes on with what it does)
+		app_lock();
+		pkt_asked = false;
+		fr_n = 0;
+		msg_drop();
+		app_unlock();
+	}
+	if (from == CABLE_USB)
+		board_host(false);
+}
+
+void cable_init(int from, cable_write_fn write)
+{
+	way[from].wr = write;
+	cable_unplugged(from);
 }

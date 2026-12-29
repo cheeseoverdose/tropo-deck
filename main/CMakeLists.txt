@@ -21,8 +21,8 @@ if(CONFIG_KD_BOARD_TBEAM1W)
     set(board_def KD_TBEAM1W=1)
 elseif(CONFIG_KD_BOARD_SUPREME)
     # The T-Beam Supreme with the 868/915 MHz radio: the 1W's screens on another board. cable.c: what a tablet or a
-    # computer on its USB socket asks of it (docs/cable.md)
-    set(board cable.c cable_usb.c tbeam/tb_main.c tbeam/hw_supreme.c tbeam/ublox.c tbeam/sh1106.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c
+    # computer on its USB socket asks of it, or a tablet by Bluetooth (docs/cable.md)
+    set(board cable.c cable_usb.c cable_ble.c tbeam/tb_main.c tbeam/hw_supreme.c tbeam/ublox.c tbeam/sh1106.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c
               tbeam/tb_edit.c tbeam/tb_settings.c tbeam/tb_json.c tbeam/tb_web.c tbeam/tb_chat.c)
     set(embed tbeam/settings.html companion.html)
     set(board_def KD_TBEAM1W=1 KD_SUPREME=1)

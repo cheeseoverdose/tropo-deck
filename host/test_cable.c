@@ -27,13 +27,20 @@ static int checks, failed;
 static uint8_t got[4096];
 static size_t ngot;
 static int frames;
+static int way_out;		// which way the last answer went
 static void came(const uint8_t *p, size_t n)
 {
+	way_out = CABLE_USB;
 	frames++;
 	if (ngot + n <= sizeof(got)) {
 		memcpy(got + ngot, p, n);
 		ngot += n;
 	}
+}
+static void came_by_air(const uint8_t *p, size_t n)
+{
+	came(p, n);
+	way_out = CABLE_BLE;
 }
 
 static uint16_t crc(const uint8_t *p, size_t n)
@@ -63,9 +70,11 @@ static size_t frame(uint8_t *b, uint8_t cmd, uint8_t seq, const void *p, size_t 
 	return n + 8;
 }
 
-// A request and its answer: its bytes after the status, *n of them. The status is returned (-1: no answer, or a broken one)
+// A request and its answer: its bytes after the status, *n of them. The status is returned (-1: no answer, or a broken one). It goes the way
+// that by says, and its answer has to come back the same way
 static uint8_t seq;
 static const uint8_t *ans;
+static int by = CABLE_USB;
 static int ask(uint8_t cmd, const void *p, size_t n, size_t *len)
 {
 	static uint8_t b[1200];
@@ -74,8 +83,8 @@ static int ask(uint8_t cmd, const void *p, size_t n, size_t *len)
 	size_t k = frame(b, cmd, ++seq, p, n);
 	// in pieces, as USB hands them over
 	for (size_t at = 0; at < k; at += 64)
-		cable_feed(b + at, k - at < 64 ? k - at : 64);
-	if (frames != 1 || ngot < 9 || got[0] != 0xA5 || got[1] != 0x5A || got[2] != (cmd | 0x80) || got[3] != seq)
+		cable_feed(by, b + at, k - at < 64 ? k - at : 64);
+	if (frames != 1 || way_out != by || ngot < 9 || got[0] != 0xA5 || got[1] != 0x5A || got[2] != (cmd | 0x80) || got[3] != seq)
 		return -1;
 	size_t m = (size_t)(got[4] | got[5] << 8);
 	if (ngot != m + 8 || m > 1024 || crc(got + 2, m + 4) != (got[6 + m] | got[7 + m] << 8))
@@ -216,13 +225,14 @@ int main(void)
 	cw_start();
 	radio_start();
 	app_wx_sources();
-	cable_init(came);
+	cable_init(CABLE_USB, came);
+	cable_init(CABLE_BLE, came_by_air);
 	CHECK(S.freq_hz == 865000000u && S.calling == TL_L_LORA7 && S.power_dbm == 22 && freq_ok(S.freq_hz));
 
 	// ---- who it is
-	CHECK(!cable_there() && !cable_spoke());
+	CHECK(!cable_there() && !cable_spoke(CABLE_USB));
 	CHECK(ask(0x01, "tropo", 5, &n) == 0 && n == 5 && memcmp(ans, "tropo", 5) == 0);
-	CHECK(cable_there() && cable_spoke());
+	CHECK(cable_there() && cable_spoke(CABLE_USB));
 	CHECK(ask(0x02, NULL, 0, &n) == 0);
 	char v[1100];
 	memcpy(v, ans, n);
@@ -237,18 +247,18 @@ int main(void)
 	size_t k = frame(b, 0x01, 9, "x", 1);
 	b[6] ^= 1;
 	ngot = 0;
-	cable_feed(b, k);
+	cable_feed(CABLE_USB, b, k);
 	CHECK(ngot == 10 && got[2] == 0xFF && got[6] == 5 && got[7] == 0x01);		// its CRC
 	b[4] = 0x01;
 	b[5] = 0x04;
 	ngot = 0;
-	cable_feed(b, 6);
+	cable_feed(CABLE_USB, b, 6);
 	CHECK(ngot == 10 && got[2] == 0xFF && got[6] == 6);				// 1025 bytes: too long
 	k = frame(b, 0x01, 10, "abc", 3);
 	ngot = 0;
-	cable_feed(b, 5);		// half of one, and nothing more
+	cable_feed(CABLE_USB, b, 5);		// half of one, and nothing more
 	sim_ms += 600;
-	cable_feed(b, k);		// a whole one after it
+	cable_feed(CABLE_USB, b, k);		// a whole one after it
 	CHECK(ngot == 12 && got[2] == 0x81 && memcmp(got + 7, "abc", 3) == 0);
 	static uint8_t big[1024];
 	memset(big, 0x5A, sizeof(big));
@@ -343,7 +353,7 @@ int main(void)
 		cs ^= (unsigned char)*p;
 	snprintf(wx, sizeof(wx), "$%s*%02X\r\n", body, cs);
 	ngot = 0;
-	cable_feed((const uint8_t *)wx, strlen(wx));
+	cable_feed(CABLE_USB, (const uint8_t *)wx, strlen(wx));
 	CHECK(ngot == 0);
 	weather_t w;
 	CHECK(weather_local(&w, hw_ms()) && w.temp_c10 == 145 && w.press_hpa10 == 10180 && w.rh10 == 720);
@@ -531,7 +541,7 @@ int main(void)
 	CHECK(ASK(0x2F, &n, 25) == 0 && msg_unread() == 0);
 	// with nobody on the cable: texts and files wait, mail doesn't
 	sim_ms += CABLE_AWAY_MS + 1;
-	CHECK(!cable_there() && cable_spoke());
+	CHECK(!cable_there() && cable_spoke(CABLE_USB));
 	aprs_on_deliver("ZL2XYZ-7", "ZL0TST-9", TL_PT_MAIL, (const uint8_t *)"late", 4, TL_L_LORA7, -80);
 	for (int i = 0; i < 50; i++) {
 		char t[20];
@@ -593,9 +603,53 @@ int main(void)
 		more++;
 	CHECK(more > 1 && more < 20 && ask(0x06, NULL, 0, &n) == 0 && n == 5);
 
+	// ---- two ways in: each with its own requests, half done or whole, and the answers go back where they were asked
+	{
+		static const char *const long_ = "{\"board\":\"%01500d\"}";
+		static char big[1600];
+		snprintf(big, sizeof(big), long_, 7);
+		const char *was = sim_settings;
+		sim_settings = big;
+		uint8_t half[64];
+		size_t k = frame(half, 1, 77, "half of it", 10), at = 0;
+		cable_feed(CABLE_USB, half, 9);			// begun by the cable...
+		by = CABLE_BLE;
+		CHECK(!cable_spoke(CABLE_BLE) && ask(0x01, "by air", 6, &n) == 0 && n == 6 && memcmp(ans, "by air", 6) == 0);
+		CHECK(cable_spoke(CABLE_BLE) && cable_there());
+		ngot = 0;
+		frames = 0;
+		cable_feed(CABLE_USB, half + 9, k - 9);		// ... and whole all the same
+		CHECK(frames == 1 && way_out == CABLE_USB && got[3] == 77 && ngot == 19 && memcmp(got + 7, "half of it", 10) == 0);
+		// the settings read by both at once, a piece each in turn
+		size_t at2 = 0;
+		for (int i = 0; i < 8 && (at < strlen(big) || at2 < strlen(big)); i++) {
+			by = i % 2;
+			size_t *a = by == CABLE_USB ? &at : &at2;
+			if (*a >= strlen(big))
+				continue;
+			uint8_t q[6] = { 0, 0 };
+			w32(q + 2, (uint32_t)*a);
+			CHECK(ask(0x70, q, 6, &n) == 0 && u32(ans) == strlen(big) && memcmp(ans + 4, big + *a, n - 4) == 0);
+			*a += n - 4;
+		}
+		CHECK(at == strlen(big) && at2 == strlen(big));
+		sim_settings = was;
+		// what a tablet runs on is about the cable's power
+		by = CABLE_USB;
+		CHECK(ASK(0x70, &n, 2, 0) == 0 && sim_host == 0);
+		by = CABLE_BLE;
+		CHECK(ASK(0x70, &n, 2, 1) == 0 && sim_host == 0);
+		// one goes, and the other one goes on with what it had begun
+		static const uint8_t begin[19 + 3] = { 16, 9, 0, 0, 0, 4, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3, 4, 'Q', 'S', 'T' };
+		by = CABLE_USB;
+		CHECK(ask(0x2F, begin, sizeof(begin), &n) == 0 && ans[0] == 0);
+		cable_unplugged(CABLE_BLE);
+		CHECK(cable_there() && !cable_spoke(CABLE_BLE) && ASK(0x2F, &n, 17, 0, 0, 0, 0, 'a', 'b', 'c') == 0);
+	}
+
 	// ---- the plug out: nobody there, and what was half done forgotten
-	cable_unplugged();
-	CHECK(!cable_there() && !cable_spoke() && sim_host == 0);
+	cable_unplugged(CABLE_USB);
+	CHECK(!cable_there() && !cable_spoke(CABLE_USB) && sim_host == 0);
 	CHECK(ASK(0x2F, &n, 18) == 2);
 
 	// ---- anything at all: requests of every kind with anything in them, and bytes that are no requests
@@ -620,7 +674,7 @@ int main(void)
 			uint8_t junk[200];
 			for (size_t j = 0; j < sizeof(junk); j++)
 				junk[j] = (uint8_t)(rand() % 5 == 0 ? 0xA5 : rand() % 7 == 0 ? 0x5A : rand());
-			cable_feed(junk, sizeof(junk));
+			cable_feed(CABLE_USB, junk, sizeof(junk));
 			sim_ms += 700;
 		}
 		if (i % 1000 == 0) {

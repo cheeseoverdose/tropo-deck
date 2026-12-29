@@ -20,10 +20,14 @@
 
 #if KD_SUPREME
 #define SHOTS "build/supreme-shots"
-#define MENU_LAST 14	// Switch off
+#define MENU_LAST 15	// Switch off
+#define MENU_RADIO 8	// (its Bluetooth comes before it)
+#include "cable_ble.h"
+extern ble_view_t sim_ble;
 #else
 #define SHOTS "build/tbeam-shots"
 #define MENU_LAST 14	// CW
+#define MENU_RADIO 7
 #endif
 extern uint32_t sim_ms;
 extern int sim_pa_c10;
@@ -179,7 +183,7 @@ int main(void)
 	// set the callsign with the buttons: Menu > Radio > Callsign, Z L 0 T S T, OK
 	KEYS(K_OK);			// Home: the menu
 	shot("menu");
-	for (int i = 0; i < 7; i++)
+	for (int i = 0; i < MENU_RADIO; i++)
 		KEYS(K_NEXT);		// down to Radio
 	KEYS(K_OK);
 	shot("radio");
@@ -313,6 +317,36 @@ int main(void)
 	sim_ms += 45000;
 	shot("wifi_phone");
 	KEYS(K_BACK);			// leave: the Wi-Fi goes off
+#if KD_SUPREME
+	KEYS(K_NEXT, K_OK);		// Bluetooth: the code for a tablet, while its page is open
+	shot("bluetooth");
+	if (!sim_ble.open)
+		return printf("no tablet may pair with its page open\n"), 1;
+	sim_ble.open = false;		// (after two minutes)
+	shot("bluetooth_later");
+	KEYS(K_NEXT);
+	if (!sim_ble.open)
+		return printf("a press doesn't let a tablet pair again\n"), 1;
+	sim_ble.open = false;
+	sim_ble.there = true;
+	sim_ble.paired = 1;
+	shot("bluetooth_tablet");
+	KEYS(K_OK);			// what can be done with it
+	shot("bluetooth_more");
+	KEYS(K_OK);			// ... off
+	shot("bluetooth_off");
+	if (sim_ble.on || sim_ble.there)
+		return printf("its Bluetooth doesn't go off\n"), 1;
+	KEYS(K_OK, K_OK);		// and on again, with a code
+	if (!sim_ble.on || !sim_ble.open)
+		return printf("its Bluetooth doesn't come on\n"), 1;
+	KEYS(K_OK, K_NEXT, K_OK);	// each tablet forgotten
+	if (sim_ble.paired)
+		return printf("a tablet isn't forgotten\n"), 1;
+	KEYS(K_BACK);
+	if (sim_ble.open)
+		return printf("a tablet may pair with the page left\n"), 1;
+#endif
 	KEYS(K_NEXT, K_NEXT, K_OK);	// Screen
 	shot("screen_settings");
 	KEYS(K_BACK, K_NEXT, K_OK);	// Replies
@@ -341,7 +375,7 @@ int main(void)
 	tb_home();
 	// the frequencies it offers, and one in the gap between its two bands refused
 	KEYS(K_OK);
-	for (int i = 0; i < 7; i++)
+	for (int i = 0; i < MENU_RADIO; i++)
 		KEYS(K_NEXT);
 	KEYS(K_OK, K_NEXT, K_NEXT, K_NEXT, K_OK);
 	shot("frequencies");

@@ -6,8 +6,10 @@
 // GPS on a walk, and a network port for the air, so that two or more of them talk (radio_air.c).
 //
 //   cable-sim --port /tmp/tbeam1 --air 47001 --to 47002 --call ZL0TST-7 [--speed 10] [--loss 0.1] [--dir D] [--chip N]
-//             [--nofix] [--freq HZ] [--calling LEVEL]
+//             [--nofix] [--freq HZ] [--calling LEVEL] [--hci PORT]
 //
+// --hci: its Bluetooth, by the radio's own code (cable-ble-sim: ble/build.sh), with a chip that answers at a TCP port. It takes a
+// word a line then: open, close, on, off, forget, view.
 // --speed: its clock, and with it the air, runs this many times as fast. It prints a line for each thing worth knowing
 #define _GNU_SOURCE
 #include "app.h"
@@ -35,6 +37,52 @@ extern bool sim_spare;
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
 const char *board_build(void) { return "sim"; }
+
+#if SIM_BLE
+#include "cable_ble.h"
+#include <pthread.h>
+extern int hci_port;
+static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;		// (what the app's lock and cable_usb.c's turns are on the radio)
+void cable_in(int way, const uint8_t *p, size_t n)
+{
+	pthread_mutex_lock(&one);
+	cable_feed(way, p, n);
+	pthread_mutex_unlock(&one);
+}
+void cable_gone(int way)
+{
+	pthread_mutex_lock(&one);
+	cable_unplugged(way);
+	pthread_mutex_unlock(&one);
+}
+static void word(const char *w)
+{
+	ble_view_t v;
+	if (!strcmp(w, "open") || !strcmp(w, "close"))
+		cable_ble_open(w[0] == 'o');
+	else if (!strcmp(w, "on") || !strcmp(w, "off"))
+		cable_ble_set(!w[2]);
+	else if (!strcmp(w, "forget"))
+		cable_ble_forget();
+	cable_ble_view(&v);
+	printf("view on=%d up=%d there=%d open=%d paired=%d name=%s addr=%s code=%s\n", v.on, v.up, v.there, v.open, v.paired, v.name, v.addr, v.code);
+}
+static void words(void)
+{
+	static char l[64];
+	static size_t n;
+	char c;
+	while (read(0, &c, 1) == 1) {
+		if (c != '\n' && n < sizeof(l) - 1) {
+			l[n++] = c;
+			continue;
+		}
+		l[n] = 0;
+		n = 0;
+		word(l);
+	}
+}
+#endif
 
 static int pty = -1;
 static bool stop;
@@ -93,6 +141,9 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--freq")) hz = (uint32_t)strtoul(v, NULL, 0), i++;
 		else if (!strcmp(a, "--calling")) calling = atoi(v), i++;
 		else if (!strcmp(a, "--nofix")) gps = false;
+#if SIM_BLE
+		else if (!strcmp(a, "--hci")) hci_port = atoi(v), i++;
+#endif
 		else {
 			fprintf(stderr, "cable-sim: %s?\n", a);
 			return 2;
@@ -140,12 +191,18 @@ int main(int argc, char **argv)
 	cw_start();
 	radio_start();
 	radio_reconfigure();
-	cable_init(to_host);
+	cable_init(CABLE_USB, to_host);
 	int air_fd = air_open(air, to, nto);
 	if (air_fd < 0) {
 		perror("air");
 		return 1;
 	}
+#if SIM_BLE
+	fcntl(0, F_SETFL, O_NONBLOCK);
+	if (hci_port)
+		cable_ble_start();
+	pthread_mutex_lock(&one);
+#endif
 	printf("ready %s %s\n", port, slave);
 	uint64_t t0 = us_now();
 	uint32_t last_gps = 0, last_aprs = 0, step = 0;
@@ -153,12 +210,19 @@ int main(int argc, char **argv)
 	time_t began = time(NULL);
 	while (!stop) {
 		struct pollfd p[2] = { { .fd = pty, .events = POLLIN }, { .fd = air_fd, .events = POLLIN } };
+#if SIM_BLE
+		pthread_mutex_unlock(&one);
 		poll(p, 2, 2);
+		words();
+		pthread_mutex_lock(&one);
+#else
+		poll(p, 2, 2);
+#endif
 		sim_ms = 1000u + (uint32_t)((double)(us_now() - t0) / 1000.0 * speed);
 		uint8_t b[4096];
 		ssize_t n;
 		while ((n = read(pty, b, sizeof(b))) > 0)
-			cable_feed(b, (size_t)n);
+			cable_feed(CABLE_USB, b, (size_t)n);
 		if (gps && sim_ms - last_gps >= 1000u) {	// a walk round a circle of 300 m near Hakarimata, at the computer's time
 			last_gps = sim_ms;
 			double w = step++ * 0.005, lat = 37.6620 + 0.0027 * sin(w), lon = 175.1300 + 0.0034 * cos(w);

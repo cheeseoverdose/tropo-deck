@@ -149,17 +149,17 @@ tbeam-shots: $(BIN)/tbeam-sim
 
 # The T-Beam Supreme's: the same screens on its own band, its talk with the u-blox, and the USB cable (../main/cable.c)
 SUPFLAGS = $(TBFLAGS) -DKD_SUPREME=1
-$(BIN)/supreme-sim: tb_sim_main.c hw_host.c radio_host.c tb_web_host.c cable_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/supreme-sim: tb_sim_main.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SUPFLAGS) -Werror $^ -lm -o $@
-$(BIN)/test_cable: test_cable.c hw_host.c radio_host.c tb_web_host.c cable_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/test_cable: test_cable.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SUPFLAGS) -Werror $^ -lm -o $@
 # A T-Beam Supreme that a tablet's or a Pi's own programs can plug into: its firmware's cable, link and settings on this
 # computer, a serial port for them to open, and a network for the air between two of them (cable_sim.c). It takes cJSON,
 # which is ESP-IDF's: IDF_PATH, or CJSON, says where that is
 CJSON ?= $(IDF_PATH)/components/json/cJSON
-$(BIN)/cable-sim: cable_sim.c radio_air.c hw_host.c tb_web_host.c ../main/cable.c ../main/tbeam/tb_json.c $(CJSON)/cJSON.c $(TBSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/cable-sim: cable_sim.c radio_air.c hw_host.c tb_web_host.c ble_host.c ../main/cable.c ../main/tbeam/tb_json.c $(CJSON)/cJSON.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SUPFLAGS) -I$(CJSON) -DSIM_CLOCK=1 $^ -lm -o $@
 supreme-shots: $(BIN)/supreme-sim
