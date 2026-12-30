@@ -63,8 +63,9 @@ GitHub builds every push: the newest image is in the repository's **Actions** ta
 run, download **tropo-deck-firmware** (a zip, signed in to GitHub). `tropo-deck.bin` in it is the one to flash.
 For the T-Beam 1W it's **tropo-beam-firmware** and `tropo-beam.bin`, flashed the same way
 (`docs/tbeam-1w.md`); for the T-Beam Supreme **tropo-supreme-firmware** and `tropo-supreme.bin`
-(`docs/tbeam-supreme.md`). For the T-Display P4 it's **tropo-p4-firmware** and `tropo-p4.bin`: `docs/t-display-p4.md`
-says which socket and which buttons.
+(`docs/tbeam-supreme.md`). For the T-Display P4 it's `tropo-p4.bin` in the release
+[Tropo P4](https://github.com/cheeseoverdose/tropo-deck/releases/tag/p4), or a tablet with Tropo Tab puts it on:
+`docs/t-display-p4.md` says how, by which socket and which buttons.
 
 1. Plug the T-Deck into the PC by USB-C.
 2. Open https://espressif.github.io/esptool-js/ and press **Connect**; pick the T-Deck's port (USB JTAG/serial

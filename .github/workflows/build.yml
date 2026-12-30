@@ -11,7 +11,8 @@
 # no compiler warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts,
 # their offsets (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of
 # your own (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too,
-# where it's mostly run, and so is its sea-floor map, against a made-up coast
+# where it's mostly run, and so is its sea-floor map, against a made-up coast. The T-Display P4's image then goes into a
+# release of its own, p4, which is where Tropo Tab fetches it to put it on one (the other boards' come from main)
 name: Build firmware
 
 on:
@@ -130,6 +131,9 @@ jobs:
       IDF_COMPONENT_MANAGER: "0"
     steps:
       - uses: actions/checkout@v4
+      # Which build a radio runs, by the commit: what it says of itself on its About page and to a tablet
+      - run: echo "${GITHUB_SHA::7}" > version.txt
+        shell: bash
       - name: Build, with no compiler warnings
         shell: bash
         run: |
@@ -169,3 +173,30 @@ jobs:
           name: ${{ matrix.image }}-firmware
           path: out/
           if-no-files-found: error
+
+  release:
+    name: The T-Display P4's release
+    needs: [host, browser, mapbuilder, firmware]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/t-display-p4'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tropo-p4-firmware
+          path: got
+      # Always the one release, by the name p4, with the newest image in it. It is a pre-release, so that main's stays the repository's latest: that has
+      # the other boards' images, and is where Tropo Tab looks for those
+      - name: The newest image, and its sum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          cp got/tropo-p4.bin out/
+          cd out
+          sha256sum tropo-p4.bin > SHA256SUMS
+          gh release delete p4 --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || echo "There was none before it"
+          gh release create p4 tropo-p4.bin SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Tropo P4 1.$GITHUB_RUN_NUMBER" --notes "$(git -C .. log -1 --format=%B)"

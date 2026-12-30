@@ -32,10 +32,23 @@ card has the same map pack on it as the T-Deck's (`docs/maps.md`).
 It can be any card up to 2 TB, formatted **exFAT**, which is how cards of 64 GB and up (SDXC) are sold, or **FAT32**,
 and it can go in or come out while the radio is on. **The card**, below, has the rest.
 
-## Flash it (Windows, Chrome or Edge)
+## Flash it from the tablet
 
-GitHub builds it with the others: **Actions**, **Build firmware**, the newest run, **tropo-p4-firmware**;
-`tropo-p4.bin` in it is the one to flash.
+With [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab) 1.72 or newer:
+
+1. Plug the P4 into the tablet with a USB-C cable for data, by the socket LilyGO calls **Basic USB** (of the two on the
+   bottom, the one farther from the headphone socket). Charge the P4 first if its battery is flat: it charges from the tablet.
+2. On the tablet: **More > LilyGO firmware**, **T-Display P4**, **Install**. It takes about two minutes.
+3. It isn't found: hold **BOOT** of the pair of buttons for the P4 (the lower pair on the side with the Ethernet socket),
+   press **Reset**, let go of BOOT, and press Install again.
+
+The first time this replaces LilyGO's own firmware and all that it kept. After that it updates the same way, and everything
+stays: the settings, the waypoints, the tracks and the messages.
+
+## Flash it from a computer (Windows, Chrome or Edge)
+
+`tropo-p4.bin` is in the release [Tropo P4](https://github.com/cheeseoverdose/tropo-deck/releases/tag/p4), always the newest
+one. (Each build is under **Actions**, **Build firmware**, **tropo-p4-firmware** too.)
 
 1. Plug a USB-C cable into the socket LilyGO calls **Basic USB** (of the two on the bottom, the one farther from the
    headphone socket). The other one isn't for flashing.
