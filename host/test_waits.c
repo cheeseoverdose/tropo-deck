@@ -77,9 +77,15 @@ static bool goes(void)			// the link hands the radio something to send
 	return false;
 }
 
+static void link_anew(void)		// with nothing in its queue
+{
+	tl_link_free(&LINK);
+	radio_start();
+}
+
 static void waits(bool cw)		// the radio off, or in CW mode, for twenty minutes
 {
-	radio_start();			// (nothing in the link's queue)
+	link_anew();
 	msg_delete_all();
 	if (cw)
 		cw_mode(true, hw_ms());
@@ -98,13 +104,14 @@ static void waits(bool cw)		// the radio off, or in CW mode, for twenty minutes
 	run(1);				// the message goes, once, and one position, of now
 	CHECK(tl_link_queued(&LINK) == 2 && msg_at(0)->tries == 1);
 	CHECK(goes());
-	radio_start();
+	link_anew();
 	run(60);
 	CHECK(msg_at(0)->tries >= 2 && tl_link_queued(&LINK) >= 1);	// nobody answers: its next try, at its own time
 }
 
 int main(void)
 {
+	tnb_glue_init();		// (once, as in a radio)
 	static const uint32_t starts[] = { 1000, 0x7F900000u, 0xC0000000u, 0xFFFF0000u };	// a new radio; 24.7, 37.3 and 49.7 days of it
 	for (unsigned k = 0; k < sizeof(starts) / sizeof(starts[0]); k++) {
 		char root[] = "/tmp/tropo-waits-XXXXXX";
@@ -117,12 +124,11 @@ int main(void)
 		S.ssid = 7;
 		S.radio_on = true;
 		S.beacon_min = 2;
-		tnb_glue_init();
 		app_navigate_init();
 		gps_start();
 		aprs_start();
 		cw_start();
-		radio_start();
+		link_anew();
 		run(90);
 		nav_view_t v;
 		navigate_view(&v);
@@ -130,7 +136,7 @@ int main(void)
 		waits(false);
 		waits(true);
 		// one that was still on its way when the radio was switched off: not delivered, and not tried again
-		radio_start();
+		link_anew();
 		CHECK(!(msg_at(0)->flags & MSG_FAILED));
 		aprs_start();
 		CHECK(msg_count() == 1 && msg_at(0)->flags & MSG_FAILED && !msg_at(0)->next_ms);
