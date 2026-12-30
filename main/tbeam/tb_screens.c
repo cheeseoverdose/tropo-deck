@@ -1117,7 +1117,7 @@ static tscreen_t pg_sta = { .title = "Stations", .draw = stp_draw, .key = stp_ke
 static tlist_t rl;
 enum { R_ON, R_CALL, R_SSID, R_FREQ, R_POWER, R_CALLING, R_TOP, R_BEACON, R_BTEXT, R_TRIM, R_PEERS, R_STATE, R_N };
 static const char *top_names[TL_LADDER_FAST_LEN];
-static const char *calling_names[CALLING_N];
+static const char *calling_names[CALLING_MAX];
 static char freq_items[FREQ_SPOTS + 1][24];
 static const char *freq_names[FREQ_SPOTS + 1];
 

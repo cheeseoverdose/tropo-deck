@@ -226,6 +226,12 @@ void wspr_poll(void)
 		handed = false;
 		return;
 	}
+	if (!BAND_HAS_WSPR) {		// (a T-Deck with the 868/915 MHz radio: the setting stays, for the day it is on 70 cm again)
+		WS.state = WSPR_ST_OFF;
+		WS.once = handed = false;
+		WS.why[0] = 0;
+		return;
+	}
 	if (handed && (int32_t)(hw_ms() - handed_ms) > 3000)
 		handed = false;		// its time went by: the radio task passed it up (R.err says why)
 	bool want_any = W.every_min != 0 || WS.once;

@@ -3,6 +3,8 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // Settings, time and the small formatting helpers the screens share
 #include "app.h"
+#include "cw.h"
+#include "wspr_svc.h"
 #if !KD_TBEAM1W
 #include "kestrel.h"
 #endif
@@ -21,11 +23,16 @@
 
 settings_t S;
 #define SETTINGS_VERSION 3
+#if !KD_TBEAM1W
+deck_t D;
+#define DECK_VERSION 1
+#endif
 
 static void settings_defaults(void)
 {
 	memset(&S, 0, sizeof(S));
 	S.version = SETTINGS_VERSION;
+	S.band = KD_SUPREME ? BAND_868 : BAND_433;
 	S.freq_hz = FREQ_DEFAULT_HZ;	// 70 cm: the data channel from the data radio design
 #if KD_TBEAM1W && !KD_SUPREME
 	S.power_dbm = 30;		// 1 W out of the amplifier (it goes to 32 dBm)
@@ -34,7 +41,6 @@ static void settings_defaults(void)
 #endif
 	S.calling = CALLING_DEFAULT;
 	S.top = TL_L_FSK15K;
-	S.band = KD_SUPREME ? BAND_868 : BAND_433;
 	S.radio_on = true;
 	S.beacon_min = 0;
 #if KD_TBEAM1W
@@ -54,18 +60,25 @@ void settings_load(void)
 	settings_t s;
 	if (hw_kv_get("settings", &s, sizeof(s)) && s.version == SETTINGS_VERSION)
 		S = s;
-	if (calling_levels[calling_index(S.calling)] != S.calling)
-		S.calling = CALLING_DEFAULT;
-#if KD_TBEAM1W
+	if (S.band > BAND_915)
+		S.band = BAND_433;
 	if (!freq_ok(S.freq_hz))
-		S.freq_hz = FREQ_DEFAULT_HZ;
-#endif
+		S.freq_hz = S.band == BAND_433 ? FREQ_70CM_HZ : FREQ_900_HZ;
+	if (calling_levels[calling_index(S.calling)] != S.calling)	// (once the band is known: each has its own)
+		S.calling = CALLING_DEFAULT;
 	if (!tl_top_ok(S.top))	// a top level is one of the fast ones
 		S.top = TL_L_FSK15K;
 	if (S.power_dbm < hw_rf_min_dbm())
 		S.power_dbm = hw_rf_min_dbm();
 	if (S.power_dbm > hw_rf_max_dbm())
 		S.power_dbm = hw_rf_max_dbm();
+#if !KD_TBEAM1W
+	deck_t d;
+	memset(&D, 0, sizeof(D));
+	D.version = DECK_VERSION;
+	if (hw_kv_get("deck", &d, sizeof(d)) && d.version == DECK_VERSION)
+		D = d;
+#endif
 }
 
 void settings_save(void) { hw_kv_set("settings", &S, sizeof(S)); }
@@ -90,26 +103,53 @@ uint8_t app_wx_mode(void)
 
 bool app_bench(void) { return S.band != BAND_433 && S.freq_hz < 600000000u; }
 
-// ---- The link's channel and calling level -------------------------------------------------------------------------
-#if KD_SUPREME
-// 864 to 868 MHz has no plan. The 33 cm band has (NZART's): 925 to 926 MHz is for narrow modes, 926 to 927 for links
-const freq_spot_t freq_spots[FREQ_SPOTS] = {
-	{ FREQ_DEFAULT_HZ, "licence-free (default)", "default" },
-	{ 866000000u, "licence-free, a second", "licence-free" },
-	{ 867000000u, "licence-free, a third", "licence-free" },
-	{ 925900000u, "33 cm ham band, narrow", "ham, narrow" },
-	{ 926500000u, "33 cm ham band, wide", "ham, wide" },
-};
-#else
-// New Zealand's band plan for 70 cm (NZART, the 2 m / 70 cm band plan): the frequencies it keeps for this kind of use
-const freq_spot_t freq_spots[FREQ_SPOTS] = {
-	{ FREQ_DEFAULT_HZ, "packet, data (default)", "default" },
-	{ 432575000u, "APRS and simplex data", "APRS/data" },
-	{ 432550000u, "narrow digital modes", "narrow modes" },
-	{ 432450000u, "experimental (wide)", "experimental" },
-	{ 432500000u, "300k level (FM calling)", "300k center" },
-};
+#if !KD_TBEAM1W
+// ---- Which T-Deck it is ---------------------------------------------------------------------------------------------
+const char *const deck_names[DECK_N] = { "433 MHz (70 cm)", "868 or 915 MHz", "868/915, tried on 70 cm" };
+int app_deck(void) { return S.band == BAND_433 ? DECK_433 : app_bench() ? DECK_BENCH : DECK_900; }
+
+void app_set_deck(int which)
+{
+	if (which < 0 || which >= DECK_N)
+		return;
+	if (which != app_deck()) {
+		wspr_stop();		// (one that was about to go would be on the wrong band)
+		app_lock();
+		S.band = which == DECK_433 ? BAND_433 : BAND_868;
+		S.freq_hz = which == DECK_900 ? FREQ_900_HZ : FREQ_70CM_HZ;
+		S.calling = CALLING_DEFAULT;
+		app_unlock();
+		cw_fit();
+		settings_save();
+		radio_reconfigure();
+	}
+	if (!D.asked) {
+		D.asked = true;
+		deck_save();
+	}
+}
+void deck_save(void) { hw_kv_set("deck", &D, sizeof(D)); }
 #endif
+
+// ---- The link's channel and calling level -------------------------------------------------------------------------
+const freq_spot_t freq_plan[2][FREQ_SPOTS] = {
+	// New Zealand's band plan for 70 cm (NZART, the 2 m / 70 cm band plan): the frequencies it keeps for this kind of use
+	{
+		{ FREQ_70CM_HZ, "packet, data (default)", "default" },
+		{ 432575000u, "APRS and simplex data", "APRS/data" },
+		{ 432550000u, "narrow digital modes", "narrow modes" },
+		{ 432450000u, "experimental (wide)", "experimental" },
+		{ 432500000u, "300k level (FM calling)", "300k center" },
+	},
+	// 864 to 868 MHz has no plan. The 33 cm band has (NZART's): 925 to 926 MHz is for narrow modes, 926 to 927 for links
+	{
+		{ FREQ_900_HZ, "licence-free (default)", "default" },
+		{ 866000000u, "licence-free, a second", "licence-free" },
+		{ 867000000u, "licence-free, a third", "licence-free" },
+		{ 925900000u, "33 cm ham band, narrow", "ham, narrow" },
+		{ 926500000u, "33 cm ham band, wide", "ham, wide" },
+	},
+};
 
 const freq_spot_t *freq_spot(uint32_t hz)
 {
@@ -140,12 +180,7 @@ const char *top_note(uint8_t level)
 	return NULL;
 }
 
-const uint8_t calling_levels[CALLING_N] = {
-#if BAND_HAS_DM32
-	TL_L_SHARED,
-#endif
-	TL_L_LORA7, TL_L_LORA11, TL_L_LORA12, TL_L_LORA12N, TL_L_FSK100K
-};
+const uint8_t calling_all[CALLING_MAX] = { TL_L_SHARED, TL_L_LORA7, TL_L_LORA11, TL_L_LORA12, TL_L_LORA12N, TL_L_FSK100K };
 
 int calling_index(uint8_t level)
 {
@@ -157,26 +192,21 @@ int calling_index(uint8_t level)
 
 const char *calling_name(uint8_t level)
 {
-#if !BAND_HAS_DM32
-	static const char *const n[CALLING_N] = { "LoRa SF7 (the usual one)", "Weak signal: LoRa SF11", "Weaker: LoRa SF12",
-						  "Weakest: SF12 narrow", "Fast: 100k, close range" };
-#else
-	static const char *const n[CALLING_N] = {
+	static const char *const with[CALLING_MAX] = {
 		"Shared (works with DM-32UVs)", "LoRa SF7 (farther, no DM-32UV)", "Weak signal: LoRa SF11 (no DM-32UV)",
 		"Weaker: LoRa SF12 (no DM-32UV)", "Weakest: SF12 narrow (no DM-32UV)",
 		"Fast: 100k, close range (no DM-32UV)" };
-#endif
-	return n[calling_index(level)];
+	static const char *const without[CALLING_MAX] = { "LoRa SF7 (the usual one)", "Weak signal: LoRa SF11", "Weaker: LoRa SF12",
+							  "Weakest: SF12 narrow", "Fast: 100k, close range" };
+	return (BAND_HAS_DM32 ? with : without)[calling_index(level)];
 }
 
 const char *calling_short(uint8_t level)
 {
-	static const char *const n[CALLING_N] = {
-#if BAND_HAS_DM32
-		"Shared (DM-32UV)",
-#endif
-		BAND_HAS_DM32 ? "LoRa 7 (far)" : "LoRa 7 (usual)", "LoRa 11 (weak)", "LoRa 12 (weak)", "LoRa 12 narrow", "100k (fast)" };
-	return n[calling_index(level)];
+	static const char *const n[CALLING_MAX] = { "Shared (DM-32UV)", "LoRa 7 (far)", "LoRa 11 (weak)", "LoRa 12 (weak)",
+						    "LoRa 12 narrow", "100k (fast)" };
+	const int i = calling_index(level);
+	return BAND_HAS_DM32 ? n[i] : i ? n[i + 1] : "LoRa 7 (usual)";
 }
 
 void app_navigate_init(void)
@@ -192,23 +222,24 @@ void app_navigate_init(void)
 
 void app_wx_sources(void)
 {
-#if HAS_CABLE
+#if KD_SUPREME
 	// A weather meter's readings come down the cable, from the tablet or computer it talks to
 	weather_set_sources(true, app_wx_mode(), S.call);
 #elif KD_TBEAM1W
 	// No weather meter of its own: the APRS weather stations heard, the nearest (a Tropo Pi's Kestrel among them)
 	weather_set_sources(false, app_wx_mode(), S.call);
 #else
-	// The T-Deck's own Kestrel DROP when it is on (kestrel.h), and the APRS weather stations heard
+	// The T-Deck's own Kestrel DROP when it is on (kestrel.h), or the one of a tablet that is on its cable; and the APRS
+	// weather stations heard
 	kes_dev_t d;
 	kestrel_dev(&d);
-	weather_set_sources(d.on, app_wx_mode(), S.call);
+	weather_set_sources(d.on || cable_there(), app_wx_mode(), S.call);
 #endif
 }
 
 bool app_send_wx(void)
 {
-#if HAS_CABLE
+#if KD_SUPREME
 	return board_beacon_wx();
 #elif KD_TBEAM1W
 	return false;

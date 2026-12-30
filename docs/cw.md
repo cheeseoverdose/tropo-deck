@@ -27,7 +27,9 @@ either way.
 
 ## The frequency
 
-432.400 MHz to start with (the band plan's spot for legacy modes), any frequency from 430 to 440 MHz. The other
+432.400 MHz to start with (the band plan's spot for legacy modes), any frequency from 430 to 440 MHz. A T-Beam Supreme and a T-Deck
+with the 868/915 MHz radio start on 865.100 MHz and have their own band's (`docs/tbeam-supreme.md`), where only another radio
+like them listens. The other
 station has to be within a couple of kilohertz: the radios' oscillators aren't calibrated to each other, which is
 why the filter is as wide as it is. Calibrate with the frequency trim in the radio's settings if you can.
 

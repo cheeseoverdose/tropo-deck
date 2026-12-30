@@ -52,8 +52,11 @@ int hw_battery_mv(void) { return 7820; }
 static uint16_t fb[LCD_W * LCD_H];
 uint16_t *hw_fb(void) { return fb; }
 void hw_flush(void) {}
-void hw_backlight(uint8_t l) { (void)l; }
-void hw_kb_light(uint8_t l) { (void)l; }
+uint8_t sim_light, sim_kb_light;
+void hw_backlight(uint8_t l) { sim_light = l; }
+void hw_kb_light(uint8_t l) { sim_kb_light = l; }
+uint64_t sim_chip = 0xA1B2C3D4E5F6ull;
+uint64_t hw_chip_id(void) { return sim_chip; }
 void hw_rf_mode(int mode) { (void)mode; }
 int8_t hw_rf_drive_dbm(int8_t out_dbm) { return out_dbm; }
 int8_t hw_rf_min_dbm(void) { return -9; }
@@ -216,10 +219,11 @@ void hw_spk_end(void)
 }
 #endif
 
-static struct { char key[16]; uint8_t data[8192]; size_t len; } kv[12];
+#define KVS 20
+static struct { char key[16]; uint8_t data[8192]; size_t len; } kv[KVS];
 bool hw_kv_get(const char *key, void *buf, size_t len)
 {
-	for (int i = 0; i < 12; i++)
+	for (int i = 0; i < KVS; i++)
 		if (kv[i].len == len && strcmp(kv[i].key, key) == 0) {
 			memcpy(buf, kv[i].data, len);
 			return true;
@@ -228,7 +232,7 @@ bool hw_kv_get(const char *key, void *buf, size_t len)
 }
 bool hw_kv_set(const char *key, const void *buf, size_t len)
 {
-	for (int i = 0; i < 12; i++)
+	for (int i = 0; i < KVS; i++)
 		if (kv[i].len == 0 || strcmp(kv[i].key, key) == 0) {
 			if (len > sizeof(kv[i].data))
 				return false;

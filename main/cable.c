@@ -11,9 +11,17 @@
 #include "aprs/aprs_fmt.h"
 #include "position/nmea.h"
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+// What waits here waits beside the chip: forty messages would fill the memory inside it, which the Wi-Fi and Bluetooth need
+#define KEEP(n) heap_caps_malloc((n), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#else
+#define KEEP(n) malloc(n)
+#endif
 
 enum {	// commands: those a DM-32UV has too, by its numbers; and this radio's own
 	C_PING = 0x01, C_VERSION = 0x02, C_LOG = 0x06, C_VIEW = 0x09, C_CHIP = 0x0B, C_APRS = 0x11, C_NAV = 0x29, C_PKT = 0x2B,
@@ -59,15 +67,22 @@ static void txt(txt_t *t, const char *fmt, ...)
 static int now_way;		// which way in is being answered
 
 // ---- The log: whole lines, the oldest thrown away when it is full ------------------------------------------------------
+// A line can come from any task, whatever locks that one holds, so it waits for nobody: one that comes just while the log is
+// read, or while another is put there, is lost
 #define LOG_MAX 4096u
 static EXT_BSS char lg[LOG_MAX];
 static size_t lg_n;
 static uint32_t lg_lost;
+static atomic_flag lg_busy = ATOMIC_FLAG_INIT;
+static atomic_uint lg_missed;
 
 void cable_log(const char *line)
 {
 	size_t n = strlen(line);
-	app_lock();
+	if (atomic_flag_test_and_set(&lg_busy)) {
+		atomic_fetch_add(&lg_missed, 1);
+		return;
+	}
 	if (n < LOG_MAX) {
 		while (lg_n + n > LOG_MAX) {
 			size_t cut = 0;
@@ -81,23 +96,27 @@ void cable_log(const char *line)
 		memcpy(lg + lg_n, line, n);
 		lg_n += n;
 	}
-	app_unlock();
+	atomic_flag_clear(&lg_busy);
 }
 
 static size_t c_log(uint8_t *o, size_t cap)
 {
-	app_lock();
+	if (atomic_flag_test_and_set(&lg_busy)) {	// (just while a line is put there: it is asked for again)
+		memset(o, 0, 6);
+		o[5] = 1;
+		return 6;
+	}
 	size_t n = lg_n < cap - 6u ? lg_n : cap - 6u;
 	while (n < lg_n && n && lg[n - 1] != '\n')
 		n--;
 	o[0] = ST_OK;
-	put32(o + 1, lg_lost);
+	put32(o + 1, lg_lost + atomic_exchange(&lg_missed, 0));
 	memcpy(o + 6, lg, n);
 	memmove(lg, lg + n, lg_n - n);
 	lg_n -= n;
 	lg_lost = 0;
 	o[5] = lg_n != 0;
-	app_unlock();
+	atomic_flag_clear(&lg_busy);
 	return n + 6u;
 }
 
@@ -685,7 +704,7 @@ static void hold(const char *src, const char *dst, uint8_t ptype, const uint8_t 
 	}
 	held_t *h = &held[nheld];
 	memset(h, 0, sizeof(*h));
-	h->data = malloc(len);
+	h->data = KEEP(len);
 	if (!h->data) {
 		held_lost++;
 		return;
@@ -708,9 +727,17 @@ void cable_on_deliver(const char *src, const char *dst, uint8_t ptype, const uin
 	app_lock();
 	if (ptype == TL_PT_AX25)
 		pkt_frame(data, len);
-	else if (ptype != TL_PT_MAIL || cable_there())	// mail is a conversation with a computer: not for one that isn't there
+	else if (cable_there() || (ptype != TL_PT_MAIL && board_keeps()))	// (mail is a conversation: not with one that isn't there)
 		hold(src, dst, ptype, data, len, level, rssi);
 	app_unlock();
+}
+
+int cable_held(void)
+{
+	app_lock();
+	int n = nheld;
+	app_unlock();
+	return n;
 }
 
 // The computer's own messages on the link, the newest first
@@ -849,7 +876,7 @@ static size_t c_link(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 		int e = msg_check(to, rel, len, call);
 		if (e)
 			return say(o, cap, e);
-		msg_buf = malloc(len);
+		msg_buf = KEEP(len);
 		if (!msg_buf)
 			return say(o, cap, COMP_E_MEM);
 		msg_id_ = get32(q + 1);

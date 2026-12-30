@@ -362,7 +362,7 @@ bool hw_kv_set(const char *key, const void *buf, size_t len)
 // ---- GPS ------------------------------------------------------------------------------------------------------------
 // Which one it is, and at what speed it talks, is found out at the start by a task of its own: a u-blox is asked for its
 // version at each speed it may have been left at, and then told what to send (ublox.h); an L76K just talks
-#define GPS_UART UART_NUM_1
+#define GPS_UART (CONFIG_KD_EMULATOR ? UART_NUM_2 : UART_NUM_1)	// (the emulator has its cable on the first of them: cable_usb.c)
 enum { GPS_LOOKING, GPS_NONE, GPS_THERE };
 static volatile uint8_t gps_state;
 static volatile bool gps_southpan;

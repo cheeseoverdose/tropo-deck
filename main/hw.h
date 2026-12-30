@@ -26,6 +26,10 @@
 #define KD_SUPREME 0			// ... the T-Beam Supreme, which sets KD_TBEAM1W too: a T-Beam's screens
 #endif
 
+#ifndef CONFIG_KD_EMULATOR
+#define CONFIG_KD_EMULATOR 0		// built for Espressif's emulator (host/emulator.py), which has the chip and hardly anything around it
+#endif
+
 // A T-Beam's two buttons, as they are marked on the board: the first is next and, held, OK; the other back
 #if KD_SUPREME
 #define BTN_A "BOOT"
@@ -162,6 +166,8 @@ void hw_spare_usb(bool on);
 const char *hw_gps_name(void);		// "u-blox MAX-M10S", "L76K", or "" while it is being looked for
 bool hw_gps_southpan(void);		// it took the settings for SouthPAN's corrections
 bool hw_motion_there(void);		// its motion sensor answers (what it says is still.h's still_body)
+#endif
+#if KD_SUPREME || !KD_TBEAM1W
 uint64_t hw_chip_id(void);		// this ESP32's own number
 #endif
 

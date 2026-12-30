@@ -16,11 +16,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if KD_SUPREME
-#define CW_HZ_DEFAULT	865100000u	// the T-Beam Supreme's licence-free band (app.h), beside the link's channel
-#else
-#define CW_HZ_DEFAULT	432400000u	// the band plan's "legacy modes" spot between the FM simplex blocks
-#endif
+// Where it starts, by the band the radio is on (app.h)
+#define CW_HZ_900	865100000u	// licence-free, beside the link's channel
+#define CW_HZ_70CM	432400000u	// the band plan's "legacy modes" spot between the FM simplex blocks
 #define CW_WPM_MIN	5
 #define CW_WPM_MAX	35
 #define CW_TEXT_MAX	120		// characters waiting to be keyed
@@ -46,6 +44,7 @@ typedef struct {
 
 void cw_start(void);			// loads the settings
 void cw_save(void);
+void cw_fit(void);			// the radio is on another band: so is this, if it isn't yet
 void cw_mode(bool on, uint32_t now_ms);	// CW mode on or off (the radio task sees it)
 bool cw_on(void);
 // Text to key, at the set speed: letters, digits, the usual punctuation, spaces. False: too much waiting, or a

@@ -31,15 +31,63 @@ void cable_gone(int way)
 	xSemaphoreGive(turn);
 }
 
+// What it takes of the memory inside the chip: for a T-Beam Supreme, a tablet's radio first of all, enough of everything. A T-Deck has other
+// uses for that memory, a screen and a Kestrel's Bluetooth beside the Wi-Fi, so there it has what one request and its answer take (a frame is
+// 1032 bytes at most), its settings are read and changed by the screens' task, and all of it only from the first time that a computer is there
+#if KD_SUPREME
+#define STACK 8192
+#define TO_HOST 6144
+#define FROM_HOST 4096
+#else
+#define STACK 6144
+#define TO_HOST 2048
+#define FROM_HOST 2048
+#endif
+
+static bool up;
 #if CONFIG_KD_EMULATOR
-static void nowhere(const uint8_t *p, size_t n) { (void)p; (void)n; }
+// The emulator has no USB socket: the cable is on its second serial port there, where a board has its GPS, with somebody always on the
+// other end (host/emulator.py)
+#define PORT UART_NUM_1
+#include "driver/uart.h"
+#include "esp_heap_caps.h"
+static void usb_write(const uint8_t *p, size_t n) { uart_write_bytes(PORT, p, n); }
+static void uart_task(void *arg)
+{
+	(void)arg;
+	static uint8_t b[1024];
+	for (;;) {
+		int n = uart_read_bytes(PORT, b, sizeof(b), pdMS_TO_TICKS(2));
+		if (n > 0)
+			cable_in(CABLE_USB, b, (size_t)n);
+		static uint32_t told;
+		if (hw_ms() - told > 10000u) {
+			told = hw_ms();
+			TaskHandle_t ui = xTaskGetHandle("main");
+			ESP_LOGI("cable", "never used of the stacks: %u bytes of its own, %u of the screens'; free inside the chip: %u KB, %u at the least",
+				 (unsigned)uxTaskGetStackHighWaterMark(NULL), ui ? (unsigned)uxTaskGetStackHighWaterMark(ui) : 0u,
+				 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024u),
+				 (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024u));
+		}
+	}
+}
 void cable_usb_start(void)
 {
+	uart_config_t c = { .baud_rate = 921600, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
+			    .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT };
 	turn = xSemaphoreCreateMutex();
-	cable_init(CABLE_USB, nowhere);
+	cable_init(CABLE_USB, usb_write);
+	uart_driver_install(PORT, FROM_HOST, TO_HOST, 0, NULL, 0);
+	uart_param_config(PORT, &c);
+	up = true;
+	xTaskCreatePinnedToCore(uart_task, "cable", STACK, NULL, 5, NULL, 0);
+}
+void cable_usb_poll(void)
+{
+	if (!up)
+		cable_usb_start();
 }
 #else
-static bool up;
 
 static void usb_write(const uint8_t *p, size_t n)
 {
@@ -90,13 +138,33 @@ static void usb_task(void *arg)
 
 void cable_usb_start(void)
 {
-	usb_serial_jtag_driver_config_t c = { .tx_buffer_size = 6144, .rx_buffer_size = 4096 };
-	turn = xSemaphoreCreateMutex();
+	usb_serial_jtag_driver_config_t c = { .tx_buffer_size = TO_HOST, .rx_buffer_size = FROM_HOST };
+	if (!turn)
+		turn = xSemaphoreCreateMutex();
 	cable_init(CABLE_USB, usb_write);
-	if (usb_serial_jtag_driver_install(&c) != ESP_OK)
+	if (!turn || usb_serial_jtag_driver_install(&c) != ESP_OK)
 		return;
+	if (xTaskCreatePinnedToCore(usb_task, "cable", STACK, NULL, 5, NULL, 0) != pdPASS) {
+		usb_serial_jtag_driver_uninstall();
+		return;
+	}
 	up = true;
 	esp_log_set_vprintf(log_line);
-	xTaskCreatePinnedToCore(usb_task, "cable", 8192, NULL, 5, NULL, 0);
+}
+
+void cable_usb_poll(void)
+{
+	static uint32_t since, tried;
+	const uint32_t now = hw_ms() ? hw_ms() : 1;
+	if (up)
+		return;
+	if (!usb_serial_jtag_is_connected())
+		since = 0;		// (a charger is none: it sends no frames)
+	else if (!since)
+		since = now;
+	else if (now - since > 1000u && (!tried || now - tried > 10000u)) {
+		tried = now;		// (with no memory for it now: once more in a while)
+		cable_usb_start();
+	}
 }
 #endif

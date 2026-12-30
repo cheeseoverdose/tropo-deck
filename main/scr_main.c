@@ -7,6 +7,7 @@
 #include "kestrel.h"
 #include "voice.h"
 #include "chatting.h"
+#include "deck.h"
 #include "net.h"
 #include "ui/ui.h"
 #include "navigate/nav_geo.h"
@@ -68,10 +69,13 @@ void app_status_bar(const char *title)
 LIST(home);
 enum { H_MAP, H_APRS, H_NAV, H_MSG, H_VOICE, H_STA, H_WX, H_KES, H_PHONE, H_WSPR, H_CW, H_RADIO, H_SET, H_ABOUT, H_N };
 
-static int home_count(void *c) { (void)c; return H_N; }
+// (with the 868/915 MHz radio there is no WSPR: it is on 70 cm)
+static int home_at(int i) { return i >= H_WSPR && !BAND_HAS_WSPR ? i + 1 : i; }
+static int home_count(void *c) { (void)c; return BAND_HAS_WSPR ? H_N : H_N - 1; }
 static void home_row(void *c, int i, row_t *r)
 {
 	(void)c;
+	i = home_at(i);
 	static const char *const names[H_N] = { "Map", "APRS map", "Navigate", "Messages", "Voice", "Stations heard",
 						 "Weather", "Kestrel", "Phone app", "WSPR beacon", "CW", "Radio", "Settings",
 						 "About" };
@@ -117,7 +121,7 @@ static void home_row(void *c, int i, row_t *r)
 static void home_act(void *c, int i)
 {
 	(void)c;
-	switch (i) {
+	switch (home_at(i)) {
 	case H_MAP: scr_map_open(false); break;
 	case H_APRS: scr_map_open(true); break;
 	case H_NAV: scr_nav_menu(); break;
@@ -848,7 +852,8 @@ static void st_do(int a, void *c)
 			fmt_latlon(ll, sizeof(ll), s->lat, s->lon);
 		app_fmt_ago(s->ms, ago, sizeof(ago));
 		snprintf(txt, sizeof(txt), "%s\nHeard %s at %d dBm\n%s\n%s\nRadio: %s\n%s", s->call, ago, s->rssi, ll,
-			 s->comment, s->top == TL_L_SHARED ? "shared level only (a DM-32UV, or a T-Deck not heard fast yet)" : "has the fast levels",
+			 s->comment, s->top != TL_L_SHARED ? "has the fast levels" : BAND_HAS_DM32 ?
+			 "shared level only (a DM-32UV, or a T-Deck not heard fast yet)" : "not heard fast yet",
 			 s->wx ? "Sends weather" : "");
 		ui_info(s->call, txt);
 	}
@@ -886,7 +891,7 @@ static void wx_draw(screen_t *s)
 	if (!weather_get(&w, hw_ms(), &here)) {
 		g_wrap(&F8, 8, y, LCD_W - 16, 6,
 		       "No reading. The T-Deck takes the weather from APRS weather stations it hears on the channel "
-		       "(the nearest within 30 km, under 30 minutes old), as the DM-32UV does.", th.dim);
+		       "(the nearest within 30 km, under 30 minutes old), and from a Kestrel DROP: its own, or a tablet's.", th.dim);
 		return;
 	}
 	if (w.temp_c10 != WEATHER_TEMP_NONE)
@@ -933,7 +938,7 @@ static void rl_row(void *c, int i, row_t *r)
 	(void)c;
 	static const char *const n[R_N] = { "Radio", "Callsign", "SSID", "Frequency", "Power", "Calling level",
 					    "Fastest level", "Position beacon", "Beacon text", "Send position now",
-					    "Hardware", "Board", "Frequency trim", "Now", "State", "Noise", "Last heard",
+					    "Hardware", "Radio inside", "Frequency trim", "Now", "State", "Noise", "Last heard",
 					    "Packets", "Stations and levels" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	switch (i) {
@@ -942,12 +947,13 @@ static void rl_row(void *c, int i, row_t *r)
 	case R_SSID: snprintf(r->value, sizeof(r->value), "%u", S.ssid); break;
 	case R_FREQ: {
 		// the channel, and whether it is the band plan's default for the link
-		char f[16];
+		char f[16], d[16];
 		fmt_freq_mhz(f, sizeof(f), S.freq_hz);
+		fmt_freq_mhz(d, sizeof(d), FREQ_DEFAULT_HZ);
 		if (S.freq_hz == FREQ_DEFAULT_HZ)
 			snprintf(r->value, sizeof(r->value), "%s MHz (default)", f);
 		else
-			snprintf(r->value, sizeof(r->value), "%s MHz (not 432.650)", f);
+			snprintf(r->value, sizeof(r->value), "%s MHz (not %s)", f, d);
 		break;
 	}
 	case R_POWER: snprintf(r->value, sizeof(r->value), app_bench() ? "-9 dBm (bench)" : "%d dBm", S.power_dbm); break;
@@ -956,7 +962,7 @@ static void rl_row(void *c, int i, row_t *r)
 	case R_BEACON: if (S.beacon_min) snprintf(r->value, sizeof(r->value), "every %u min", S.beacon_min); else snprintf(r->value, sizeof(r->value), "Off"); break;
 	case R_BTEXT: snprintf(r->value, sizeof(r->value), "%.16s", S.beacon_text); break;
 	case R_HEAD2: case R_HEAD3: r->flags = ROW_HEAD; break;
-	case R_BAND: snprintf(r->value, sizeof(r->value), "%s", S.band == BAND_433 ? "433 MHz" : (S.band == BAND_868 ? "868 MHz" : "915 MHz")); break;
+	case R_BAND: snprintf(r->value, sizeof(r->value), "%s", deck_names[app_deck()]); break;
 	case R_TRIM: snprintf(r->value, sizeof(r->value), "%+d.%02d ppm", S.trim_cppm / 100, abs(S.trim_cppm % 100)); break;
 	case R_STATE: snprintf(r->value, sizeof(r->value), "%s", !R.present ? "no radio" : (R.err[0] ? R.err : (S.radio_on ? "listening" : "off"))); r->flags = ROW_DIM; break;
 	case R_NOISE: snprintf(r->value, sizeof(r->value), "%d dBm", R.noise); r->flags = ROW_DIM; break;
@@ -992,8 +998,8 @@ static void set_freq(int32_t v, void *c)
 {
 	(void)c;
 	uint32_t hz = (uint32_t)v * 100u;
-	if (S.band == BAND_433 && (hz < 430000000u || hz > 440000000u)) {
-		ui_toast("The 433 T-Deck works 430-440 MHz");
+	if (!freq_ok(hz)) {
+		ui_toast("It has to be %s", FREQ_RANGE_TEXT);
 		return;
 	}
 	S.freq_hz = hz;
@@ -1012,8 +1018,8 @@ static void pick_freq(int i, void *c)
 	if (i >= 0 && i < FREQ_SPOTS)
 		set_freq((int32_t)(freq_spots[i].hz / 100u), NULL);
 	else if (i == FREQ_SPOTS)
-		ui_edit_num("Frequency", (int32_t)(S.freq_hz / 100), S.band == BAND_433 ? 4300000 : 1500000,
-			    S.band == BAND_433 ? 4400000 : 9600000, 125, 4, "MHz", set_freq, NULL);
+		ui_edit_num("Frequency", (int32_t)(S.freq_hz / 100), (int32_t)(FREQ_MIN / 100), (int32_t)(FREQ_MAX / 100), 125, 4, "MHz",
+			    set_freq, NULL);
 }
 static void open_freq(void)
 {
@@ -1030,7 +1036,7 @@ static void open_freq(void)
 	freq_names[FREQ_SPOTS] = freq_items[FREQ_SPOTS];
 	ui_pick("Frequency", freq_names, FREQ_SPOTS + 1, sel, pick_freq, NULL);	// New Zealand's band plan's, then any
 }
-static const char *calling_names[CALLING_N];
+static const char *calling_names[CALLING_MAX];
 static void set_calling(int i, void *c)
 {
 	(void)c;
@@ -1041,8 +1047,8 @@ static void set_calling(int i, void *c)
 	radio_reconfigure();
 	// a reminder each time one of them is chosen
 	if (tl_wide(S.calling))
-		ui_toast("No DM-32UV hears this; about 150 kHz wide");
-	else if (S.calling != TL_L_SHARED)
+		ui_toast(BAND_HAS_DM32 ? "No DM-32UV hears this; about 150 kHz wide" : "About 150 kHz wide, and close range");
+	else if (BAND_HAS_DM32 && S.calling != TL_L_SHARED)
 		ui_toast(CALLING_NO_DM32 ": LilyGO radios only");
 }
 static const char *top_names[TL_LADDER_FAST_LEN];
@@ -1057,8 +1063,18 @@ static void set_top(int i, void *c)
 	if (top_note(S.top))	// a wide level: more than a 25 kHz channel
 		ui_toast("%s", top_note(S.top));
 }
-static const char *const band_names[] = { "433 MHz (70 cm)", "868 MHz board (bench test only)", "915 MHz board (bench test only)" };
-static void set_band(int i, void *c) { (void)c; S.band = (uint8_t)i; settings_save(); radio_reconfigure(); }
+// Which T-Deck it is: its radio is for one band or for the other, and nothing on the board tells which
+static void set_deck(int i, void *c)
+{
+	(void)c;
+	const int was = app_deck();
+	app_set_deck(i);
+	if (i != was) {
+		char f[16];
+		fmt_freq_mhz(f, sizeof(f), S.freq_hz);
+		ui_toast(i == DECK_BENCH ? "On %s MHz, at -9 dBm: for tests only" : "On %s MHz now", f);
+	}
+}
 static const char *const beacon_names[] = { "Off", "Every 2 minutes", "Every 5 minutes", "Every 10 minutes", "Every 30 minutes" };
 static const uint8_t beacon_min[] = { 0, 2, 5, 10, 30 };
 static void set_beacon(int i, void *c) { (void)c; S.beacon_min = beacon_min[i]; settings_save(); }
@@ -1112,11 +1128,46 @@ static void rl_act(void *c, int i)
 		ui_toast("%s", no ? no : "Position sent");
 		break;
 	}
-	case R_BAND: ui_pick("This T-Deck's band", band_names, 3, S.band, set_band, NULL); break;
+	case R_BAND: ui_pick("Which T-Deck", deck_names, DECK_N, app_deck(), set_deck, NULL); break;
 	case R_TRIM: ui_edit_num("Trim (+ runs high)", S.trim_cppm, -2000, 2000, 5, 2, "ppm", set_trim, NULL); break;
 	case R_PEERS: peers_info(); break;
 	default: break;
 	}
+}
+// The same, asked at the first start: the two kinds are sold under one name and look alike, and either would send on the other's band
+LIST(dkl);
+static int dk_count(void *c) { (void)c; return 2; }
+static void dk_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	snprintf(r->label, sizeof(r->label), "%s", deck_names[i]);
+	snprintf(r->value, sizeof(r->value), "%s", i == DECK_433 ? "with DM-32UVs" : "865 MHz link");
+}
+static void dk_act(void *c, int i)
+{
+	ui_pop();
+	set_deck(i, c);
+}
+static void dk_header(void *c, int *y)
+{
+	(void)c;
+	*y += 4 + 16 * g_wrap(&F8, 8, *y + 4, LCD_W - 16, 4, "Which radio is in this T-Deck? It was sold as one of these.", th.fg);
+	*y += 10 + 12 * g_wrap(&F6, 8, *y + 4, LCD_W - 16, 5, "Radios on different bands can't hear each other, and one that is set to the wrong one hardly gets out. It can be changed "
+			       "later: Radio > Radio inside.", th.dim);
+}
+static void dk_tick(screen_t *s)
+{
+	(void)s;
+	if (D.asked)			// a tablet on the cable said it meanwhile
+		ui_pop();
+}
+void scr_deck_ask(void)
+{
+	list_init(&dkl, "Before you start", dk_count, dk_row, dk_act, NULL);
+	dkl.header = dk_header;
+	dkl.s.tick = dk_tick;
+	list_open(&dkl);
+	dkl.s.sel = app_deck() == DECK_433 ? 0 : 1;
 }
 void scr_radio_open(void)
 {
@@ -1127,13 +1178,13 @@ void scr_radio_open(void)
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 LIST(setl);
-enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WIFI, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
+enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
 static int set_count(void *c) { (void)c; return S_N; }
 static void set_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	static const char *const n[S_N] = { "Brightness", "Keyboard light", "Night colors", "Beep for messages", "Wi-Fi",
-					    "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
+					    "Tablet or Pi on USB", "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
 					    "Aerial photos", "Delete all messages", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	switch (i) {
@@ -1142,6 +1193,7 @@ static void set_row(void *c, int i, row_t *r)
 	case S_NIGHT: snprintf(r->value, sizeof(r->value), "%s", S.night ? "On" : "Off"); break;
 	case S_BEEP: snprintf(r->value, sizeof(r->value), "%s", S.beep_msg ? "On" : "Off"); break;
 	case S_WIFI: net_line(r->value, sizeof(r->value)); break;
+	case S_TABLET: tablet_line(r->value, sizeof(r->value)); break;
 	case S_WX: snprintf(r->value, sizeof(r->value), "%s", S.aprs_wx == 0 ? "Off" : (S.aprs_wx == 1 ? "All" : "Own call")); break;
 	case S_HEAD: r->flags = ROW_HEAD; break;
 	case S_SD:
@@ -1168,6 +1220,7 @@ static void set_act(void *c, int i)
 	case S_NIGHT: S.night = !S.night; gfx_theme(S.night); break;
 	case S_BEEP: S.beep_msg = !S.beep_msg; break;
 	case S_WIFI: scr_wifi_open(); return;
+	case S_TABLET: scr_tablet_open(); return;
 	case S_WX: S.aprs_wx = (uint8_t)((S.aprs_wx + 1) % 3); app_wx_sources(); break;
 	case S_LAYER: map_toggle_layer(); return;
 	case S_DELMSG: ui_confirm("Delete every message?", "Delete", del_msgs, NULL); return;
@@ -1188,8 +1241,7 @@ void scr_about_open(void)
 	static char txt[1400];
 	snprintf(txt, sizeof(txt),
 		 APP_NAME " " APP_VERSION " for the LilyGO T-Deck and T-Deck Plus.\n"
-		 "Talks to DM-32UVs running Tropo on the shared level; between LilyGO radios the speed header and the "
-		 "receiver's choice of level set the speed for each burst.\n\n"
+		 "%s The speed header of each burst and the receiver's choice of level set the speed of the next.\n\n"
 		 "Maps: Topo50 and Topo250, sourced from Toitu Te Whenua LINZ, CC BY 4.0.\n"
 		 "Navigation, APRS formats and weather: Tropo, Tramper Nav Basic and RadioFoundry, MIT.\n"
 		 "Fonts: Spleen by Frederic Cambus (BSD-2-Clause); JetBrains Mono (OFL-1.1).\n"
@@ -1198,6 +1250,8 @@ void scr_about_open(void)
 		 "goes back. On the map: i and o zoom, c comes back to you, g goes to the crosshair, h the APRS map, n and p the "
 		 "next station heard and the one before.\n"
 		 "Numbers without Sym: w e r s d f z x c are 1 to 9, Space is 0.\n\n"
-		 "Carry a map and compass in the hills.");
+		 "Carry a map and compass in the hills.",
+		 BAND_HAS_DM32 ? "Talks to DM-32UVs running Tropo on the shared level, and faster to other LilyGO radios." :
+		 "Talks to LilyGO radios with an 868/915 MHz radio in them and Tropo on it.");
 	ui_info("About", txt);
 }

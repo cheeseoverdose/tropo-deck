@@ -184,8 +184,11 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 		else
 			snprintf(b, sizeof(b), "%.6f", v->valuedouble);
 		uint32_t hz = tb_parse_mhz(b);
-		if (hz != S.freq_hz && !tb_set_freq(hz))
-			refused(errs, "freq_mhz", "The frequency has to be " FREQ_RANGE_TEXT);
+		if (hz != S.freq_hz && !tb_set_freq(hz)) {
+			char why[80];
+			snprintf(why, sizeof(why), "The frequency has to be %s", FREQ_RANGE_TEXT);
+			refused(errs, "freq_mhz", why);
+		}
 	}
 	if ((v = cJSON_GetObjectItem(j, "power_dbm")) && cJSON_IsNumber(v) && v->valueint != S.power_dbm)
 		tb_set_power(v->valueint);
@@ -355,6 +358,7 @@ void board_host(bool on_battery)
 }
 bool board_set_ssid(int ssid) { tb_set_ssid(ssid); return true; }
 bool board_set_freq(uint32_t hz) { return tb_set_freq(hz); }
+bool board_keeps(void) { return true; }		// (this one is a tablet's radio first of all)
 bool board_beacon_wx(void) { return T.beacon_wx; }
 void board_set_beacon_wx(bool on)
 {

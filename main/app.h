@@ -36,7 +36,7 @@ typedef struct {
 	int8_t power_dbm;		// -9 .. 22
 	uint8_t calling;		// one of calling_levels: TL_L_SHARED, TL_L_LORA7, or a weak-signal one
 	uint8_t top;			// the fastest level to use
-	uint8_t band;			// which T-Deck: BAND_433 (70 cm), or another band's board on the bench
+	uint8_t band;			// which T-Deck: BAND_433, or one with the radio for 868 and 915 MHz (app_deck)
 	int16_t trim_cppm;		// frequency correction, 0.01 ppm (positive: the radio runs high, so tune lower)
 	bool radio_on;
 	uint8_t beacon_min;		// position beacon every N minutes, 0 off
@@ -51,62 +51,86 @@ extern settings_t S;
 void settings_load(void);
 void settings_save(void);
 void app_mycall(char out[TL_CALL_LEN]);	// "ZL1ABC-7", or "" when not set
-bool app_bench(void);			// a board for another band, tuned to 70 cm: low power only
+bool app_bench(void);			// an 868/915 MHz T-Deck tried on 70 cm: at next to no power only
 uint8_t app_wx_mode(void);		// S.aprs_wx as weather_set_sources takes it
 void app_navigate_init(void);		// where you've been, waypoints and courses, and where the stations heard have been
 void app_wx_sources(void);		// the weather module's sources: the Kestrel DROP when it is on, APRS as set
 bool app_send_wx(void);			// the instrument's weather goes in this radio's position beacons (kestrel.h)
 
+// ---- The band -----------------------------------------------------------------------------------------------------
+// 864 to 928 MHz, or 70 cm. A T-Beam's firmware is for the one radio that is on its board; the T-Deck's is for either kind of T-Deck,
+// and goes by what somebody said that it is, as nothing on the board tells
+#if KD_TBEAM1W
+#define BAND_900 KD_SUPREME
+#else
+#define BAND_900 (S.band != BAND_433 && S.freq_hz >= 600000000u)
+#endif
+// A DM-32UV is a 2 m and 70 cm radio: only a radio in 70 cm shares a channel with one
+#define BAND_HAS_DM32 (!BAND_900)
+// WSPR's frequency is one of the 70 cm band's (wspr.h). HAS_WSPR: this firmware has it at all
+#define BAND_HAS_WSPR (!BAND_900)
+#define HAS_WSPR (!KD_SUPREME)
+// Its USB socket answers a tablet or a computer (cable.h)
+#define HAS_CABLE (KD_SUPREME || !KD_TBEAM1W)
+
+#if !KD_TBEAM1W
+// Which T-Deck it is: LilyGO sells it with a radio for 433 MHz or with one for 868 and 915 MHz. It is asked at the first start (scr_deck_ask).
+// DECK_BENCH: one of the second kind on 70 cm all the same, to be tried beside a DM-32UV: at -9 dBm, as its filters aren't for that band
+enum { DECK_433, DECK_900, DECK_BENCH, DECK_N };
+extern const char *const deck_names[DECK_N];
+int app_deck(void);
+void app_set_deck(int which);		// on to that band's own channel and calling level, unless it is that already
+// What is the T-Deck's own to keep, apart from the settings that every board has
+enum { TABLET_NONE, TABLET_KEEP, TABLET_DONT };
+typedef struct {
+	uint8_t version;
+	bool asked;			// somebody has said which T-Deck it is
+	uint8_t tablet;			// TABLET_NONE: no tablet or Pi has been on its cable yet. TABLET_KEEP: what comes is kept for it while it is away
+} deck_t;
+extern deck_t D;
+void deck_save(void);
+#endif
+
 // ---- The link's channel and calling level, as the radio screens offer them ----------------------------------------
 // The channel: any frequency the board works on, with New Zealand's band plan's own (NZART's 2 m / 70 cm band plan)
 // offered first. Every radio on the link has to be on the same one
-#if KD_SUPREME
-// The T-Beam Supreme's radio is the 868/915 MHz one, so its channels are in the two bands New Zealand has there: 864 to
-// 868 MHz, which anybody may use without a licence (RSM's general licence for short range devices: up to 1 W radiated,
-// and 4 W for digital modes), and 915 to 928 MHz, the amateurs' 33 cm band (shared with short range devices at 1 W). What
-// comes with it is an 868 aerial, so that is where it starts. Each end is 250 kHz inside the band: the widest level
-// is 450 kHz. 868 to 870 MHz is left out: 2 mW is all that is allowed there
-#define FREQ_DEFAULT_HZ 865000000u
-#define FREQ_MIN 864250000u
-#define FREQ_MAX 927750000u
-#define FREQ_GAP_FROM 867750000u		// nothing between these two
-#define FREQ_GAP_TO 915250000u
-#define FREQ_RANGE_TEXT "864.25 to 867.75 or 915.25 to 927.75 MHz"
-#define FREQ_RANGE_TAG "864.25-867.75, 915.25-927.75"
-#else
-#define FREQ_DEFAULT_HZ 432650000u
-#define FREQ_MIN 430000000u			// the 70 cm band
-#define FREQ_MAX 440000000u
-#define FREQ_GAP_FROM FREQ_MAX
-#define FREQ_GAP_TO FREQ_MAX
-#define FREQ_RANGE_TEXT "430 to 440 MHz"
-#define FREQ_RANGE_TAG FREQ_RANGE_TEXT
-#endif
+//
+// With the 868/915 MHz radio its channels are in the two bands New Zealand has there: 864 to 868 MHz, which anybody may
+// use without a licence (RSM's general licence for short range devices: up to 1 W radiated, and 4 W for digital modes),
+// and 915 to 928 MHz, the amateurs' 33 cm band (shared with short range devices at 1 W). What comes with a T-Beam Supreme
+// is an 868 aerial, so that is where it starts. Each end is 250 kHz inside the band: the widest level is 450 kHz.
+// 868 to 870 MHz is left out: 2 mW is all that is allowed there
+#define FREQ_900_HZ 865000000u
+#define FREQ_70CM_HZ 432650000u
+#define FREQ_DEFAULT_HZ (BAND_900 ? FREQ_900_HZ : FREQ_70CM_HZ)
+#define FREQ_MIN (BAND_900 ? 864250000u : 430000000u)
+#define FREQ_MAX (BAND_900 ? 927750000u : 440000000u)
+#define FREQ_GAP_FROM (BAND_900 ? 867750000u : FREQ_MAX)	// nothing between these two
+#define FREQ_GAP_TO (BAND_900 ? 915250000u : FREQ_MAX)
+#define FREQ_RANGE_TEXT (BAND_900 ? "864.25 to 867.75 or 915.25 to 927.75 MHz" : "430 to 440 MHz")
+#define FREQ_RANGE_TAG (BAND_900 ? "864.25-867.75, 915.25-927.75" : "430 to 440 MHz")
 static inline bool freq_ok(uint32_t hz)
 {
 	return hz >= FREQ_MIN && hz <= FREQ_MAX && (hz <= FREQ_GAP_FROM || hz >= FREQ_GAP_TO);
 }
-// A DM-32UV is a 2 m and 70 cm radio: only a radio in 70 cm shares a channel with one
-#define BAND_HAS_DM32 (!KD_SUPREME)
-// WSPR's frequency is one of the 70 cm band's (wspr.h)
-#define HAS_WSPR (!KD_SUPREME)
-// Its USB socket answers a tablet or a computer (cable.h)
-#define HAS_CABLE KD_SUPREME
 typedef struct {
 	uint32_t hz;
 	const char *what;		// what the band plan keeps it for: 23 characters at most (a T-Deck row holds it)
 	const char *tag;		// ... in a word or two, for a small screen
 } freq_spot_t;
 #define FREQ_SPOTS 5
-extern const freq_spot_t freq_spots[FREQ_SPOTS];	// the default first
+extern const freq_spot_t freq_plan[2][FREQ_SPOTS];	// 70 cm's, and the other's
+#define freq_spots (freq_plan[BAND_900 ? 1 : 0])	// the default first
 const freq_spot_t *freq_spot(uint32_t hz);	// the band plan's entry for hz, or NULL
 void fmt_freq_mhz(char *b, int n, uint32_t hz);	// "432.650", "432.5625"
-// The calling levels (tl_calling_ok), slowest last. Only the shared one is heard by a DM-32UV: where none can be, it isn't
-// offered, as LoRa SF7 is as fast and gets through 13 dB further down
+// The calling levels (tl_calling_ok), slowest last. Only the first, the shared one, is heard by a DM-32UV: where none can be, it
+// isn't offered, as LoRa SF7 is as fast and gets through 13 dB further down
+#define CALLING_MAX 6
 #define CALLING_N (BAND_HAS_DM32 ? 6 : 5)
-extern const uint8_t calling_levels[CALLING_N];
+extern const uint8_t calling_all[CALLING_MAX];
+#define calling_levels (calling_all + (BAND_HAS_DM32 ? 0 : 1))
 int calling_index(uint8_t level);		// its place in calling_levels (0 for one that isn't there)
-const char *calling_name(uint8_t level);	// "Weak signal: LoRa SF11 (no DM-32UV)"
+const char *calling_name(uint8_t level);	// "Weak signal: LoRa SF11 (no DM-32UV)", or without the last where none can be
 const char *calling_short(uint8_t level);	// "LoRa 11 (weak)"
 #define CALLING_NO_DM32 "DM-32UVs can't hear this level"
 const char *top_note(uint8_t level);		// a reminder for a wide level chosen as the fastest, or NULL
@@ -251,6 +275,7 @@ void scr_pointer_open(void);
 void scr_waypoints_open(void);
 void scr_weather_open(void);
 void scr_about_open(void);
+void scr_deck_ask(void);		// which T-Deck this is (app_deck): once, at the first start
 void scr_phone_open(void);		// the phone app: the radio's own Wi-Fi (the T-Deck; the T-Beam has its Wi-Fi screen)
 void scr_wspr_open(void);		// the WSPR beacon
 void scr_cw_open(void);			// CW: on while its screen is open

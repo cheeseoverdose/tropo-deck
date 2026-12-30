@@ -10,6 +10,7 @@
 // The console is on USB, so 43/44 are free.
 #include "hw.h"
 #include "hw_bus.h"
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -24,6 +25,7 @@
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_timer.h"
+#include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -86,6 +88,15 @@ static nvs_handle_t nvs;
 
 uint32_t hw_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 uint32_t hw_rand(void) { return esp_random(); }
+uint64_t hw_chip_id(void)
+{
+	uint8_t m[8] = { 0 };
+	esp_efuse_mac_get_default(m);
+	uint64_t v = 0;
+	for (int i = 0; i < 6; i++)
+		v = v << 8 | m[i];
+	return v;
+}
 void hw_delay_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms ? ms : 1)); }
 void app_lock(void) { xSemaphoreTakeRecursive(app_mutex, portMAX_DELAY); }
 void app_unlock(void) { xSemaphoreGiveRecursive(app_mutex); }
@@ -98,6 +109,9 @@ static void IRAM_ATTR lcd_pre(spi_transaction_t *t)
 
 static void lcd_cmd(uint8_t c, const uint8_t *d, int n)
 {
+#if CONFIG_KD_EMULATOR		// (nothing is on its wires there, and what is sent on them never ends: host/emulator.py)
+	return;
+#endif
 	spi_transaction_t t = { .length = 8, .tx_buffer = &c, .user = (void *)0 };
 	spi_device_polling_transmit(lcd, &t);
 	if (n) {
@@ -152,7 +166,7 @@ void hw_flush(void)
 	lcd_cmd(0x2A, ca, 4);
 	lcd_cmd(0x2B, ra, 4);
 	lcd_cmd(0x2C, NULL, 0);
-	for (int y = 0; y < LCD_H; y += DMA_LINES) {
+	for (int y = 0; !CONFIG_KD_EMULATOR && y < LCD_H; y += DMA_LINES) {
 		int lines = LCD_H - y < DMA_LINES ? LCD_H - y : DMA_LINES;
 		const uint16_t *s = fb + y * LCD_W;
 		for (int i = 0; i < lines * LCD_W; i++)
@@ -221,8 +235,15 @@ static void input_task(void *arg)
 				xQueueSend(keyq, &k, 0);
 			}
 		}
-		bool p = gpio_get_level(PIN_TB_PRESS) == 0;
+		bool p = !CONFIG_KD_EMULATOR && gpio_get_level(PIN_TB_PRESS) == 0;
 		uint32_t now = hw_ms();
+#if CONFIG_KD_EMULATOR		// its keys are what is typed at its log
+		int t = getchar();
+		if (t != EOF) {
+			t = t == '^' ? K_UP : t == '_' ? K_DOWN : t == '\n' ? K_OK : t;
+			xQueueSend(keyq, &t, 0);
+		}
+#endif
 		if (p && !pressed) {
 			pressed = true;
 			press_t = now;
@@ -263,6 +284,8 @@ int hw_key(void)
 int hw_battery_mv(void)
 {
 	int raw = 0, mv = 0, sum = 0;
+	if (CONFIG_KD_EMULATOR)
+		return 3910;
 	for (int i = 0; i < 8; i++) {
 		adc_oneshot_read(adc, ADC_CHANNEL_3, &raw);
 		if (adc_cal)
@@ -346,25 +369,26 @@ bool hw_kv_set(const char *key, const void *buf, size_t len)
 }
 
 // ---- GPS ----------------------------------------------------------------------------------------------------------
+#define GPS_UART (CONFIG_KD_EMULATOR ? UART_NUM_2 : UART_NUM_1)	// (the emulator has its cable on the first of them: cable_usb.c)
 bool hw_gps_present(void) { return gps_ok; }
 
 int hw_gps_read(char *buf, int max)
 {
-	int n = uart_read_bytes(UART_NUM_1, buf, (uint32_t)max, 0);
+	int n = uart_read_bytes(GPS_UART, buf, (uint32_t)max, 0);
 	return n < 0 ? 0 : n;
 }
 
-void hw_gps_write(const char *s) { uart_write_bytes(UART_NUM_1, s, strlen(s)); }
+void hw_gps_write(const char *s) { uart_write_bytes(GPS_UART, s, strlen(s)); }
 
 static bool gps_sees_nmea(int baud)
 {
-	uart_set_baudrate(UART_NUM_1, (uint32_t)baud);
-	uart_flush_input(UART_NUM_1);
+	uart_set_baudrate(GPS_UART, (uint32_t)baud);
+	uart_flush_input(GPS_UART);
 	char b[256];
 	uint32_t t0 = hw_ms();
 	int dollars = 0;
 	while (hw_ms() - t0 < 1500) {
-		int n = uart_read_bytes(UART_NUM_1, b, sizeof(b), pdMS_TO_TICKS(100));
+		int n = uart_read_bytes(GPS_UART, b, sizeof(b), pdMS_TO_TICKS(100));
 		for (int i = 0; i < n; i++)
 			if (b[i] == '$' && i + 2 < n && b[i + 1] == 'G')
 				dollars++;
@@ -378,9 +402,9 @@ static void gps_init(void)
 {
 	uart_config_t c = { .baud_rate = 38400, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
 			    .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT };
-	uart_driver_install(UART_NUM_1, 4096, 0, 0, NULL, 0);
-	uart_param_config(UART_NUM_1, &c);
-	uart_set_pin(UART_NUM_1, PIN_GPS_TX, PIN_GPS_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+	uart_driver_install(GPS_UART, 4096, 0, 0, NULL, 0);
+	uart_param_config(GPS_UART, &c);
+	uart_set_pin(GPS_UART, PIN_GPS_TX, PIN_GPS_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
 	// The Plus has shipped with a u-blox M10 (38400) and a Quectel L76K (9600)
 	static const int bauds[] = { 38400, 9600, 115200 };
 	for (unsigned i = 0; i < 3 && !gps_ok; i++)
@@ -688,6 +712,7 @@ void hw_init(void)
 	gpio_isr_handler_add(PIN_TB_RIGHT, tb_isr, (void *)3);
 	xTaskCreatePinnedToCore(input_task, "input", 3072, NULL, 6, NULL, 0);
 
+#if !CONFIG_KD_EMULATOR
 	adc_oneshot_unit_init_cfg_t ac = { .unit_id = ADC_UNIT_1 };
 	adc_oneshot_new_unit(&ac, &adc);
 	adc_oneshot_chan_cfg_t ch = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
@@ -696,8 +721,10 @@ void hw_init(void)
 					      .bitwidth = ADC_BITWIDTH_DEFAULT };
 	if (adc_cali_create_scheme_curve_fitting(&cf, &adc_cal) != ESP_OK)
 		adc_cal = NULL;
+#endif
 
-	sd_mount();
+	if (!CONFIG_KD_EMULATOR)
+		sd_mount();
 	flash_mount();
 	speaker_init();
 	mic_init();

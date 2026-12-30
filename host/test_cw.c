@@ -10,6 +10,8 @@
 #include "app.h"
 #include "cw.h"
 
+settings_t S;			// (which band this radio is on: a frequency goes by that)
+
 static int checks, fails;
 static void check(int ok, const char *what)
 {

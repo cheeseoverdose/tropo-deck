@@ -199,17 +199,23 @@ static void event(uint32_t now, bool down, bool ours)
 	active_ms = now;
 }
 
+void cw_fit(void)
+{
+	if (!freq_ok(CW.hz))
+		CW.hz = BAND_900 ? CW_HZ_900 : CW_HZ_70CM;
+}
+
 void cw_start(void)
 {
 	cw_cfg_t c;
 	memset(&CW, 0, sizeof(CW));
 	CW.version = CW_CFG_VERSION;
-	CW.hz = CW_HZ_DEFAULT;
 	CW.wpm = 15;
 	CW.power_dbm = hw_rf_max_dbm() > 22 ? 20 : 10;
 	CW.over_db = 8;
 	if (hw_kv_get("cw", &c, sizeof(c)) && c.version == CW_CFG_VERSION && c.wpm >= CW_WPM_MIN && c.wpm <= CW_WPM_MAX)
 		CW = c;
+	cw_fit();
 	dec_reset(&heard, CW.wpm);
 	dec_reset(&keyed, CW.wpm);
 }
@@ -345,7 +351,7 @@ bool cw_set(const char *key, const char *value, char *why, size_t n)
 			CW.hz = hz;
 			return true;
 		}
-		snprintf(why, n, "A frequency from " FREQ_RANGE_TEXT);
+		snprintf(why, n, "A frequency from %s", FREQ_RANGE_TEXT);
 	} else {
 		snprintf(why, n, "No such setting");
 	}

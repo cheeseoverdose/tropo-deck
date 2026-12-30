@@ -33,6 +33,7 @@ void cable_feed(int way, const uint8_t *p, size_t n);
 void cable_unplugged(int way);		// nobody is on that way's other end any more
 bool cable_there(void);			// a computer is, and has asked something within CABLE_AWAY_MS
 bool cable_spoke(int way);		// one has, since it was plugged in
+int cable_held(void);			// what came over the link and waits for it
 void cable_log(const char *line);	// a line of the firmware's log, kept for whoever asks (GET_LOG)
 
 // ---- From the link (aprs_svc.c hands on what it is told, the app's lock held) -----------------------------------------
@@ -55,10 +56,12 @@ bool board_set_ssid(int ssid);			// for the APRS page
 bool board_set_freq(uint32_t hz);
 bool board_beacon_wx(void);			// the weather meter's readings go in the position beacons
 void board_set_beacon_wx(bool on);
+bool board_keeps(void);				// what comes over the link is kept for a computer that isn't there at the moment
 
 // The USB socket (cable_usb.c): its driver, the task that listens, and the log, which goes out as text for a person at a
 // serial monitor until a program speaks
 void cable_usb_start(void);
+void cable_usb_poll(void);		// from the main loop, in place of that: it is started once a computer is there
 void cable_in(int way, const uint8_t *p, size_t n);	// cable_feed and cable_unplugged, one task at a time
 void cable_gone(int way);
 

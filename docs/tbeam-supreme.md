@@ -16,8 +16,8 @@ it. The pins, supplies and addresses are from LilyGO's own files for the board.
 
 ## Who it can talk to
 
-Only radios on its own band: another T-Beam Supreme, or another LilyGO radio with an 868/915 MHz SX1262 and Tropo on
-it. **A DM-32UV and the 433 MHz boards can't hear it, nor it them.** So it doesn't start on the shared level the
+Only radios on its own band: another T-Beam Supreme, or a T-Deck with the 868/915 MHz radio inside (`docs/t-deck.md`): the two
+start on the same channel and calling level. **A DM-32UV and the 433 MHz boards can't hear it, nor it them.** So it doesn't start on the shared level the
 DM-32UVs need but on LoRa SF7, which reaches farther; every radio on the channel has to have the same calling level.
 
 ## The channel (New Zealand)
@@ -92,7 +92,7 @@ so.) How it works is in `docs/cable.md`.
 
 ## Flash it
 
-**From the tablet:** put the aerial on, plug the T-Beam into it by USB-C, and go to More > **T-Beam and T-Deck firmware**. It fetches the
+**From the tablet:** put the aerial on, plug the T-Beam into it by USB-C, and go to More > **LilyGO firmware**. It fetches the
 newest image and writes it. With Tropo on the T-Beam already its settings, tracks and messages stay; other firmware is wiped.
 
 **From a computer**, in Chrome or Edge:

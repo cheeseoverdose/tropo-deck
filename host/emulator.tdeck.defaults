@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Tropo Deck Authors
+#
+# What a T-Deck's build needs to run in Espressif's emulator (host/emulator.py), on top of its own defaults: the emulated flash can't be read
+# on four wires, and its log goes to the emulator's first serial port, as there is no USB socket
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_KD_EMULATOR=y

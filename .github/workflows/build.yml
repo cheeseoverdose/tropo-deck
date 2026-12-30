@@ -6,7 +6,7 @@
 # voice memos, and everything that takes bytes from outside given wrong ones by the thousand) and
 # the T-Beams' screens driven through on the computer, all of it a second time under the compiler's checks for
 # misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with no compiler
-# warnings, the T-Beam Supreme's started in Espressif's emulator and its Bluetooth tried against a pretend tablet, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
+# warnings, the T-Deck's and the T-Beam Supreme's started in Espressif's emulator, the Supreme's Bluetooth tried against a pretend tablet, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (on main a release has the three images too, which Tropo Tab fetches and puts on a radio)
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
 # (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too, where
@@ -141,12 +141,21 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  # Its own start, on the chip's own kind of processor: the services, their tasks and what they keep in the flash (host/emulator.py)
+  # Its own start, on the chip's own kind of processor: the services, their tasks, what they keep in the flash, and a computer on its cable
+  # (host/emulator.py)
   starts:
-    name: The T-Beam Supreme's firmware starts in Espressif's emulator
+    name: The firmware starts in Espressif's emulator (${{ matrix.name }})
     needs: host
     runs-on: ubuntu-24.04
     container: espressif/idf:v5.5.7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: T-Deck
+            defaults: sdkconfig.defaults;host/emulator.tdeck.defaults
+          - name: T-Beam Supreme
+            defaults: sdkconfig.defaults;sdkconfig.defaults.supreme;host/emulator.defaults
     env:
       IDF_COMPONENT_MANAGER: "0"
     steps:
@@ -160,10 +169,10 @@ jobs:
         shell: bash
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
-          args=(-B build-emulator -D SDKCONFIG=build-emulator/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.supreme;host/emulator.defaults")
+          args=(-B build-emulator -D SDKCONFIG=build-emulator/sdkconfig -D "SDKCONFIG_DEFAULTS=${{ matrix.defaults }}")
           idf.py "${args[@]}" build > build.log 2>&1 || { tail -40 build.log; exit 1; }
           idf.py "${args[@]}" merge-bin > /dev/null
-      - name: Two starts of it on one flash
+      - name: Two starts of it on one flash, and a computer that asks it over its cable
         shell: bash
         run: |
           . "$IDF_PATH/export.sh" > /dev/null

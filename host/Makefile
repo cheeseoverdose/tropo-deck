@@ -10,7 +10,7 @@ BIN = build
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion $(BIN)/test_waits \
 	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random \
-	$(BIN)/test_ublox $(BIN)/test_still $(BIN)/test_cable $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat
+	$(BIN)/test_ublox $(BIN)/test_still $(BIN)/test_cable $(BIN)/test_deck $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -41,6 +41,8 @@ test: all
 	$(BIN)/test_ublox
 	$(BIN)/test_still
 	$(BIN)/test_cable
+	$(BIN)/test_deck
+	$(BIN)/test_deck --shake 1 4000
 	rm -rf $(BIN)/chat && mkdir -p $(BIN)/chat && $(BIN)/test_chat $(BIN)/chat
 	if [ -n "$(CHATPY)" ]; then python3 test_chat.py $(BIN)/test_chat $(CHATPY); fi
 	$(BIN)/test_chat_ui
@@ -75,7 +77,7 @@ CHATSRC = ../main/chat.c ../main/chatnet.c ../main/chatting.c ../main/letters.c 
 APPSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/scr_map.c \
 	../main/scr_main.c ../main/scr_extra.c ../main/scr_chat.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c \
-	../main/pics.c ../main/picture.c ../main/jpgdec.c ../main/jpgenc.c $(CHATSRC)
+	../main/pics.c ../main/picture.c ../main/jpgdec.c ../main/jpgenc.c ../main/cable.c ../main/scr_tablet.c ../main/json.c deck_host.c $(CHATSRC)
 TNBSRC = $(wildcard $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
 SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include -I../components/tjpgd -I$(C2)/include
 
@@ -87,6 +89,11 @@ $(BIN)/sim: sim_main.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC
 $(BIN)/test_voice_ui: test_voice_ui.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $^ -lz -lm -o $@
+
+# ... and which T-Deck it is, asked at its first start, with what goes by it; and a tablet or a Pi on its USB cable
+$(BIN)/test_deck: test_deck.c cable_ask.h hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
+	@mkdir -p $(BIN)
+	$(CC) $(SIMFLAGS) -Werror $(filter-out %.h,$^) -lz -lm -o $@
 
 # ... and Tropo Chat's, with the Wi-Fi it needs and the photos on it; the Wi-Fi around and the others on it are played
 $(BIN)/test_chat_ui: test_chat_ui.c chat_others.h hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
@@ -102,7 +109,7 @@ $(BIN)/test_chat: test_chat.c ../main/chat.c ../main/chat.h ../main/chatnet.c ..
 # The companion app's side of the radio, with the real link and the real services under it; voice memos likewise
 # (the T-Deck's, so they come with everything that is built for it)
 COMPSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
-	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tnb_glue.c
+	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tnb_glue.c ../main/cable.c cable_host.c
 $(BIN)/test_companion $(BIN)/test_waits $(BIN)/test_wspr $(BIN)/test_kestrel $(BIN)/test_voice: $(BIN)/%: %.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $^ -lm -o $@
@@ -164,6 +171,10 @@ CJSON ?= $(IDF_PATH)/components/json/cJSON
 $(BIN)/cable-sim: cable_sim.c radio_air.c hw_host.c tb_web_host.c ble_host.c ../main/cable.c ../main/tbeam/tb_json.c $(CJSON)/cJSON.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SUPFLAGS) -I$(CJSON) -DSIM_CLOCK=1 $^ -lm -o $@
+# ... and a T-Deck, the same way: its screens run too
+$(BIN)/cable-sim-tdeck: cable_sim.c radio_air.c hw_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
+	@mkdir -p $(BIN)
+	$(CC) $(SIMFLAGS) -DSIM_CLOCK=1 $^ -lz -lm -o $@
 supreme-shots: $(BIN)/supreme-sim
 	cd $(BIN)/.. && ./build/supreme-sim
 	python3 ppm2png.py $(BIN)/supreme-shots

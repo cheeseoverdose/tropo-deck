@@ -713,6 +713,12 @@ void radio_reconfigure(void)
 	// the radio task sees the new frequency, power and calling level itself (cfg_seen)
 }
 
+// What the chip is set to, as a number: it changes with any of it. (Which board it is as well: that alone can halve its power)
+static uint32_t cfg_now(void)
+{
+	return (((S.freq_hz * 31u + S.calling) * 31u + (uint8_t)S.power_dbm) * 31u + (uint16_t)S.trim_cppm) * 31u + S.band;
+}
+
 static void radio_task(void *arg)
 {
 	(void)arg;
@@ -727,8 +733,9 @@ static void radio_task(void *arg)
 		app_unlock();
 		uint32_t bits = 0;
 		BaseType_t got = xTaskNotifyWait(0, 0xFFFFFFFFu, &bits, pdMS_TO_TICKS(wait ? wait : 1));
-		if (cfg_seen != S.freq_hz + (uint32_t)S.calling + (uint32_t)S.power_dbm + (uint32_t)S.trim_cppm) {
-			cfg_seen = S.freq_hz + (uint32_t)S.calling + (uint32_t)S.power_dbm + (uint32_t)S.trim_cppm;
+		if (cfg_seen != cfg_now()) {
+			cfg_seen = cfg_now();
+			R.last_level = S.calling;
 			set_freq();
 			listen_calling();
 		}

@@ -7,12 +7,20 @@
 
 char sim_put[1100];		// the last settings the computer sent
 int sim_host = -1;		// ... and what it said of itself
-const char *sim_settings = "{\"board\":\"LilyGO T-Beam Supreme\"}";
 static bool wx = true;
 
+#if KD_SUPREME
+const char *sim_settings = "{\"board\":\"LilyGO T-Beam Supreme\"}";
 void board_id(uint8_t out[BOARD_ID_LEN]) { memcpy(out, "TBSUPR\1\2\3\4\5\6", BOARD_ID_LEN); }
 const char *board_name(void) { return "T-BEAM-SUPREME"; }
 const char *board_radio(void) { return "SX1262, 865 MHz"; }
+#else			// (the T-Deck's tests that have none of its screens: what it says of itself is theirs, ../main/scr_tablet.c)
+const char *sim_settings = "{\"board\":\"LilyGO T-Deck\"}";
+void board_id(uint8_t out[BOARD_ID_LEN]) { memcpy(out, "T-DECK\1\2\3\4\5\6", BOARD_ID_LEN); }
+const char *board_name(void) { return "T-DECK"; }
+const char *board_radio(void) { return "SX1262, 433 MHz"; }
+#endif
+bool board_keeps(void) { return true; }
 const char *board_build(void) { return "test"; }
 char *board_settings(void) { return strdup(sim_settings); }
 char *board_status(void) { return strdup("{\"battery_pct\":67}"); }

@@ -533,7 +533,7 @@ size_t companion_json(char *buf, size_t max)
 
 	// the WSPR beacon
 #if HAS_WSPR
-	{
+	if (BAND_HAS_WSPR) {
 		char w[640];
 		if (wspr_json(w, sizeof(w))) {
 			jb_raw(&j, ",\"wspr\":");

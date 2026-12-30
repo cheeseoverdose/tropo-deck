@@ -1,7 +1,8 @@
 # WSPR beacon
 
-A T-Deck or a T-Beam can send WSPR: the two-minute beacon that WSJT-X receivers decode far below the noise. The
-message is the radio's callsign, the locator of where it is and its power.
+A T-Deck or a T-Beam with the 433 MHz radio can send WSPR: the two-minute beacon that WSJT-X receivers decode far below the noise.
+The message is the radio's callsign, the locator of where it is and its power. (With the 868/915 MHz radio there is no such page: the
+beacon is on 70 cm.)
 
 **Sending only.** The radio chip (SX1262) gives the firmware decoded LoRa and FSK packets, never the raw signal a
 WSPR decoder needs, so these radios can't receive WSPR. A receiver with WSJT-X does: an IC-9700 on 432.300 MHz

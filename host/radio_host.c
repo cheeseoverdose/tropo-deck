@@ -29,7 +29,7 @@ void radio_start(void)
 	tl_link_init(&LINK, &c);
 	R.present = true;
 	R.noise = -121;
-	R.last_level = TL_L_SHARED;
+	R.last_level = S.calling;
 }
 void radio_reconfigure(void)
 {
@@ -37,6 +37,7 @@ void radio_reconfigure(void)
 	app_mycall(call);
 	tl_link_set_call(&LINK, call);
 	tl_link_set_levels(&LINK, S.calling, S.top);
+	R.last_level = S.calling;
 }
 int radio_send(const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len, bool reliable)
 {

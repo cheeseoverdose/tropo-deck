@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// A T-Beam Supreme for a tablet's or a Pi's own programs to plug into: the firmware's cable, link, APRS, navigation and
-// settings (the same files the radio runs) on this computer, with a serial port of the system's for the USB cable, a fake
-// GPS on a walk, and a network port for the air, so that two or more of them talk (radio_air.c).
+// A T-Beam Supreme (cable-sim) or a T-Deck (cable-sim-tdeck: its screens run too, with nobody looking) for a tablet's or a Pi's own programs
+// to plug into: the firmware's cable, link, APRS, navigation and settings (the same files the radio runs) on this computer, with a serial
+// port of the system's for the USB cable, a fake GPS on a walk, and a network port for the air, so that two or more of them talk
+// (radio_air.c).
 //
 //   cable-sim --port /tmp/tbeam1 --air 47001 --to 47002 --call ZL0TST-7 [--speed 10] [--loss 0.1] [--dir D] [--chip N]
-//             [--nofix] [--freq HZ] [--calling LEVEL] [--hci PORT]
+//             [--nofix] [--freq HZ] [--calling LEVEL] [--hci PORT] [--deck 0|1|2] [--keys]
 //
+// --deck: which T-Deck it is (app.h), as if it had been said on it; without, nobody has said yet. --keys: keys at random on it, all the time
 // --hci: its Bluetooth, by the radio's own code (cable-ble-sim: ble/build.sh), with a chip that answers at a TCP port. It takes a
 // word a line then: open, close, on, off, forget, view.
 // --speed: its clock, and with it the air, runs this many times as fast. It prints a line for each thing worth knowing
@@ -16,7 +18,17 @@
 #include "cable.h"
 #include "cw.h"
 #include "radio_air.h"
+#if KD_TBEAM1W
 #include "tb_settings.h"
+#else
+#include "chatting.h"
+#include "deck.h"
+#include "kestrel.h"
+#include "net.h"
+#include "voice.h"
+#include "wspr_svc.h"
+#include "ui/ui.h"
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -33,10 +45,26 @@
 extern uint32_t sim_ms;
 extern const char *sim_sd;
 extern uint64_t sim_chip;
-extern bool sim_spare;
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
+#if KD_TBEAM1W
+extern bool sim_spare;
 const char *board_build(void) { return "sim"; }
+#else
+static bool sim_spare;		// (nothing stops its charger)
+void sim_key(int k);
+static void screens(bool keys)	// what the main loop does beside the services
+{
+	static const int k[] = { K_UP, K_DOWN, K_DOWN, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_OK, K_BKSP, K_BKSP, K_MENU, ' ', 'a', '4', '.' };
+	if (keys && rand() % 8 == 0)
+		sim_key(k[(unsigned)rand() % (sizeof(k) / sizeof(k[0]))]);
+	ui_run_once();
+	scr_extra_poll();
+	scr_chat_poll();
+	tablet_poll();
+	(void)voice_step();
+}
+#endif
 
 #if SIM_BLE
 #include "cable_ble.h"
@@ -127,7 +155,8 @@ int main(int argc, char **argv)
 	double speed = 1;
 	bool gps = true;
 	uint32_t hz = 0;
-	int calling = -1;
+	int calling = -1, deck = -1;
+	bool keys = false;
 	for (int i = 1; i < argc; i++) {
 		const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
 		if (!strcmp(a, "--port")) port = v, i++;
@@ -141,6 +170,8 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--freq")) hz = (uint32_t)strtoul(v, NULL, 0), i++;
 		else if (!strcmp(a, "--calling")) calling = atoi(v), i++;
 		else if (!strcmp(a, "--nofix")) gps = false;
+		else if (!strcmp(a, "--deck")) deck = atoi(v), i++;
+		else if (!strcmp(a, "--keys")) keys = true;
 #if SIM_BLE
 		else if (!strcmp(a, "--hci")) hci_port = atoi(v), i++;
 #endif
@@ -172,7 +203,14 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	settings_load();
+#if KD_TBEAM1W
 	tb_settings_load();
+	(void)deck;
+	(void)keys;
+#else
+	if (deck >= 0)
+		app_set_deck(deck);
+#endif
 	char c[8] = "";
 	if (sscanf(call, "%7[A-Za-z0-9]", c) == 1) {
 		snprintf(S.call, sizeof(S.call), "%s", c);
@@ -191,6 +229,17 @@ int main(int argc, char **argv)
 	cw_start();
 	radio_start();
 	radio_reconfigure();
+#if !KD_TBEAM1W
+	wspr_start();
+	kestrel_init();
+	voice_start();
+	chatting_start();
+	net_boot();
+	ui_init();
+	screens_start();
+	if (!D.asked)
+		scr_deck_ask();
+#endif
 	cable_init(CABLE_USB, to_host);
 	int air_fd = air_open(air, to, nto);
 	if (air_fd < 0) {
@@ -245,6 +294,9 @@ int main(int argc, char **argv)
 			last_aprs = sim_ms;
 			aprs_poll();
 		}
+#if !KD_TBEAM1W
+		screens(keys);
+#endif
 		if (sim_spare != spare)
 			printf("%s\n", (spare = sim_spare) ? "the battery isn't charged from the cable" : "the battery is charged from the cable");
 		if (cable_there() != there)

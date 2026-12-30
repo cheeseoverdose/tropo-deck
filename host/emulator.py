@@ -1,22 +1,26 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Tropo Deck Authors
-"""Starts a T-Beam Supreme's firmware in Espressif's emulator (qemu-system-xtensa), twice on one flash: that it comes to run, and goes
-on running for a while, with nothing in its log that a crash writes. Where it doesn't, it says where in the code each of the two
-processors is. The emulator has no radio, no Wi-Fi, no screen and no GPS: the firmware finds them missing.
+"""Starts a board's firmware in Espressif's emulator (qemu-system-xtensa), twice on one flash: that it comes to run, that it answers a
+computer on its cable (docs/cable.md), keeps what that one sets over the second start, and goes on running for a while, with nothing in
+its log that a crash writes. Where it doesn't, it says where in the code each of the two processors is. The emulator has no radio, no
+Wi-Fi, no screen, no card and no GPS: the firmware finds them missing. It has no USB socket either: the cable is on its second serial
+port (main/cable_usb.c).
 
     python3 host/emulator.py <build folder> [seconds]
 
-The folder is one of idf.py's, built with emulator.defaults on top of the board's own, and merge-bin. .github/workflows/build.yml does
-all of that."""
+The folder is one of idf.py's, built with emulator.defaults on top of the T-Beam Supreme's own, or with emulator.tdeck.defaults on top of
+the T-Deck's, and merge-bin. .github/workflows/build.yml does all of that."""
+import binascii
+import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 
-FLASH = 8 << 20
 RUNS = re.compile(rb"running: (\d+) KB free")
 CRASH = re.compile(rb"Guru Meditation|abort\(\) was called|assert failed|[Ss]tack (smashing|overflow)|rst:0x(?!1 )")
 
@@ -41,25 +45,101 @@ def where(monitor, elf):
         print(subprocess.run(["xtensa-esp32s3-elf-addr2line", "-pfiaC", "-e", elf] + at, capture_output=True, text=True).stdout)
 
 
-def run(flash, elf, seconds, d, n):
-    log, monitor = os.path.join(d, "log%d" % n), os.path.join(d, "monitor%d" % n)
-    q = subprocess.Popen(["qemu-system-xtensa", "-M", "esp32s3", "-m", "8M", "-display", "none", "-serial", "file:" + log, "-monitor",
-                          "unix:%s,server,nowait" % monitor, "-drive", "file=%s,if=mtd,format=raw" % flash,
+class Cable:
+    """A computer on its cable: docs/cable.md's frames, one question at a time"""
+
+    def __init__(self, path):
+        self.s, self.seq = socket.socket(socket.AF_UNIX), 0
+        self.s.settimeout(0.5)
+        self.s.connect(path)
+
+    def ask(self, cmd, payload=b""):
+        """The answer after its status, which has to be 0"""
+        for _ in range(5):              # (as the tablet does: once more where nothing comes)
+            self.seq = self.seq % 255 + 1
+            body = struct.pack("<BBH", cmd, self.seq, len(payload)) + payload
+            self.s.sendall(b"\xa5\x5a" + body + struct.pack("<H", binascii.crc_hqx(body, 0xFFFF)))
+            got, until = b"", time.time() + 3
+            while time.time() < until:
+                try:
+                    got += self.s.recv(4096)
+                except socket.timeout:
+                    pass
+                at = got.find(b"\xa5\x5a" + bytes([cmd | 0x80, self.seq]))
+                if at < 0 or len(got) < at + 6:
+                    continue
+                n = struct.unpack_from("<H", got, at + 4)[0]
+                if len(got) < at + 8 + n:
+                    continue
+                body = got[at + 2:at + 6 + n]
+                assert struct.unpack_from("<H", got, at + 6 + n)[0] == binascii.crc_hqx(body, 0xFFFF), "a bad sum on the cable"
+                assert n and body[4] == 0, "refused: %r" % body[4:]
+                return body[5:]
+        raise AssertionError("nothing came back on the cable")
+
+    def settings(self):
+        out = b""
+        while True:
+            d = self.ask(0x70, struct.pack("<BBI", 0, 0, len(out)))
+            out += d[4:]
+            if len(out) >= struct.unpack_from("<I", d, 0)[0] or len(d) <= 4:
+                return json.loads(out.decode())
+
+    def put(self, **new):
+        r = json.loads(self.ask(0x70, b"\x01" + json.dumps(new).encode()).decode())
+        assert r == {"refused": []}, r
+
+
+def talk(path, n):
+    """What a tablet does first: which radio it is, its settings, some of them changed. The second start still has them"""
+    c = Cable(path)
+
+    def who():
+        return dict(line.split("=", 1) for line in c.ask(0x02).decode().splitlines() if "=" in line)
+
+    v, s = who(), c.settings()
+    print("on its cable: %s, %s, firmware %s" % (v["board"], v["radio"], v["git"]))
+    assert (v["board"], s["board"]) in (("T-DECK", "LilyGO T-Deck"), ("T-BEAM-SUPREME", "LilyGO T-Beam Supreme")), (v, s["board"])
+    if n == 1:
+        assert s["call"] == "", s
+        c.put(call="ZL0TST", ssid=7, power_dbm=14)
+        if v["board"] == "T-DECK":      # (which of LilyGO's two it is, the program can't see: it is told, once)
+            assert v["radio"] == "SX1262, 433 MHz", v
+            c.put(deck=1)
+        v, s = who(), c.settings()
+    assert (s["call"], s["ssid"], s["power_dbm"]) == ("ZL0TST", 7, 14), s
+    assert (v["radio"], float(s["freq_mhz"])) == ("SX1262, 865 MHz", 865.0), (v, s)
+    for _ in range(20):                 # all of it, again and again: nothing is left behind of any (its log says what is free)
+        assert c.settings() == s
+    c.s.close()
+
+
+def run(flash, elf, octal, seconds, d, n):
+    log, monitor, cable = (os.path.join(d, "%s%d" % (what, n)) for what in ("log", "monitor", "cable"))
+    q = subprocess.Popen(["qemu-system-xtensa", "-M", "esp32s3", "-m", "8M", "-display", "none", "-serial", "file:" + log,
+                          "-serial", "unix:%s,server=on,wait=off" % cable, "-monitor", "unix:%s,server,nowait" % monitor,
+                          "-drive", "file=%s,if=mtd,format=raw" % flash, "-global", "driver=ssi_psram,property=is_octal,value=" + octal,
                           "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true"])
-    t0, up = time.time(), None
+    t0, up, wrong = time.time(), None, None
     try:
-        while time.time() - t0 < 4 * seconds and q.poll() is None:
+        while time.time() - t0 < 4 * seconds + 60 and q.poll() is None:
             time.sleep(0.5)
             text = open(log, "rb").read() if os.path.exists(log) else b""
             if CRASH.search(text):
                 break
             if up is None and RUNS.search(text):
                 up = time.time()
+                try:
+                    talk(cable, n)
+                except (AssertionError, OSError, KeyError, ValueError) as ex:
+                    wrong = "%s: %s" % (type(ex).__name__, ex)
+                    break
             if up is not None and time.time() - up > seconds:
                 break
         text = open(log, "rb").read()
-        ok = up is not None and not CRASH.search(text) and q.poll() is None
-        print("--- start %d: %s" % (n, "it runs, %d s after the power came on" % (up - t0) if ok else "IT DOESN'T RUN"))
+        ok = up is not None and wrong is None and not CRASH.search(text) and q.poll() is None
+        print("--- start %d: %s" % (n, "it runs, %d s after the power came on, and answers" % (up - t0) if ok else "IT DOESN'T RUN" if up is None
+                                   else "IT DOESN'T GO ON"), wrong or "")
         print("\n".join(line[:200] for line in text.decode("utf-8", "replace").replace("\r", "").splitlines()[-80:]))
         if not ok and q.poll() is None:
             where(monitor, elf)
@@ -71,12 +151,16 @@ def run(flash, elf, seconds, d, n):
 
 def main():
     folder, seconds = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 20
+    with open(os.path.join(folder, "config", "sdkconfig.json")) as f:
+        built = json.load(f)            # (the two boards' flash and their memory beside the chip aren't the same)
+    size, octal = int(built["ESPTOOLPY_FLASHSIZE"].replace("MB", "")) << 20, "true" if built.get("SPIRAM_MODE_OCT") else "false"
     with tempfile.TemporaryDirectory() as d:
         flash = os.path.join(d, "flash.bin")
-        image = open(os.path.join(folder, "merged-binary.bin"), "rb").read()
+        with open(os.path.join(folder, "merged-binary.bin"), "rb") as f:
+            image = f.read()
         with open(flash, "wb") as f:
-            f.write(image + b"\xff" * (FLASH - len(image)))
-        good = [run(flash, os.path.join(folder, "tropo_deck.elf"), seconds, d, n) for n in (1, 2)]
+            f.write(image + b"\xff" * (size - len(image)))
+        good = [run(flash, os.path.join(folder, "tropo_deck.elf"), octal, seconds, d, n) for n in (1, 2)]
     sys.exit(0 if all(good) else 1)
 
 

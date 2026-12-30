@@ -4,7 +4,9 @@
 // Start-up: the hardware, the stored settings and data, the services, then the UI loop on this task
 #include "app.h"
 #include "wspr_svc.h"
+#include "cable.h"
 #include "cw.h"
+#include "deck.h"
 #include "kestrel.h"
 #include "voice.h"
 #include "chatting.h"
@@ -12,6 +14,8 @@
 #include "ui/ui.h"
 #include "tiles.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
@@ -38,6 +42,37 @@ static void voice_task(void *arg)
 	(void)arg;
 	for (;;)
 		vTaskDelay(voice_step() ? 1 : pdMS_TO_TICKS(25));
+}
+
+// What another task wants done by this one (deck.h): one thing at a time
+typedef struct {
+	void (*fn)(void *arg);
+	void *arg;
+} job_t;
+static QueueHandle_t jobs;
+static SemaphoreHandle_t one_job, job_done;
+static TaskHandle_t screens_h;
+
+void deck_on_ui(void (*fn)(void *arg), void *arg)
+{
+	const job_t j = { fn, arg };
+	if (xTaskGetCurrentTaskHandle() == screens_h) {
+		fn(arg);
+		return;
+	}
+	xSemaphoreTake(one_job, portMAX_DELAY);
+	xQueueSend(jobs, &j, portMAX_DELAY);
+	xSemaphoreTake(job_done, portMAX_DELAY);
+	xSemaphoreGive(one_job);
+}
+
+static void do_jobs(void)
+{
+	job_t j;
+	if (xQueueReceive(jobs, &j, 0) == pdTRUE) {
+		j.fn(j.arg);
+		xSemaphoreGive(job_done);
+	}
 }
 
 static void splash(const char *line)
@@ -86,6 +121,12 @@ void app_main(void)
 		ESP_LOGE("app", "no memory for the voice task");
 	ui_init();
 	screens_start();
+	if (!D.asked)
+		scr_deck_ask();
+	screens_h = xTaskGetCurrentTaskHandle();
+	jobs = xQueueCreate(1, sizeof(job_t));
+	one_job = xSemaphoreCreateMutex();
+	job_done = xSemaphoreCreateBinary();
 	ESP_LOGI("tropo", "running: %u KB free inside the chip, %u KB outside", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
 		 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 	uint32_t last = 0;
@@ -93,6 +134,9 @@ void app_main(void)
 		ui_run_once();
 		scr_extra_poll();
 		scr_chat_poll();
+		do_jobs();
+		cable_usb_poll();	// (what a tablet asks for comes from a task of its own, which this starts, and is done here: do_jobs)
+		tablet_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();
