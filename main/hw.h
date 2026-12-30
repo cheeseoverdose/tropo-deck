@@ -58,6 +58,9 @@ enum {
 
 void hw_init(void);
 uint32_t hw_ms(void);
+// A moment that was set for later (hw_ms() and so much) is still to come. The clock turns over after 49.7 days: one that was never
+// set, or that was weeks ago, isn't to come, as half of the clock's turn would have it
+static inline bool ms_ahead(uint32_t now, uint32_t at) { return at - now - 1u < 86400000u; }
 uint32_t hw_rand(void);
 void hw_delay_ms(uint32_t ms);
 

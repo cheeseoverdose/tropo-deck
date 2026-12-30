@@ -730,7 +730,7 @@ static void thread_draw(screen_t *s)
 		bool in = m->flags & MSG_IN;
 		char st[24] = "";
 		if (!in)
-			snprintf(st, sizeof(st), "%s", m->flags & MSG_ACKED ? "delivered" : (m->flags & MSG_FAILED ? "not delivered" : "sending"));
+			snprintf(st, sizeof(st), "%s", m->flags & MSG_ACKED ? "delivered" : m->flags & MSG_FAILED ? "not delivered" : aprs_waits() ? "waits" : "sending");
 		int lines = (int)strlen(m->text) / 34 + 1;
 		int h = lines * 12 + 16;
 		y -= h + 4;
@@ -1098,7 +1098,17 @@ static void rl_act(void *c, int i)
 	}
 	case R_BEACON: ui_pick("Position beacon", beacon_names, 5, 0, set_beacon, NULL); break;
 	case R_BTEXT: ui_edit_text("Beacon text", S.beacon_text, 35, ED_TEXT, set_btext, NULL); break;
-	case R_BNOW: aprs_beacon_now(); ui_toast("Position sent"); break;
+	case R_BNOW: {
+		nav_view_t v;
+		app_lock();
+		navigate_view(&v);
+		app_unlock();
+		const char *const no = !S.call[0] ? "Set your callsign first" : aprs_waits() ? aprs_waits() : v.fix ? NULL : "No GPS fix to send";
+		if (!no)
+			aprs_beacon_now();
+		ui_toast("%s", no ? no : "Position sent");
+		break;
+	}
 	case R_BAND: ui_pick("This T-Deck's band", band_names, 3, S.band, set_band, NULL); break;
 	case R_TRIM: ui_edit_num("Trim (+ runs high)", S.trim_cppm, -2000, 2000, 5, 2, "ppm", set_trim, NULL); break;
 	case R_PEERS: peers_info(); break;

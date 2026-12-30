@@ -499,7 +499,7 @@ static void mview_draw(tscreen_t *s)
 	const char *st = (m_cur.flags & MSG_IN) ? "Hold " BTN_A ": reply"
 			 : (m_cur.flags & MSG_ACKED) ? "Delivered"
 			 : (m_cur.flags & (MSG_FAILED | MSG_REJ)) ? "Not delivered"
-			 : "Sending...";
+			 : aprs_waits() ? "Waits for the radio" : "Sending...";
 	o_text(&O5, 0, 56, st, C_ON);
 }
 
@@ -1054,7 +1054,7 @@ static void msgp_draw(tscreen_t *s)
 	if (m.flags & MSG_IN)
 		hint("Hold " BTN_A ": all, reply");
 	else
-		hint((m.flags & MSG_ACKED) ? "Delivered" : (m.flags & (MSG_FAILED | MSG_REJ)) ? "Not delivered" : "Sending...");
+		hint((m.flags & MSG_ACKED) ? "Delivered" : (m.flags & (MSG_FAILED | MSG_REJ)) ? "Not delivered" : aprs_waits() ? "Waits for the radio" : "Sending...");
 }
 
 static bool msgp_key(tscreen_t *s, int k)
@@ -1769,6 +1769,10 @@ static void menu_act(void *c, int i)
 		view(&v);
 		if (!v.fix) {
 			tb_toast("No GPS fix to send");
+			break;
+		}
+		if (aprs_waits()) {
+			tb_toast("%s", aprs_waits());
 			break;
 		}
 		aprs_beacon_now();

@@ -733,6 +733,7 @@ static void radio_task(void *arg)
 			listen_calling();
 		}
 		if (!S.radio_on) {
+			wjob_pending = false;
 			standby();
 			hw_rf_mode(HW_RF_OFF);
 			R.state = RADIO_OFF;

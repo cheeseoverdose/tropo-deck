@@ -1061,7 +1061,7 @@ static void test_step(void)
 			failed = !mic_again();
 	}
 	app_lock();
-	bool on = V.test_want && !V.rec_want && !V.play_pending && !V.cancel && (int32_t)(V.test_ms - hw_ms()) > 0 && !failed;
+	bool on = V.test_want && !V.rec_want && !V.play_pending && !V.cancel && ms_ahead(hw_ms(), V.test_ms) && !failed;
 	if (!on)
 		V.test_want = V.cancel = false;
 	app_unlock();

@@ -8,7 +8,7 @@ TL = ../components/tlink
 TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
-all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion \
+all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion $(BIN)/test_waits \
 	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random \
 	$(BIN)/test_ublox $(BIN)/test_still $(BIN)/test_cable $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat
 
@@ -31,6 +31,7 @@ test: all
 	$(BIN)/test_tiles
 	$(BIN)/test_inbox
 	$(BIN)/test_companion $(BIN)/companion-state.json
+	$(BIN)/test_waits
 	$(BIN)/test_wspr
 	$(BIN)/test_cw $(BIN)/cw-state.json
 	$(BIN)/test_kestrel
@@ -102,7 +103,7 @@ $(BIN)/test_chat: test_chat.c ../main/chat.c ../main/chat.h ../main/chatnet.c ..
 # (the T-Deck's, so they come with everything that is built for it)
 COMPSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tnb_glue.c
-$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_kestrel $(BIN)/test_voice: $(BIN)/%: %.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
+$(BIN)/test_companion $(BIN)/test_waits $(BIN)/test_wspr $(BIN)/test_kestrel $(BIN)/test_voice: $(BIN)/%: %.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $^ -lm -o $@
 

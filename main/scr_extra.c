@@ -650,7 +650,7 @@ static bool v_key(screen_t *s, int k)
 	voice_status_t st;
 	voice_status(&st);
 	// the talk key's own press also comes as OK, or as the long press: neither is meant
-	if ((k == K_OK || k == K_MENU) && (v_hold || v_eat || (int32_t)(v_eat_ms - hw_ms()) > 0))
+	if ((k == K_OK || k == K_MENU) && (v_hold || v_eat || ms_ahead(hw_ms(), v_eat_ms)))
 		return true;
 	if (st.talking) {
 		if (k == ' ' || k == K_OK)

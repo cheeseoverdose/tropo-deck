@@ -286,7 +286,7 @@ static void station(uint32_t now)
 			if (shown)
 				ui_dirty_from_task();
 		}
-		if ((int32_t)(now - clock_at) >= 0) {	// the time, for when the GPS can't see the sky
+		if (!ms_ahead(now, clock_at)) {	// the time, for when the GPS can't see the sky
 			uint64_t ms;
 			clock_at = now + (hw_net_time(&ms) && (app_time_from_phone(ms), true) ? CLOCK_MS : 60000u);
 		}
@@ -301,7 +301,7 @@ static void station(uint32_t now)
 			} else {
 				next_look = now + until_next();
 			}
-		} else if (ask_look || (shown && next_look - now > SHOWN_MS) || (int32_t)(now - next_look) >= 0) {
+		} else if (ask_look || (shown && next_look - now > SHOWN_MS) || !ms_ahead(now, next_look)) {
 			look(now);
 		}
 	}
