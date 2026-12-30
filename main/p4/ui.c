@@ -99,6 +99,7 @@ static uint32_t since(uint32_t now, uint32_t t) { return ms_ahead(now, t) ? 0 : 
 static uint32_t used_ms;
 static int sleep_s;
 static bool asleep, dimmed;
+static uint32_t dark_ms, dark_for;	// it should be on, and didn't come on: when that was tried, and how long the next try waits
 uint8_t p4_backlight_level(void);	// home.c: the setting
 
 void ui_sleep_after(int seconds) { sleep_s = seconds; }
@@ -113,7 +114,8 @@ void ui_wake(void)
 	if (asleep) {
 		asleep = false;
 		ui_redraw();		// the picture first, then the light
-		hw_screen_on(true);
+		dark_ms = hw_screen_on(true) ? 0 : ms_mark(hw_ms());
+		dark_for = 3000;
 		dirty = true;
 	}
 	if (dimmed)
@@ -130,6 +132,7 @@ static void go_to_sleep(void)
 		fing[f].on = false;
 	asleep = true;
 	dimmed = false;
+	dark_ms = 0;
 	hw_screen_on(false);
 	hw_backlight(p4_backlight_level());	// for when it wakes
 }
@@ -2149,6 +2152,10 @@ bool ui_loop(void)
 	sleep_check(now);
 	if (asleep)
 		return false;
+	if (dark_ms && since(now, dark_ms) > dark_for) {	// (each try takes a second, and everything here waits for it)
+		dark_ms = hw_screen_on(true) ? 0 : ms_mark(hw_ms());
+		dark_for = dark_for < 40000u ? dark_for * 2 : 60000u;
+	}
 	if (dirty || dirty_task || dirty_page) {
 		redraw(dirty || dirty_task);
 		return true;

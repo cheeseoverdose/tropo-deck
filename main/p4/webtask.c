@@ -41,6 +41,7 @@ static TaskHandle_t task;
 #define ROOM_MOST (16u << 20)		// the engine's memory: as much of this as there is
 #define ROOM_LEAST (5u << 20)
 #define ROOM_LEFT (3u << 20)		// ... and this much stays for the rest of the P4
+#define ALIGNS 8192u			// so much less than the biggest free piece can be had of it, where it has to begin at a line of the cache
 
 // ---- What the screens and the task share, under a lock of its own -----------------------------------------------------
 static EXT_BSS web_view_t V;
@@ -553,14 +554,15 @@ static bool begin(void)
 #ifdef ESP_PLATFORM
 	const size_t one = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), all = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
 #else
-	const size_t one = ROOM_MOST, all = one + ROOM_LEFT;
+	const size_t one = ROOM_MOST + ALIGNS, all = one + ROOM_LEFT;
 #endif
 	room_n = all > ROOM_LEFT ? all - ROOM_LEFT : 0;
-	room_n = room_n > one ? one : room_n;
+	room_n = room_n + ALIGNS > one ? one > ALIGNS ? one - ALIGNS : 0 : room_n;
 	room_n = (room_n > ROOM_MOST ? ROOM_MOST : room_n) & ~(size_t)4095;
 	room = p && room_n >= ROOM_LEAST ? BIG(room_n) : NULL;
 	if (ok && !room) {
 		snprintf(why, sizeof(why), "There isn't enough memory free just now. Try again in a moment.");
+		LOG("no room for it: %u free, %u in one piece", (unsigned)all, (unsigned)one);
 		ok = false;
 	}
 	LOCK();

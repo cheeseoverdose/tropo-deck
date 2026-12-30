@@ -76,4 +76,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE ${board_def})
 if(CONFIG_KD_BOARD_TDP4)
     # What the browser's engine does wrong in its own code is its own affair: it is closed, and the rest goes on (p4/webload.c)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=xt_unhandled_exception")
+    # The screen's driver has its frames' memory from the screen's own part of this program (p4/hw_p4_lcd.c), not from the heap
+    idf_component_get_property(lcd_lib esp_lcd COMPONENT_LIB)
+    target_compile_definitions(${lcd_lib} PRIVATE heap_caps_calloc=p4_lcd_calloc free=p4_lcd_free)
 endif()

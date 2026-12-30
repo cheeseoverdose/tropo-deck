@@ -28,7 +28,7 @@ int hw_button(void) { return HW_BTN_NONE; }
 bool hw_button_down(void) { return false; }
 void hw_buzz(int ms) { (void)ms; }
 void hw_backlight(uint8_t l) { (void)l; }
-void hw_screen_on(bool on) { (void)on; }
+bool hw_screen_on(bool on) { (void)on; return true; }
 uint8_t p4_backlight_level(void) { return 8; }
 void app_tab_badges(int n[TAB_N]) { (void)n; }
 void app_status_bar(void) {}

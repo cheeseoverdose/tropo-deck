@@ -942,7 +942,8 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
   `map.c` draws with what it draws the flat map's with; `squares.c` finds them on the card and `sqpack.c`
   unpacks them. `host/deep_card.c` makes a small map for the tests.
 - The screen has three frames, so that drawing never waits for the panel, and the bars round the 3D map aren't drawn
-  again while only the map moves.
+  again while only the map moves. Their memory is the same from the start on (`hw_p4_lcd.c`): ESP-IDF's driver would
+  take it from the heap anew each time the screen comes on, and is built to ask there (`main/CMakeLists.txt`).
 - `components_p4/` is Espressif's ESP-Hosted, which reaches the C6, and Espressif's USB serial drivers, which open the
   DM-32UV's cable (its `README.md` says from where).
 - Held sideways: `held.c` works out which way that is from what the motion sensor feels, `draw.c` draws every letter and

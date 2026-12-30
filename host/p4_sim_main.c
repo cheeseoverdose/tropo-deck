@@ -70,6 +70,7 @@ extern bool sim_cam_waits;
 bool sim_cam_held(void);
 void sim_scene(int x, int y, uint8_t c[3]);
 extern bool sim_screen_on, sim_ext_antenna, sim_c6, sim_dot, sim_dash;
+extern int sim_screen_dead;
 extern float sim_heading, sim_pitch, sim_roll;
 extern const int16_t *sim_mic;
 extern const char *sim_sd;
@@ -284,6 +285,14 @@ static void hold_at(int x, int y, int ms) { there(&x, &y); hold(x, y, ms); }
 static void drag_at(int x0, int y0, int x1, int y1, int ms) { there(&x0, &y0); there(&x1, &y1); drag(x0, y0, x1, y1, ms); }
 static void pinch_at(int x, int y, float d0, float d1, int ms) { there(&x, &y); pinch(x, y, d0, d1, ms); }
 
+static void rest(void)			// a list that is going comes to rest: a finger on one that hasn't only stops it
+{
+	for (int i = 0, at = -1; i < 20 && ui_scrolled() != at; i++) {
+		at = ui_scrolled();
+		run(i ? 200 : 1300);
+	}
+}
+
 #define press(id, arg) press_(__LINE__, id, arg)
 static bool press_(int line, int id, int arg)	// the thing with this number, wherever it is on the screen
 {
@@ -291,7 +300,7 @@ static bool press_(int line, int id, int arg)	// the thing with this number, whe
 	bool found = ui_find(id, arg, &x, &y);
 	for (int i = 0; i < 24 && !found && d_way != D_UP && !ui_sheet_up(); i++) {	// (sideways there is less of a page to be seen at once)
 		drag_at(270, i < 12 ? 800 : 400, 270, i < 12 ? 500 : 700, 200);
-		run(700);
+		rest();
 		found = ui_find(id, arg, &x, &y) && y < ui_low() - 20;
 	}
 	if (!found && !ui_find(id, arg, &x, &y)) {
@@ -303,20 +312,12 @@ static bool press_(int line, int id, int arg)	// the thing with this number, whe
 	return true;
 }
 
-static void rest(void)			// a list that is going comes to rest: a finger on one that hasn't only stops it
-{
-	for (int i = 0, at = -1; i < 20 && ui_scrolled() != at; i++) {
-		at = ui_scrolled();
-		run(i ? 200 : 1300);
-	}
-}
-
 // Tapped after scrolling down to it
 static bool reach(int id, int arg)
 {
 	int x, y;
 	for (int k = 0; k < 2; k++) {
-		for (int i = 0; i < 12 && (!ui_find(id, arg, &x, &y) || y > ui_low() - 30); i++)
+		for (int i = 0; i < 24 && (!ui_find(id, arg, &x, &y) || y > ui_low() - 30); i++)
 			drag_at(270, 900, 270, 560, 260);
 		rest();
 		if (ui_find(id, arg, &x, &y))
@@ -1387,8 +1388,16 @@ static void test_sleep(void)
 	sim_button = HW_BTN_PRESS;
 	run(40);
 	CHECK(ui_asleep());
+	sim_screen_dead = 3;			// one that doesn't come on is tried again: after 3 seconds, 6 more, 12 more
 	sim_button = HW_BTN_PRESS;
 	run(40);
+	CHECK(!ui_asleep() && !sim_screen_on && sim_screen_dead == 2);
+	run(3200);
+	CHECK(!sim_screen_on && sim_screen_dead == 1);
+	run(6200);
+	CHECK(!ui_asleep() && !sim_screen_on && !sim_screen_dead);
+	run(12200);
+	CHECK(!ui_asleep() && sim_screen_on);
 	ui_sleep_after(0);
 	drag(4, D_H / 2, 300, D_H / 2 + 10, 160);	// from the edge: back. There is nowhere further back than Home
 	CHECK(ui_top() == &scr_home);

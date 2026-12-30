@@ -35,12 +35,47 @@ static esp_lcd_dsi_bus_handle_t bus;
 static esp_lcd_panel_io_handle_t io;
 static esp_lcd_panel_handle_t panel;
 #define FRAMES 3
-static uint16_t *fbs[FRAMES], *fallback;
+#define FRAME_BYTES (LCD_W * LCD_H * sizeof(uint16_t))	// (whole lines of the cache)
+static uint8_t *room;			// the frames' memory, one after another: theirs for good
+static uint16_t *fbs[FRAMES];
 static int back;			// the frame that is drawn in: neither of the next two
 static volatile int sent, showing;	// the one that goes out next, or goes out again; and the one going out now
 static SemaphoreHandle_t frame_done;
 static bool waiting;			// the last one sent may not have begun to go out
 static bool on;
+static bool fitted;			// it has started once: there is a screen to bring back
+
+// ESP-IDF's driver takes memory for its frames each time it starts and gives it back when it is taken down. Out of the
+// heap that was a new place each time: a piece just given back is a little too small for the same request, as the heap
+// looks for one. So the frames wandered into the middle of what was free, until the browser found no piece big enough
+// for it, or the third frame none, and the screen stayed dark. The driver asks here instead (main/CMakeLists.txt), and
+// has the same place every time. What is in it stays: a picture drawn while the screen was off is there when it comes on
+static uint32_t lent;			// a bit for each
+void *p4_lcd_calloc(size_t n, size_t size, uint32_t caps)
+{
+	if (room && n * size == FRAME_BYTES)
+		for (int i = 0; i < FRAMES; i++)
+			if (!(lent >> i & 1)) {
+				lent |= 1u << i;
+				return room + i * FRAME_BYTES;
+			}
+	return heap_caps_calloc(n, size, caps);
+}
+
+void p4_lcd_free(void *p)
+{
+	const uintptr_t at = (uintptr_t)p - (uintptr_t)room;	// (under it: a very big number)
+	if (room && at < FRAMES * FRAME_BYTES)
+		lent &= ~(1u << at / FRAME_BYTES);
+	else
+		free(p);
+}
+
+static void own_frames(void)
+{
+	for (int i = 0; i < FRAMES; i++)
+		fbs[i] = (uint16_t *)(void *)(room + i * FRAME_BYTES);
+}
 
 static bool IRAM_ATTR done_cb(esp_lcd_panel_handle_t p, esp_lcd_dpi_panel_event_data_t *e, void *ctx)
 {
@@ -141,22 +176,20 @@ static bool start(void)
 		ESP_LOGE(TAG, "the panel didn't start: %s", esp_err_to_name(e));
 		return false;
 	}
+	if (a != room)
+		ESP_LOGE(TAG, "the frames aren't where they should be");	// (main/CMakeLists.txt)
 	fbs[0] = a;
 	fbs[1] = b;
 	fbs[2] = c;
-	back = 1;
 	waiting = false;
 	return true;
 }
 
-// All of it taken down again: the frames, the DSI, and the controller back into reset. What is drawn meanwhile goes into
-// the spare frame
-static void *kept[FRAMES];		// the frames' memory, so that nothing else has it when it is wanted again
+// All of it taken down again: the DSI, and the controller back into reset. What is drawn meanwhile goes into the frame
+// that was drawn in last
 static void stop(void)
 {
-	for (int i = 0; i < FRAMES; i++)
-		fbs[i] = fallback;
-	back = 0;
+	own_frames();
 	waiting = false;
 	if (panel)
 		esp_lcd_panel_del(panel);
@@ -168,32 +201,19 @@ static void stop(void)
 	io = NULL;
 	bus = NULL;
 	xl_set(XL_LCD_RST_N, false);
-	for (int i = FRAMES - 1; i >= 0; i--)
-		if (!kept[i])
-			kept[i] = heap_caps_aligned_alloc(128, LCD_W * LCD_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-	if (!kept[0])			// (all it says is that there is a screen to bring back)
-		kept[0] = heap_caps_malloc(16, MALLOC_CAP_8BIT);
 }
 
 static bool start_again(void)
 {
-	for (int i = 0; i < FRAMES; i++) {
-		free(kept[i]);
-		kept[i] = NULL;
-	}
 	for (int i = 0; i < 3; i++) {
 		if (start())
 			return true;
 		stop();
 		if (i == 2)
-			break;		// (kept: tried again the next time the screen is wanted)
+			break;		// (tried again the next time the screen is wanted)
 		tc_trim();		// more room, if that was it
 		photo_trim();
 		(void)web_make_room();
-		for (int k = 0; k < FRAMES; k++) {
-			free(kept[k]);
-			kept[k] = NULL;
-		}
 		vTaskDelay(pdMS_TO_TICKS(100));
 	}
 	return false;
@@ -202,10 +222,8 @@ static bool start_again(void)
 bool p4_lcd_init(void)
 {
 	backlight_init();
-	// so that nothing draws into nothing
-	fallback = heap_caps_calloc(1, LCD_W * LCD_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-	for (int i = 0; i < FRAMES; i++)
-		fbs[i] = fallback;
+	room = heap_caps_aligned_calloc(128, FRAMES, FRAME_BYTES, MALLOC_CAP_SPIRAM);
+	own_frames();			// whether the screen starts or not: so that nothing draws into nothing
 	frame_done = xSemaphoreCreateBinary();
 	// the DSI's own 2.5 V supply comes from the chip's regulator 3
 	esp_ldo_channel_handle_t ldo;
@@ -214,15 +232,18 @@ bool p4_lcd_init(void)
 		ESP_LOGE(TAG, "no supply for the DSI");
 		return false;
 	}
-	if (!start())
-		return false;
-	ESP_LOGI(TAG, "ready");
-	return true;
+	back = 1;
+	fitted = start();
+	if (fitted)
+		ESP_LOGI(TAG, "ready");
+	else
+		stop();
+	return fitted;
 }
 
 uint16_t *hw_fb(void) { return fbs[back]; }
 uint16_t *hw_frame(void) { return fbs[back]; }
-bool hw_frame_keeps(void) { return panel && fbs[0] != fbs[1]; }
+bool hw_frame_keeps(void) { return panel != NULL; }
 
 // Waits until the last one sent has begun to go out
 static void begun(void)
@@ -249,12 +270,12 @@ void hw_flush(void)
 // Off, the panel sleeps and its light is out. Then, if that works here, all that feeds it goes off as well: it takes some
 // 90 MB a second out of the PSRAM, and keeps the processor at full speed, for a picture nobody sees. It takes a third of
 // a second to come back then, and half that without
-void hw_screen_on(bool want)
+bool hw_screen_on(bool want)
 {
 	static uint32_t slept_ms;	// 0: it hasn't been, since it was started
-	if (want == on || (!panel && !(want && kept[0]))) {	// (kept: it was taken down here. Else there never was one)
+	if (want == on || (!panel && !(want && fitted))) {	// (there was one: it was taken down here)
 		on = want;
-		return;
+		return true;
 	}
 	if (!want) {
 		on = false;
@@ -270,23 +291,22 @@ void hw_screen_on(bool want)
 			p4_touch_sleep(true);
 			hw_save_try(SAVE_SCREEN, TRY_OFF);
 		}
-		return;
+		return true;
 	}
 	if (!panel) {
 		hw_save_try(SAVE_SCREEN, TRY_ON);
 		if (!start_again()) {
 			ESP_LOGE(TAG, "the screen didn't come back");
-			return;		// the mark stays: after the next start it isn't done this way
+			return false;	// the mark stays: after the next start it isn't done this way
 		}
-		memcpy(fbs[back], fallback, LCD_W * LCD_H * sizeof(uint16_t));	// the picture drawn while it was off
-		hw_flush();
+		hw_flush();		// the picture drawn while it was off
 		begun();
 		vTaskDelay(pdMS_TO_TICKS(20));
 		p4_touch_sleep(false);
 		on = true;
 		light(level);
 		hw_save_try(SAVE_SCREEN, TRY_OFF);
-		return;
+		return true;
 	}
 	on = true;
 	uint32_t gone = hw_ms() - slept_ms;
@@ -297,4 +317,5 @@ void hw_screen_on(bool want)
 	cmd(0x29, NULL, 0);
 	vTaskDelay(pdMS_TO_TICKS(20));
 	light(level);
+	return true;
 }

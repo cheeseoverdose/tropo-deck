@@ -88,7 +88,16 @@ void hw_flush(void)
 		for (int i = 0; i < LCD_W * LCD_H; i++)
 			frames[back][i] = (uint16_t)(sim_stripes + (i >> 3) * 0x0841);
 }
-void hw_screen_on(bool on) { sim_screen_on = on; }
+int sim_screen_dead;			// so many times it doesn't come on
+bool hw_screen_on(bool on)
+{
+	if (on && !sim_screen_on && sim_screen_dead) {
+		sim_screen_dead--;
+		return false;
+	}
+	sim_screen_on = on;
+	return true;
+}
 
 // ---- The socket the board is flashed by, for a tablet (p4/hw_p4_cable.c, p4_main.c) ----------------------------------
 // What a tablet says and is told goes straight into ../main/cable.c and out of it (cable_feed and cable_init's), and here every

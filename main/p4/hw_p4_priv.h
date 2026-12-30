@@ -49,6 +49,8 @@ void p4_sdmmc_unlock(void);
 
 // Each says whether its part answered
 bool p4_lcd_init(void);
+void *p4_lcd_calloc(size_t n, size_t size, uint32_t caps);	// asked by the screen's driver for its frames' memory
+void p4_lcd_free(void *p);
 bool p4_touch_init(void);
 bool p4_audio_init(void);
 bool p4_motion_init(void);
