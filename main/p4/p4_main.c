@@ -187,16 +187,19 @@ void app_main(void)
 	voice_start();
 	hw_tone_set(P4.tone_hz, P4.tone_vol);
 	xTaskCreatePinnedToCore(gps_task, "gps", 6144, NULL, 5, NULL, 0);
-	// the codec's working arrays are on the stack, so the voice task's is big and in the PSRAM: nothing it calls may
-	// write flash (voice.c)
+	// Big stacks are in the PSRAM: the chip's own memory is short, and Wi-Fi, USB and the card can use nothing else. (Those
+	// tasks may write to the flash all the same: the program itself runs out of the PSRAM, so the caches needn't stand
+	// still for it.) The voice's has its codec's working arrays on it, the tiles' the unpacker's tables
 	if (xTaskCreatePinnedToCoreWithCaps(voice_task, "voice", VOICE_STACK, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM |
 					    MALLOC_CAP_8BIT) != pdPASS)
 		ESP_LOGE("app", "no memory for the voice task");
 	tc_wake(tiles_wake);
-	xTaskCreatePinnedToCore(tiles_task, "tiles", 20480, NULL, 3, &tiles_task_h, 1);
+	if (xTaskCreatePinnedToCoreWithCaps(tiles_task, "tiles", 20480, NULL, 3, &tiles_task_h, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+		ESP_LOGE("app", "no memory for the tiles' task");
 	photo_start(photo_wake);
 	photo_short(web_make_room);
-	xTaskCreatePinnedToCore(photo_task, "photos", 10240, NULL, 2, &photo_task_h, 1);
+	if (xTaskCreatePinnedToCoreWithCaps(photo_task, "photos", 16384, NULL, 2, &photo_task_h, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+		ESP_LOGE("app", "no memory for the photos' task");
 	chat_boot();			// Tropo Chat: its board is there at once, the network when there is one
 	ui_sleep_after(p4_sleep_s());
 	scr_t *const tabs[TAB_N] = { &scr_home, &scr_map, &scr_nav, &scr_msgs, &scr_stas };

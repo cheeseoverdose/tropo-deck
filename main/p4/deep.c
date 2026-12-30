@@ -16,6 +16,7 @@
 
 #ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
@@ -476,7 +477,7 @@ static bool tasks(void)			// they are made when it is first looked at, and stay
 		ground_done = xSemaphoreCreateBinary();
 	if (!ground_h && ground_done && xTaskCreatePinnedToCore(ground_task, "ground", 4096, NULL, 2, &ground_h, 1) != pdPASS)
 		ground_h = NULL;
-	if (!reader_h && xTaskCreatePinnedToCore(reader_task, "squares", 6144, NULL, 3, &reader_h, 1) != pdPASS)
+	if (!reader_h && xTaskCreatePinnedToCoreWithCaps(reader_task, "squares", 6144, NULL, 3, &reader_h, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
 		reader_h = NULL;
 	return reader_h != NULL;
 }

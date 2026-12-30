@@ -7,7 +7,8 @@
 // for the chip writes for these clocks (esp-bsp, es8311.c); the gains start from LilyGO's own.
 //
 // The chip, the speaker's amplifier and the clocks take power for silence as much as for sound, so all of it is off but
-// for a few seconds round each use. It takes some 50 ms to come on.
+// for a few seconds round each use. It takes some 50 ms to come on. The I2S's buffers go with it: they take some 35 KB of
+// the chip's own memory, which is short, and Wi-Fi and USB can use no other.
 //
 // The speaker has one user at a time: a beep, a memo being played, or CW's tone.
 #include "hw_p4_priv.h"
@@ -66,6 +67,39 @@ static bool codec_setup(void)
 
 // ---- On and off ---------------------------------------------------------------------------------------------------
 #define REST_MS 4000u			// off so long after the last use
+static void channels_off(void)
+{
+	if (tx)
+		i2s_del_channel(tx);
+	if (rx)
+		i2s_del_channel(rx);
+	tx = rx = NULL;
+}
+static bool channels(void)		// the I2S, both ways, stopped. False: it, or the memory for it, isn't to be had
+{
+	i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+	cc.dma_desc_num = BUFS;
+	cc.dma_frame_num = BUF_FRAMES;
+	cc.auto_clear_after_cb = true;	// silence when nothing new was written
+	const i2s_std_config_t sc = {
+		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(RATE),
+		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+		.gpio_cfg = { .mclk = PIN_MCLK, .bclk = PIN_BCLK, .ws = PIN_WS, .dout = PIN_DOUT, .din = PIN_DIN },
+	};
+	esp_err_t e = i2s_new_channel(&cc, &tx, &rx);
+	if (e != ESP_OK)
+		tx = rx = NULL;
+	if (e == ESP_OK)
+		e = i2s_channel_init_std_mode(tx, &sc);
+	if (e == ESP_OK)
+		e = i2s_channel_init_std_mode(rx, &sc);
+	if (e != ESP_OK) {
+		ESP_LOGW(TAG, "no I2S: %s", esp_err_to_name(e));
+		channels_off();
+	}
+	return e == ESP_OK;
+}
+
 static SemaphoreHandle_t pw;
 static bool live;
 static int users;
@@ -79,13 +113,15 @@ static bool begin(void)			// on, and it stays on until end()
 		xl_set(XL_AUDIO, true);		// the amplifier and the chip's analog side
 		vTaskDelay(pdMS_TO_TICKS(20));
 		fill = 0;
-		live = i2s_channel_enable(tx) == ESP_OK;
+		live = channels() && i2s_channel_enable(tx) == ESP_OK;
 		if (live && !codec_setup()) {
 			i2s_channel_disable(tx);
 			live = false;
 		}
-		if (!live)
+		if (!live) {
+			channels_off();
 			xl_set(XL_AUDIO, false);
+		}
 	}
 	bool up = live;
 	if (up)
@@ -113,6 +149,7 @@ static void rest(void)			// now and then, from the beeps' task: off, if nobody h
 	if (live && !users && hw_ms() - used_ms > REST_MS) {
 		p4_regs(codec, t, (int)(sizeof(t) / sizeof(t[0])));
 		i2s_channel_disable(tx);
+		channels_off();
 		xl_set(XL_AUDIO, false);
 		live = false;
 	}
@@ -332,20 +369,6 @@ bool p4_audio_init(void)
 {
 	spk = xSemaphoreCreateMutex();
 	pw = xSemaphoreCreateMutex();
-	i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-	cc.dma_desc_num = BUFS;
-	cc.dma_frame_num = BUF_FRAMES;
-	cc.auto_clear_after_cb = true;	// silence when nothing new was written
-	i2s_std_config_t sc = {
-		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(RATE),
-		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
-		.gpio_cfg = { .mclk = PIN_MCLK, .bclk = PIN_BCLK, .ws = PIN_WS, .dout = PIN_DOUT, .din = PIN_DIN },
-	};
-	if (i2s_new_channel(&cc, &tx, &rx) != ESP_OK || i2s_channel_init_std_mode(tx, &sc) != ESP_OK ||
-	    i2s_channel_init_std_mode(rx, &sc) != ESP_OK) {
-		ESP_LOGE(TAG, "no I2S");
-		return false;
-	}
 	codec = p4_i2c_add(p4_i2c2, 0x18, 400000);
 	ok = codec && begin();		// once, to see that it is there and does as it is told
 	ESP_LOGI(TAG, "ES8311: %s", ok ? "ready" : "not found");

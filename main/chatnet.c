@@ -10,6 +10,7 @@
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #define PORT CHAT_PORT
@@ -364,7 +365,7 @@ void chatnet_start(const chat_cfg_t *c, bool (*up)(void))
 		G_[i].s = -1;
 	chat_start(&mine);
 #ifdef ESP_PLATFORM
-	if (xTaskCreatePinnedToCore(chat_task, "chat", 8192, NULL, 3, NULL, 0) != pdPASS)
+	if (xTaskCreatePinnedToCoreWithCaps(chat_task, "chat", 8192, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
 		is_up = NULL;
 #endif
 }
