@@ -20,7 +20,9 @@
 #else
 #define APP_NAME "Tropo Deck"
 #endif
+#ifndef APP_VERSION			// (a P4 that comes from its release has that release's number: CMakeLists.txt)
 #define APP_VERSION "0.1"
+#endif
 
 // The owner's rule for every Tropo radio: nothing is on the air longer than this, whatever it is. One file's bursts
 // add up to it at most (companion.h), a WSPR transmission is inside it, and the radio task ends any transmission

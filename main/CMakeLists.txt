@@ -79,4 +79,11 @@ if(CONFIG_KD_BOARD_TDP4)
     # The screen's driver has its frames' memory from the screen's own part of this program (p4/hw_p4_lcd.c), not from the heap
     idf_component_get_property(lcd_lib esp_lcd COMPONENT_LIB)
     target_compile_definitions(${lcd_lib} PRIVATE heap_caps_calloc=p4_lcd_calloc free=p4_lcd_free)
+    # The number it says it is, on About and the start screen: its release's, where that is being built
+    # (.github/workflows/build.yml)
+    idf_build_get_property(project_dir PROJECT_DIR)
+    if(EXISTS "${project_dir}/number.txt")
+        file(STRINGS "${project_dir}/number.txt" number LIMIT_COUNT 1)
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE "APP_VERSION=\"${number}\"")
+    endif()
 endif()

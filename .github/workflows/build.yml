@@ -131,8 +131,10 @@ jobs:
       IDF_COMPONENT_MANAGER: "0"
     steps:
       - uses: actions/checkout@v4
-      # Which build a radio runs, by the commit: what it says of itself on its About page and to a tablet
-      - run: echo "${GITHUB_SHA::7}" > version.txt
+      # Which build a radio runs, by the commit: what it says of itself to a tablet. And by the P4's release (below), for its own pages
+      - run: |
+          echo "${GITHUB_SHA::7}" > version.txt
+          echo "1.$GITHUB_RUN_NUMBER" > number.txt
         shell: bash
       - name: Build, with no compiler warnings
         shell: bash

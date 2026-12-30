@@ -43,7 +43,8 @@ With [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab) 1.73 or newer:
    press **Reset**, let go of BOOT, and press Install again.
 
 The first time this replaces LilyGO's own firmware and all that it kept. After that it updates the same way, and everything
-stays: the settings, the waypoints, the tracks and the messages.
+stays: the settings, the waypoints, the tracks and the messages. **About**, and the foot of the start screen, say which release
+the P4 has: the number after "Tropo P4".
 
 ## Flash it from a computer (Windows, Chrome or Edge)
 
