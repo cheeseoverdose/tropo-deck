@@ -817,9 +817,16 @@ void radio_sstv_cancel(void)
 
 static void tone_wait(int64_t at)
 {
+	// The timer's word for the tone before can have come after it was given up on. Left there it would end this wait at
+	// once, this one's own would end the next, and so on to the picture's end: every wait spent turning the core, and
+	// nothing else on it getting a turn
+	ulTaskNotifyTake(pdTRUE, 0);
 	int64_t left = at - esp_timer_get_time();
-	if (left > 90 && esp_timer_start_once(tone_timer, (uint64_t)(left - 30)) == ESP_OK)
-		ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS((uint32_t)(left / 1000) + 5));
+	if (left > 90) {
+		esp_timer_stop(tone_timer);	// (nor is it still running for that one)
+		if (esp_timer_start_once(tone_timer, (uint64_t)(left - 30)) == ESP_OK)
+			ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS((uint32_t)(left / 1000) + 5));
+	}
 	while (esp_timer_get_time() < at)
 		ets_delay_us(3);
 }
