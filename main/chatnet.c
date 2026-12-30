@@ -365,7 +365,11 @@ void chatnet_start(const chat_cfg_t *c, bool (*up)(void))
 		G_[i].s = -1;
 	chat_start(&mine);
 #ifdef ESP_PLATFORM
+#if KD_TDP4	// its program runs out of the PSRAM, so a task whose stack is there may write to the flash. On the other boards it can't
 	if (xTaskCreatePinnedToCoreWithCaps(chat_task, "chat", 8192, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+#else
+	if (xTaskCreatePinnedToCore(chat_task, "chat", 8192, NULL, 3, NULL, 0) != pdPASS)
+#endif
 		is_up = NULL;
 #endif
 }
