@@ -114,7 +114,7 @@ static bool cut_lines(void)
 		n += (int)line[i].n / (PIECE - 1) + 2;
 		loops += line[i].loop;
 	}
-	pieces = malloc((size_t)n * sizeof(*pieces));
+	pieces = malloc((size_t)(n + 1) * sizeof(*pieces));	// (a map may have no line at all, and of nothing the P4 gives nothing)
 	float *join = joins = malloc((size_t)(loops + 1) * 6 * sizeof(float));
 	if (!pieces || !join)
 		return false;
@@ -2118,7 +2118,8 @@ static void menu(void)
 		it[n++] = (mitem_t){ IC_MAP, "Another map", way == D_UP ? "Topo, photos, or the flat sea floor" : NULL, 0 };
 	}
 	row[n] = L_GO;
-	it[n++] = (mitem_t){ IC_GOTO, nsite > 1 ? "Go to" : "Show the whole place", NULL, n ? MI_LINE : 0 };
+	it[n] = (mitem_t){ IC_GOTO, nsite > 1 ? "Go to" : "Show the whole place", NULL, n ? MI_LINE : 0 };
+	n++;
 	if (wrecks(at, 1)) {			// (only where there are any)
 		row[n] = L_WRECKS;
 		it[n++] = (mitem_t){ IC_FLAG, "Wrecks", NULL, 0 };

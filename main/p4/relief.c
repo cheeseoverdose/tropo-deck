@@ -319,6 +319,7 @@ void rl_colours(rl_t *r, const rl_hues_t *h)
 bool rl_init(rl_t *r, int slots, void *(*big)(size_t), void *(*fast)(size_t))
 {
 	memset(r, 0, sizeof(*r));
+	r->share = &r->own;
 	r->patch = big(sizeof(rl_patch_t) * RL_PATCHES);
 	r->dye = big(RL_FOGS * 8 * 2048 * sizeof(uint32_t));
 	bool ok = r->patch != NULL && r->dye != NULL;
@@ -770,7 +771,7 @@ void rl_begin(rl_t *r)
 	memset(r->work, 0, sizeof(r->work));
 	rl_work_ = r->work;
 #endif
-	r->todo = r->done = r->bands = 0;
+	*r->share = (rl_share_t){ 0 };
 	r->cut = false;
 	r->last[0] = r->last[1] = -9;
 }
@@ -1479,8 +1480,8 @@ static void empty(const rl_t *r, int y, uint16_t *o)	// a row over all of the gr
 		*o = r->sky;
 }
 #define STOPPED	(1 << 20)			// so many bands taken: there are none left for anyone
-void rl_stop(rl_t *r) { __atomic_store_n(&r->bands, STOPPED, __ATOMIC_RELAXED); }
-ALWAYS bool stopped(const rl_t *r) { return __atomic_load_n(&r->bands, __ATOMIC_RELAXED) >= STOPPED; }
+void rl_stop(rl_t *r) { __atomic_store_n(&r->share->bands, STOPPED, __ATOMIC_RELAXED); }
+ALWAYS bool stopped(const rl_t *r) { return __atomic_load_n(&r->share->bands, __ATOMIC_RELAXED) >= STOPPED; }
 static void band(rl_t *r, int core, int n, int top, uint16_t *out, int stride)	// top: the first row with ground on it
 {
 	const int z0 = n * r->band, z1 = z0 + r->band < r->v.h ? z0 + r->band : r->v.h, words = (r->v.w + 2) * (r->fine ? 2 : 1), rows = r->band + 2;
@@ -1564,12 +1565,12 @@ static void band(rl_t *r, int core, int n, int top, uint16_t *out, int stride)	/
 void rl_work(rl_t *r, int core, uint16_t *out, int stride)
 {
 	int i, n = 0;
-	while ((i = __atomic_fetch_add(&r->todo, 1, __ATOMIC_RELAXED)) < r->n) {
+	while ((i = __atomic_fetch_add(&r->share->todo, 1, __ATOMIC_RELAXED)) < r->n) {
 		corners(r, &r->patch[i]);
 		n++;
 	}
-	__atomic_fetch_add(&r->done, n, __ATOMIC_RELEASE);
-	while (__atomic_load_n(&r->done, __ATOMIC_ACQUIRE) < r->n)
+	__atomic_fetch_add(&r->share->done, n, __ATOMIC_RELEASE);
+	while (__atomic_load_n(&r->share->done, __ATOMIC_ACQUIRE) < r->n)
 		;						// (the other core's last one: some microseconds)
 	int top = r->v.h;
 	for (const rl_patch_t *p = r->patch; p < r->patch + r->n; p++)
@@ -1577,7 +1578,7 @@ void rl_work(rl_t *r, int core, uint16_t *out, int stride)
 			top = p->y0;
 	// then the bands: one core from the top down, the other from the bottom up, until they meet
 	const int bands = (r->v.h + r->band - 1) / r->band;
-	for (int k = core ? bands - 1 : 0; __atomic_fetch_add(&r->bands, 1, __ATOMIC_RELAXED) < bands; k += core ? -1 : 1) {
+	for (int k = core ? bands - 1 : 0; __atomic_fetch_add(&r->share->bands, 1, __ATOMIC_RELAXED) < bands; k += core ? -1 : 1) {
 		band(r, core, k, top, out, stride);		// (which looks, piece by piece, whether the picture is still wanted)
 	}
 }

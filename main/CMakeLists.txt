@@ -38,6 +38,7 @@ elseif(CONFIG_KD_BOARD_TDP4)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0 KD_TDP4=1)
     set(board_include ../browser/api)
+    set(board_memory p4/memory.lf)	# what of it is kept outside the chip
 elseif(CONFIG_KD_BOARD_SUPREME)
     # The T-Beam Supreme with the 868/915 MHz radio: the 1W's screens on another board. cable.c: what a tablet or a
     # computer on its USB socket asks of it (docs/cable.md)
@@ -66,6 +67,7 @@ idf_component_register(
     SRCS ${shared} ${board}
     INCLUDE_DIRS . ui tbeam ${board_include}
     EMBED_TXTFILES ${embed}
+    LDFRAGMENTS ${board_memory}
     REQUIRES tlink tnb esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_i2s
              ${chip_requires} esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition esp_rom vfs log wear_levelling
              bt esp_hw_support esp_app_format esp_wifi esp_netif esp_event esp_http_server lwip json tjpgd codec2)

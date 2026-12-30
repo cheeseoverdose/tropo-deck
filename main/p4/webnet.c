@@ -115,7 +115,7 @@ typedef struct {
 	char *path;			// a file: where it goes
 	int fd, hops;
 } job_t;
-static job_t jobs[JOBS];
+static EXT_BSS job_t jobs[JOBS];
 static uint32_t orders;
 static _Atomic bool on;			// the browser is up
 static char agent[120];

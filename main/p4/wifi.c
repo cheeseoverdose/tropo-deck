@@ -6,7 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 #ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #endif
 
@@ -16,7 +18,8 @@
 #define SOON_MS		20000u		// the first few times,
 #define LATER_MS	120000u		// and then
 #define REST_MS		300000u		// with the screen off and nothing using it, it goes off after this
-#define CLOCK_MS	21600000u	// the time is asked for again after six hours
+#define CLOCK_MS	21600000u	// the time is asked for again after six hours,
+#define CLOCK_NO_MS	60000u		// ... or, when nobody gave it, after a minute, then two, four and eight
 
 typedef struct {
 	char ssid[33], pw[65];
@@ -199,6 +202,57 @@ static bool pick(void)
 	return found;
 }
 
+// ---- The time, from one of the internet's clocks: for when the GPS can't see the sky -----------------------------------
+// On a network with nothing behind it, a phone's out of its coverage, most of a minute goes by before nobody has answered.
+// So a task of its own waits for that: the one here has the network to look after, and what is asked of it on its page
+enum { CK_IDLE, CK_ASKED, CK_GOT, CK_NONE };
+static volatile uint8_t clock_is;
+static uint8_t clock_tries;
+static void clock_get(void)
+{
+	uint64_t ms;
+	const bool ok = hw_net_time(&ms);
+	if (ok)
+		app_time_from_phone(ms);
+	clock_is = ok ? CK_GOT : CK_NONE;
+}
+#ifdef ESP_PLATFORM
+static TaskHandle_t clock_h;
+static void clock_task(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+		clock_get();
+	}
+}
+#endif
+static void clock_due(uint32_t now)
+{
+	if (clock_is == CK_GOT || clock_is == CK_NONE) {
+		clock_at = now + (clock_is == CK_GOT ? CLOCK_MS : CLOCK_NO_MS << clock_tries);
+		clock_tries = clock_is == CK_GOT ? 0 : clock_tries < 3 ? clock_tries + 1 : 3;
+		clock_is = CK_IDLE;
+	}
+	if (clock_is == CK_ASKED || (int32_t)(now - clock_at) < 0)
+		return;
+	if (G.present && G.fix) {	// (it has it, and better)
+		clock_at = now + CLOCK_NO_MS;
+		return;
+	}
+	clock_is = CK_ASKED;
+#ifdef ESP_PLATFORM
+	if (!clock_h && xTaskCreatePinnedToCoreWithCaps(clock_task, "clock", 6144, NULL, 3, &clock_h, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+		clock_h = NULL;
+		clock_is = CK_NONE;
+		return;
+	}
+	xTaskNotifyGive(clock_h);
+#else
+	clock_get();
+#endif
+}
+
 static void nothing(uint32_t now, const char *why)
 {
 	next_look = now + (shown ? SHOWN_MS : looks < 6 ? SOON_MS : LATER_MS);
@@ -268,6 +322,7 @@ static void station(uint32_t now)
 			app_unlock();
 			looks = tries = 0;
 			clock_at = now;
+			clock_tries = 0;
 			used_ms = now;
 			state(NS_ON, "");
 		} else if (s.state == WS_JOINING && now - t0 < JOIN_MS) {
@@ -298,10 +353,7 @@ static void station(uint32_t now)
 			if (shown)
 				ui_dirty_from_task();
 		}
-		if ((int32_t)(now - clock_at) >= 0) {	// the time, for when the GPS can't see the sky
-			uint64_t ms;
-			clock_at = now + (hw_net_time(&ms) && (app_time_from_phone(ms), true) ? CLOCK_MS : 60000u);
-		}
+		clock_due(now);
 		return;
 	default:
 		if (V.looking) {

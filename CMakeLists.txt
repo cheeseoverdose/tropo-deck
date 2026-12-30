@@ -17,6 +17,12 @@ endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(tropo_deck)
 if("${IDF_TARGET}" STREQUAL "esp32p4")
+    # A program that can't start isn't made: whether it can is a matter of what is left of the chip's own memory
+    idf_build_get_property(tropo_elf EXECUTABLE)
+    idf_build_get_property(tropo_python PYTHON)
+    idf_build_get_property(tropo_conf SDKCONFIG)
+    add_custom_command(TARGET ${tropo_elf} POST_BUILD VERBATIM
+        COMMAND ${tropo_python} ${CMAKE_CURRENT_LIST_DIR}/tools/p4_memory.py $<TARGET_FILE:${tropo_elf}> ${tropo_conf})
     # The web browser's engine is a program of its own, under another license: made with this one, and flashed with it into
     # a partition of its own (browser/README.md)
     include(${CMAKE_CURRENT_LIST_DIR}/browser/browser.cmake)

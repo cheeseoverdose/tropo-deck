@@ -25,6 +25,7 @@ static volatile uint8_t st;		// WS_*
 static volatile bool asked;		// it is to be on a network: what it loses is news
 static volatile bool scanning, found;
 static char ip[16];
+static uint8_t to[32], to_n;		// the network asked for
 
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -36,7 +37,12 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 		found = true;
 		scanning = false;
 	} else if (id == WIFI_EVENT_STA_DISCONNECTED && asked) {
-		const int r = ((const wifi_event_sta_disconnected_t *)data)->reason;
+		const wifi_event_sta_disconnected_t *e = data;
+		const int r = e->reason;
+		// (the network left a moment ago says so in its own time, by when the next one is being joined: that is no answer
+		// from the next one. On a network, though, it is news: some say the same when they are switched off)
+		if ((r == WIFI_REASON_ASSOC_LEAVE && st == WS_JOINING) || (e->ssid_len && (e->ssid_len != to_n || memcmp(e->ssid, to, to_n))))
+			return;
 		ip[0] = 0;
 		switch (r) {
 		case WIFI_REASON_MIC_FAILURE:
@@ -68,7 +74,7 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 		const ip_event_got_ip_t *e = data;
 		snprintf(ip, sizeof(ip), IPSTR, IP2STR(&e->ip_info.ip));
 		st = WS_ON;
-	} else if (id == IP_EVENT_STA_LOST_IP) {
+	} else if (id == IP_EVENT_STA_LOST_IP && st == WS_ON) {	// (it comes two minutes late)
 		ip[0] = 0;
 		st = WS_NO_ADDRESS;
 	}
@@ -173,7 +179,9 @@ void hw_sta_join(const char *ssid, const char *pw)
 	asked = false;
 	(void)esp_wifi_disconnect();
 	// (both fields may be full, with no 0 after them)
-	memcpy(c.sta.ssid, ssid, strnlen(ssid, sizeof(c.sta.ssid)));
+	to_n = (uint8_t)strnlen(ssid, sizeof(to));
+	memcpy(to, ssid, to_n);
+	memcpy(c.sta.ssid, ssid, to_n);
 	memcpy(c.sta.password, pw, strnlen(pw, sizeof(c.sta.password)));
 	c.sta.threshold.authmode = pw[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;	// nothing older, whatever the network offers
 	c.sta.pmf_cfg.capable = true;

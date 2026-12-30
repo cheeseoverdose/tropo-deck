@@ -248,9 +248,9 @@ static bool scan(void)
 	LOCK();
 	if (was != gone)
 		scan_want = true;
-	for (int i = 0; i < n; i++) {		// what is known of them already stays known
-		int k = find(&t[i].id);
-		if (k >= 0)
+	for (int i = 0; i < n; i++) {		// what is known of them already stays known. One that couldn't be read is looked into again:
+		int k = find(&t[i].id);		// it may have been the card, that once
+		if (k >= 0 && (list[k].ok || !list[k].known))
 			t[i] = list[k];
 	}
 	qsort(t, (size_t)n, sizeof(*t), newer);

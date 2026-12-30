@@ -57,11 +57,12 @@ static bool entry(win_t *w, uint32_t ifd, int i, ent_t *e)
 	uint8_t b[12];
 	if (!tiff(w, ifd + 2u + 12u * (uint32_t)i, b, 12))
 		return false;
-	e->tag = (uint16_t)num(w, b, 2);
+	*e = (ent_t){ .tag = (uint16_t)num(w, b, 2), .count = num(w, b + 4, 4) };
 	e->type = (uint16_t)num(w, b + 2, 2);
-	e->count = num(w, b + 4, 4);
-	if (e->type == 0 || e->type > 12 || e->count > 65536u)
-		return true;		// nothing that is looked for: passed over
+	if (e->type == 0 || e->type > 12 || e->count > 65536u) {
+		e->type = 0;		// nothing that is looked for: passed over
+		return true;
+	}
 	uint32_t n = type_size[e->type] * e->count;
 	e->at = n <= 4 ? ifd + 2u + 12u * (uint32_t)i + 8u : num(w, b + 8, 4);
 	e->val = num(w, b + 8, type_size[e->type] < 4 ? type_size[e->type] : 4);

@@ -115,6 +115,7 @@ typedef struct {				// a picture's size and where it is seen from: enough to fin
 	uint16_t *z;				// how near each dot is, w x h, 0: nothing there
 } rl_view_t;
 
+typedef struct { int todo, done, bands; } rl_share_t;	// (counted up by both cores at once)
 typedef struct rl {
 	// the picture
 	rl_view_t v;
@@ -131,7 +132,7 @@ typedef struct rl {
 	uint32_t *g[2];				// each core's band: what is on each dot, and after it how near it is
 	int last[2];				// the band each core did last: the one beside it starts with its last two rows
 	uint32_t full[2][RL_FULL];		// ... and which rows of each block of eight dots in its band are all taken (relief.c: covered)
-	int todo, done, bands;			// the work the two cores share
+	rl_share_t *share, own;			// the work the two cores share: own, unless it is kept elsewhere
 	float near_by;				// how far off the ground may be before its mesh gets coarser, metres: past what is looked at
 	bool (*enough)(void);			// asked by core 0 before each piece of ground: true, and the picture is left unfinished (cut)
 	bool cut;

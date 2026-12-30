@@ -8468,6 +8468,7 @@ static void leave_behind(void)
 extern char sim_net_pw[65], sim_net_asked[65];
 extern bool sim_net_lost;
 extern uint64_t sim_net_time;
+extern int sim_net_times;
 bool sim_sta_up(void);
 static bool reach_to(int id, int arg, int *x, int *y)	// scrolled to, and where it is then
 {
@@ -9315,6 +9316,32 @@ static void test_wifi(void)
 	net_view(&v);
 	CHECK(v.state == NS_ON && net_up() && !strcmp(sim_net_asked, "hamilton2468") && !strcmp(v.ip, "192.168.1.57") && v.rssi == -52 && !v.why[0]);
 	shot("w6_wifi_on");
+	// the time: not asked for while the GPS has it; when it hasn't, from the network, and one that has none is asked less and less
+	{
+		const uint32_t was = app_time(), ms = sim_ms;
+		const int t0 = t_now();
+		CHECK(G.fix && sim_net_times == 0);
+		sky.there = false;
+		sim_net_time = 0;
+		run(61000);
+		CHECK(sim_net_times == 1 && app_time() - was < 90u && net_up());
+		run(55000);
+		CHECK(sim_net_times == 1);
+		run(10000);
+		CHECK(sim_net_times == 2);
+		run(125000);
+		CHECK(sim_net_times == 3);
+		run(245000);
+		CHECK(sim_net_times == 4);
+		sim_net_time = 1798500000123ull;
+		run(485000);
+		CHECK(sim_net_times == 5 && app_time() >= 1798500000u - 946684800u && app_time() - (1798500000u - 946684800u) < 30u);
+		run(900000);
+		CHECK(sim_net_times == 5);
+		fix(sky.lat, sky.lon, t0 + (int)((sim_ms - ms) / 1000u), sky.alt, sky.knots);	// (the GPS's is the time again)
+		run(2500);
+		CHECK(G.fix && app_time() - was - (sim_ms - ms) / 1000u + 3u < 6u);
+	}
 	press(5, -1);
 	run(200);
 	CHECK(ui_sheet_up());

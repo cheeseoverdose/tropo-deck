@@ -35,13 +35,17 @@ static photo_id_t pic_of(uint64_t id)
 
 static bool photo_at(uint64_t id, char *path, size_t n)
 {
-	static char made[16];			// (its folder is there)
+	static char made[16];			// (its folder is there,
+	static uint32_t made_on;		// ... on this card)
+	sd_info_t card;
+	hw_sd_info(&card, false);
 	const char *r = hw_sd_ok() ? hw_sd_root() : hw_flash_root();
 	const int k = r ? snprintf(path, n, "%s/chat", r) : -1;
 	if (k < 0 || (size_t)k >= n)
 		return false;
-	if (strcmp(made, r)) {
+	if (strcmp(made, r) || made_on != card.gen) {
 		mkdir(path, 0775);
+		made_on = card.gen;
 		snprintf(made, sizeof(made), "%s", r);
 	}
 	const int m = snprintf(path, n, "%s/chat/%016llx.jpg", r, (unsigned long long)id);
@@ -74,6 +78,7 @@ static bool pack_work(void)
 // ---- Writing one ------------------------------------------------------------------------------------------------------
 static scr_t board;
 static photo_id_t with;				// the photo that goes with it; name "": none
+static void write_one(const char *begun);
 static void posted(const char *s, void *c)
 {
 	(void)c;
@@ -81,8 +86,11 @@ static void posted(const char *s, void *c)
 	d_to_utf8(u, sizeof(u), s);
 	board.scroll = 0;
 	if (with.name[0]) {
-		if (job.on) {
+		if (job.on) {			// (what was written with it isn't thrown away for that)
+			static char again[401];
+			snprintf(again, sizeof(again), "%s", s);
 			ui_toast("The last photo is being packed still");
+			write_one(again);
 			return;
 		}
 		job.id = with;

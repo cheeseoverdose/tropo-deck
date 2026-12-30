@@ -416,6 +416,8 @@ static const char *put_up(void)		// NULL: it is up; else what was the matter
 	many = many > RL_SLOTS ? RL_SLOTS : many;
 	if (many < FEWEST || !rl_init(r, (int)many, big, big))
 		return "There isn't the memory for it now";
+	static rl_share_t both;			// (in the chip's own memory, as whatever both cores count up at once should be: r isn't)
+	r->share = &both;
 	sqs_corner(&x, &y);
 	rl_scene(r, x, y);
 	for (int k = 0; k < sqs_count(); k++) {

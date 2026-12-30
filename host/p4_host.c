@@ -420,7 +420,8 @@ void hw_sta_state(hw_sta_t *s)
 				s->rssi = sim_nets[i].rssi;
 	}
 }
-bool hw_net_time(uint64_t *unix_ms) { *unix_ms = sim_net_time; return sim_net_time != 0; }
+int sim_net_times;			// how often it was asked
+bool hw_net_time(uint64_t *unix_ms) { sim_net_times++; *unix_ms = sim_net_time; return sim_net_time != 0; }
 
 // ---- Saving power -------------------------------------------------------------------------------------------------
 bool sim_save_bad[SAVE_N], sim_slow, sim_gps_rests;

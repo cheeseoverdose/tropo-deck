@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Tropo Deck Authors
+#
+# Where the T-Display P4's program keeps what it knows. The chip has 768 KB of its own, and PSRAM beside it, 32 MB. Its own
+# takes the caches, the code that can't wait, every task's stack and what the hardware reads and writes by itself, and at the
+# start 128 KB of the rest are set aside for those (sdkconfig.defaults.tdp4), or the program doesn't start at all. The screens'
+# lists, texts and pictures have no business there: what these files keep in their static variables goes to the PSRAM.
+#
+# Not here: what an interrupt touches, the locks and the counters that both processors change at once (cable.c, kiss.c, deep.c,
+# relief.c, webnet.c, webtask.c, hw_p4*.c), the radio's task and CW, which have no time to wait, and what draws (draw.c, map.c,
+# sea3d.c, tiles.c, tcache.c). A big table of theirs is put there one by one (EXT_BSS in hw.h).
+#
+# A new file of screens belongs in this list. tools/p4_memory.py looks at the finished program and says if it still starts
+[scheme:p4_outside]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:p4_main]
+archive: libmain.a
+entries:
+    if KD_BOARD_TDP4 = y:
+        # the screens
+        ui (p4_outside)
+        keys (p4_outside)
+        home (p4_outside)
+        nav (p4_outside)
+        msgs (p4_outside)
+        stations (p4_outside)
+        settings (p4_outside)
+        apps (p4_outside)
+        launch (p4_outside)
+        wifi (p4_outside)
+        phone (p4_outside)
+        qr (p4_outside)
+        battery (p4_outside)
+        tides (p4_outside)
+        chatscr (p4_outside)
+        tablet (p4_outside)
+        # the photos
+        camscr (p4_outside)
+        sstvscr (p4_outside)
+        photo (p4_outside)
+        picture (p4_outside)
+        # the DM-32UV's app, and what talks to it
+        dmscr (p4_outside)
+        dmair (p4_outside)
+        dmkeep (p4_outside)
+        dmtrk (p4_outside)
+        dmdays (p4_outside)
+        dmsat (p4_outside)
+        dmpkt (p4_outside)
+        dmheard (p4_outside)
+        dmmemo (p4_outside)
+        dmdata (p4_outside)
+        dmmail (p4_outside)
+        dmmailscr (p4_outside)
+        dmcps (p4_outside)
+        dmcpsscr (p4_outside)
+        dmfw (p4_outside)
+        dmfwscr (p4_outside)
+        dmtopo (p4_outside)
+        cplug (p4_outside)
+        sats (p4_outside)
+        dm32 (p4_outside)
+        dm32_tv (p4_outside)
+        dm32_say (p4_outside)
+        dm32_trk (p4_outside)
+        dm32_sat (p4_outside)
+        dm32_pkt (p4_outside)
+        dm32_dgram (p4_outside)
+        dm32_70cm (p4_outside)
+        dm32_power (p4_outside)
+        dm32_cps (p4_outside)
+        dm32_topo (p4_outside)
+        dm32_fw (p4_outside)
+        dm32_link (p4_outside)
+        # the web
+        webscr (p4_outside)
+        webkeep (p4_outside)
+        # what every board has
+        chat (p4_outside)
+        companion (p4_outside)
+        aprs_svc (p4_outside)
+        inbox (p4_outside)
+        kestrel (p4_outside)
+        names (p4_outside)
+    else:
+        * (default)
