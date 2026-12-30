@@ -94,11 +94,14 @@ void hw_cam_release(void);
 
 // ---- Saving power -------------------------------------------------------------------------------------------------
 // Some of the ways to save go deep into the chip, and may not work on every board. Each is tried with a net under it: if
-// the radio stops or starts afresh in the middle of one, that one isn't used again until it is allowed again
-enum { SAVE_SCREEN, SAVE_SLOW, SAVE_WIFI, SAVE_N };	// the screen's electronics off with its light; the processor slower
+// the radio stops or starts afresh in the middle of one, that one isn't used again until it is allowed again. One that saves
+// nothing has the same net, since it is done at every start: the USB port run by itself, to feel for the DM-32UV's cable
+enum { SAVE_SCREEN, SAVE_SLOW, SAVE_WIFI, SAVE_PORT, SAVE_N };	// the screen's electronics off with its light; the processor slower
 							// while the screen is off; the Wi-Fi chip off when it isn't wanted
 bool hw_save_ok(int what);		// it hasn't failed here
 void hw_save_again(int what);		// it may be tried again
+enum { TRY_ON, TRY_FINE, TRY_OFF };	// one is being tried: it begins; what could go wrong with it hasn't; it is over, and well
+void hw_save_try(int what, int how);
 void hw_slow(bool on);			// with the screen off: the processor waits at a quarter of its speed, and works at all of it
 void hw_gps_rest(bool on);		// the GPS sleeps. It keeps the time and the satellites, so it finds itself again in seconds
 bool hw_gps_resting(void);
@@ -134,6 +137,7 @@ typedef struct {
 	uint8_t state;			// USB_*
 	uint16_t vid, pid;
 	char chip[16];			// the cable's chip, in a word: CH340, CP210x, FTDI, PL2303, CDC
+	bool up;			// the port runs: when it doesn't, nobody can say what is in it
 	uint32_t plugs;			// counts whatever is put in
 	char why[56];			// what was the matter with the last thing that couldn't be used, or ""
 } hw_usb_t;

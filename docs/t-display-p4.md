@@ -75,12 +75,12 @@ flashing mode. Unplug the USB, turn the battery switch off, press Reset, wait a 
 
 ## The apps
 
-It starts on a screen with six of them:
+It starts on a screen with them, one under the other. The DM-32's is there while its cable is in:
 
 | App | What it is | Its tabs |
 |---|---|---|
 | **433 radio** | the radio inside, and nothing else | **Radio** (its channel, what it is doing, voice, CW, WSPR, photos to send, its settings), **Messages**, **Stations** |
-| **DM-32** | a DM-32UV on the USB socket, through its programming cable | **Radio**, **Messages**, **Pictures**, **GPS**, **More**: see **The DM-32 app**, below |
+| **DM-32** | a DM-32UV on the USB socket, through its programming cable. Not there without it | **Radio**, **Messages**, **Pictures**, **GPS**, **More**: see **The DM-32 app**, below |
 | **GPS and maps** | where you are | **GPS** (your position, mark it, waypoints, courses, the trip, the map's layers, the tides, the camera and photos, the weather), **Map**, **Navigate** |
 | **Tides** | high and low water where you are, today and on any other day | **Tides**, **Days**, **Places**: see **The tides**, below |
 | **Web browser** | pages from the internet, over Wi-Fi | none: its own buttons, at the foot of the page. See **The web browser**, below |
@@ -94,6 +94,11 @@ left.
 **Back to the start screen:** the **Apps** button at the left of an app's tabs. Tropo complete has no such button, so
 that it is exactly what it was: there, and in any app, **hold a finger on the bar at the very top** for half a second.
 
+**The radio inside, off or held off** (its switch is on its page; and a DM-32UV on the cable holds it off: see **The DM-32 app**):
+a message you write then waits for it, and says so, and goes once it is on again. A position beacon that would have gone meanwhile
+doesn't pile up: one goes then, from where you are by then. A message nobody had answered when the P4 was switched off is not
+delivered; tap it to send it again.
+
 ## The screen
 
 Tropo complete has five tabs along the bottom: **Home**, **Map**, **Nav**, **Messages**, **Stations**. Everything else
@@ -104,7 +109,7 @@ opens from Home. A swipe in from the left edge goes back, like the arrow at the 
 | Drag | move it; flick, and it glides |
 | Pinch, or tap twice | zoom in; tap with two fingers to zoom out |
 | Hold a finger on a spot | its grid reference, and: mark it, go there |
-| Tap a waypoint or a station | what it is, how far, go there, message it |
+| Tap a waypoint or a station | what it is, how far, go there, message it. The small dots are where the stations were heard in the last day |
 | The round button | back to where you are, and follow |
 | Tap a photo | see it, send it, go there |
 | The layers button | the topo map, the aerial photos or the sea floor, in its light colors or its dark ones; and stations, waypoints, the track and photos on or off. In the GPS and maps app, the sea floor in 3D too: see **The sea floor in 3D**, below |
@@ -352,7 +357,7 @@ What nothing is using is off:
 | | |
 |---|---|
 | Screen off | the panel and the touch chip are off, not only the light, and the processor runs at a quarter of its speed. The radio goes on listening, and a message still beeps |
-| GPS | rests with the screen off, unless something needs it: a target, position beacons, WSPR, the phone app, a tablet on the USB cable. While a track is being recorded it rests only when the radio has lain still for five minutes, wakes when it is moved, and has a look every ten minutes |
+| GPS | rests with the screen off, unless something needs it: a target, position beacons or WSPR while the radio is on, the phone app, a tablet on the USB cable. While a track is being recorded it rests only when the radio has lain still for five minutes, wakes when it is moved, and has a look every ten minutes |
 | Wi-Fi and Bluetooth chip | on only for the Wi-Fi, the phone app's hotspot or the Kestrel. On a network, it goes off five minutes after the screen does |
 | Sound chip and amplifier | off four seconds after the last sound |
 | Compass, camera | on only while a page that needs them is open |
@@ -403,7 +408,8 @@ The Wi-Fi sign at the top of the start screen, or Settings > **Wi-Fi and hotspot
   Pick it from the list and type its password once; the P4 keeps eight networks and goes back to one by
   itself whenever it finds it (**Join by itself** turns that off), also after it has been switched off. It then has the
   time from the internet too, for when the GPS can't see the sky. A network whose password wasn't taken isn't tried
-  again until you ask, and one you left stays left.
+  again until you ask, and one you left stays left. One that hides its name you type in once, name and password; from then on it
+  is tried whenever none of the others is around.
 - **Hotspot**: the P4 makes a network of its own, which your phone, tablet or computer joins for the phone app
   (`docs/companion.md`): files, messages, CW and the WSPR beacon. The page shows a code to point the phone's camera at,
   the name and the password. It turns itself off 10 minutes after the phone's last request (3 with the battery saver
@@ -510,16 +516,24 @@ A DM-32UV running Tropo, on its programming cable in the P4's wide USB socket: w
 side has been run against parts of Tropo's own code and a made-up radio, and the USB port's side against a made-up
 port with each kind of cable in it (**How it is built**).
 
+**The app is there while something is in that socket.** It comes up on the start screen a moment after the cable goes in, and is
+gone again when that has been out for four seconds; so is the small handheld in the bar at the top, and a photo's way in an
+email. To feel for a cable the P4 runs the USB port while the start screen is up, and there the P4's own radio is held off for a
+DM-32UV as it is in the app. Settings > **Always show the DM-32** has the app there without a cable as well: for the messages, emails
+and tracks that are kept here, a codeplug, or when a satellite comes. The start screen doesn't run the port then. (A port that
+made the P4 stop isn't run by itself again: the app is always there then, and the **Battery** page has a line to let it be tried once
+more.)
+
 **The USB socket only has power while the P4 is fed from outside**: through one of its USB-C sockets, by a charger,
 a power bank or LilyGO's battery pack. On its own battery alone, or the keyboard's, the socket has no 5 V, the cable's
-chip is dead and the P4 sees nothing in it. The app's first page says so whenever no cable is found, and says outright
+chip is dead and the P4 sees nothing in it, so the app isn't there either. The app's first page says so whenever no cable is found, and says outright
 that the socket has no power when the P4 can tell it is running on its battery. The wide socket and the USB-C socket
 beside it (not the Basic USB one) are the same port: use one or the other.
 
 **Leave the USB port on** is the switch at the very top of the app's first page:
 
-- **Off**, as it starts: the USB port and the link to the radio shut down when you leave the app, and start again when
-  you come back.
+- **Off**, as it starts: the USB port and the link to the radio shut down when you go on to another app, and start again when
+  you come back to this one or to the start screen.
 - **On**: they keep running in the other apps, with the start screen up and with the screen off. The radio's messages
   still come up over whatever you are doing, and a tap on one opens it in the DM-32 app. A small handheld at the top of
   the screen says the link is running, and the DM-32 row on the start screen says how it stands. It is kept, so the
@@ -546,7 +560,7 @@ Good to know:
 - The radio keeps its newest eight messages, until it is switched off. The P4 keeps what it saw of them, and yours, up
   to 200 in its own memory, card or no card, and they are there again when it is switched on. One of yours that was
   still waiting for the radio when the P4 was switched off isn't sent later by itself: it says so, and a tap sends it.
-- With **Leave the USB port on** off, nothing is sent down the cable while another app is up, and the port's own
+- With **Leave the USB port on** off, nothing is sent down the cable while another app is up (the start screen isn't one), and the port's own
   electronics are off. The socket's 5 V isn't the P4's to switch: a cable left in it keeps its power for as long as the
   P4 is fed from outside.
 - While the cable is in and the port is on, the P4's processor doesn't slow down with the screen off, which costs some

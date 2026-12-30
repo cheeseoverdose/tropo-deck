@@ -698,11 +698,13 @@ static void nu_tap(scr_t *s, int id, int arg)
 			typed[n + 1] = 0;
 		}
 		break;
-	case NU_SIGN:
-		if (typed[0])
+	case NU_SIGN:				// (before the figures as well as after them: what is typed next has it)
+		if (typed[0] || !nv || -(int64_t)nv < nlo || -(int64_t)nv > nhi) {
 			neg = !neg;
-		else if (-(int64_t)nv >= nlo && -(int64_t)nv <= nhi)
+		} else {
 			nv = -nv;
+			neg = nv < 0;
+		}
 		break;
 	case NU_ERASE:
 		if (n)
@@ -773,7 +775,7 @@ static void nu_draw(scr_t *s)
 {
 	(void)s;
 	char b[24], r[64];
-	if (typed[0])
+	if (typed[0] || (neg && nv >= 0))
 		snprintf(b, sizeof(b), "%s%s", neg ? T_MINUS : "", typed);
 	else
 		fmt_num(b, sizeof(b), nv);

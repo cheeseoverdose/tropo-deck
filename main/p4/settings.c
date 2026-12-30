@@ -303,18 +303,7 @@ static void rad_tap(scr_t *s, int id, int arg)
 		break;
 	case R_BTEXT: ui_edit_text("Words with the position", NULL, S.beacon_text, 35, ED_TEXT, "Save", set_btext,
 				   NULL); break;
-	case R_BNOW: {
-		nav_view_t v;
-		if (!S.call[0])
-			ui_toast("Set your callsign first");
-		else if (!here(&v))
-			ui_toast("Needs a GPS fix");
-		else {
-			aprs_beacon_now();
-			ui_toast("Position on its way");
-		}
-		break;
-	}
+	case R_BNOW: p4_beacon(); break;
 	case R_TRIM: ui_edit_num("Trim, plus if it runs high", S.trim_cppm, -2000, 2000, 5, 2, "ppm", set_trim, NULL); break;
 	case R_PEERS: peers_sheet(); break;
 	default: break;
@@ -439,7 +428,7 @@ void card_poll(void)
 	was = i;
 }
 
-enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS, S_KEYS_LIGHT, S_KEYS, S_WIFI, S_TABLET };
+enum { S_BRIGHT = 1, S_NIGHT, S_SLEEP, S_BEEP, S_BUZZ, S_VOL, S_MAPS, S_CARD, S_HW, S_DEL, S_ABOUT, S_COMPASS, S_TURNS, S_KEYS_LIGHT, S_KEYS, S_WIFI, S_TABLET, S_DM32 };
 static const char *const turn_names[TURNS_N] = { "With the radio", "Stays upright", "Stays sideways" };
 static const uint16_t sleeps[6] = { 30, 60, 120, 300, 600, 0 };
 static const char *const sleep_names[6] = { "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes", "Never" };
@@ -482,9 +471,13 @@ static void set_draw(scr_t *s)
 	net_line(b, sizeof(b));
 	ui_row(S_WIFI, 0, &(row_t){ .icon = IC_WIFI, .label = "Wi-Fi and hotspot", .sub = b, .flags = R_NEXT });
 
-	ui_head("USB cable");
+	ui_head("On a USB cable");
+	ui_card();
 	tablet_line(b, sizeof(b));
 	ui_row(S_TABLET, 0, &(row_t){ .icon = IC_USB, .label = "Tablet", .sub = b, .flags = R_NEXT });
+	ui_row(S_DM32, 0, &(row_t){ .icon = IC_HANDHELD, .label = "Always show the DM-32", .sub = "Not only with its cable in",
+				    .flags = (uint16_t)(R_SWITCH | (P4.dm32_always ? R_ON : 0)) });
+	ui_card_end();
 
 	ui_head("When a message comes");
 	ui_card();
@@ -609,6 +602,10 @@ static void set_tap(scr_t *s, int id, int arg)
 	case S_KEYS: kbp_open(); break;
 	case S_WIFI: scr_wifi_open(); break;
 	case S_TABLET: scr_tablet_open(); break;
+	case S_DM32:
+		P4.dm32_always = !P4.dm32_always;
+		p4_save();
+		break;
 	case S_NIGHT:
 		S.night = !S.night;
 		d_theme(S.night);

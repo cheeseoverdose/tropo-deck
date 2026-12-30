@@ -97,7 +97,7 @@ static void lock(void) { if (hw.lock) hw.lock(); }
 static void unlock(void) { if (hw.unlock) hw.unlock(); }
 static void changed(void) { if (hw.changed) hw.changed(); }
 static uint32_t now_ms(void) { return hw.port.ms(); }
-static bool due(uint32_t at) { return (int32_t)(now_ms() - at) >= 0; }
+static bool due(uint32_t at) { return !ms_ahead(now_ms(), at); }
 void dm_lock(void) { lock(); }
 void dm_unlock(void) { unlock(); }
 void dm_changed(void) { changed(); }

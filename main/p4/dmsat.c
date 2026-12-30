@@ -414,7 +414,7 @@ static void self_poll(void)
 		}
 		bool wait = false;
 		for (int k = 0; k < TEN; k++)
-			wait |= au.again[k].norad == norad && (int32_t)(hw_ms() - au.again[k].ms) < 0;
+			wait |= au.again[k].norad == norad && ms_ahead(hw_ms(), au.again[k].ms);
 		if (!wait && p.top > best_top) {
 			best = norad;
 			best_top = p.top;

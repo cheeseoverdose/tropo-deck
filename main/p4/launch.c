@@ -5,7 +5,7 @@
 // others each do one job, with the same screens where it has them, under tabs of their own:
 //
 //   433 radio      the radio inside: its home (home.c), the messages, the stations heard
-//   DM-32          the DM-32UV on the USB socket, as Tropo Pi has it (dmscr.c)
+//   DM-32          the DM-32UV on the USB socket, as Tropo Pi has it (dmscr.c). There while its cable is
 //   GPS and maps   where you are: its home (home.c), the map, navigation
 //   Tides          high and low water where you are (tides.c)
 //   Web browser    pages from the internet (webscr.c)
@@ -96,13 +96,17 @@ static void pick_draw(scr_t *s)
 	static const uint8_t icon[APP_N] = { IC_STATIONS, IC_HANDHELD, IC_MAP, IC_WAVES, IC_WORLD, IC_HOME };
 	// one under the other; or, sideways, two and two, where there is only room for one line under each name
 	const bool side = ui_wide();
-	const int rows = side ? (APP_N + 1) / 2 : APP_N, gap = 12, y0 = UI_BODY_Y + (side ? 10 : 16), foot = side ? 70 : 140;
+	const int all = dm32_shows() ? APP_N : APP_N - 1;
+	const int rows = side ? (all + 1) / 2 : all, gap = 12, y0 = UI_BODY_Y + (side ? 10 : 16), foot = side ? 70 : 140;
 	const int h = (D_H - foot - y0) / rows - gap, tx = UI_SIDE + 108, tw = UI_W - 108 - 56;
 	char b[80], where[64];
-	for (int i = 0; i < APP_N; i++) {
+	for (int i = 0, k = 0; i < APP_N; i++) {
+		if (i == APP_DM32 && all < APP_N)
+			continue;
 		if (side)
-			ui_pane(i % 2);
-		const int x = UI_SIDE, y = y0 + (side ? i / 2 : i) * (h + gap);
+			ui_pane(k % 2);
+		const int x = UI_SIDE, y = y0 + (side ? k / 2 : k) * (h + gap);
+		k++;
 		bool hot;
 		where[0] = 0;
 		app_line(i, b, sizeof(b), &hot, side ? NULL : where, sizeof(where));
@@ -111,7 +115,8 @@ static void pick_draw(scr_t *s)
 			where[0] = 0;
 		}
 		// as much as there is room for, in the middle of its height
-		const int lines = side ? 0 : (h - 92) / f24.line, need = 44 + (b[0] || side ? 34 : 0) + (side ? 0 : lines * f24.line);
+		const int lines = side ? 0 : (h - 92) / f24.line;
+		const int need = 44 + (b[0] || side ? 34 : 0) + (side ? 0 : d_wrap(&f24, 0, 0, tw, where[0] ? where : what[i], 0, lines, false, false));
 		int ty = y + (h - need) / 2 - 2;
 		d_round(x, y, UI_W, h, 24, ui_down(L_APP, i) ? th.press : th.card);
 		d_icon(icon[i], 64, x + 24, y + (h - 64) / 2, th_night ? th.fg : th.acc);

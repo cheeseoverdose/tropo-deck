@@ -3,6 +3,7 @@
 #include "wifi.h"
 #include "p4app.h"
 #include "../web.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #ifdef ESP_PLATFORM
@@ -23,8 +24,10 @@
 
 typedef struct {
 	char ssid[33], pw[65];
+	uint8_t hides;			// it wasn't among those around when it was joined: it doesn't tell its name
 	uint32_t used;			// the higher, the later it was last on it
 } kept_t;
+_Static_assert(offsetof(kept_t, used) == 100, "as it was kept before there was the byte in front of it");
 static struct {
 	uint16_t version;
 	uint8_t mode;			// NET_OFF or NET_WIFI: a hotspot doesn't come back by itself
@@ -104,6 +107,9 @@ static void keep(const char *ssid, const char *p)	// (locked)
 		k = old;		// a free place, or the one it was on the longest ago
 	snprintf(cfg.k[k].ssid, sizeof(cfg.k[k].ssid), "%s", ssid);
 	snprintf(cfg.k[k].pw, sizeof(cfg.k[k].pw), "%s", p);
+	cfg.k[k].hides = 1;
+	for (int i = 0; i < nseen; i++)
+		cfg.k[k].hides &= strcmp(seen[i].ssid, ssid) != 0;
 	cfg.k[k].used = last + 1;
 	bad[k] = false;
 	save = true;
@@ -184,22 +190,32 @@ static void join(uint32_t now)
 	state(NS_JOINING, on.typed ? "" : NULL);
 }
 
-// The strongest of those it knows
+// The strongest of those it knows; and when there is none, one that doesn't tell its name: whether that is here only joining it says,
+// so they take turns, with one try each
 static bool pick(void)
 {
-	bool found = false;
+	static uint8_t turn;
+	int k = -1;
+	tries = 0;
 	app_lock();
-	for (int i = 0; i < nseen && !found; i++) {
-		const int k = kept_find(seen[i].ssid);
-		if (k < 0 || bad[k])
-			continue;
+	for (int i = 0; i < nseen && k < 0; i++) {
+		k = kept_find(seen[i].ssid);
+		k = k >= 0 && bad[k] ? -1 : k;
+	}
+	for (int i = 0; i < NET_KEEP && k < 0; i++) {
+		turn = (uint8_t)((turn + 1) % NET_KEEP);
+		if (cfg.k[turn].ssid[0] && cfg.k[turn].hides && !bad[turn]) {
+			k = turn;
+			tries = 2;
+		}
+	}
+	if (k >= 0) {
 		snprintf(on.ssid, sizeof(on.ssid), "%s", cfg.k[k].ssid);
 		snprintf(on.pw, sizeof(on.pw), "%s", cfg.k[k].pw);
 		on.typed = false;
-		found = true;
 	}
 	app_unlock();
-	return found;
+	return k >= 0;
 }
 
 // ---- The time, from one of the internet's clocks: for when the GPS can't see the sky -----------------------------------
@@ -234,7 +250,7 @@ static void clock_due(uint32_t now)
 		clock_tries = clock_is == CK_GOT ? 0 : clock_tries < 3 ? clock_tries + 1 : 3;
 		clock_is = CK_IDLE;
 	}
-	if (clock_is == CK_ASKED || (int32_t)(now - clock_at) < 0)
+	if (clock_is == CK_ASKED || ms_ahead(now, clock_at))
 		return;
 	if (G.present && G.fix) {	// (it has it, and better)
 		clock_at = now + CLOCK_NO_MS;
@@ -308,7 +324,6 @@ static void station(uint32_t now)
 		if (!looked(now))
 			return;
 		if (cfg.by_itself && !away && pick()) {
-			tries = 0;
 			join(now);
 		} else {
 			nothing(now, NULL);
@@ -360,12 +375,11 @@ static void station(uint32_t now)
 			if (!looked(now))
 				return;
 			if (cfg.by_itself && !away && pick()) {
-				tries = 0;
 				join(now);
 			} else {
 				next_look = now + (shown ? SHOWN_MS : looks < 6 ? SOON_MS : LATER_MS);
 			}
-		} else if (ask_look || (shown && next_look - now > SHOWN_MS) || (int32_t)(now - next_look) >= 0) {
+		} else if (ask_look || (shown && next_look - now > SHOWN_MS) || !ms_ahead(now, next_look)) {
 			look(now);
 		}
 	}

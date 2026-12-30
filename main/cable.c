@@ -422,7 +422,7 @@ static bool pkt_asked;
 static int pkt_h[PKT_OUT];		// the link's handles of those waiting (0: free)
 static uint8_t stage[AX25_FRAME_MAX];
 
-static bool pkt_on(void) { return pkt_asked && app_radio_on() && R.present && !cw_on() && (int32_t)(pkt_until - hw_ms()) > 0; }
+static bool pkt_on(void) { return pkt_asked && app_radio_on() && R.present && !cw_on() && ms_ahead(hw_ms(), pkt_until); }
 
 static void pkt_frame(const uint8_t *p, uint32_t n)	// (locked)
 {

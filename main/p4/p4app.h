@@ -41,7 +41,8 @@ typedef struct {
 	uint8_t kb_side;		// ... and D_LEFT or D_RIGHT, the way the P4 lies on it, once that has been felt; 0: not yet
 	// ... and since version 4:
 	uint8_t tablet;			// TABLET_*
-	uint8_t spare[3];
+	uint8_t dm32_always;		// the DM-32UV's app is there without its cable too
+	uint8_t spare[2];
 } p4_cfg_t;
 extern p4_cfg_t P4;
 void p4_load(void);
@@ -84,12 +85,15 @@ extern const ui_app_t app_radio, app_maps, app_dm32, app_tides, app_web, app_pic
 // The web browser's (webscr.c)
 extern scr_t scr_web;
 void web_poll(void);			// from the main loop
-void web_make_room(void);		// before much memory is asked for: what the browser has of it is given back, if it isn't up. Waits for that
+bool web_make_room(void);		// before much memory is asked for, by any task: what the browser has of it is given back, if it isn't up. Waits for that
+void *web_or_give(size_t n);		// malloc, by any task, of much: what the browser has behind another app is given back for it
 void web_line(char *b, size_t n, bool *hot);	// what the start screen says of it
 // The DM-32UV's (dmscr.c)
 bool dm32_app_up(void);			// its app is the one that is up
 bool dm32_app_linked(void);		// the USB port and the link are on: its app is up, or they are left on
 bool dm32_app_ready(void);		// ... and the radio answers on its cable
+bool dm32_app_cable(void);		// ... and there is something in the port
+bool dm32_shows(void);			// what the P4 has for it is there: something is in its socket, or was when that was last looked at; or always
 void dm32_app_boot(void);		// once the screens have started: the port and the link, if they are left on
 void dm32_app_line(char *b, size_t n, bool *hot);	// what the start screen says of it, "" with the port off
 extern scr_t scr_tides, scr_tide_days, scr_tide_places;	// the tides' three tabs (tides.c)
@@ -99,7 +103,8 @@ void tides_line(char *b, size_t n, bool brief, char *where, size_t nw);	// what 
 void dm32_app_poll(void);		// from the main loop
 // The radio is on: switched on in Settings, and not held off for a DM-32UV on its cable (dmscr.c). What to say if not
 static inline bool p4_radio_on(void) { return S.radio_on && !radio_parked(); }
-static inline const char *p4_radio_off(void) { return radio_parked() ? "The radio is held off for the DM-32" : "The radio is off"; }
+static inline const char *p4_radio_off(void) { return !R.present ? "The radio chip wasn't found" : radio_parked() ? "The radio is held off for the DM-32" : "The radio is off"; }
+void p4_beacon(void);			// this place goes out on the radio inside, or why it doesn't is said (home.c)
 void dm32_task_start(void);		// the cable's own task, which only calls dm32_step (p4_main.c; the tests step it)
 void map_layers_menu(void);			// a sheet of the packs on the card, and of what is drawn over them
 void scr_map_station(const char *call);		// the map on a station heard, picked

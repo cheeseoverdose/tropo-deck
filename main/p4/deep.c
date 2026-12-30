@@ -411,7 +411,12 @@ static const char *put_up(void)		// NULL: it is up; else what was the matter
 		return "There isn't the memory for it now";
 	memset(r, 0, sizeof(*r));		// (it is taken down again if the rest doesn't come: rl_free)
 	rows_start();
-	const size_t need = 6u << 20, free_ = room();	// (what the page and the drawing want beside the squares)
+	const size_t need = 6u << 20;		// (what the page and the drawing want beside the squares)
+#ifdef ESP_PLATFORM
+	for (int i = 0; i < 20 && room() < KEEP + need + FEWEST * sizeof(rl_square_t); i++)
+		vTaskDelay(pdMS_TO_TICKS(100));	// what had it until now, the camera or the browser, may be about to give it back
+#endif
+	const size_t free_ = room();
 	size_t many = free_ > KEEP + need ? (free_ - KEEP - need) / sizeof(rl_square_t) : 0;
 	many = many > RL_SLOTS ? RL_SLOTS : many;
 	if (many < FEWEST || !rl_init(r, (int)many, big, big))

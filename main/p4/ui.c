@@ -93,7 +93,7 @@ static uint32_t last_ms;
 
 // How long ago t was. The turn's clock was read before its fingers and its screen had their say, so a time set since
 // then is a little ahead of it: that is no time at all, not 49 days
-static uint32_t since(uint32_t now, uint32_t t) { return (int32_t)(now - t) < 0 ? 0 : now - t; }
+static uint32_t since(uint32_t now, uint32_t t) { return ms_ahead(now, t) ? 0 : now - t; }
 
 // ---- Sleep --------------------------------------------------------------------------------------------------------
 static uint32_t used_ms;
@@ -1401,9 +1401,11 @@ static void draw_tabs(void)
 		if (badge[i]) {
 			char b[8];
 			snprintf(b, sizeof(b), "%d", badge[i] > 99 ? 99 : badge[i]);
-			int bw = d_textw(&f24, b) + 16;
-			d_round(cx + 12, y + 4, bw < 32 ? 32 : bw, 32, 16, th_night ? th.warn : RGB(255, 200, 40));
-			d_text_c(&f24, cx + 12 + (bw < 32 ? 16 : bw / 2), y + 4, b, RGB(20, 20, 20));
+			int bw = d_textw(&f24, b) + 16, bx = cx + 12, edge = (side ? x0 + UI_RAIL : LCD_W) - 8;
+			bw = bw < 32 ? 32 : bw;
+			bx = bx + bw > edge ? edge - bw : bx;		// (the last tab's is whole too)
+			d_round(bx, y + 4, bw, 32, 16, th_night ? th.warn : RGB(255, 200, 40));
+			d_text_c(&f24, bx + bw / 2, y + 4, b, RGB(20, 20, 20));
 		}
 		ui_zone(OWN_TAB, i, x, y, w, tall, 0);
 		if (side)

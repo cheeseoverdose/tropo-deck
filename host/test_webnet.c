@@ -553,16 +553,51 @@ static void files(const char *dir)
 		OK(access(p, F_OK) != 0 && access(q, F_OK) != 0, "%s: something is left of it", bad[i].url);
 	}
 	webnet_save_stop();
-	OK(webnet_save("https://good.test/slow", "", p, "x"), "begun");
-	usleep(250000);
-	webnet_save_stop();
-	usleep(400000);
-	webnet_saving(&s);
-	OK(s.state == SAVE_NONE && access(p, F_OK) != 0 && access(q, F_OK) != 0, "stopped");
-	OK(webnet_save("https://good.test/hello", "", "/nowhere/at/all", "x"), "begun");
+	// one that comes for somebody else (webtask_lend): the browser is closed meanwhile, which ends what its page asked for and not that, and is opened again
+	const web_ask_t a = { .url = "https://good.test/hang", .head = "", .what = WEB_FOR_PAGE };
+	web_got_t w;
+	const int page = webnet_ask(&a);
+	OK(page && webnet_save("http://good.test:8080/big?n=900000", "", p, "a file.bin"), "begun beside a page");
+	webnet_leave();
+	OK(webnet_got(page, &w) == WEB_FAILED, "the page is still waited for");
+	webnet_start("Mozilla/5.0 (test)");
 	s = saved();
-	OK(s.state == SAVE_BROKE, "nowhere to put it: %s", s.why);
+	OK(s.state == SAVE_DONE && !stat(p, &st) && st.st_size == 900000, "with the browser closed on the way: %d, %s, %ld", s.state, s.why, (long)st.st_size);
 	webnet_save_stop();
+	// stopped in the middle, while it waits for more: what there was of that name stays, and nothing else of it is left. By the browser's
+	// closing (0), or by hand (1), after which it is asked for once more at once, and comes whole
+	for (int how = 0; how < 2; how++) {
+		const uint32_t t0 = hw_ms();
+		OK(webnet_save("https://good.test/stuck", "", p, "x"), "begun");
+		do {
+			usleep(1000);
+			webnet_saving(&s);
+		} while (s.have < 5000 && hw_ms() - t0 < 10000);
+		OK(s.state == SAVE_GOING && s.have == 5000 && s.all == 90000 && !access(q, F_OK), "on its way: %d, %u of %u", s.state, s.have, s.all);
+		if (how) {
+			webnet_save_stop();
+			OK(webnet_save("http://good.test:8080/big?n=600000", "", p, "x"), "begun again at once");
+			s = saved();
+			OK(s.state == SAVE_DONE && s.have == 600000, "again: %d, %u, %s", s.state, s.have, s.why);
+			usleep(300000);
+		} else {
+			webnet_stop();
+			webnet_saving(&s);
+			OK(s.state == SAVE_BROKE && strstr(s.why, "closed"), "all of it ended: %d, %s", s.state, s.why);
+			for (int i = 0; i < 100 && !access(q, F_OK); i++)
+				usleep(20000);
+		}
+		const bool there = !stat(p, &st);
+		OK(there && st.st_size == (how ? 600000 : 900000) && access(q, F_OK) != 0, "what there is of it: %d, %ld, %d", there, (long)st.st_size, access(q, F_OK));
+		again();
+	}
+	// ... before it has even begun
+	OK(webnet_save("https://good.test/stuck", "", p, "x"), "begun");
+	webnet_save_stop();
+	usleep(300000);
+	OK(!stat(p, &st) && st.st_size == 600000 && access(q, F_OK) != 0, "stopped at once");
+	again();
+	unlink(p);
 }
 
 int main(int argc, char **argv)

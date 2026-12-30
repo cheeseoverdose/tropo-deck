@@ -36,6 +36,23 @@ static void wake(void)
 		waker();
 }
 
+// ---- Memory: a picture whole takes up to 3 MB in one piece ------------------------------------------------------------
+static bool (*give)(void);
+void photo_short(bool (*g)(void)) { give = g; }
+#ifndef ESP_PLATFORM
+size_t photo_try_room;			// for the tests: there is no larger piece than this (0: there is)
+#endif
+static void *piece(size_t n)
+{
+#ifndef ESP_PLATFORM
+	void *p = photo_try_room && n > photo_try_room ? NULL : malloc(n);
+	return p || !give || !give() || (photo_try_room && n > photo_try_room) ? p : malloc(n);
+#else
+	void *p = malloc(n);
+	return p || !give || !give() ? p : malloc(n);
+#endif
+}
+
 // ---- Files ---------------------------------------------------------------------------------------------------------
 static const char *root(void) { return hw_sd_ok() ? hw_sd_root() : hw_flash_root(); }
 
@@ -822,6 +839,9 @@ static void thumbs_again(void)			// (locked) those that couldn't be made: anothe
 			thumb_drop(&thumbs[i]);
 }
 
+// The picture in f, drawn n times over. (What can't be for want of memory is tried once more, when somebody gave some back)
+static bool drawn(part_t *f, const pic_to_t *to, int n) { return pic_draw(part_read, f, to, n) || (give && give() && pic_draw(part_read, f, to, n)); }
+
 // The picture in f, or the small copy in it when that is enough, w x h of it (after its turn) into px or rgb
 static bool draw_from(part_t *f, const pic_info_t *i, const pic_to_t *to, bool small_ok)
 {
@@ -835,7 +855,7 @@ static bool draw_from(part_t *f, const pic_info_t *i, const pic_to_t *to, bool s
 		    pic_draw(part_read, &s, to, 1))
 			return true;
 	}
-	return pic_draw(part_read, f, to, 1);
+	return drawn(f, to, 1);
 }
 
 static bool info_of(const photo_id_t *id, part_t *f, pic_info_t *i)
@@ -883,7 +903,7 @@ static uint16_t *thumb_make(const thumb_t *t, int *w, int *h)
 		else
 			pic_fit(i.w, i.h, i.turn, t->bw, t->bh, true, w, h);
 		if (*w <= PIC_SIDE_MAX && *h <= PIC_SIDE_MAX)
-			px = malloc((size_t)*w * (size_t)*h * sizeof(uint16_t));
+			px = piece((size_t)*w * (size_t)*h * sizeof(uint16_t));
 		const pic_to_t to = { .w = *w, .h = *h, .turn = i.turn, .px = px, .stride = *w };
 		if (px && !draw_from(&f, &i, &to, true)) {
 			free(px);
@@ -1015,7 +1035,7 @@ static bool make_view(void)
 	if (open && info_of(&id, &f, &i)) {
 		turn = (uint8_t)((turn + i.turn) & 3);
 		pic_fit(i.w, i.h, turn, bw, bh, true, &w, &h);
-		px = malloc((size_t)w * (size_t)h * sizeof(uint16_t));
+		px = piece((size_t)w * (size_t)h * sizeof(uint16_t));
 		const pic_to_t to = { .w = w, .h = h, .turn = turn, .px = px, .stride = w };
 		bool ok = false;
 		if (px && step == 0 && i.thumb_n && i.thumb_at + i.thumb_n <= f.n) {
@@ -1023,7 +1043,7 @@ static bool make_view(void)
 			ok = rough = pic_draw(part_read, &s, &to, 1);
 		}
 		if (px && !ok)
-			ok = pic_draw(part_read, &f, &to, 1);
+			ok = drawn(&f, &to, 1);
 		if (!ok) {
 			free(px);
 			px = NULL;
@@ -1120,12 +1140,12 @@ static bool make_packs(void)
 		pic_fit(i.w, i.h, i.turn, tall ? sizes[k].h : sizes[k].w, tall ? sizes[k].w : sizes[k].h, false, &t->w, &t->h);
 		if (n && t->w == to[n - 1].w && t->h == to[n - 1].h)
 			continue;	// it was no bigger than that to begin with
-		t->rgb = malloc((size_t)t->w * (size_t)t->h * 3);
+		t->rgb = piece((size_t)t->w * (size_t)t->h * 3);
 		if (!t->rgb)
 			continue;
 		q[n++] = sizes[k].q;
 	}
-	ok = ok && n && pic_draw(part_read, &f, to, n);
+	ok = ok && n && drawn(&f, to, n);
 	char name[INBOX_NAME + 1];
 	if (id.came || !S.call[0])
 		snprintf(name, sizeof(name), "%s", id.name);
@@ -1310,9 +1330,9 @@ uint8_t *photo_fit(const photo_id_t *id, uint32_t most, int widest, bool place, 
 		}
 		int bw, bh;
 		pic_fit(i.w, i.h, i.turn, widest, 2 * widest, false, &bw, &bh);
-		big = malloc((size_t)bw * (size_t)bh * 3);
+		big = piece((size_t)bw * (size_t)bh * 3);
 		const pic_to_t to = { .w = bw, .h = bh, .turn = i.turn, .rgb = big };
-		if (big && pic_draw(part_read, &f, &to, 1)) {
+		if (big && drawn(&f, &to, 1)) {
 			i.turn = 0;		// (it has been turned)
 			size_t marked = place && (i.year || i.pos || i.who[0]) ? pic_mark(&i, true, NULL, 0, mark, sizeof(mark)) : 0;
 			const size_t head = 10;	// what a JPEG has before it: the segment's kind and length, "Exif\0\0"
@@ -1337,10 +1357,10 @@ uint8_t *photo_jpeg(const photo_id_t *id, uint32_t most, int side, size_t *n, in
 		return NULL;
 	if (info_of(id, &f, &i)) {
 		pic_fit(i.w, i.h, i.turn, side, side, false, w, h);
-		rgb = malloc((size_t)*w * (size_t)*h * 3);
+		rgb = piece((size_t)*w * (size_t)*h * 3);
 		const pic_to_t to = { .w = *w, .h = *h, .turn = i.turn, .rgb = rgb };
 		mem_pic_t m = { rgb, *w };
-		const bool ok = rgb && pic_draw(part_read, &f, &to, 1);
+		const bool ok = rgb && drawn(&f, &to, 1);
 		for (size_t q = 0; ok && !out && q < sizeof(quality); q++)
 			jpg_encode_mem((jpg_enc_t){ .w = *w, .h = *h, .quality = quality[q], .tight = true, .rows = mem_rows, .ctx = &m }, most, &out, n);
 	}
@@ -1402,10 +1422,10 @@ static bool make_tv(void)
 	if (open && info_of(&id, &f, &i)) {
 		cover(i.w, i.h, i.turn, bw, bh, &w, &h);
 		if (w <= PIC_SIDE_MAX && h <= PIC_SIDE_MAX)
-			big = malloc((size_t)w * (size_t)h * 3);
-		rgb = malloc((size_t)bw * (size_t)bh * 3);
+			big = piece((size_t)w * (size_t)h * 3);
+		rgb = piece((size_t)bw * (size_t)bh * 3);
 		const pic_to_t to = { .w = w, .h = h, .turn = i.turn, .rgb = big };
-		if (big && rgb && pic_draw(part_read, &f, &to, 1)) {
+		if (big && rgb && drawn(&f, &to, 1)) {
 			for (int y = 0; y < bh; y++)
 				memcpy(rgb + (size_t)y * (size_t)bw * 3, big + ((size_t)((h - bh) / 2 + y) * (size_t)w + (size_t)((w - bw) / 2)) * 3,
 				       (size_t)bw * 3);

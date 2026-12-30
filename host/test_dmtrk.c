@@ -491,6 +491,19 @@ static void test_damage(void)
 		should_be_the_radios();
 		CHECK(same(true) && trk_state() == TRKS_OPEN);
 	}
+	// two of its points in each other's place: they come in the order of their times all the same
+	{
+		uint8_t two[2][16];
+		snprintf(cmd, sizeof(cmd), "%s/20261227.trk", folder);
+		on();
+		FILE *f = fopen(cmd, "r+b");
+		CHECK(f && !fseek(f, 160, SEEK_SET) && fread(two[0], 1, 16, f) == 16 && !fseek(f, 320, SEEK_SET) && fread(two[1], 1, 16, f) == 16);
+		CHECK(!fseek(f, 160, SEEK_SET) && fwrite(two[1], 1, 16, f) == 16 && !fseek(f, 320, SEEK_SET) && fwrite(two[0], 1, 16, f) == 16 && !fclose(f));
+		snprintf(cmd, sizeof(cmd), "rm %s/days.bin", folder);
+		CHECK(!system(cmd));
+		run(14000);
+		CHECK(same(true));
+	}
 	// a point in the middle of the file with a byte of it wrong: the rest is read
 	snprintf(cmd, sizeof(cmd), "printf Z | dd of=%s/20261227.trk bs=1 seek=323 conv=notrunc 2>/dev/null; rm %s/days.bin", folder, folder);
 	on();

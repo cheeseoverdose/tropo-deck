@@ -113,6 +113,7 @@ def serve(s, https):
             elif path == "/drop": return
             elif path == "/once": say(b"once"); return          # (it doesn't say that it will hang up)
             elif path == "/hang": time.sleep(20); return
+            elif path == "/stuck": s.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 90000\r\n\r\n" + pattern(5000)); time.sleep(20); return
             elif path == "/junk": s.sendall(b"220 mail.test ESMTP\r\n"); return
             elif path == "/to": say(b"moved" * int(Q.get("n", 1)), 302, f"Location: {Q['u']}\r\n")
             elif path == "/strict": say(b"ok", 200, "Strict-Transport-Security: max-age=1000; includeSubDomains\r\n")

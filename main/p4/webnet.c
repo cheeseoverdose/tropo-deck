@@ -120,6 +120,7 @@ static uint32_t orders;
 static _Atomic bool on;			// the browser is up
 static char agent[120];
 static web_save_t saving;
+static int saving_id;			// the job that fetches it
 
 // ---- What is known of a site, by its name's mark: kept while the browser is up ---------------------------------------
 enum {
@@ -483,9 +484,12 @@ static bool goes(const conn_t *c, const job_t *j)
 static job_t *pick(conn_t *c)		// (locked) what there is to do for it: the one asked for first, but one for the site it is at before that
 {
 	job_t *best = NULL, *here = NULL;
+	bool file = false;			// one is on its way: another waits until that is over, stopped or not (it may have the same name)
+	for (int i = 0; i < JOBS; i++)
+		file |= jobs[i].st == J_RUNS && jobs[i].path;
 	for (int i = 0; i < JOBS; i++) {
 		job_t *const j = &jobs[i];
-		if (j->st != J_WAITS)
+		if (j->st != J_WAITS || (j->path && file))
 			continue;
 		if (!best || (int32_t)(j->order - best->order) < 0)
 			best = j;
@@ -653,6 +657,7 @@ static bool put(job_t *j, const uint8_t *b, size_t n)	// some of what it is, for
 }
 
 // ---- A file -----------------------------------------------------------------------------------------------------------
+static bool its(const job_t *j) { return saving.state == SAVE_GOING && j->id == saving_id; }	// (locked) it is still wanted
 static void save_over(job_t *j, const char *why)
 {
 	char part[300];
@@ -660,6 +665,10 @@ static void save_over(job_t *j, const char *why)
 		close(j->fd);
 	j->fd = -1;
 	snprintf(part, sizeof(part), "%s.part", j->path);
+	LOCK();
+	if (!its(j))			// (stopped as it was waited for, there is no other word of that: it isn't whole, and what there was stays)
+		why = "stopped";
+	UNLOCK();
 	if (!why) {
 		(void)unlink(j->path);		// (a FAT card renames onto nothing that is there)
 		if (rename(part, j->path) != 0)
@@ -668,7 +677,7 @@ static void save_over(job_t *j, const char *why)
 	if (why)
 		(void)unlink(part);
 	LOCK();
-	if (saving.state == SAVE_GOING) {
+	if (its(j)) {
 		saving.state = why ? SAVE_BROKE : SAVE_DONE;
 		snprintf(saving.why, sizeof(saving.why), "%s", why ? why : "");
 	}
@@ -717,8 +726,10 @@ static int save_begin(job_t *j, const httpc_t *h)
 		return save_over(j, "It can't be written there."), -1;
 	v = httpc_header(h, "Content-Length");
 	LOCK();
-	saving.have = 0;
-	saving.all = v ? (uint32_t)strtoul(v, NULL, 10) : 0;
+	if (its(j)) {
+		saving.have = 0;
+		saving.all = v ? (uint32_t)strtoul(v, NULL, 10) : 0;
+	}
 	UNLOCK();
 	return 1;
 }
@@ -729,8 +740,9 @@ static bool save_more(job_t *j, const uint8_t *b, size_t n)
 		return false;
 	}
 	LOCK();
-	saving.have += (uint32_t)n;
-	const bool stopped = saving.state != SAVE_GOING;
+	const bool stopped = !its(j);
+	if (!stopped)
+		saving.have += (uint32_t)n;
 	UNLOCK();
 	if (stopped)
 		save_over(j, "stopped");
@@ -919,7 +931,7 @@ void webnet_start(const char *who)
 	memset(known, 0, sizeof(known));
 	shown_host = hand_host = 0;
 	for (int i = 0; i < JOBS; i++)
-		if (jobs[i].st != J_RUNS)
+		if (jobs[i].st != J_RUNS && !jobs[i].path)	// (a file for somebody else may be waiting for its turn)
 			job_free(&jobs[i]);
 	on = true;
 	UNLOCK();
@@ -932,18 +944,21 @@ void webnet_start(const char *who)
 	}
 }
 
-void webnet_stop(void)
+// What the pages asked for isn't wanted any more. all: nor is a file that is on its way, and nothing goes on
+static void let_go(bool all)
 {
 	if (!locks())
 		return;
 	LOCK();
-	on = false;
+	on = on && !all;
 	for (int i = 0; i < JOBS; i++)
-		if (jobs[i].st == J_RUNS)
+		if (jobs[i].path && !all)
+			continue;
+		else if (jobs[i].st == J_RUNS)
 			jobs[i].dropped = true;
 		else
 			job_free(&jobs[i]);
-	if (saving.state == SAVE_GOING) {
+	if (all && saving.state == SAVE_GOING) {
 		saving.state = SAVE_BROKE;
 		snprintf(saving.why, sizeof(saving.why), "The browser was closed.");
 	}
@@ -951,6 +966,8 @@ void webnet_stop(void)
 	UNLOCK();
 	ring();
 }
+void webnet_stop(void) { let_go(true); }
+void webnet_leave(void) { let_go(false); }
 
 static uint64_t host_mark(const char *url)
 {
@@ -1023,6 +1040,7 @@ bool webnet_save(const char *url, const char *head, const char *path, const char
 			memset(&saving, 0, sizeof(saving));
 			snprintf(saving.name, sizeof(saving.name), "%s", name);
 			saving.state = SAVE_GOING;
+			saving_id = j->id;
 			j->st = J_WAITS;
 		} else {
 			job_free(j);
@@ -1049,5 +1067,11 @@ void webnet_save_stop(void)
 		return;
 	LOCK();
 	saving.state = SAVE_NONE;
+	for (int i = 0; i < JOBS; i++)
+		if (jobs[i].path && jobs[i].st == J_RUNS)
+			jobs[i].dropped = true;		// (its task looks up from whatever it waits for, and takes away what has come)
+		else if (jobs[i].path && jobs[i].st == J_WAITS)
+			job_free(&jobs[i]);
 	UNLOCK();
+	ring();
 }

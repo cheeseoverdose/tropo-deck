@@ -4,6 +4,7 @@
 #include "webload.h"
 #include "webnet.h"
 #include "wifi.h"
+#include "deep.h"
 #include "p4app.h"
 #include <setjmp.h>
 #include <stdatomic.h>
@@ -482,6 +483,7 @@ static web_setup_t setup;
 static bool shaped;			// the engine goes by the shape there is now
 static bool stopping;			// it is being taken out of what it is at
 static bool forgetting;			// all that sites keep here is to go
+static const void *lent;		// the web's part is fetching something for this other one (locked)
 
 static void setup_now(void)		// (locked)
 {
@@ -495,7 +497,7 @@ static void put_away(void)
 {
 	E = NULL;
 	webload_net(NULL);
-	webnet_stop();
+	webnet_leave();
 	webunload();
 	LOCK();
 	free(room);
@@ -529,6 +531,8 @@ static void over(uint8_t state, const char *why)	// it is closed, or couldn't be
 	snprintf(V.why, sizeof(V.why), "%s", why);
 	if (state == WT_FELL)
 		wanted = false;
+	if (!lent)				// (a file for the DM-32's app comes all the same)
+		webnet_stop();
 	UNLOCK();
 	changed();
 }
@@ -556,7 +560,7 @@ static bool begin(void)
 	room_n = (room_n > ROOM_MOST ? ROOM_MOST : room_n) & ~(size_t)4095;
 	room = p && room_n >= ROOM_LEAST ? BIG(room_n) : NULL;
 	if (ok && !room) {
-		snprintf(why, sizeof(why), "There isn't enough memory free. Close the camera, or the map in 3D.");
+		snprintf(why, sizeof(why), "There isn't enough memory free just now. Try again in a moment.");
 		ok = false;
 	}
 	LOCK();
@@ -652,8 +656,18 @@ static uint32_t turn(void)		// how long it may be left alone after it, ms
 		sx = sy = -1;
 		if (forgetting)
 			forget();
-		if (!on)
+		static uint32_t since;		// it waits from then on
+		if (!on) {
+			since = 0;
 			return 1000;
+		}
+		// The map in 3D has most of what the engine wants, and gives it back as the browser is opened (webscr.c), but not at once
+		const int deep = deep_state();
+		if (!since)
+			since = ms_mark(hw_ms());
+		if ((deep == DEEP_ON || deep == DEEP_OPENING) && hw_ms() - since < 10000u)
+			return 30;
+		since = 0;
 		at_since = ms_mark(hw_ms());
 		(void)begin();
 		at_since = 0;
@@ -752,7 +766,7 @@ static void task_up(void)
 		task = NULL;
 		wanted = false;
 		V.state = WT_FELL;
-		snprintf(V.why, sizeof(V.why), "There isn't enough memory free. Close the camera, or the map in 3D.");
+		snprintf(V.why, sizeof(V.why), "There isn't enough memory free just now. Try again in a moment.");
 	}
 	UNLOCK();
 }
@@ -761,6 +775,7 @@ static void lock_up(void)
 	if (!mx)
 		mx = xSemaphoreCreateMutex();
 }
+static bool task_there(void) { return mx != NULL; }
 #else
 void webtask_work(void)
 {
@@ -768,6 +783,7 @@ void webtask_work(void)
 }
 static void task_up(void) {}
 static void lock_up(void) {}
+static bool task_there(void) { return true; }
 #endif
 
 // ---- For the screens ------------------------------------------------------------------------------------------------------
@@ -813,9 +829,29 @@ void webtask_rest(bool on)
 	resting = on;
 	WAKE();
 }
+// From any task: it is closed, and its memory given back, unless it is being looked at. False: it wasn't open, or is up
+bool webtask_give(void)
+{
+	if (!task_there())
+		return false;
+	LOCK();
+	const bool go = wanted && resting;
+	if (go)
+		wanted = false;
+	UNLOCK();
+	if (go)
+		WAKE();
+	return go;
+}
+bool webtask_off(void)
+{
+	LOCK();
+	const bool off = V.state == WT_OFF || V.state == WT_FELL;
+	UNLOCK();
+	return off;
+}
 uint32_t webtask_serial(void) { return serial; }
 uint32_t webtask_painted(void) { return painted; }
-static const void *lent;			// (the screens' task alone)
 bool webtask_lent(void) { return lent != NULL; }
 bool webtask_lend(const void *to, bool on)
 {
@@ -827,9 +863,9 @@ bool webtask_lend(const void *to, bool on)
 		if (s.state == SAVE_GOING)
 			return false;
 	}
-	lent = on ? to : NULL;
 	lock_up();
 	LOCK();
+	lent = on ? to : NULL;
 	const bool its_own = wanted || V.state == WT_UP || V.state == WT_OPENING;
 	UNLOCK();
 	if (its_own)

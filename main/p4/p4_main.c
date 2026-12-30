@@ -169,7 +169,7 @@ void app_main(void)
 		app_set_time_rough(t);
 	tnb_glue_init();
 	navigate_set_lock(app_lock, app_unlock);
-	navigate_init(hw_ms());
+	app_navigate_init();
 	weather_set_lock(app_lock, app_unlock);
 	weather_init();
 	app_wx_sources();
@@ -195,6 +195,7 @@ void app_main(void)
 	tc_wake(tiles_wake);
 	xTaskCreatePinnedToCore(tiles_task, "tiles", 20480, NULL, 3, &tiles_task_h, 1);
 	photo_start(photo_wake);
+	photo_short(web_make_room);
 	xTaskCreatePinnedToCore(photo_task, "photos", 10240, NULL, 2, &photo_task_h, 1);
 	chat_boot();			// Tropo Chat: its board is there at once, the network when there is one
 	ui_sleep_after(p4_sleep_s());

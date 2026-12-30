@@ -46,9 +46,6 @@ void p4_sd_init(void);
 // The SDMMC host has the card's slot and the C6's: only one task at a time turns either on or off (hw_p4_c6.c)
 void p4_sdmmc_lock(void);
 void p4_sdmmc_unlock(void);
-// A way of saving that is being tried (p4.h, SAVE_*): it begins; what could go wrong with it hasn't; it is over, and well
-enum { TRY_ON, TRY_FINE, TRY_OFF };
-void p4_try(int what, int how);
 
 // Each says whether its part answered
 bool p4_lcd_init(void);

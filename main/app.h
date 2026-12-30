@@ -55,6 +55,7 @@ void settings_save(void);
 void app_mycall(char out[TL_CALL_LEN]);	// "ZL1ABC-7", or "" when not set
 bool app_bench(void);			// a board for another band, tuned to 70 cm: low power only
 uint8_t app_wx_mode(void);		// S.aprs_wx as weather_set_sources takes it
+void app_navigate_init(void);		// where you've been, waypoints and courses, and where the stations heard have been
 void app_wx_sources(void);		// the weather module's sources: the Kestrel DROP when it is on, APRS as set
 bool app_send_wx(void);			// the instrument's weather goes in this radio's position beacons (kestrel.h)
 

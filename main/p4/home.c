@@ -184,6 +184,21 @@ bool fmt_send(char *b, size_t n, int job, const char *to, int *pct, bool *going,
 	return true;
 }
 
+void p4_beacon(void)
+{
+	nav_view_t v;
+	if (!S.call[0])
+		ui_toast("Set your callsign first");
+	else if (!p4_radio_on() || !R.present)
+		ui_toast("%s", p4_radio_off());
+	else if (!here(&v))
+		ui_toast("Needs a GPS fix");
+	else {
+		aprs_beacon_now();
+		ui_toast("Position on its way");
+	}
+}
+
 // ---- The compass --------------------------------------------------------------------------------------------------
 static uint32_t cmp_want_ms, cmp_seen_ms;
 static bool way_wanted;			// which way up the radio is held has to be known (held_poll)
@@ -278,7 +293,7 @@ void app_status_bar(void)
 		}
 		x += 54;
 	}
-	if (dm32_app_linked()) {	// the DM-32's link is on: the handheld, bright once the radio answers
+	if (dm32_app_cable()) {		// the DM-32's cable is in: the handheld, bright once the radio answers
 		d_icon(IC_HANDHELD, 32, x + 6, y, dm32_app_ready() ? th.barfg : th.bardim);
 		x += 54;
 	}
@@ -574,20 +589,7 @@ static void home_tap(scr_t *s, int id, int arg)
 		break;
 	}
 	case H_RSEND:
-	case H_SEND: {
-		nav_view_t v;
-		if (!S.call[0])
-			ui_toast("Set your callsign first");
-		else if (!p4_radio_on() || !R.present)
-			ui_toast("%s", p4_radio_off());
-		else if (!here(&v))
-			ui_toast("Needs a GPS fix");
-		else {
-			aprs_beacon_now();
-			ui_toast("Position on its way");
-		}
-		break;
-	}
+	case H_SEND: p4_beacon(); break;
 	case H_APP:
 		switch (arg) {
 		case A_VOICE: scr_voice_open(); break;
@@ -722,7 +724,7 @@ static void kb_poll(void)
 		return;
 	if (hw_ms() - news_ms > 250u) {
 		news_ms = hw_ms();
-		news = msg_unread() + dm32_unread() + chat_unread() > 0;
+		news = msg_unread() + (dm32_shows() ? dm32_unread() : 0) + chat_unread() > 0;
 	}
 	// The keys are lit for half a minute after the last of them, or a touch. At night a glimmer: they are white
 	int l = ui_asleep() || ui_idle_ms() > 30000u ? 0 : kb_light_set();

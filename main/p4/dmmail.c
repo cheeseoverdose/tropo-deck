@@ -1786,7 +1786,7 @@ void mail_behind(void)
 		}
 	}
 	static uint32_t draft_try;
-	if (D.serial != draft_kept && !mail_draft_busy() && hw_ms() - draft_ms > SETTLE_MS && (int32_t)(hw_ms() - draft_try) >= 0) {
+	if (D.serial != draft_kept && !mail_draft_busy() && hw_ms() - draft_ms > SETTLE_MS && !ms_ahead(hw_ms(), draft_try)) {
 		draft_try = hw_ms() + 20000u;
 		draft_due = true;
 		photo_poke();

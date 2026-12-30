@@ -33,9 +33,12 @@ void p4_power_init(void)
 	esp_reset_reason_t r = esp_reset_reason();
 	bool crash = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT ||
 		r == ESP_RST_CPU_LOCKUP;
+	// (told to start again: by a tablet or a computer that has just written it, or opens the cable, or by itself)
+	const bool told = r == ESP_RST_USB || r == ESP_RST_JTAG || r == ESP_RST_SW;
 	bool said = st.going != 0;
 	uint32_t in = crash && keep.magic == KEEP_MAGIC ? keep.in : 0;
-	st.bad |= st.going;			// one of its first times, and it never came back from it
+	if (!told)
+		st.bad |= st.going;		// one of its first times, and it never came back from it
 	st.going = 0;
 	for (int i = 0; i < SAVE_N; i++)
 		if (in >> i & 1) {
@@ -62,7 +65,7 @@ void hw_save_again(int what)
 	save();
 }
 
-void p4_try(int what, int how)
+void hw_save_try(int what, int how)
 {
 	uint8_t bit = (uint8_t)(1u << what);
 	if (how == TRY_ON) {
@@ -96,12 +99,12 @@ void hw_slow(bool on)
 	static uint32_t since;
 	if (on && is && !fine && hw_ms() - since > 5000u) {	// it has gone on like that for a while: it works
 		fine = true;
-		p4_try(SAVE_SLOW, TRY_FINE);
+		hw_save_try(SAVE_SLOW, TRY_FINE);
 	}
 	if (on == is || (on && !hw_save_ok(SAVE_SLOW)))
 		return;
 	if (on)
-		p4_try(SAVE_SLOW, TRY_ON);
+		hw_save_try(SAVE_SLOW, TRY_ON);
 	const esp_pm_config_t c = { .max_freq_mhz = FULL_MHZ, .min_freq_mhz = on ? REST_MHZ : FULL_MHZ,
 				    .light_sleep_enable = false };
 	esp_err_t e = esp_pm_configure(&c);
@@ -111,7 +114,7 @@ void hw_slow(bool on)
 	fine = false;
 	since = hw_ms();
 	if (!on)
-		p4_try(SAVE_SLOW, TRY_OFF);
+		hw_save_try(SAVE_SLOW, TRY_OFF);
 }
 
 void hw_busy(bool on)

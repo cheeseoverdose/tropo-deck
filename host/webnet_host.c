@@ -138,13 +138,17 @@ static void job_end(job_t *j)
 	memset(j, 0, sizeof(*j));
 }
 static void save_cut(void);
+void webnet_leave(void)
+{
+	for (int i = 0; i < 12; i++)
+		job_end(&jobs[i]);
+	sim_web_excused = sim_web_near = by_hand_near = false;
+}
 void webnet_stop(void)
 {
 	on = false;
 	save_cut();
-	for (int i = 0; i < 12; i++)
-		job_end(&jobs[i]);
-	sim_web_excused = sim_web_near = by_hand_near = false;
+	webnet_leave();
 }
 int webnet_ask(const web_ask_t *a)
 {

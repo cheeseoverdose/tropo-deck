@@ -181,6 +181,17 @@ const char *calling_short(uint8_t level)
 	return n[calling_index(level)];
 }
 
+void app_navigate_init(void)
+{
+	nav_view_t v;
+	navigate_init(hw_ms());
+	navigate_view(&v);
+	if (!v.set.aprs) {		// (Tropo keeps no stations' positions until it is told to: the maps here draw them)
+		v.set.aprs = true;
+		navigate_set_settings(&v.set);
+	}
+}
+
 void app_wx_sources(void)
 {
 #if KD_SUPREME

@@ -12,6 +12,7 @@
 
 void webnet_start(const char *agent);	// what it calls itself to the sites
 void webnet_stop(void);			// everything is dropped and hung up. Its tasks stay, with nothing to do
+void webnet_leave(void);		// ... but for a file that is being saved: that goes on until webnet_stop
 int webnet_ask(const web_ask_t *a);
 int webnet_got(int id, web_got_t *g);
 void webnet_drop(int id);

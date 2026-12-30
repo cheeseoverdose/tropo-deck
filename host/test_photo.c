@@ -280,6 +280,24 @@ static void test_broken(void)
 		(void)pic_mark_find(mem_read, &c, &at, &mn);
 	}
 	CHECK(read > 1000 && drawn > 500);
+	// entries of no kind that there is: passed over, whatever is in them. (The names in it stay where they are, as do the other entries' values)
+	{
+		int turns = 0;
+		for (size_t at = 0; at + 12 < n && at < 700; at++)
+			for (int way = 0; way < 2; way++)
+				if (f[at + (size_t)way] == 0x12 && f[at + 1 - (size_t)way] == 0x01 && f[at + 2 + (size_t)way] == 3) {	// the orientation, a short
+					mem_t c = { g, n };
+					pic_info_t i;
+					memcpy(g, f, n);
+					g[at + 2 + (size_t)way] = 0;		// (no kind at all)
+					CHECK(pic_info(mem_read, &c, &i) && i.turn == 0 && i.w == 160 && !strcmp(i.who, about.who));
+					g[at + 2 + (size_t)way] = 3;
+					memset(g + at + 4, 0xFF, 4);		// (more of them than can be)
+					CHECK(pic_info(mem_read, &c, &i) && i.turn == 0 && i.w == 160);
+					turns++;
+				}
+		CHECK(turns == 1);
+	}
 	free(f);
 	free(g);
 	free(th);
@@ -540,6 +558,11 @@ static int files_in(const char *dir)
 	}
 	return n;
 }
+
+extern size_t photo_try_room;		// no piece of memory larger than that is to be had
+static int gave;
+static bool gives(void) { gave++; photo_try_room = 0; return true; }		// somebody gives some back
+static bool gives_none(void) { gave++; return false; }
 
 static const char *out;			// where what the phone app gets of them is kept, for test_page.js
 static void test_store(void)
@@ -845,6 +868,50 @@ static void test_store(void)
 	photo_view(NULL, 0, 0, 0);
 	photo_packs_done();
 	(void)photo_tv(NULL, 0, 0, "");
+
+	// one that couldn't be read, that once, isn't given up for good: it is looked into again as the photos are listed again, and shown
+	snprintf(path2, sizeof(path2), "%s/photos/20261224-000004.jpg", sd);
+	f = fopen(path2, "wb");
+	for (size_t i = 0; f && i < n; i++)
+		fputc(0, f);
+	CHECK(f && fclose(f) == 0);
+	photo_look();
+	work();
+	photo_id_t once = { false, "20261224-000004.jpg" };
+	CHECK(photo_get(photo_find(&once), &p) && p.known && !p.ok);
+	copy_file(path, path2, 0);
+	photo_look();
+	work();
+	CHECK(photo_get(photo_find(&once), &p) && p.known && p.ok && p.i.w == CAM_W);
+	CHECK(photo_delete(&once));
+
+	// there isn't the memory for one whole: it is asked for elsewhere, once, and what was wanted is made if some comes of that
+	{
+		size_t bn2 = 0;
+		int bw, bh;
+		uint8_t *b;
+		photo_try_room = 600000;
+		CHECK(!photo_jpeg(&first, 256u * 1024u, 1280, &bn2, &bw, &bh));
+		photo_short(gives_none);
+		CHECK(!photo_jpeg(&first, 256u * 1024u, 1280, &bn2, &bw, &bh) && gave > 0);
+		photo_short(gives);
+		gave = 0;
+		b = photo_jpeg(&first, 256u * 1024u, 1280, &bn2, &bw, &bh);
+		CHECK(b && bw == 1280 && bh == 720 && bn2 > 10000 && gave == 1);
+		free(b);
+		photo_try_room = 300000;
+		photo_view(&first, 540, 960, 0);
+		work();
+		CHECK(photo_view_draw(got, NULL) == PIC_HERE && drew.w == 540 && drew.h == 304 && gave == 2);
+		photo_view(NULL, 0, 0, 0);
+		photo_try_room = 300000;
+		(void)photo_packs(&first, true, k4);
+		work();
+		CHECK(photo_packs(&first, true, k4) == 4 && gave == 3);
+		photo_packs_done();
+		photo_short(NULL);
+		photo_try_room = 0;
+	}
 
 	// for the phone app: the list, and each one's bytes
 	size_t jn = companion_photos_json(js, sizeof(js), 0);

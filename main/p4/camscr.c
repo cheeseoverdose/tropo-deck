@@ -758,7 +758,7 @@ static void photo_as_file(const photo_id_t *id)
 		send_way[n] = (uint8_t)(1 + w);
 		it[n++] = (mitem_t){ IC_HANDHELD, name, to[w], 0 };
 	}
-	if (dm_mail_photo(to[DM_WAYS], sizeof(to[0]))) {
+	if (dm32_shows() && dm_mail_photo(to[DM_WAYS], sizeof(to[0]))) {
 		send_way[n] = 1 + DM_WAYS;
 		it[n++] = (mitem_t){ IC_MAIL, "In an email", to[DM_WAYS], 0 };
 	}

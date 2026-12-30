@@ -285,7 +285,7 @@ static void cw_tick(scr_t *s)
 void scr_cw_open(void)
 {
 	if (!p4_radio_on() || !R.present) {
-		ui_toast("%s", R.present ? p4_radio_off() : "The radio chip wasn't found");
+		ui_toast("%s", p4_radio_off());
 		return;
 	}
 	if (R.wspr_sym || companion_going()) {

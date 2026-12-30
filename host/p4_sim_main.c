@@ -87,9 +87,13 @@ static bool say;			// more is said of what is done
 static int bad, checks;
 #define CHECK(c) do { checks++; if (!(c)) { bad++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
+// What the scenes leave out (p4_rest.h), each called in the scene whose pages it needs
+static void rest_dm32(void), rest_web(void), rest_deep(void), number_in(const char *t);
+
 // ---- Time and fingers ---------------------------------------------------------------------------------------------
 static double slowest;			// the longest any turn of the loop took here, and on what screen
 static char slow_on[40];
+static int aired;			// how many bursts there have been
 static void air(void)			// the radio's own task: what is waiting goes out, and nobody answers
 {
 	static uint32_t sent_ms;	// one is being sent until then
@@ -100,8 +104,10 @@ static void air(void)			// the radio's own task: what is waiting goes out, and n
 		sent_ms = 0;
 		tl_link_tx_done(&LINK, sim_ms);
 	}
-	if (S.radio_on && tl_link_poll(&LINK, sim_ms, &tx) && tx)
+	if (app_radio_on() && !cw_on() && tl_link_poll(&LINK, sim_ms, &tx) && tx) {
 		sent_ms = (sim_ms + LINK.tx_air_ms) | 1u;
+		aired++;
+	}
 }
 
 // The DM-32UV's cable has a task of its own on the radio: here it is stepped when it would have run
@@ -127,9 +133,9 @@ static void cable(void)
 	static uint32_t next, was;
 	FK.ms += was ? sim_ms - was : 12;	// (the radio's clock runs with everybody else's)
 	was = sim_ms;
-	if ((int32_t)(sim_ms - next) > 60)
+	if (!ms_ahead(sim_ms, next) && sim_ms - next > 60)
 		next = sim_ms - 60;
-	for (int i = 0; i < 6 && (int32_t)(sim_ms - next) >= 0; i++) {	// (a request takes the cable some 10 ms)
+	for (int i = 0; i < 6 && !ms_ahead(sim_ms, next); i++) {	// (a request takes the cable some 10 ms)
 		const uint32_t w = dm32_step();
 		next = w > 10 ? sim_ms + w : next + 10;
 	}
@@ -2003,6 +2009,12 @@ static void test_battery(void)
 	S.beacon_min = 10;
 	run(1500);
 	CHECK(!sim_gps_rests);
+	S.radio_on = false;		// (nothing to send it with)
+	run(8000);
+	CHECK(sim_gps_rests);
+	S.radio_on = true;
+	run(1500);
+	CHECK(!sim_gps_rests);
 	S.beacon_min = 0;
 	run(1500);
 	CHECK(sim_gps_rests);
@@ -3765,6 +3777,7 @@ static void test_deep(void)
 	}
 	test_deep_marks();
 	test_deep_keys();
+	rest_deep();
 	// held on its side it is drawn that way, and the other screens upright
 	P4.calibrated = false;
 	sim_pitch = 0;
@@ -3824,6 +3837,22 @@ static void test_deep(void)
 	run(100);
 	press(O_TAB, 1);
 	CHECK(deep_rests(9000));
+	// the browser wants the memory that it has: as that is opened this is closed, and the browser begins only then
+	{
+		web_view_t w = { 0 };
+		bool both = false;
+		ui_app(&app_web);
+		for (int i = 0; i < 300 && w.state != WT_UP; i++) {
+			run(20);
+			webtask_view(&w);
+			both |= w.state == WT_UP && deep_state() != DEEP_OFF;
+		}
+		CHECK(w.state == WT_UP && !both);
+		ui_app(&app_maps);
+		run(100);
+		press(O_TAB, 1);
+		CHECK(deep_rests(9000));
+	}
 	press(1, -1);
 	press(10002, 0);
 	press(10002, 0);
@@ -4403,8 +4432,15 @@ static void test_dm32_sats(void)
 	press(2, -1);
 	press(1, 4);
 	shot("rd_dm32_own_tone");
-	press(O_BACK, -1);
+	press(7, -1);
 	run(200);
+	press(1, -1);
+	run(200);
+	number_in("145.86");
+	press(2, -1);
+	run(200);
+	number_in("436.8");
+	shot("rdb_dm32_own_set");
 	press(O_BACK, -1);
 	press(O_BACK, -1);
 	// the ten: none of them in the radio; loaded, all of them are
@@ -4422,9 +4458,30 @@ static void test_dm32_sats(void)
 	run(3000);
 	dm32_sats(&q);
 	CHECK(q.load == DMSL_DONE && FK.nsat == 7 && q.n == 7);
+	int so = 0;
+	while (so < FK.nsat - 1 && FK.sat[so].norad != 27607)
+		so++;
+	CHECK(FK.sat[so].tone == 744 && FK.sat[so].tx_hz == 145860000 && FK.sat[so].rx_hz == 436800000);
 	drag_at(270, 400, 270, 900, 300);
 	run(1000);
 	shot("rh_dm32_ten_loaded");
+	press(O_BACK, -1);
+	// ... which is asked to have the list's again
+	go_to_sat(sats_of(27607));
+	run(1200);
+	reach(5, -1);
+	run(200);
+	press(4, -1);
+	run(200);
+	press(O_BACK, -1);
+	press(O_BACK, -1);
+	press(12, -1);
+	run(400);
+	reach(1, -1);
+	if (ui_sheet_up())
+		press(O_YES, -1);
+	run(3500);
+	CHECK(FK.nsat == 7 && FK.sat[so].norad == 27607 && FK.sat[so].tone == 670 && FK.sat[so].tx_hz == 145850000 && FK.sat[so].rx_hz == 436795000);
 	press(O_BACK, -1);
 	// the radio is told to follow one, before it is up; and to stop
 	const uint32_t rx = FK.rx_hz, tx = FK.tx_hz;
@@ -5053,7 +5110,7 @@ static void yonder(int ms)		// the P4 and that station, for so long
 			yon_files++;
 			dg_kept(&yon, i, "", (uint32_t)n, 0, 0, NULL);
 		}
-		if ((int32_t)(sim_ms - yon_at) >= 0 && dg_next(&yon, &o)) {
+		if (!ms_ahead(sim_ms, yon_at) && dg_next(&yon, &o)) {
 			dg_handed(&yon, &o.ref, o.n);
 			fake_dg_hear(5300102, o.b, o.n);
 			dg_ended(&yon, &o.ref, DG_DELIVERED, 0);
@@ -5285,6 +5342,19 @@ static void test_dm32_data(void)
 	yonder(12000);
 	CHECK(!strcmp(yon_box.m[yon_box.n - 1].text, "Are you there"));
 	shot("ul_dm32_sent_again");
+	// refused as it is handed over: the radio has just been turned to a repeater's channel
+	const int had = yon_box.n;
+	FD.dg_no = 2;
+	talk_write("Not on this one");
+	yonder(5000);
+	CHECK(yon_box.n == had && !FD.dg_no);
+	shot("ulb_dm32_refused");
+	press(4, -1);
+	run(400);
+	CHECK(ui_sheet_up());
+	shot("ulc_dm32_refused_why");
+	ui_sheet_close();
+	yonder(3000);
 	press(O_BACK, -1);
 	reach(9, 0);
 	run(500);
@@ -5370,6 +5440,14 @@ static void test_dm32_data(void)
 	talk_write("Net at eight");
 	run(6000);
 	shot("va_dm32_link_everyone");
+	{				// refused: the radio's callsign has just been taken out of it
+		const int had = kin_n;
+		FD.lk_no = true;
+		talk_write("Whose is this");
+		run(5000);
+		CHECK(kin_n == had && !FD.lk_no);
+		shot("vab_dm32_link_refused");
+	}
 	press(O_BACK, -1);
 	press(O_BACK, -1);
 	press(1, 0);
@@ -5436,7 +5514,7 @@ static void home_for(int ms)		// the P4 and its home station, for so long
 		run(100);
 		fake_pkt_time();
 		fake_data_time();
-		if ((int32_t)(sim_ms - hm_at) < 0)
+		if (ms_ahead(sim_ms, hm_at))
 			continue;
 		const int n = fh_say(&hm, f);
 		if (!n)
@@ -6663,6 +6741,29 @@ static void test_dm32_topo(void)
 	CHECK(topo_for(60000));
 	run(3000);
 	CHECK(!dm_topo_fetches() && !webtask_lent() && ui_find(30, -1, &x, &y) && !access(p, F_OK) && !sim_web_cut);
+	// the browser was used just before, and is closed while it comes: that is nothing to it
+	{
+		web_view_t w;
+		ui_app(&app_web);
+		run(1500);
+		webtask_view(&w);
+		CHECK(w.state == WT_UP);
+		ui_app(&app_dm32);
+		run(500);
+		if (strcmp(ui_top()->title, "Contour map"))
+			reach_more(13);
+		run(500);
+		remove(p);
+		reach(2, -1);
+		run(60);
+		CHECK(dm_topo_fetches() && webtask_lent());
+		CHECK(web_make_room());
+		webtask_view(&w);
+		CHECK(w.state == WT_OFF && dm_topo_fetches() && webtask_lent() && !web_make_room());
+		CHECK(topo_for(60000));
+		run(3000);
+		CHECK(!dm_topo_fetches() && !webtask_lent() && ui_find(30, -1, &x, &y) && !access(p, F_OK));
+	}
 	// stopped on the way: the one that is there stays
 	sim_web_stands = true;
 	reach(2, -1);
@@ -7936,6 +8037,12 @@ static void test_web(void)
 	run(500);
 	CHECK(ui_app_now() == &app_web && ui_top() == &scr_web && !web_at()[0] && wv.state == WT_UP && ui_find(WB_MARK, 2, &x, &y) && !ui_find(WB_AGAIN, -1, &x, &y));
 	shot("y1_web_start");
+	hold(x, y, 650);
+	run(200);
+	CHECK(ui_sheet_up());
+	shot("y1_web_start_hold");
+	ui_sheet_close();
+	run(200);
 	press(WB_ADDR, -1);
 	run(200);
 	shot("y1_web_address");
@@ -8398,6 +8505,8 @@ static void test_web(void)
 	run(300);
 	CHECK(ui_find(WB_BACK, -1, &x2, &y2));
 
+	rest_web();
+
 	// nothing is to be kept; and all of it forgotten
 	web_menu(WM_SET);
 	reach(9, -1);
@@ -8457,6 +8566,11 @@ static void leave_behind(void)
 			fclose(f);
 		CHECK(access("/tmp/dm32msgs.new", F_OK));
 	}
+	CHECK(msg_send("ZL1ABC-9", "On the way down"));		// (nobody answers it before the P4 is switched off)
+	run(1000);
+	CHECK(radio_parked() && msg_at(0)->tries == 0 && msg_at(0)->next_ms);	// (the DM-32 was there a moment ago)
+	run(31000);
+	CHECK(!radio_parked() && msg_at(0)->tries == 1 && msg_at(0)->next_ms);
 	press(O_APPS, 0);
 	run(300);
 	shot("o1_apps_unread_port_off");
@@ -8693,10 +8807,25 @@ static void test_chat(void)
 	CHECK(!chat_on() && chat_count() == k - 1 && chat_there(t, 8) == 0);
 	shot("chC_chat_off_again");
 	CHECK(access("/tmp/chat.bin", F_OK) == 0);
-	free(jpg);
 	net_mode(NET_WIFI);
 	run(7000);
 	CHECK(net_up());
+	// ---- another card is put in, before anything here has looked for one: the photos that come from then on are kept on that one
+	char there[300], away[320];
+	sd_info_t card;
+	snprintf(there, sizeof(there), "%s/chat", sim_sd);
+	snprintf(away, sizeof(away), "%s/chat-away", sim_sd);
+	sim_sd_in = false;
+	hw_sd_info(&card, false);
+	CHECK(rename(there, away) == 0);
+	sim_sd_in = true;
+	run(300);
+	chat_says(CHAT_TABLET, 0x4444, 0, "Kiri", "And this", jpg, n, w, h);
+	run(300);
+	CHECK(chat_got(0x4444, jpg, (uint32_t)n) && chat_photo_here(0x4444) && access(there, F_OK) == 0);
+	snprintf(away, sizeof(away), "rm -rf '%s' && mv '%s-away' '%s'", there, there, there);
+	CHECK(system(away) == 0);
+	free(jpg);
 	home();
 	apps_open();
 }
@@ -8923,6 +9052,18 @@ static void test_tides(void)
 	run(100);
 	press(1, -1);
 	CHECK(ui_top() == &scr_tide_places && ui_depth() == 3);
+	ui_scroll_to(0);
+	run(100);
+	press(UI_ACT0, -1);
+	run(200);
+	type("port");
+	press_key_done();
+	run(300);
+	CHECK(ui_top() == &scr_tide_places && !ui_find(2, tide_find("Tauranga"), &x, &y) && !ui_find(1, -1, &x, &y));
+	shot("xa_tides_found");
+	press(O_BACK, -1);			// back lets go of what was looked for, and then of the page
+	run(300);
+	CHECK(ui_top() == &scr_tide_places && ui_depth() == 3 && ui_find(1, -1, &x, &y));
 	reach(2, tide_find("Tauranga"));
 	run(200);
 	CHECK(ui_top() == &scr_tides && ui_depth() == 2 && says_next("Tauranga"));
@@ -9484,6 +9625,7 @@ static void test_again(void)
 	apps_start();
 	run(600);
 	CHECK(ui_app_now() == &app_picker && !ui_find(O_BANNER, -1, &x, &y));	// (nothing has just come)
+	CHECK(msg_at(0) && !strcmp(msg_at(0)->text, "On the way down") && msg_at(0)->flags & MSG_FAILED && !msg_at(0)->next_ms);
 	CHECK(tides_say(", Whitianga") || tides_say("Waiting for the time"));	// (no fix yet: whose tides they were last)
 	shot("q0_again_apps");
 	// it was switched off while it put Tropo on the radio, which has waited since: that is said, and it is gone on with
@@ -9516,7 +9658,7 @@ static void test_again(void)
 	CHECK(net_up() && sim_joins == 1 && !strcmp(sim_net_asked, "hamilton2468"));
 	char ana[CHAT_NAME + 1];		// (Tropo Chat's board, whose it is, and that all of it was read)
 	chat_post_t cp;
-	CHECK(chat_count() == 4 && chat_name(ana, sizeof(ana)) && !strcmp(ana, "Ana") && !chat_unread() && chat_get(0, &cp) && !strcmp(cp.text, "Two sugars, thanks"));
+	CHECK(chat_count() == 5 && chat_name(ana, sizeof(ana)) && !strcmp(ana, "Ana") && !chat_unread() && chat_get(0, &cp) && !strcmp(cp.text, "Two sugars, thanks"));
 	int n = dm32_msgs(mm, DM_MSGS_MAX);
 	CHECK(n >= 4 && dm32_unread() == 1 && mm[0].state == DMM_NOT_SENT && !strcmp(mm[0].text, "Back at the hut"));
 	CHECK(mm[1].state == DMM_IN && !mm[1].read && !strcmp(mm[1].text, "Leaving the car park now"));
@@ -9626,6 +9768,7 @@ static void test_again(void)
 	CHECK(!rmdir("/tmp/dm32msgs.new"));
 	run(62000);
 	CHECK(!dm_keep_failed());
+	rest_dm32();
 }
 
 // ---- LilyGO's keyboard board --------------------------------------------------------------------------------------
@@ -10351,8 +10494,12 @@ static void test_keys(void)
 	run(60);
 }
 
+#include "p4_rest.h"
+
 int main(int argc, char **argv)
 {
+	if (getenv("SIM_MS"))
+		sim_ms = (uint32_t)strtoul(getenv("SIM_MS"), NULL, 0);
 	sim_ms_step = 1;		// time goes on while the code runs, as it does on the radio: a clock read twice isn't the same
 	const bool again = argc > 1 && !strcmp(argv[1], "--again");
 	if (again)
@@ -10395,6 +10542,7 @@ int main(int argc, char **argv)
 		printf("couldn't clear %s\n", sim_sd);
 	settings_load();
 	p4_load();
+	P4.dm32_always = 1;		// (its app is there without its cable, but in test_dm32_hides)
 	// SIDE=left or SIDE=right: all of it again with the screens drawn sideways, the radio's top to that side
 	const char *side = getenv("SIDE");
 	if (side) {
@@ -10404,11 +10552,12 @@ int main(int argc, char **argv)
 	}
 	d_theme(false);
 	tnb_glue_init();
-	navigate_init(hw_ms());
+	app_navigate_init();
 	weather_init();
 	app_wx_sources();
 	tc_open(hw_sd_root());
 	photo_start(NULL);
+	photo_short(web_make_room);
 	chat_boot();
 	gps_start();
 	aprs_start();
@@ -10432,12 +10581,15 @@ int main(int argc, char **argv)
 			const uint8_t was[6] = { 1, 0, 0, 0, 0, 1 };
 			if (left)
 				CHECK(hw_kv_set("dm32", was, sizeof(was)));
+			// ... and from every third one the app is there without its cable: else the start screen feels for that
+			P4.dm32_always = seed % 3 == 0;
+			const bool on = left || !P4.dm32_always;
 			apps_start();
 			run(100);
-			CHECK(!dm32_app_up() && dm32_app_linked() == left && sim_usb_on == left);
+			CHECK(!dm32_app_up() && dm32_app_linked() == on && sim_usb_on == on);
 			sim_usb = USB_SERIAL;
 			run(3000);
-			CHECK(radio_parked() == left);	// (and with the DM-32 plugged in, the P4's radio is held off, app or no app)
+			CHECK(radio_parked() == on);	// (and with the DM-32 plugged in, the P4's radio is held off, app or no app)
 		}
 		shake(seed, atoi(argv[3]));
 		return bad != 0;
@@ -10454,7 +10606,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_tablet, test_wifi, test_chat, test_web, test_dm32, test_deep, test_keys, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_tablet, test_wifi, test_chat, test_web, test_dm32, test_dm32_hides, test_deep, test_keys, test_rest, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (side)		// (one that held it the other way round has left it so)

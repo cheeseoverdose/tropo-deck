@@ -7,6 +7,7 @@
 // (hw_frame, hw_flush). With two, a picture that is done has to wait for the glass before the next can be begun. Pins,
 // clocks and timings are the board's, as LilyGO's own firmware has them; the start-up values are in hi8561_init.inc.
 #include "hw_p4_priv.h"
+#include "p4app.h"
 #include "photo.h"
 #include "tcache.h"
 #include "driver/ledc.h"
@@ -188,6 +189,7 @@ static bool start_again(void)
 			break;		// (kept: tried again the next time the screen is wanted)
 		tc_trim();		// more room, if that was it
 		photo_trim();
+		(void)web_make_room();
 		for (int k = 0; k < FRAMES; k++) {
 			free(kept[k]);
 			kept[k] = NULL;
@@ -262,16 +264,16 @@ void hw_screen_on(bool want)
 		cmd(0x10, NULL, 0);
 		slept_ms = ms_mark(hw_ms());
 		if (hw_save_ok(SAVE_SCREEN)) {
-			p4_try(SAVE_SCREEN, TRY_ON);
+			hw_save_try(SAVE_SCREEN, TRY_ON);
 			vTaskDelay(pdMS_TO_TICKS(20));
 			stop();
 			p4_touch_sleep(true);
-			p4_try(SAVE_SCREEN, TRY_OFF);
+			hw_save_try(SAVE_SCREEN, TRY_OFF);
 		}
 		return;
 	}
 	if (!panel) {
-		p4_try(SAVE_SCREEN, TRY_ON);
+		hw_save_try(SAVE_SCREEN, TRY_ON);
 		if (!start_again()) {
 			ESP_LOGE(TAG, "the screen didn't come back");
 			return;		// the mark stays: after the next start it isn't done this way
@@ -283,7 +285,7 @@ void hw_screen_on(bool want)
 		p4_touch_sleep(false);
 		on = true;
 		light(level);
-		p4_try(SAVE_SCREEN, TRY_OFF);
+		hw_save_try(SAVE_SCREEN, TRY_OFF);
 		return;
 	}
 	on = true;

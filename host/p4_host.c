@@ -108,6 +108,7 @@ int sim_usb = USB_NONE;			// what is in the socket
 uint32_t sim_usb_plugs;
 bool sim_usb_on;			// the port is running: nothing in the socket is seen while it isn't
 int sim_usb_starts, sim_usb_stops;
+bool sim_usb_deaf;			// it was started, and doesn't come up
 void hw_usb_start(void)
 {
 	if (!sim_usb_on)
@@ -125,6 +126,9 @@ void hw_usb_info(hw_usb_t *u)
 {
 	memset(u, 0, sizeof(*u));
 	if (!sim_usb_on)
+		return;
+	u->up = !sim_usb_deaf;
+	if (sim_usb_deaf)
 		return;
 	u->state = (uint8_t)sim_usb;
 	u->plugs = sim_usb_plugs;
@@ -376,6 +380,7 @@ void hw_c6_rest(void) { sim_c6_up = false; }
 wifi_net_t sim_nets[8];
 int sim_nnets, sim_joins;
 char sim_net_pw[65], sim_net_asked[65];
+char sim_net_hides[33];			// one more, that doesn't tell its name
 bool sim_net_lost;			// the one it is on has gone
 uint64_t sim_net_time;
 static struct { char ssid[33]; uint8_t st, comes; uint32_t at, look; bool up, looking; } sta;
@@ -403,6 +408,8 @@ void hw_sta_join(const char *ssid, const char *pw)
 	for (int i = 0; i < sim_nnets; i++)
 		if (!strcmp(sim_nets[i].ssid, ssid))
 			sta.comes = sim_nets[i].auth == WA_OPEN || !strcmp(pw, sim_net_pw) ? WS_ON : WS_WRONG;
+	if (sim_net_hides[0] && !strcmp(sim_net_hides, ssid))
+		sta.comes = !strcmp(pw, sim_net_pw) ? WS_ON : WS_WRONG;
 }
 void hw_sta_leave(void) { sta.st = WS_OFF; }
 void hw_sta_state(hw_sta_t *s)
@@ -427,6 +434,8 @@ bool hw_net_time(uint64_t *unix_ms) { sim_net_times++; *unix_ms = sim_net_time; 
 bool sim_save_bad[SAVE_N], sim_slow, sim_gps_rests;
 bool hw_save_ok(int what) { return !sim_save_bad[what]; }
 void hw_save_again(int what) { sim_save_bad[what] = false; }
+int sim_try[SAVE_N];			// what is being tried: how many times begun and not over
+void hw_save_try(int what, int how) { sim_try[what] += how == TRY_ON ? 1 : how == TRY_OFF ? -1 : 0; }
 void hw_slow(bool on) { sim_slow = on; }
 void hw_gps_rest(bool on) { sim_gps_rests = on; }
 bool hw_gps_resting(void) { return sim_gps_rests; }

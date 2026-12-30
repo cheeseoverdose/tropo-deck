@@ -59,7 +59,7 @@ void app_main(void)
 	splash("Starting");
 	tnb_glue_init();
 	navigate_set_lock(app_lock, app_unlock);
-	navigate_init(hw_ms());
+	app_navigate_init();
 	weather_set_lock(app_lock, app_unlock);
 	weather_init();
 	app_wx_sources();

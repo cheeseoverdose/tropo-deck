@@ -219,7 +219,7 @@ void tc_walk(int layer, uint8_t z, bool (*each)(uint32_t x, uint32_t y, void *ct
 	CARD_UNLOCK();
 }
 
-static bool due(const slot_t *s, uint32_t now) { return !s->again || (int32_t)(now - s->again) >= 0; }
+static bool due(const slot_t *s, uint32_t now) { return !s->again || !ms_ahead(now, s->again); }
 
 static slot_t *next(void)
 {
@@ -243,7 +243,7 @@ bool tc_busy(void)
 {
 	bool b = false;
 	uint32_t now = hw_ms();
-	if (hold && (int32_t)(now - hold) < 0)
+	if (hold && ms_ahead(now, hold))
 		return false;		// (waiting for the card isn't reading it: the map makes do with what it has)
 	LOCK();
 	for (int i = 0; i < TILES && !b; i++)
@@ -254,7 +254,7 @@ bool tc_busy(void)
 
 bool tc_work(void)
 {
-	if (hold && (int32_t)(hw_ms() - hold) < 0)
+	if (hold && ms_ahead(hw_ms(), hold))
 		return false;
 	hold = 0;
 	LOCK();

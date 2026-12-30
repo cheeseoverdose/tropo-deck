@@ -5,6 +5,7 @@
 // tabs, bookmarks and the pages looked at, and its settings. The page itself is webtask.c's, which runs the engine; one page is in
 // memory at a time, that of the tab that is up: another tab's is fetched again when it is gone to, and is where it was left.
 #include "p4app.h"
+#include "deep.h"
 #include "dmtrk.h"
 #include "webkeep.h"
 #include "webnet.h"
@@ -34,7 +35,7 @@
 
 static EXT_BSS web_view_t V;		// what the engine said last, as it was looked at last
 static uint32_t v_serial, v_painted;
-static bool up;				// the browser's app is
+static volatile bool up;		// the browser's app is
 static uint32_t away_ms;		// ... since when it isn't
 static float sy, vy;			// how far the page is moved up, and how fast that goes on by itself: dots, and dots a millisecond
 static int sx;
@@ -370,7 +371,8 @@ static void begin(void)
 	s.scale = 150;
 	s.way = d_way;
 	webtask_stay(WEB.stay);
-	tc_trim();				// (the map's squares: 12 MB, that the card has)
+	tc_trim();				// (the maps' squares, some 15 MB, that the card has. The 3D one's take a moment: webtask.c waits for them)
+	deep_close();
 	webtask_start(&s);
 	shape_now();
 }
@@ -1910,18 +1912,12 @@ void web_poll(void)
 		webtask_end();
 	}
 }
-// Another part of the P4 needs the memory: the browser gives up its own, if it isn't being looked at
-void web_make_room(void)
+// Another part of the P4 needs the memory, whichever task that is: the browser gives up its own, if it isn't being looked at
+bool web_make_room(void)
 {
-	web_view_t *const v = &V;
-	if (up || !away_ms)
-		return;
-	away_ms = 0;
-	webtask_end();
-	for (int i = 0; i < 150; i++) {
-		webtask_view(v);
-		if (v->state == WT_OFF || v->state == WT_FELL)
-			break;
+	if (up || !webtask_give())
+		return false;
+	for (int i = 0; i < 150 && !webtask_off(); i++) {
 		if (i > 60)
 			webtask_break();	// (it is in the middle of a long page)
 #ifdef ESP_PLATFORM
@@ -1930,6 +1926,12 @@ void web_make_room(void)
 		webtask_work();
 #endif
 	}
+	return true;
+}
+void *web_or_give(size_t n)
+{
+	void *p = malloc(n);
+	return p || !web_make_room() ? p : malloc(n);
 }
 void web_line(char *b, size_t n, bool *hot)	// for the start screen
 {

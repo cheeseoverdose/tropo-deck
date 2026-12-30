@@ -76,6 +76,8 @@ bool webtask_show(int x, int y, int w, int h, uint16_t paper);
 
 uint32_t webtask_stuck(void);		// how long the engine has been at one thing, ms
 void webtask_break(void);		// it is stopped there (called until it is)
+bool webtask_give(void);		// from any task: closed, for its memory, unless it is being looked at. False: there was nothing to close
+bool webtask_off(void);			// ... and that is done
 char *webtask_head(const char *url);	// what went along when that page was asked for: a file is asked for in the same way. To be freed
 
 void webtask_stay(bool on);		// what sites keep here (their cookies) is kept when the P4 is switched off too

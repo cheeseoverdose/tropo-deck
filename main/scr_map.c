@@ -541,7 +541,7 @@ static void map_draw(screen_t *s)
 		draw_names();
 	app_lock();
 	if (heard_mode) {
-		navigate_aprs_each(app_time(), NAV_APRS_SHOW_S, aprs_pt, NULL);
+		navigate_aprs_each(hw_ms(), NAV_APRS_SHOW_S, aprs_pt, NULL);
 		for (int i = 0; i < sta_count(); i++) {
 			const station_t *st = sta_at(i);
 			if (!st->pos)

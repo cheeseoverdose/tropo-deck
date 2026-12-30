@@ -128,6 +128,8 @@ static void sent(const char *t, void *c)
 		return;
 	if (!msg_send(peer, t))
 		ui_toast("Set your callsign first, under Radio");
+	else if (!p4_radio_on() || !R.present)
+		ui_toast("%s. The message waits for it", p4_radio_off());
 	thread.scroll = 1e6f;
 	thread.content = 0;
 }
@@ -178,7 +180,7 @@ static void state_text(const msg_t *m, char *b, size_t n)
 		return;
 	}
 	snprintf(b, n, "%s", m->flags & MSG_ACKED ? "delivered" : m->flags & (MSG_FAILED | MSG_REJ) ? "not delivered" :
-		 m->flags & MSG_SENT ? "sent, no answer yet" : "sending");
+		 m->flags & MSG_SENT ? "sent, no answer yet" : p4_radio_on() ? "sending" : "waits for the radio");
 }
 
 // One that tells of a photo is the photo. A tap opens it

@@ -170,7 +170,7 @@ int main(int argc, char **argv)
 	if (calling >= 0)
 		S.calling = (uint8_t)calling;
 	tnb_glue_init();
-	navigate_init(hw_ms());
+	app_navigate_init();
 	weather_init();
 	app_wx_sources();
 	gps_start();

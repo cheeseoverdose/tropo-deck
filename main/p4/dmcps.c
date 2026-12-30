@@ -40,7 +40,7 @@ static void changed(void)
 static bool room(void)			// for all of them: half a megabyte of the PSRAM, once it is wanted
 {
 	if (!with_radio) {
-		uint8_t *all = malloc(4u * CP_SIZE);
+		uint8_t *all = web_or_give(4u * CP_SIZE);
 		if (!all)
 			return false;
 		radio_ = all;
@@ -297,7 +297,7 @@ static bool bring(void)
 		const char *r = hw_sd_ok() ? hw_sd_root() : hw_flash_root();
 		FILE *f = r && snprintf(path, sizeof(path), "%s/inbox/%s", r, ld.name) < (int)sizeof(path) ? fopen(path, "rb") : NULL;
 		long n = f && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : 0;
-		uint8_t *img = n >= (long)FLAT_LEAST && n <= (long)(2 * FLAT) ? malloc(CP_SIZE) : NULL;
+		uint8_t *img = n >= (long)FLAT_LEAST && n <= (long)(2 * FLAT) ? web_or_give(CP_SIZE) : NULL;
 		bool ok = img != NULL;
 		for (int i = 0; ok && i < CP_BLOCKS; i++)
 			ok = fseek(f, (long)cp_addr(i), SEEK_SET) == 0 && fread(img + (uint32_t)i * CP_BLOCK, 1, CP_BLOCK, f) == CP_BLOCK;
@@ -345,7 +345,7 @@ static bool to_file(void)
 	head_t h;
 	uint8_t *img = fo.img ? fo.img : file_read(fo.id, &h);
 	const char *r = hw_sd_ok() ? hw_sd_root() : hw_flash_root();
-	uint8_t *flat = img ? malloc(FLAT) : NULL;
+	uint8_t *flat = img ? web_or_give(FLAT) : NULL;
 	char path[160] = "";
 	bool ok = false;
 	if (flat && r) {
@@ -507,7 +507,7 @@ static const char *begin(int what, uint32_t id, bool anyway)
 	if (why)
 		return why;
 	if (!room())
-		return "The P4 has no memory for it at the moment: close the web browser or the 3D map";
+		return "The P4 has no memory for it just now. Try again in a moment";
 	if (go.what && go.what != CJ_LOOK)
 		return "The codeplug is being read or written already";
 	const bool looks = go.what == CJ_LOOK;	// (it is just being looked at: that is the first part of all of these)
@@ -579,7 +579,7 @@ static int keep_radio(int reason)
 		return K_SAME;
 	if (st.due || st.done)
 		return K_BUSY;
-	uint8_t *copy = malloc(CP_SIZE);
+	uint8_t *copy = web_or_give(CP_SIZE);
 	if (!copy)
 		return K_NO_ROOM;
 	memcpy(copy, radio_, CP_SIZE);
@@ -622,7 +622,7 @@ static void took_in(void)		// what the cable has read is the radio's
 }
 static void write_(const uint8_t *from, const uint8_t *img)	// that one goes into the radio (from NULL: whole)
 {
-	uint8_t *want = malloc(CP_SIZE);
+	uint8_t *want = web_or_give(CP_SIZE);
 	const char *why = "The P4 has no memory for it at the moment";
 	if (want) {
 		cp_want(want, radio_, from, img);
@@ -765,7 +765,7 @@ void cps_to_file(uint32_t id)
 	fo.id = id;
 	fo.img = NULL;
 	if (!id) {
-		fo.img = malloc(CP_SIZE);
+		fo.img = web_or_give(CP_SIZE);
 		if (!fo.img)
 			return;
 		memcpy(fo.img, mine, CP_SIZE);
@@ -893,7 +893,7 @@ void cps_poll(void)
 	if (N.there && edits != work_kept && !wk.due && hw_ms() - work_ms > 1500u && hw_ms() - tried > 3000u) {
 		tried = hw_ms();
 		wk.gone = !N.d.all;
-		wk.img = wk.gone ? NULL : malloc(2u * CP_SIZE);
+		wk.img = wk.gone ? NULL : web_or_give(2u * CP_SIZE);
 		if (!wk.gone && !wk.img)
 			return;
 		if (wk.img) {

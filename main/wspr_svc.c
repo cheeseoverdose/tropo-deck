@@ -170,7 +170,7 @@ static void why(const char *s) { snprintf(WS.why, sizeof(WS.why), "%s", s); }
 static bool prepare(wspr_job_t *job)
 {
 	char loc[7];
-	if (!S.radio_on || !R.present) {
+	if (!app_radio_on() || !R.present) {
 		why("The radio is off");
 		return false;
 	}

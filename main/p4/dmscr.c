@@ -26,7 +26,7 @@ static scr_t d_sum, d_msgs, d_gps, d_more, d_thread, d_wpts, d_courses, d_course
 static dm_view_t V;			// what the cable's task knew at the last turn of the loop
 const dm_view_t *dm_now(void) { return &V; }
 static bool up, started;
-static bool linked;			// the USB port and the cable's task are running: the app is up, or the port is left on
+static bool linked;			// the USB port and the cable's task are running: the app is up, the port is left on, or it is felt for the cable
 static bool cable_was;			// a cable was in the port at the last look
 static uint32_t held_until;		// the P4's own radio stays held off until then, the cable having gone (0: not)
 #define HOLD_MS 30000u
@@ -108,10 +108,68 @@ static void protect(void)
 	}
 }
 
+// ---- Whether there is one -----------------------------------------------------------------------------------------
+// The app, the DM-32UV's sign in the bar and its ways to send something are there while something is in its socket; or always, when
+// that is wanted (Settings). Only the port can feel that, so it is run while the start screen is looked at, and is off again in the
+// other apps. With a cable in it the P4 is fed (p4.h): then it runs on when the screen goes off there, and what it protects stays so
+#define GONE_MS		4000u		// out for so long: that isn't a loose plug
+#define DEAF_MS		10000u		// the port hasn't come up in so long: nobody can say what is in it, so the app is there
+#define TRY_MS		3000u		// it has gone on, or off, for so long: that went well
+static bool cable_in;			// something is in it, or was when it was last looked at
+static bool used;			// the app has been up since the port was turned on
+static uint32_t on_ms, none_ms, try_ms;	// the port was turned on; there has been nothing in it since; its turning on or off is being tried
+
+bool dm32_shows(void) { return P4.dm32_always || up || cable_in || !hw_save_ok(SAVE_PORT); }
+bool dm32_app_cable(void) { return linked && cable_in; }
+
+static bool looking(void)
+{
+	return ui_app_now() == &app_picker && !P4.dm32_always && hw_save_ok(SAVE_PORT) && (!ui_asleep() || cable_in);
+}
+
+static void port_try(void)		// (what stops the P4 there would do so at every start: hw_save_try)
+{
+	if (!try_ms)
+		hw_save_try(SAVE_PORT, TRY_ON);
+	try_ms = ms_mark(hw_ms());
+}
+
+static void cable_poll(void)
+{
+	const uint32_t now = hw_ms();
+	hw_usb_t u;
+	hw_usb_info(&u);
+	const bool was = cable_in, dead = linked && !u.up && u.why[0];
+	if (!linked) {
+		on_ms = none_ms = 0;
+		if (looking()) {
+			port_try();
+			link_set(true);
+		}
+	} else {
+		if (!on_ms)
+			on_ms = ms_mark(now);
+		if (u.state != USB_NONE)
+			none_ms = 0;
+		else if (u.up && !none_ms)
+			none_ms = ms_mark(now);
+		if (u.state != USB_NONE || dead || (!u.up && now - on_ms > DEAF_MS))
+			cable_in = true;
+		else if (none_ms && now - none_ms > GONE_MS)
+			cable_in = false;
+	}
+	if (try_ms && now - try_ms > TRY_MS && (!linked || u.up || dead)) {
+		try_ms = 0;
+		hw_save_try(SAVE_PORT, TRY_OFF);
+	}
+	if (cable_in != was)
+		ui_dirty();
+}
+
 static void opened(void)
 {
 	cfg_load();
-	up = true;
+	up = used = true;
 	d_sum.scroll = 0;		// its first page from the top: the switch for the port is the first thing on it
 	link_set(true);
 	protect();
@@ -122,13 +180,16 @@ static void closed(void)
 {
 	up = false;
 	dm32_watch(DMW_NONE);
-	if (cfg.keep || fw_holds() || dm_topo_busy())	// left on: the cable's task goes on, and the P4's own radio stays as it is
-		return;
-	bool was = radio_parked();
+}
+static void shut(void)			// nothing needs the port any more (dm32_app_poll)
+{
+	const bool was = radio_parked();
+	port_try();
 	link_set(false);
 	protect();
-	if (was)
+	if (was && used)
 		ui_toast("The DM-32 link is off: the P4's radio is on again");
+	used = false;
 }
 
 // The P4 is switched on: the messages kept from before are read, and the port and the link start when they are left on
@@ -180,10 +241,13 @@ void dm32_app_line(char *b, size_t n, bool *hot)
 		else
 			snprintf(b, n, "%d new picture%s", pics, pics == 1 ? "" : "s");
 		*hot = true;
-	} else if (linked) {
+	} else if (linked && cfg.keep) {
 		snprintf(b, n, "%s", V.state == DM_READY ? "USB port on: the radio answers" : V.state == DM_NOT_SERIAL ?
 			 "USB port on: not a cable" : V.state == DM_LOOKING || V.state == DM_NO_ANSWER ?
 			 "USB port on: no radio answers" : "USB port on: no cable");
+	} else if (linked && cable_in) {
+		snprintf(b, n, "%s", V.state == DM_READY ? "The radio answers" : V.state == DM_NOT_SERIAL ? "That isn't its cable" :
+			 V.state == DM_NO_ANSWER ? "No radio answers" : "Its cable is in");
 	}
 }
 
@@ -394,7 +458,7 @@ static void sum_draw(scr_t *s)
 	ui_card_end();
 	ui_note(cfg.keep ? "On: the USB port and the DM-32 link stay on when you leave this app, so the radio's messages still "
 		"reach you in the other apps. They start with the P4 too. That uses more battery." :
-		"Off: the USB port and the DM-32 link shut down when you leave this app.");
+		"Off: the USB port and the DM-32 link shut down when you go to another app.");
 	if (dm_trouble(true))
 		radio_card();
 	bool ok = V.state == DM_READY;
@@ -1437,8 +1501,10 @@ void dm32_app_poll(void)
 		snprintf(last_uid, sizeof(last_uid), "%s", V.uid);
 		hw_kv_set("dm32id", last_uid, sizeof(last_uid));
 	}
-	if (linked && !up && !cfg.keep && !fw_holds() && !dm_topo_busy())	// (it was only left on for one of those, and that is over)
-		closed();
+	cable_poll();
+	// (left on, the cable's task goes on, and the P4's own radio stays as it is)
+	if (linked && !up && !cfg.keep && !fw_holds() && !dm_topo_busy() && !looking())
+		shut();
 	if (!linked)
 		return;
 	protect();

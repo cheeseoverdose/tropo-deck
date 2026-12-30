@@ -10,6 +10,7 @@
 #include "aprs/aprs_fmt.h"
 #include "inbox.h"
 #include "companion.h"
+#include "cw.h"
 #if HAS_CABLE
 #include "cable.h"
 #endif
@@ -93,8 +94,13 @@ static void msgs_load(void)
 	fclose(f);
 	for (int i = 0; i < nmsg; i++) {
 		msgs[i].ms = 0;
+		// It was still on its way when the radio was turned off: nobody is going to answer it now, and the time of its
+		// next try was that start's
+		if (msgs[i].next_ms && !(msgs[i].flags & (MSG_IN | MSG_ACKED | MSG_FAILED)))
+			msgs[i].flags |= MSG_FAILED;
+		msgs[i].next_ms = 0;
 #if KD_TDP4
-		if (msg_job(&msgs[i]))		// it was still going when the radio was turned off
+		if (msg_job(&msgs[i]))
 			msgs[i].flags |= MSG_FAILED;
 #endif
 	}
@@ -156,6 +162,10 @@ static int send_info(const char *info, size_t n)	// the link's handle, or -1
 	return len ? radio_send(TL_CALL_ALL, TL_PT_AX25, buf, (uint32_t)len, false) : -1;
 }
 
+// Something can go out now. While it can't, with the radio off, held off or in CW mode, what there is to send waits here: in the
+// link's queue it would all go at once when the radio is back, a position of an hour ago and every try of a text
+static bool link_up(void) { return app_radio_on() && R.present && !cw_on(); }
+
 static void tx_message(msg_t *m)
 {
 	char info[120];
@@ -181,7 +191,10 @@ bool msg_send(const char *to, const char *text)
 	snprintf(m->msgno, sizeof(m->msgno), "%u", msgno_next);
 	msgno_next = (uint16_t)(msgno_next % 99999 + 1);
 	m->flags = MSG_READ;
-	tx_message(m);
+	if (link_up())
+		tx_message(m);
+	else
+		m->next_ms = hw_ms() | 1u;	// (aprs_poll sends it, once it can)
 	app_unlock();
 	return true;
 }
@@ -477,8 +490,9 @@ void aprs_start(void)
 void aprs_poll(void)
 {
 	uint32_t now = hw_ms();
+	const bool up = link_up();
 	app_lock();
-	for (int i = 0; i < nmsg && i < 40; i++) {
+	for (int i = 0; up && i < nmsg && i < 40; i++) {
 		msg_t *m = &msgs[i];
 		if ((m->flags & (MSG_IN | MSG_ACKED | MSG_FAILED)) || !m->next_ms || (int32_t)(now - m->next_ms) < 0)
 			continue;
@@ -498,6 +512,6 @@ void aprs_poll(void)
 	app_unlock();
 	if (save)
 		msgs_save();
-	if (S.beacon_min && now - beacon_ms > S.beacon_min * 60000u)
+	if (S.beacon_min && up && now - beacon_ms > S.beacon_min * 60000u)
 		beacon(true);
 }

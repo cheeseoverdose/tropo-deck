@@ -146,7 +146,7 @@ $(BIN)/sim: sim_main.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC
 	$(CC) $(SIMFLAGS) $^ -lz -lm -o $@
 
 # The T-Deck's Voice screens and its map, keyed as a thumb keys them: the screens and the toolkit of the firmware
-$(BIN)/test_voice_ui $(BIN)/test_map_ui: $(BIN)/%: %.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h quad_jpeg.h
+$(BIN)/test_voice_ui $(BIN)/test_map_ui: $(BIN)/%: %.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a p4_pack.h p4_rest.h quad_jpeg.h
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $(filter-out %.h,$^) -lz -lm -o $@
 
@@ -200,28 +200,28 @@ RADIOHDR = ../main/p4/hrcodec.h ../main/p4/sha256.h fake_dm32.h fake_data.h fake
 $(BIN)/test_dmtrk: test_dmtrk.c ../main/p4/dmtrk.c ../main/p4/dmtrk.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_dmtrk.c ../main/p4/dmtrk.c $(FAKERADIO) $(DM32SRC) \
-	  ../components/tnb/navigate/nav_nz.c ../components/tnb/navigate/nav_geo.c -lm -o $@
+	  ../components/tnb/navigate/nav_nz.c ../components/tnb/navigate/nav_geo.c -lm $(ZERO) -o $@
 
 # ... and what goes through it as data, with another station at the far end
 DATASRC = $(addprefix ../main/p4/, ddbox.c dmrdata.c linkdata.c pack.c) ../main/inbox.c
 $(BIN)/test_dmdata: test_dmdata.c $(FAKERADIO) $(DM32SRC) $(DATASRC) $(RADIOHDR) $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_dmdata.c $(FAKERADIO) $(DM32SRC) $(DATASRC) -lz -lm -o $@
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_dmdata.c $(FAKERADIO) $(DM32SRC) $(DATASRC) -lz -lm $(ZERO) -o $@
 # ... and mail, with a home station made up from the format alone
 MAILSRC = $(addprefix ../main/p4/, json.c mailfmt.c maillink.c pack.c pkt.c dmrdata.c ddbox.c) ../main/inbox.c ../components/tnb/aprs/ax25.c
 $(BIN)/test_mail: test_mail.c fake_home.c fake_home.h $(FAKERADIO) $(DM32SRC) $(MAILSRC) $(RADIOHDR) $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_mail.c fake_home.c $(FAKERADIO) $(DM32SRC) $(MAILSRC) -lz -lm -o $@
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_mail.c fake_home.c $(FAKERADIO) $(DM32SRC) $(MAILSRC) -lz -lm $(ZERO) -o $@
 # Its codeplug. With CPSSIM=<Tropo's own tests/host/cpsSim> it is the radio's real code that is read and written as well
 $(BIN)/test_cps: test_cps.c $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_cps.c $(FAKERADIO) $(DM32SRC) -lm -o $@
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_cps.c $(FAKERADIO) $(DM32SRC) -lm $(ZERO) -o $@
 $(BIN)/test_fw: test_fw.c ../main/dm32_stub.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_fw.c $(FAKERADIO) $(DM32SRC) -lm -o $@
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_fw.c $(FAKERADIO) $(DM32SRC) -lm $(ZERO) -o $@
 $(BIN)/test_topo: test_topo.c $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_topo.c $(FAKERADIO) $(DM32SRC) -lm -o $@
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_topo.c $(FAKERADIO) $(DM32SRC) -lm $(ZERO) -o $@
 $(BIN)/test_dm32: test_dm32.c tv_tone.h $(FAKERADIO) $(DM32SRC) $(RADIOHDR)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Wshadow -Wno-format-truncation -I../main -I../main/p4 test_dm32.c $(FAKERADIO) $(DM32SRC) -lm -o $@
@@ -246,7 +246,7 @@ $(BIN)/test_kiss: test_kiss.c ../main/p4/kiss.c ../main/p4/kiss.h
 	$(CC) $(CFLAGS) -Werror -Wshadow -I../main test_kiss.c ../main/p4/kiss.c -lpthread -o $@
 $(BIN)/test_sats: test_sats.c $(addprefix ../main/p4/, sats.c sats.h satlist.inc satcalc.c satcalc.h)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_sats.c ../main/p4/sats.c ../main/p4/satcalc.c -lm -o $@
+	$(CC) $(P4FLAGS) -Werror -Wshadow -I../main/p4 test_sats.c ../main/p4/sats.c ../main/p4/satcalc.c -lm $(ZERO) -o $@
 
 # Slow scan TV as a DM-32UV hears it, read in color
 $(BIN)/test_tvrx: test_tvrx.c tv_tone.h ../main/p4/tvrx.c ../main/p4/tvrx.h
@@ -270,7 +270,7 @@ $(FF)/ff.c: $(FATFS)/src/ff.c $(FATFS)/src/ffconf.h ../tools/fatfs_exfat.cmake
 $(BIN)/fatfs/ff.o: $(FF)/ff.c ff_host/sdkconfig.h
 	$(CC) -O2 -g -Wall -Iff_host -I$(FF) -c $(FF)/ff.c -o $(BIN)/fatfs/ff.o
 	$(CC) -O2 -g -Wall -Iff_host -I$(FF) -c $(FF)/ffunicode.c -o $(BIN)/fatfs/ffunicode.o
-$(BIN)/test_card: test_card.c ../main/p4/sdcard.c ../main/p4/sdcard.h $(BIN)/fatfs/ff.o p4_pack.h quad_jpeg.h
+$(BIN)/test_card: test_card.c ../main/p4/sdcard.c ../main/p4/sdcard.h $(BIN)/fatfs/ff.o p4_pack.h p4_rest.h quad_jpeg.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Wno-format-truncation -Wno-unused-function -Iff_host -I$(FF) -I../main test_card.c \
 		../main/p4/sdcard.c $(BIN)/fatfs/ff.o $(BIN)/fatfs/ffunicode.o -lz -lm -o $@
@@ -290,13 +290,13 @@ $(BIN)/libwebp.a: $(WEBPOBJ)
 	@$(AR) rcs $@ $^
 $(BIN)/test_photo: test_photo.c p4_host.c cable_host.c ../main/cable.c ../main/p4/kbd.c fake_dm32.c fake_data.c fake_cps.c fake_stub.c ../main/p4/cplug.c ../main/p4/hrcodec.c ../main/p4/sha256.c ../main/p4/satcalc.c ../main/p4/sats.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lm -o $@
+	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lm $(ZERO) -o $@
 
 # Its 3D sea floor: the map's files on the card, a small one of them made up, and the quick ways it draws
 DEEPSRC = $(addprefix ../main/p4/, sea3d.c relief.c rows.c squares.c sqpack.c ui.c draw.c)
 $(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ../tools/sea3d/codes.h $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror test_deep.c deep_card.c $(DEEPSRC) -lm -o $@
+	$(CC) $(P4FLAGS) -Werror test_deep.c deep_card.c $(DEEPSRC) -lm $(ZERO) -o $@
 
 # The T-Display P4's screens, worked with a finger (p4_sim_main.c): the same run checks them and, for p4-shots, keeps
 # a picture of each. With --shake, where the chances start and how many steps, it is fingers anywhere doing anything
@@ -309,6 +309,8 @@ P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ..
 	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c webscr.c webtask.c webkeep.c webload.c chatscr.c tablet.c) ../main/chat.c ../main/chatnet.c ../main/cable.c \
 	$(DM32SRC) fake_dm32.c fake_data.c fake_cps.c fake_stub.c fake_home.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1 -I../browser/api -I../browser/dec/libwebp/src
+# Memory of no size at all is NULL, as on the P4 (zero.c)
+ZERO = zero.c -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc
 
 # What its web browser fetches. HTTP itself takes nothing but zlib
 WEBHDR = $(wildcard ../main/p4/web*.h ../main/p4/httpc.h ../browser/api/*.h)
@@ -332,9 +334,9 @@ WEBENGINE = ../browser/build/host/libweb.so
 engine:
 	$(MAKE) -C ../browser -s CC="$(firstword $(CC))" all
 $(BIN)/p4-sim: | engine
-$(BIN)/p4-sim: p4_sim_main.c fat_name.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c webnet_host.c kiss_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a p4_pack.h quad_jpeg.h fake_dm32.h fake_data.h fake_cps.h fake_stub.h fake_home.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
+$(BIN)/p4-sim: p4_sim_main.c fat_name.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c webnet_host.c kiss_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a p4_pack.h p4_rest.h quad_jpeg.h fake_dm32.h fake_data.h fake_cps.h fake_stub.h fake_home.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror -Drename=fat_rename $(filter-out %.h %.inc,$^) -lz -lm -ldl -o $@
+	$(CC) $(P4FLAGS) -Werror -Drename=fat_rename $(filter-out %.h %.inc,$^) -lz -lm -ldl $(ZERO) -o $@
 
 p4-shots: $(BIN)/p4-sim sdtest
 	mkdir -p $(BIN)/p4-shots
@@ -359,7 +361,7 @@ $(BIN)/cable-sim: cable_sim.c radio_air.c hw_host.c tb_web_host.c ../main/cable.
 $(BIN)/cable-sim-p4: | engine
 $(BIN)/cable-sim-p4: cable_sim.c radio_air.c p4_host.c hw_host.c web_host.c webnet_host.c kiss_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) $(filter-out %.h %.inc,$^) -lz -lm -ldl -o $@
+	$(CC) $(P4FLAGS) $(filter-out %.h %.inc,$^) -lz -lm -ldl $(ZERO) -o $@
 supreme-shots: $(BIN)/supreme-sim
 	cd $(BIN)/.. && ./build/supreme-sim
 	python3 ppm2png.py $(BIN)/supreme-shots

@@ -15,6 +15,7 @@ typedef struct {
 	bool has_dg, dg_on;
 	uint32_t dg_ask_ms, own_id;
 	uint8_t dg_deny;		// why its channel takes none (1 to 5), 0: it does
+	uint8_t dg_no;			// ... the next one alone, though it had said it would
 	int dg_away;			// the other radio isn't there for so many tries of one; -1: never
 	int dg_need;			// ... or each one takes so many of its tries
 	uint32_t dg_heard, dg_lost, dg_taken, dg_delivered, dg_failed, dg_air_ms;
@@ -24,7 +25,7 @@ typedef struct {
 	int dg_begins;
 	void (*dg_air)(uint32_t dst, const uint8_t *b, int n, bool confirmed);	// one of ours that the other radio has
 	// ---- the 70 cm link ----
-	bool has_lk, lk_on, lk_on_channel;
+	bool has_lk, lk_on, lk_on_channel, lk_no;	// lk_no: the next burst is refused, for want of a callsign
 	uint32_t lk_ask_ms, lk_hz;
 	int lk_busy;			// so many bursts can't go: the channel stays busy
 	uint32_t lk_sent, lk_headers, lk_blocks, lk_taken, lk_acks, lk_lost;

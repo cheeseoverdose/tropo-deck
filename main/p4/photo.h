@@ -35,6 +35,7 @@ void photo_start(void (*wake)(void));	// wake: called when there is something to
 bool photo_work(void);			// ... this. False: there wasn't
 void photo_also(bool (*work)(void));	// something else for the same task, that isn't in a hurry either: true when it did it
 void photo_poke(void);			// ... and it has something to do now
+void photo_short(bool (*give)(void));	// called by the same task when a picture can't be had for want of memory. True: some was given back
 uint32_t photo_serial(void);
 void photo_trim(void);			// gives back all the memory it can do without
 

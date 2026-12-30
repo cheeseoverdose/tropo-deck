@@ -64,12 +64,12 @@ static void take_down(void)	// (locked) with neither Wi-Fi nor Bluetooth going o
 {
 	if (!begun || wifi || bt || !hw_save_ok(SAVE_WIFI))
 		return;
-	p4_try(SAVE_WIFI, TRY_ON);
+	hw_save_try(SAVE_WIFI, TRY_ON);
 	up = false;		// first: that it goes quiet now is no fault
 	esp_hosted_deinit();
 	begun = lost = false;
 	xl_set(XL_C6_EN, false);
-	p4_try(SAVE_WIFI, TRY_OFF);
+	hw_save_try(SAVE_WIFI, TRY_OFF);
 	ESP_LOGI(TAG, "off");
 }
 

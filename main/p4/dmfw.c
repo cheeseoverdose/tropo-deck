@@ -322,7 +322,7 @@ static bool tk_codec_file(void)			// tk.name: its maker's firmware file, in inbo
 		NO("It can't be read.");
 	if (st.st_size < 0x10000 || st.st_size > (long)HRC_FILE_MOST)
 		NO("That isn't a firmware file of the DM-32UV's maker: it hasn't the size of one.");
-	uint8_t *const b = malloc(HRC_FILE_MOST), *const out = malloc(HRC_MOST);
+	uint8_t *const b = web_or_give(HRC_FILE_MOST), *const out = web_or_give(HRC_MOST);
 	FILE *f = b && out ? fopen(p, "rb") : NULL;
 	const uint32_t n = f ? (uint32_t)fread(b, 1, HRC_FILE_MOST, f) : 0;
 	if (f)
@@ -334,7 +334,7 @@ static bool tk_codec_file(void)			// tk.name: its maker's firmware file, in inbo
 	free(b);
 	free(out);
 	if (!b || !out)
-		NO("The P4 has no memory for it at the moment: close the web browser or the 3D map.");
+		NO("The P4 has no memory for it just now. Try again in a moment.");
 	if (!n)
 		NO("It can't be read.");
 	if (!k)
@@ -432,9 +432,9 @@ static bool tk_load(void)				// tk.git's, into tk.img
 	for (int i = 0; i < nfb; i++)
 		if (!strcmp(fb[i].git, tk.git)) {
 			b = fb[i];
-			tk.img = path_of(b.git, ".bin", p, sizeof(p)) ? malloc(tk.whole ? DM_FW_MOST : b.bytes) : NULL;
+			tk.img = path_of(b.git, ".bin", p, sizeof(p)) ? web_or_give(tk.whole ? DM_FW_MOST : b.bytes) : NULL;
 			if (!tk.img)
-				NO("The P4 has no memory for it at the moment: close the web browser or the 3D map.");
+				NO("The P4 has no memory for it just now. Try again in a moment.");
 			tk.b = b;
 			bool ok = image_right(p, NULL, &b, tk.img);
 			tk.len = b.bytes;

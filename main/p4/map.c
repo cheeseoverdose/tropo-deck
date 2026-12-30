@@ -469,7 +469,7 @@ static void refresh_over(uint32_t serial)
 	navigate_wpt_each(take_wpt, NULL);
 	navigate_route_each(take_leg, NULL);
 	if (P4.map_show & MAPS_STATIONS)
-		navigate_aprs_each(app_time(), NAV_APRS_SHOW_S, take_dot, NULL);
+		navigate_aprs_each(hw_ms(), NAV_APRS_SHOW_S, take_dot, NULL);
 	app_unlock();
 	over_serial = serial;
 	over_ms = hw_ms();
@@ -2570,5 +2570,10 @@ int map_middle(int32_t *lat, int32_t *lon)	// for the tests: where the middle of
 {
 	world_to_ll(cx, cy, lat, lon);
 	return (int)(zoom * 100.0f);
+}
+int map_dots(int *legs)			// ... how many of the stations' earlier places are on it, and points of the course that is followed
+{
+	*legs = nroute;
+	return ndots;
 }
 #endif

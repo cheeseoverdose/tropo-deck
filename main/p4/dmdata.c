@@ -13,6 +13,7 @@
 #include "pack.h"
 #include "photo.h"
 #include "webp.h"
+#include "../companion.h"
 #include "../inbox.h"
 #include "navigate/nav_nz.h"
 #include <dirent.h>
@@ -869,10 +870,10 @@ static void to_link(const char *call)
 static void call_done(const char *t, void *c)
 {
 	(void)c;
-	char call[11];
+	char call[11], typed[TL_CALL_LEN];
 	if (!t[0])
 		return;
-	if (!lk_norm(call, t))
+	if (!companion_call(t, typed) || !lk_norm(call, typed))
 		ui_toast("That isn't a callsign");
 	else if (!strcmp(call, lnk.call))
 		ui_toast("%s is this station's own radio", call);

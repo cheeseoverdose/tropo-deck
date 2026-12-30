@@ -341,7 +341,7 @@ int main(void)
 	S.ssid = 7;
 	gfx_theme(false);
 	tnb_glue_init();
-	navigate_init(hw_ms());
+	app_navigate_init();
 	weather_init();
 	app_wx_sources();
 	tiles_open(hw_sd_root());

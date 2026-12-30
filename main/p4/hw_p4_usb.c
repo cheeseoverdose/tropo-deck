@@ -320,6 +320,9 @@ static void usb_task(void *arg)
 			wait_asked();
 		}
 		// ---- running ----
+		xSemaphoreTake(facts, portMAX_DELAY);
+		st.up = e == ESP_OK;
+		xSemaphoreGive(facts);
 		while (wanted && e == ESP_OK) {
 			what = 0;
 			xTaskNotifyWait(0, 0xFFFFFFFFu, &what, pdMS_TO_TICKS(1000));

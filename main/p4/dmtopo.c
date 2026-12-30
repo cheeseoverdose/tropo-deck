@@ -68,14 +68,14 @@ static bool work(void)
 	tk.n = is ? (uint32_t)st.st_size : 0;
 	if (tk.load && is) {
 		FILE *f = fopen(p, "rb");
-		tk.map = malloc(tk.n);
+		tk.map = web_or_give(tk.n);
 		uint32_t at = 0;
 		for (size_t k; f && tk.map && at < tk.n && (k = fread(tk.map + at, 1, tk.n - at < 32768 ? tk.n - at : 32768, f)) > 0; at += (uint32_t)k)
 			;
 		if (f)
 			fclose(f);
 		tk.ok = f && tk.map && at == tk.n && whole(tk.map, tk.n);
-		snprintf(tk.why, sizeof(tk.why), "%s", tk.ok ? "" : !tk.map ? "The P4 has no memory for it at the moment: close the web browser or the 3D map." : at != tk.n ? "The map's file can't be read." :
+		snprintf(tk.why, sizeof(tk.why), "%s", tk.ok ? "" : !tk.map ? "The P4 has no memory for it just now. Try again in a moment." : at != tk.n ? "The map's file can't be read." :
 			 "The map's file isn't whole. Fetch it again.");
 		if (!tk.ok) {
 			if (tk.fresh && tk.map && at == tk.n)	// (one that was put there by hand is left)

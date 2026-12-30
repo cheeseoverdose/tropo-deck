@@ -100,8 +100,9 @@ static int dg_send(const uint8_t *q, int len, uint8_t *why)
 		return 4;
 	if (n <= c || memcmp(dg_stage, FK.call, (size_t)c) || dg_stage[c] != ' ')
 		return 3;
-	if (FD.dg_deny) {
-		*why = FD.dg_deny;
+	if (FD.dg_deny || FD.dg_no) {
+		*why = FD.dg_deny ? FD.dg_deny : FD.dg_no;
+		FD.dg_no = 0;
 		return 5;
 	}
 	if (ndq == 2 || FD.dg_full > 0) {
@@ -364,8 +365,9 @@ int fake_link(const uint8_t *q, int len, uint8_t *p)
 		int res = 0;
 		if (!FD.lk_on) {
 			res = 1;
-		} else if (!FK.call[0]) {
+		} else if (!FK.call[0] || FD.lk_no) {
 			res = 3;
+			FD.lk_no = false;
 		} else if (lb.on) {
 			res = 4;
 		} else if ((q[1] != 1 && q[1] != 2) || q[4] < 1 || q[4] > 4 || q[5] < 28 || q[5] > 127) {

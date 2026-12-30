@@ -5,7 +5,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-static inline bool at_or_after(uint32_t a, uint32_t b) { return (int32_t)(a - b) >= 0; }
+// (nothing is ever waited for as long as an hour: a moment farther off was weeks ago, on a clock that turns over, or never)
+static inline bool at_or_after(uint32_t a, uint32_t b) { return b - a - 1u >= 3600000u; }
 static inline uint32_t ms_of_us(uint32_t us) { return (us + 999u) / 1000u; }
 
 static void cpy(char *d, const char *s)

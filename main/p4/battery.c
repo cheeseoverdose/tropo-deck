@@ -159,8 +159,8 @@ static void gps_poll_rest(uint32_t now)
 		looked = now;
 		here(&v);
 		// something goes on that has to know where it is, or what time it is to the second
-		bool must = P4.gps_stays || v.target.kind != NAV_TARGET_NONE || S.beacon_min || W.every_min ||
-			WS.state != WSPR_ST_OFF || web_on() || cable_there() || !app_time();
+		bool must = P4.gps_stays || v.target.kind != NAV_TARGET_NONE || web_on() || cable_there() || !app_time() ||
+			((S.beacon_min || W.every_min || WS.state != WSPR_ST_OFF) && p4_radio_on() && R.present);
 		track = !must && v.log_on;
 		rest = now - off_ms > GPS_AFTER_MS && !must && (!track || lies_still(now, &v));
 	}
@@ -293,7 +293,7 @@ static void bat_draw(scr_t *s)
 	ui_row(B_SLEEP, 0, &(row_t){ .icon = IC_CLOCK, .label = "Screen off after", .value = b, .flags = R_NEXT });
 	ui_row(B_GPS, 0, &(row_t){ .icon = IC_SATELLITE, .label = "GPS rests with it", .sub = "When nothing needs it",
 				  .flags = (uint16_t)(R_SWITCH | (P4.gps_stays ? 0 : R_ON)) });
-	static const char *const what[SAVE_N] = { "Turning the screen's chip off", "Slowing the processor", "Turning the Wi-Fi chip off" };
+	static const char *const what[SAVE_N] = { "Turning the screen's chip off", "Slowing the processor", "Turning the Wi-Fi chip off", "Feeling for the DM-32's cable" };
 	for (int i = 0; i < SAVE_N; i++)
 		if (!hw_save_ok(i))
 			ui_row(B_AGAIN, i, &(row_t){ .icon = IC_WARN, .label = what[i], .sub = "Not done: it stopped the radio",

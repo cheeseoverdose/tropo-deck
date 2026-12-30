@@ -1090,6 +1090,7 @@ static void radio_task(void *arg)
 				listen_calling();
 		}
 		if (!RADIO_ON()) {
+			wjob_pending = false;
 #if KD_TDP4
 			if (sjob_pending)
 				radio_sstv_cancel();
