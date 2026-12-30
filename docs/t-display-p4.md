@@ -34,11 +34,11 @@ and it can go in or come out while the radio is on. **The card**, below, has the
 
 ## Flash it from the tablet
 
-With [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab) 1.72 or newer:
+With [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab) 1.73 or newer:
 
 1. Plug the P4 into the tablet with a USB-C cable for data, by the socket LilyGO calls **Basic USB** (of the two on the
    bottom, the one farther from the headphone socket). Charge the P4 first if its battery is flat: it charges from the tablet.
-2. On the tablet: **More > LilyGO firmware**, **T-Display P4**, **Install**. It takes about two minutes.
+2. On the tablet: **More > LilyGO firmware**, **T-Display P4**, **Install**. It takes a few minutes.
 3. It isn't found: hold **BOOT** of the pair of buttons for the P4 (the lower pair on the side with the Ethernet socket),
    press **Reset**, let go of BOOT, and press Install again.
 
