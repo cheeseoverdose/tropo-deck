@@ -799,7 +799,7 @@ void scr_compose(const char *to)
 {
 	thread_open(to);
 	ui_edit_hint("Type the message. Enter sends it");
-	ui_edit_text(to, "", MSG_TEXT, ED_TEXT, reply_done, NULL);
+	ui_edit_text(peer_sel, "", MSG_TEXT, ED_TEXT, reply_done, NULL);	// (its title stays: to can be what was just typed, and is gone by then)
 }
 
 // ---- Stations heard -----------------------------------------------------------------------------------------------
@@ -823,13 +823,11 @@ static void sl_row(void *c, int i, row_t *r)
 	if (hw_ms() - s->ms > 15 * 60000u)
 		r->flags = ROW_DIM;
 }
-static int ssel;
+static station_t scur;		// the one whose menu is open, as it was then: the list moves each time that another is heard
 static void st_do(int a, void *c)
 {
 	(void)c;
-	const station_t *s = sta_at(ssel);
-	if (!s)
-		return;
+	const station_t *s = &scur;
 	if (a == 0) {
 		scr_compose(s->call);
 	} else if (a == 1) {
@@ -859,8 +857,13 @@ static const char *const sacts[] = { "Message", "Voice memo", "Show on the APRS 
 static void sl_act(void *c, int i)
 {
 	(void)c;
-	ssel = i;
-	ui_pick(sta_at(i)->call, sacts, 5, 0, st_do, NULL);
+	app_lock();
+	const station_t *s = sta_at(i);
+	if (s)
+		scur = *s;
+	app_unlock();
+	if (s)
+		ui_pick(scur.call, sacts, 5, 0, st_do, NULL);
 }
 void scr_stations_open(void)
 {

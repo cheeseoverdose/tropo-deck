@@ -200,10 +200,19 @@ static bool row_is_head(list_t *l, int i)
 	return r.flags & ROW_HEAD;
 }
 
+// How many rows it has now, and the one that is picked among them: there can be fewer than when it was drawn last
+static int list_count(list_t *l)
+{
+	const int n = l->count(l->ctx);
+	if (l->s.sel >= n)
+		l->s.sel = n ? n - 1 : 0;
+	return n;
+}
+
 static bool list_key(screen_t *s, int k)
 {
 	list_t *l = (list_t *)s;
-	int n = l->count(l->ctx);
+	int n = list_count(l);
 	if (k == K_UP || k == K_DOWN) {
 		int d = k == K_UP ? -1 : 1;
 		for (int t = 0; t < n; t++) {
@@ -229,7 +238,7 @@ static bool list_key(screen_t *s, int k)
 static void list_enter(screen_t *s)
 {
 	list_t *l = (list_t *)s;
-	int n = l->count(l->ctx);
+	int n = list_count(l);
 	if (n && row_is_head(l, s->sel) && s->sel + 1 < n)
 		s->sel++;
 }
