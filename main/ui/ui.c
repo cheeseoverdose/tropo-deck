@@ -255,7 +255,7 @@ int ui_off(void)
 {
 	uint8_t v = 0;
 	if (off_at < 0)
-		off_at = hw_kv_get("screen_off", &v, 1) && v < UI_OFF_N ? (int8_t)v : 2;
+		off_at = hw_kv_get("screen_off", &v, 1) && v < UI_OFF_N ? (int8_t)v : 1;	// (30 s, as it comes)
 	return off_at;
 }
 void ui_set_off(int i)

@@ -861,7 +861,7 @@ static int shake(unsigned seed, int steps)
 	return 0;
 }
 
-// The screen goes out once nothing has been pressed for a minute, and what is pressed then only puts it on again
+// The screen goes out once nothing has been pressed for a while, and what is pressed then only puts it on again
 static uint32_t drawn_sum(void)
 {
 	uint32_t h = 2166136261u;
@@ -907,7 +907,7 @@ static void test_out(void)
 	CHECK(!ui_out() && !sim_screen_off && on("Settings") && ui_top()->sel == sel && drawn_sum() != was);
 	press(K_BKSP);
 	CHECK(on("Tropo Deck"));
-	// a minute, as it comes; something pressed starts it again
+	// a minute; something pressed starts it again
 	ui_set_off(2);
 	run(50000);
 	press('q');
@@ -984,17 +984,17 @@ static void test_out(void)
 	run(61000);
 	scr_messages_poll();
 	CHECK(ui_out());
-	// kept over a restart; and what isn't one of them is a minute
+	// kept over a restart; and what isn't one of them is as it comes
 	const uint8_t odd = 77;
 	ui_set_off(4);
 	off_at = -1;
 	CHECK(ui_off() == 4);
 	hw_kv_set("screen_off", &odd, 1);
 	off_at = -1;
-	CHECK(ui_off() == 2);
+	CHECK(ui_off() == 1);
 	ui_set_off(-1);
 	ui_set_off(UI_OFF_N);
-	CHECK(ui_off() == 2);
+	CHECK(ui_off() == 1);
 	// never
 	press('q');
 	ui_set_off(UI_OFF_N - 1);
@@ -1019,7 +1019,7 @@ int main(int argc, char **argv)
 		return shake((unsigned)atoi(argv[2]), atoi(argv[3]));
 	if (argc > 1)
 		pics = argv[1];
-	CHECK(ui_off() == 2 && !strcmp(ui_off_names[ui_off()], "1 min"));	// (as it comes)
+	CHECK(ui_off() == 1 && !strcmp(ui_off_names[ui_off()], "30 s"));	// (as it comes)
 	ui_set_off(UI_OFF_N - 1);		// never: until its own test
 	test_first();
 	furnish();

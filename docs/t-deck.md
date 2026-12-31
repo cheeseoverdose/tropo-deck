@@ -35,7 +35,7 @@ trying things on a table. The top line says BENCH.
 
 ## The screen goes out by itself
 
-A minute after anything was last pressed the screen goes out, and the keyboard's light with it: on the battery it is the hungriest thing
+Thirty seconds after anything was last pressed the screen goes out, and the keyboard's light with it: on the battery it is the hungriest thing
 there is. Everything else goes on: the GPS and your track, the radio, a tablet.
 
 - **Any key puts it on again**, and does nothing else that time. The ball does too, rolled or pressed, and so does a finger on the touch

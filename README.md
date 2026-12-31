@@ -96,7 +96,7 @@ This replaces whatever firmware is on it, and the settings with it; LilyGO's or 
 - **Voice:** the trackball held down, or Space, is the talk key. **CW:** its press is the Morse key.
 - **A long list:** a letter goes to the next row that begins with it.
 - **Numbers without the Sym key:** `w e r s d f z x c` are 1 to 9, and Space is 0.
-- **The screen goes out** after a minute without a key. Any key, the ball or a new message puts it on again, and the time is yours to set
+- **The screen goes out** after 30 seconds without a key. Any key, the ball or a new message puts it on again, and the time is yours to set
   (`docs/t-deck.md`).
 - **A T-Deck with a touch screen:** tap a tile, or a key on the bar. In a list the first tap picks the row, as they are small, and the next opens
   it. Drag a list or the map; held still, a finger opens the menu. **Settings > Touch screen** turns it off.
