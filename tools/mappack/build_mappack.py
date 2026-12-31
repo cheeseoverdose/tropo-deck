@@ -74,7 +74,7 @@ try:
 except ImportError:
     sys.exit("This needs Pillow: python -m pip install pillow")
 
-VERSION = "8"
+VERSION = "9"
 WIDE = "Topo50 looked for over the whole outline"  # in a topo pack's info.txt: islands and rocks in the ocean too
 RECIPE = "kd2"  # how tiles are packed, in every block's mark: a new one makes every block on every card again
 LAYER_TOPO50 = 50767
@@ -259,10 +259,25 @@ NEAR_CITIES = (
     "168.329 -46.503 168.272 -46.508 168.236 -46.500 168.219 -46.491 168.206 -46.479 168.199 -46.463 168.198 "
     "-46.448",
 )
-NEAR_CITIES = [list(zip(*[iter([float(v) for v in t.split()])] * 2)) for t in NEAR_CITIES]
-# And one zoom closer still, about half a metre a pixel, where Tropo Tab's 3D map has the ground by laser: the north of
-# Hamilton (lon0, lat0, lon1, lat1). That close in all of those places would be ten thousand megabytes; this is two hundred
-BY_LASER = (175.17, -37.78, 175.34, -37.69)
+# And one zoom closer still, about half a metre a pixel, in and round Hamilton only (with all of the ground in it that
+# Tropo Tab's 3D map has by laser). That close in all of those places would be ten thousand megabytes; this is 650
+CLOSEST = (
+    "175.238 -37.878 175.207 -37.879 175.185 -37.874 175.167 -37.863 175.158 -37.851 175.153 -37.838 175.152 "
+    "-37.811 175.157 -37.796 175.132 -37.765 175.126 -37.752 175.128 -37.729 175.136 -37.716 175.149 -37.706 "
+    "175.160 -37.677 175.179 -37.660 175.200 -37.653 175.229 -37.655 175.250 -37.664 175.266 -37.663 175.281 "
+    "-37.665 175.305 -37.673 175.327 -37.686 175.332 -37.690 175.340 -37.690 175.340 -37.698 175.347 -37.711 "
+    "175.363 -37.729 175.381 -37.745 175.403 -37.785 175.402 -37.803 175.389 -37.824 175.384 -37.843 175.373 "
+    "-37.857 175.343 -37.884 175.323 -37.891 175.299 -37.892 175.273 -37.884 175.257 -37.872",
+)
+
+
+def _outlines(texts):
+    """[(the box round it, the outline)] of those"""
+    rings = [list(zip(*[iter([float(v) for v in t.split()])] * 2)) for t in texts]
+    return [((min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r)), r) for r in rings]
+
+
+NEAR_CITIES, CLOSEST = _outlines(NEAR_CITIES), _outlines(CLOSEST)
 
 _lines = queue.Queue()
 _talk = threading.Lock()
@@ -369,25 +384,17 @@ def tile_touches_area(x, y, z):
 def tab_wants(x, y, z, near_to=TAB_TO):
     """Is this one of the tiles for Tropo Tab's card? To EVERYWHERE_TO each is; at the zooms after it, up to near_to,
     those that touch a city or the 5 km round it (the middle of the tile, a corner or the middle of a side in there),
-    and past that those of BY_LASER"""
+    and past that those of CLOSEST"""
     if z <= EVERYWHERE_TO:
         return True
     n = 2 ** z
     lons = [(x + i / 2) / n * 360.0 - 180.0 for i in range(3)]
     lats = [math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + i / 2) / n)))) for i in range(3)]
-
-    def meets(lon0, lat0, lon1, lat1):
-        return lons[2] >= lon0 and lons[0] <= lon1 and lats[0] >= lat0 and lats[2] <= lat1
-
-    if z > near_to:
-        return meets(*BY_LASER)
-    for ring, box in zip(NEAR_CITIES, _boxes):
-        if meets(*box) and any(in_poly(lo, la, ring) for lo in lons for la in lats):
+    for (lon0, lat0, lon1, lat1), ring in NEAR_CITIES if z <= near_to else CLOSEST:
+        if (lons[2] >= lon0 and lons[0] <= lon1 and lats[0] >= lat0 and lats[2] <= lat1
+                and any(in_poly(lo, la, ring) for lo in lons for la in lats)):
             return True
     return False
-
-
-_boxes = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r)) for r in NEAR_CITIES]
 
 
 def start_tiles(z):
@@ -1628,8 +1635,8 @@ def main(argv=None):
     ap.add_argument("--tab", action="store_true",
                     help="the aerial photos for Tropo Tab's own card: the North Island as on the T-Deck's; zooms 16 and "
                          "17, about a metre a pixel, only in the cities, Cambridge, Huntly and Ngaruawahia and within "
-                         "5 km of them; and 18, half a metre, in the north of Hamilton, where its 3D map has the ground "
-                         "by laser (--max-zoom 18: that close in all of those places)")
+                         "5 km of them; and 18, half a metre, in and round Hamilton (--max-zoom 18: that close in all of "
+                         "those places)")
     ap.add_argument("--quality", type=int, default=75, help="the aerial photos' JPEG quality")
     ap.add_argument("--max-fetch", type=int, default=None,
                     help="the most times LINZ is asked. Aerial: in the calendar month, over every run (950000, "
