@@ -31,7 +31,7 @@ else()
     # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md), the T-Deck's only Bluetooth device
     # scr_chat.c: Tropo Chat's pages; pics.c, picture.c and jpg*.c: the photos on it
     # cable.c, cable_usb.c, scr_tablet.c, json.c: what a tablet or a computer on its USB socket asks of it (docs/cable.md)
-    set(board app_main.c hw_tdeck.c tiles.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
+    set(board app_main.c hw_tdeck.c cardkind.c tiles.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
               scr_chat.c pics.c picture.c jpgdec.c jpgenc.c voice.c cable.c cable_usb.c scr_tablet.c json.c ui/gfx.c ui/ui.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0)

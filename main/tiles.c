@@ -32,6 +32,8 @@
 #define FILES 4
 #define BLOCK 64
 #define JWORK (16 * 1024)	// TJpgDec's pool: its tables, the stream buffer and an MCU, with room to spare
+#define ROOT_LEN 160		// where a pack is
+#define NAME_MOST 80		// ... in a folder with a name of no more than that
 enum { FMT_PALETTE, FMT_JPEG };
 
 typedef struct {
@@ -53,15 +55,15 @@ typedef struct {
 typedef struct {
 	const char *dir;	// under maps/
 	const char *none;	// the info line with no pack on the card
-	char root[48];
+	char root[ROOT_LEN];
 	uint8_t zmin, zmax;
 	bool ready;
 	char info[96];
 } layer_t;
 
 static layer_t L[TILES_LAYERS] = {
-	[TILES_TOPO] = { .dir = "topo", .none = "No map pack on the card" },
-	[TILES_AERIAL] = { .dir = "aerial", .none = "None on the card" },
+	[TILES_TOPO] = { .dir = "topo", .none = "no maps/topo folder" },
+	[TILES_AERIAL] = { .dir = "aerial", .none = "no maps/aerial folder" },
 };
 static int cur = TILES_TOPO;
 static ctile_t cache[CACHE];
@@ -88,15 +90,19 @@ bool tiles_use(int layer)
 	return true;
 }
 
-static void open_layer(layer_t *l, const char *sd_root)
+// Is it a pack? It is where there is a folder for a zoom in it
+static bool look_in(layer_t *l, const char *dir)
 {
-	snprintf(l->root, sizeof(l->root), "%s/maps/%s", sd_root, l->dir);
+	DIR *d = opendir(dir);
+	if (!d)
+		return false;
+	closedir(d);
 	l->zmin = 255;
 	l->zmax = 0;
 	for (int z = 0; z <= 18; z++) {
-		char p[64];
-		snprintf(p, sizeof(p), "%s/%d", l->root, z);
-		DIR *d = opendir(p);
+		char p[ROOT_LEN + 8];
+		snprintf(p, sizeof(p), "%s/%d", dir, z);
+		d = opendir(p);
 		if (!d)
 			continue;
 		closedir(d);
@@ -105,12 +111,49 @@ static void open_layer(layer_t *l, const char *sd_root)
 		if (z > l->zmax)
 			l->zmax = (uint8_t)z;
 	}
-	l->ready = l->zmin <= l->zmax;
+	if (l->zmin > l->zmax)
+		return false;
+	snprintf(l->root, sizeof(l->root), "%s", dir);
+	return true;
+}
+
+// Where it belongs is /maps/<its name>. A folder that was copied by hand ends up a level too high or too low now and then, or inside
+// another one: that is looked for too, so the map is there all the same
+static bool find_pack(layer_t *l, const char *card)
+{
+	static const char *const at[] = { "maps/", "", "maps/maps/" };
+	char p[ROOT_LEN];
+	for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+		snprintf(p, sizeof(p), "%s/%s%s", card, at[i], l->dir);
+		if (look_in(l, p))
+			return true;
+	}
+	DIR *d = opendir(card);
+	const struct dirent *e;
+	bool is = false;
+	for (int n = 0; d && !is && n < 60 && (e = readdir(d)) != NULL; n++) {
+		if (e->d_type != DT_DIR || e->d_name[0] == '.' || strlen(e->d_name) > NAME_MOST)
+			continue;
+		snprintf(p, sizeof(p), "%s/%.80s/maps/%s", card, e->d_name, l->dir);
+		is = look_in(l, p);
+		if (is)
+			break;
+		snprintf(p, sizeof(p), "%s/%.80s/%s", card, e->d_name, l->dir);
+		is = look_in(l, p);
+	}
+	if (d)
+		closedir(d);
+	return is;
+}
+
+static void open_layer(layer_t *l, const char *sd_root)
+{
+	l->ready = find_pack(l, sd_root);
 	if (l->ready)
 		snprintf(l->info, sizeof(l->info), "Zoom %u to %u", l->zmin, l->zmax);
 	else
 		snprintf(l->info, sizeof(l->info), "%s", l->none);
-	char p[64];
+	char p[ROOT_LEN + 16];
 	snprintf(p, sizeof(p), "%s/info.txt", l->root);
 	FILE *f = l->ready ? fopen(p, "r") : NULL;
 	if (f) {
@@ -158,7 +201,7 @@ static FILE *file_for(uint8_t layer, uint8_t z, uint32_t cx, uint32_t cy, uint8_
 	cfile_t *c = &files[lru];
 	if (c->f)
 		fclose(c->f);
-	char p[80];
+	char p[ROOT_LEN + 40];
 	snprintf(p, sizeof(p), "%s/%u/%lu_%lu.tdp", L[layer].root, z, (unsigned long)cx, (unsigned long)cy);
 	c->f = fopen(p, "rb");
 	c->missing = c->f == NULL;

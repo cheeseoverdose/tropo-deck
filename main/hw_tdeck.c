@@ -11,6 +11,7 @@
 #include "hw.h"
 #include "hw_bus.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -32,6 +33,7 @@
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdspi_host.h"
+#include "cardkind.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "esp_sleep.h"
@@ -83,6 +85,8 @@ static i2s_chan_handle_t i2s_tx, i2s_rx;
 static i2c_master_dev_handle_t mic_dev;
 static bool mic_ok, mic_on;
 static bool sd_ok, flash_ok;
+static volatile bool sd_late;		// a card was put in since the start
+static const char *volatile sd_why = "none in it";
 static sdmmc_card_t *sd_card;
 static bool gps_ok;
 static SemaphoreHandle_t app_mutex;
@@ -394,30 +398,109 @@ void hw_power_off(void)
 
 // ---- Storage ------------------------------------------------------------------------------------------------------
 bool hw_sd_ok(void) { return sd_ok; }
+bool hw_sd_there(void) { return sd_ok || sd_late; }
+const char *hw_sd_why(void) { return sd_why; }
 const char *hw_sd_root(void) { return "/sd"; }
 const char *hw_flash_root(void) { return flash_ok ? "/data" : NULL; }
 
 uint64_t hw_sd_free(void)
 {
 	uint64_t total = 0, free_b = 0;
-	if (!sd_ok || esp_vfs_fat_info("/sd", &total, &free_b) != ESP_OK)
+	if (!hw_sd_there() || esp_vfs_fat_info("/sd", &total, &free_b) != ESP_OK)
 		return 0;
 	return free_b;
 }
 
-static void sd_mount(void)
+// The card shares its wires with the screen and the radio, and nothing but the chip's own pull-up holds its data line while no card
+// drives it (hw_init). Tried at the full speed first; one that doesn't take that is tried slower, down to the 0.8 MHz that LilyGO's own
+// program runs it at
+static const int sd_khz[] = { 20000, 10000, 4000, 800 };
+
+static sdmmc_host_t sd_host(int khz, sdspi_device_config_t *slot)
 {
 	sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+	const sdspi_device_config_t s = SDSPI_DEVICE_CONFIG_DEFAULT();
+	*slot = s;
+	slot->gpio_cs = PIN_SD_CS;
+	slot->host_id = hw_spi_host;
 	host.slot = hw_spi_host;
-	host.max_freq_khz = 20000;
-	sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
-	slot.gpio_cs = PIN_SD_CS;
-	slot.host_id = hw_spi_host;
-	esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 8,
-						.allocation_unit_size = 16 * 1024 };
-	esp_err_t e = esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &mc, &sd_card);
-	sd_ok = e == ESP_OK;
-	ESP_LOGI(TAG, "microSD: %s", sd_ok ? "mounted" : esp_err_to_name(e));
+	host.max_freq_khz = khz;
+	return host;
+}
+
+static bool sd_reads(void)		// some of it, from one end to the other, at the speed that it was started at
+{
+	uint8_t *b = heap_caps_malloc(8 * 512, MALLOC_CAP_DMA);
+	bool ok = b != NULL;
+	for (uint32_t i = 0; ok && i < 8; i++)
+		ok = sdmmc_read_sectors(sd_card, b, (uint32_t)sd_card->csd.capacity / 8 * i, 8) == ESP_OK;
+	free(b);
+	return ok;
+}
+
+static bool sd_sector(void *card, uint32_t sector, uint8_t *b)
+{
+	uint8_t *d = heap_caps_malloc(512, MALLOC_CAP_DMA);
+	const bool ok = d && sdmmc_read_sectors(card, d, sector, 1) == ESP_OK;
+	if (ok)
+		memcpy(b, d, 512);
+	free(d);
+	return ok;
+}
+
+// One that answers and isn't taken as a card with files on it: what is it?
+static const char *sd_look(void)
+{
+	sdspi_device_config_t slot;
+	sdspi_dev_handle_t at;
+	sdmmc_host_t host = sd_host(800, &slot);
+	sdmmc_card_t *card = calloc(1, sizeof(*card));
+	const char *what = "it can't be read";
+	if (card && sdspi_host_init_device(&slot, &at) == ESP_OK) {
+		host.slot = at;
+		if (sdmmc_card_init(&host, card) == ESP_OK)
+			what = card_kind(sd_sector, card, (uint32_t)card->csd.capacity);
+		sdspi_host_remove_device(at);
+	}
+	free(card);
+	return what;
+}
+
+static bool sd_mount(void)
+{
+	esp_err_t e = ESP_FAIL;
+	for (unsigned i = 0; i < sizeof(sd_khz) / sizeof(sd_khz[0]); i++) {
+		sdspi_device_config_t slot;
+		const sdmmc_host_t host = sd_host(sd_khz[i], &slot);
+		const esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 8, .allocation_unit_size = 16 * 1024 };
+		e = esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &mc, &sd_card);
+		if (e == ESP_OK && !sd_reads()) {
+			esp_vfs_fat_sdcard_unmount("/sd", sd_card);
+			e = ESP_ERR_INVALID_CRC;
+		}
+		ESP_LOGI(TAG, "microSD at %d kHz: %s", sd_khz[i], e == ESP_OK ? "mounted" : esp_err_to_name(e));
+		if (e == ESP_OK) {
+			sd_why = "";
+			return true;
+		}
+		if (i && e == ESP_ERR_TIMEOUT)	// nothing answers: there is no card (asked twice, as one may not be awake yet)
+			break;
+		hw_delay_ms(30);
+	}
+	sd_why = e == ESP_ERR_TIMEOUT ? "none in it" : sd_look();
+	return false;
+}
+
+// None at the start: one that is put in is found within a few seconds, and its maps opened (app_main.c)
+static void sd_task(void *arg)
+{
+	(void)arg;
+	do
+		hw_delay_ms(3000);
+	while (!sd_mount());
+	ESP_LOGI(TAG, "a card was put in (%u bytes of this stack never used)", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+	sd_late = true;
+	vTaskDelete(NULL);
 }
 
 static void flash_mount(void)
@@ -748,6 +831,7 @@ void hw_init(void)
 	spi_bus_config_t bus = { .mosi_io_num = PIN_MOSI, .miso_io_num = PIN_MISO, .sclk_io_num = PIN_SCK,
 				 .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = LCD_W * DMA_LINES * 2 + 64 };
 	ESP_ERROR_CHECK(spi_bus_initialize(hw_spi_host, &bus, SPI_DMA_CH_AUTO));
+	gpio_set_pull_mode(PIN_MISO, GPIO_PULLUP_ONLY);	// (nothing on the board holds it: a card's first answers would be lost in what it picks up)
 	lcd_init();
 	hw_flush();
 	hw_backlight(12);
@@ -796,8 +880,11 @@ void hw_init(void)
 		adc_cal = NULL;
 #endif
 
-	if (!CONFIG_KD_EMULATOR)
-		sd_mount();
+	if (!CONFIG_KD_EMULATOR) {
+		sd_ok = sd_mount();
+		if (!sd_ok)
+			xTaskCreatePinnedToCore(sd_task, "card", 6144, NULL, 2, NULL, 0);
+	}
 	flash_mount();
 	speaker_init();
 	mic_init();

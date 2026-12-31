@@ -3,6 +3,7 @@
 // The tile reader (main/tiles.c): a topo pack and an aerial pack written here, read back through it
 #define _DEFAULT_SOURCE
 #include "tiles.h"
+#include "cardkind.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +62,59 @@ static int near(uint16_t px, int r, int g, int b)
 	return abs(pr - r) <= 24 && abs(pg - g) <= 24 && abs(pb - b) <= 24;
 }
 
+// A card of two sectors that matter: its first, and the first of its partition at 8
+static uint8_t card[9][512];
+static int unread = -1;
+static bool sector(void *ctx, uint32_t n, uint8_t *b)
+{
+	(void)ctx;
+	if ((int)n == unread || n > 8)
+		return false;
+	memcpy(b, card[n], 512);
+	return true;
+}
+static bool kind_is(const char *want) { return strcmp(card_kind(sector, NULL, 9), want) == 0; }
+static void ends(uint8_t *b) { b[510] = 0x55, b[511] = 0xAA; }
+static void test_kinds(void)
+{
+	memset(card, 0, sizeof(card));
+	CHECK(kind_is("not formatted yet"));
+	memset(card, 0xFF, sizeof(card));
+	CHECK(kind_is("not formatted yet"));
+	memset(card, 0, sizeof(card));
+	card[0][100] = 7;
+	CHECK(kind_is("not FAT32 or exFAT"));
+	unread = 0;
+	CHECK(kind_is("it can't be read"));
+	unread = -1;
+	// the whole card one volume
+	memset(card, 0, sizeof(card));
+	ends(card[0]);
+	memcpy(card[0] + 3, "NTFS    ", 8);
+	CHECK(kind_is("NTFS: make it FAT32 or exFAT"));
+	memcpy(card[0] + 3, "EXFAT   ", 8);
+	CHECK(kind_is("damaged: check it on a PC"));
+	// ... or in a partition
+	memset(card, 0, sizeof(card));
+	ends(card[0]);
+	card[0][446 + 4] = 7;
+	card[0][446 + 8] = 8;
+	CHECK(kind_is("not formatted yet"));
+	ends(card[8]);
+	memcpy(card[8] + 3, "NTFS    ", 8);
+	CHECK(kind_is("NTFS: make it FAT32 or exFAT"));
+	memcpy(card[8] + 3, "MSDOS5.0", 8);
+	memcpy(card[8] + 82, "FAT32   ", 8);
+	CHECK(kind_is("damaged: check it on a PC"));
+	unread = 8;
+	CHECK(kind_is("it can't be read"));
+	unread = -1;
+	card[0][446 + 8] = 200;			// (past its end)
+	CHECK(kind_is("not FAT32 or exFAT"));
+	card[0][446 + 4] = 0xEE;
+	CHECK(kind_is("make it FAT32 on a Windows PC"));
+}
+
 int main(void)
 {
 	char root[] = "/tmp/kd_tilesXXXXXX";
@@ -73,7 +127,7 @@ int main(void)
 	// Nothing on the card yet
 	CHECK(!tiles_open(root));
 	CHECK(!tiles_any() && !tiles_ready());
-	CHECK(strcmp(tiles_layer_info(TILES_TOPO), "No map pack on the card") == 0);
+	CHECK(strcmp(tiles_layer_info(TILES_TOPO), "no maps/topo folder") == 0);
 	CHECK(!tiles_use(TILES_AERIAL) && tiles_layer() == TILES_TOPO);
 
 	// The topo tile: two colours, the left half red, the right half the sea
@@ -97,7 +151,7 @@ int main(void)
 	CHECK(tiles_has(TILES_TOPO) && !tiles_has(TILES_AERIAL) && tiles_layer() == TILES_TOPO);
 	CHECK(tiles_zmin() == 15 && tiles_zmax() == 15);
 	CHECK(strcmp(tiles_info(), "Topo test") == 0);
-	CHECK(strcmp(tiles_layer_info(TILES_AERIAL), "None on the card") == 0);
+	CHECK(strcmp(tiles_layer_info(TILES_AERIAL), "no maps/aerial folder") == 0);
 	CHECK(!tiles_use(TILES_AERIAL));
 	bool empty;
 	const uint16_t *px = tiles_get(15, TX, TY, &empty);
@@ -160,6 +214,28 @@ int main(void)
 	tiles_use(TILES_TOPO);
 	CHECK(tiles_open(root));
 	CHECK(tiles_layer() == TILES_AERIAL && tiles_ready());
+
+	// Copied to the card by hand, and not quite where it belongs: a level too high or too low, or inside another folder. It is found all the
+	// same; and where there are two, the one in its place is taken
+	static const char *const at[] = { "topo", "maps/maps/topo", "Tropo maps/maps/topo", "backup/topo" };
+	for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+		snprintf(p, sizeof(p), "rm -rf %s && mkdir -p '%s/%s' %s/DCIM/100 %s/.hidden/maps/topo/15 && touch %s/readme.txt", root, root, at[i], root, root, root);
+		CHECK(system(p) == 0);
+		CHECK(!tiles_open(root));		// (an empty folder of that name is none)
+		snprintf(p, sizeof(p), "%s/%s", root, at[i]);
+		write_block(p, 0, t, 5 + zn);
+		CHECK(tiles_open(root) && tiles_has(TILES_TOPO) && !tiles_has(TILES_AERIAL) && strcmp(tiles_layer_info(TILES_TOPO), "Topo test") == 0);
+		px = tiles_get(15, TX, TY, &empty);
+		CHECK(px && !empty && px[10 * 256 + 10] == RGB565(200, 40, 40));
+	}
+	snprintf(p, sizeof(p), "mkdir -p %s/maps/topo", root);
+	CHECK(system(p) == 0);
+	snprintf(p, sizeof(p), "%s/maps/topo", root);
+	write_block(p, 0, t, 3);			// (cut short, to tell it by)
+	CHECK(tiles_open(root) && !tiles_get(15, TX, TY, &empty) && !empty);
+
+	// A card that answers and can't be used: what it is
+	test_kinds();
 
 	snprintf(p, sizeof(p), "rm -rf %s", root);
 	CHECK(system(p) == 0);

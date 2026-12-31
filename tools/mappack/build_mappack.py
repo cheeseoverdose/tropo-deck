@@ -12,7 +12,7 @@ Island) and writes them where the T-Deck reads them, one file per block of 64 x 
     <out>/maps/topo/<z>/<x//64>_<y//64>.tdp     and  <out>/maps/topo/info.txt
     <out>/maps/aerial/<z>/<x//64>_<y//64>.tdp   and  <out>/maps/aerial/info.txt
 
-Point --out at the microSD card (FAT32), or at a folder you copy to the card. Run it on your PC or the Pi:
+Point --out at the microSD card (FAT32 or exFAT), or at a folder you copy to the card. Run it on your PC or the Pi:
 
     pip install requests pillow
     python3 build_mappack.py --out E:\\            (Windows, the card in E:; topo)

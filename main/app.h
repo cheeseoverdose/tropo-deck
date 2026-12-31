@@ -254,6 +254,7 @@ void aprs_on_status(int handle, int state, uint32_t done, uint32_t total, uint8_
 
 // ---- Maps ---------------------------------------------------------------------------------------------------------
 bool map_ready(void);			// a tile pack is on the card (topo, aerial or both)
+const char *map_missing(void);		// ... and with none: what is missing, for the map
 const char *map_info(void);		// the topo pack's info line
 const char *map_aerial_info(void);	// the aerial pack's
 bool map_toggle_layer(void);		// topo <-> aerial photos (a toast says which, or what's missing)

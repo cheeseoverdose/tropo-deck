@@ -201,7 +201,7 @@ static const char *home_tag(int h, char *b, size_t n, bool *loud)
 	b[0] = 0;
 	*loud = false;
 	switch (h) {
-	case H_MAP: snprintf(b, n, "%s", map_ready() ? "" : "no card"); break;
+	case H_MAP: snprintf(b, n, "%s", map_ready() ? "" : hw_sd_there() ? "no maps" : "no card"); break;
 	case H_APRS:
 		for (int i = 0; i < sta_count(); i++)
 			k += sta_at(i)->pos ? 1 : 0;
@@ -1523,15 +1523,15 @@ static void set_row(void *c, int i, row_t *r)
 	case S_WX: snprintf(r->value, sizeof(r->value), "%s", S.aprs_wx == 0 ? "Off" : (S.aprs_wx == 1 ? "All" : "Own call")); break;
 	case S_HEAD: r->flags = ROW_HEAD; break;
 	case S_SD:
-		if (hw_sd_ok())
+		if (hw_sd_there())
 			snprintf(r->value, sizeof(r->value), "%lu MB free", (unsigned long)(hw_sd_free() / 1000000));
 		else
-			snprintf(r->value, sizeof(r->value), "none");
+			snprintf(r->value, sizeof(r->value), "%s", hw_sd_why());
 		r->flags = ROW_DIM;
 		break;
 	case S_LAYER: snprintf(r->value, sizeof(r->value), "%s", map_layer_name()); break;
-	case S_MAP: snprintf(r->value, sizeof(r->value), "%.24s", map_info()); r->flags = ROW_DIM; break;
-	case S_AERIAL: snprintf(r->value, sizeof(r->value), "%.24s", map_aerial_info()); r->flags = ROW_DIM; break;
+	case S_MAP: snprintf(r->value, sizeof(r->value), "%.24s", hw_sd_there() ? map_info() : "no card"); r->flags = ROW_DIM; break;
+	case S_AERIAL: snprintf(r->value, sizeof(r->value), "%.24s", hw_sd_there() ? map_aerial_info() : "no card"); r->flags = ROW_DIM; break;
 	default: break;
 	}
 }

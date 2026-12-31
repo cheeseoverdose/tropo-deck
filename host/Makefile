@@ -17,9 +17,9 @@ $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I$(TL)/include $< $(TLSRC) -lm -o $@
 
-$(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/tiles.h ../components/tjpgd/tjpgd.c
+$(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/tiles.h ../main/cardkind.c ../main/cardkind.h ../components/tjpgd/tjpgd.c
 	@mkdir -p $(BIN)
-	$(CC) $(CFLAGS) -I../main -I../components/tjpgd test_tiles.c ../main/tiles.c ../components/tjpgd/tjpgd.c -lz -o $@
+	$(CC) $(CFLAGS) -I../main -I../components/tjpgd test_tiles.c ../main/tiles.c ../main/cardkind.c ../components/tjpgd/tjpgd.c -lz -o $@
 
 $(BIN)/test_inbox: test_inbox.c ../main/inbox.c ../main/inbox.h
 	@mkdir -p $(BIN)

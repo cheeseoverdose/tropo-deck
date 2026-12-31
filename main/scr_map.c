@@ -385,8 +385,11 @@ static void draw_info(const nav_view_t *v)
 	// north
 	g_ftri(LCD_W - 14, MAP_Y + 20, LCD_W - 19, MAP_Y + 32, LCD_W - 9, MAP_Y + 32, RGB(200, 20, 20));
 	g_text(&F6, LCD_W - 17, MAP_Y + 33, "N", RGB(0, 0, 0));
-	if (!tiles_any())
-		g_text_plate(&F6, 30, MAP_Y + 50, "There is no map on the card yet (Settings)", RGB(20, 20, 20), RGB(255, 255, 255));
+	if (!tiles_any()) {
+		char why[60];
+		snprintf(why, sizeof(why), "%s", map_missing());
+		g_text_plate(&F6, (LCD_W - g_textw(&F6, why)) / 2, MAP_Y + 50, why, RGB(20, 20, 20), RGB(255, 255, 255));
+	}
 	if (ui_fingers())
 		for (int i = 0; i < 2; i++) {
 			const int x = ZB_X, y = ZB_Y + i * (ZB_W + 8), m = ZB_W / 2;
@@ -760,5 +763,15 @@ void scr_map_open(bool heard)
 }
 
 bool map_ready(void) { return tiles_any(); }
+const char *map_missing(void)
+{
+	static char b[60];
+	if (hw_sd_there())
+		return "No maps on the card: it needs a maps folder";
+	if (!strcmp(hw_sd_why(), "none in it"))
+		return "No map: there is no card in the T-Deck";
+	snprintf(b, sizeof(b), "The card can't be used: %s", hw_sd_why());
+	return b;
+}
 const char *map_info(void) { return tiles_layer_info(TILES_TOPO); }
 const char *map_aerial_info(void) { return tiles_layer_info(TILES_AERIAL); }

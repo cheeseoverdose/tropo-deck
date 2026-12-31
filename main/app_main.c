@@ -131,7 +131,12 @@ void app_main(void)
 	ESP_LOGI("tropo", "running: %u KB free inside the chip, %u KB outside", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
 		 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 	uint32_t last = 0;
+	bool card = hw_sd_there();
 	for (;;) {
+		if (!card && hw_sd_there()) {	// it was put in now
+			card = true;
+			ui_toast(tiles_open(hw_sd_root()) ? "A card with maps: they are on the map now" : "A card, with no maps folder on it");
+		}
 		ui_run_once();
 		scr_extra_poll();
 		scr_chat_poll();

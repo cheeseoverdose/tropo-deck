@@ -242,7 +242,7 @@ static void state(void *arg)
 		w_now(&w, "Which T-Deck", "Not chosen yet");
 	else if (app_bench())
 		w_now(&w, "On 70 cm", "To be tried there only, at -9 dBm");
-	w_now(&w, "Its map", map_ready() ? map_info() : hw_sd_ok() ? "None on its card" : "No card in it");
+	w_now(&w, "Its map", map_ready() ? map_info() : map_missing());
 	jw_put(&w, "]}");
 	*(char **)arg = w_done(&w);
 }

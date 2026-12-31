@@ -102,6 +102,11 @@ bool hw_touch(hw_touch_t *t)
 #endif
 void hw_power_off(void) {}
 bool hw_sd_ok(void) { return !sim_sd_out; }
+#if !KD_TBEAM1W
+const char *sim_sd_why = "none in it";
+bool hw_sd_there(void) { return !sim_sd_out; }
+const char *hw_sd_why(void) { return sim_sd_out ? sim_sd_why : ""; }
+#endif
 const char *hw_sd_root(void) { return sim_sd; }
 const char *hw_flash_root(void) { return sim_flash; }
 uint64_t hw_sd_free(void) { return 28000000000ull; }

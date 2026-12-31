@@ -19,7 +19,7 @@ pip install requests pillow
 python3 tools/mappack/build_mappack.py --out E:\
 ```
 
-`--out` is the card's root (FAT32), or a folder you copy to the card afterwards. The pack goes in `maps/topo/`. It
+`--out` is the card's root, or a folder you copy to the card afterwards. The pack goes in `maps/topo/`. It
 builds both islands; `--islands north` or `--islands south` builds one.
 
 - It fetches only tiles that have map in them: each zoom looks only under the tiles that had map at the zoom before,
@@ -32,9 +32,20 @@ builds both islands; `--islands north` or `--islands south` builds one.
 - Downloaded tiles are kept in `~/.tdeck-tiles` (`--cache`; about 20 GB for both islands), so a rebuild only
   fetches what isn't there, and a North Island pack built first is reused when you build both.
 - Expect roughly 8 to 10 GB on the card for both islands (3 to 4 GB for the North Island): a 16 GB card holds it, a
-  32 GB one leaves room. Formatted FAT32.
+  32 GB one leaves room. FAT32 or exFAT will do, so a new card of any size goes in as it is.
 - `--bbox 175.4,-39.4,175.9,-39.0` builds only part of the island (a quick test, or one trip's area).
 - It packs and writes one block of tiles at a time, so it needs little memory.
+
+## The card in the T-Deck
+
+- Put the card in with the T-Deck on or off: it looks for one every few seconds, and says so when it has found the maps. (What else is kept
+  on the card, messages, voice memos and files, goes there from the next start on.)
+- **Settings > Storage** says how it stands. **microSD card**: how much is free, or what is wrong with it: none in it, NTFS, not formatted,
+  damaged. **Map pack** and **Aerial photos**: when each was made, or which folder is missing.
+- The maps belong in `maps/topo` and `maps/aerial`, at the top of the card. A folder that was copied a level too high or too low, or into
+  another folder, is found too.
+- A card that doesn't take the full speed (20 MHz) is run slower, down to 0.8 MHz: the map is slow to draw then. Another card is the
+  answer.
 
 ## Stopping, starting again, and trouble
 

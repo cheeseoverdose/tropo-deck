@@ -105,6 +105,12 @@ void hw_power_off(void);
 
 // Storage: the microSD card mounted at hw_sd_root(), and a FAT partition in flash at hw_flash_root()
 bool hw_sd_ok(void);
+#if !KD_TBEAM1W
+// A card that can be read is in it: one that was there at the start (hw_sd_ok: then everything is kept on it), or one that was put in
+// since, which has the maps alone until the next start. And with none: why, in a few words
+bool hw_sd_there(void);
+const char *hw_sd_why(void);
+#endif
 const char *hw_sd_root(void);
 const char *hw_flash_root(void);
 uint64_t hw_sd_free(void);
