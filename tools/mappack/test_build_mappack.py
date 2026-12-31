@@ -844,20 +844,18 @@ def test_card_with_photos_alone(tmp):
 
 
 def test_tab_card(tmp):
-    """--tab makes Tropo Tab's own card: the T-Deck's photos, and closer than those only in the cities and within 5 km
-    of them (zoom 16), and in the north of Hamilton (17)."""
+    """--tab makes Tropo Tab's own card: the T-Deck's photos, and closer than those (zooms 16 and 17, 18 if asked for)
+    only in the cities, in Cambridge, Huntly and Ngaruawahia, and within 5 km of them."""
     at = lambda lon, lat, z: tuple(int(v) for v in bm.lonlat_to_tile(lon, lat, z))
-    towns = (("Hamilton", 175.279, -37.787, True), ("its hospital's side, 3 km out", 175.36, -37.83, True),
-             ("Ngaruawahia, 9 km north of it", 175.155, -37.668, False), ("Cambridge", 175.47, -37.89, False),
-             ("Raglan", 174.88, -37.80, False), ("Queen Street", 174.765, -36.848, True),
-             ("Waiheke, but for its west", 175.15, -36.80, False), ("Mount Maunganui", 176.18, -37.635, True),
-             ("Whitianga", 175.70, -36.83, False), ("Petone", 174.87, -41.225, True), ("Taupo", 176.07, -38.69, False),
-             ("Christchurch", 172.636, -43.532, True))
-    wrong = [n for n, lon, lat, yes in towns if bm.tab_wants(*at(lon, lat, 16), 16) != yes]
-    check(not wrong, "the cities, and not the towns: %s" % wrong)
+    towns = (("Hamilton", 175.279, -37.787, True), ("a paddock 3 km south-east of it", 175.36, -37.83, True),
+             ("Ngaruawahia", 175.155, -37.668, True), ("Cambridge", 175.47, -37.89, True), ("Huntly", 175.16, -37.56, True),
+             ("Te Awamutu", 175.32, -38.01, False), ("Morrinsville", 175.53, -37.655, False), ("Raglan", 174.88, -37.80, False),
+             ("Queen Street", 174.765, -36.848, True), ("Waiheke, but for its west", 175.15, -36.80, False),
+             ("Mount Maunganui", 176.18, -37.635, True), ("Whitianga", 175.70, -36.83, False), ("Petone", 174.87, -41.225, True),
+             ("Taupo", 176.07, -38.69, False), ("Christchurch", 172.636, -43.532, True))
+    wrong = [(z, n) for z in (16, 17, 18) for n, lon, lat, yes in towns if bm.tab_wants(*at(lon, lat, z), z) != yes]
+    check(not wrong, "the cities and those three, and not the other towns: %s" % wrong)
     check(all(bm.tab_wants(*at(lon, lat, 15), 15) for _, lon, lat, _ in towns), "to zoom 15 it is all of it")
-    check(bm.tab_wants(*at(175.25, -37.73, 17), 17) and not bm.tab_wants(*at(174.765, -36.848, 17), 17),
-          "and the closest is Hamilton's north alone")
     check(all(len(r) > 20 and r[0] != r[-1] and all(166 < lon < 179 and -47 < lat < -34 for lon, lat in r)
               for r in bm.NEAR_CITIES), "their outlines are New Zealand's")
 
@@ -867,27 +865,27 @@ def test_tab_card(tmp):
     LINZ.reset()
     code, text = run("--tab", "--out", out, "--cache", kept, "--bbox", edge, "--rate", 400)
     root = os.path.join(out, "maps", "aerial")
-    photos = bm.pack_tiles(root, 17)
-    check(code == 0 and "for Tropo Tab's card" in text and sorted(photos) == list(range(8, 17)) and not
-          os.path.exists(os.path.join(root, "17")), "it is the photos, zooms 8 to 16 here: %s" % text[:300])
-    all16 = {(2 * x + i, 2 * y + j) for x, y in photos[15] for i in (0, 1) for j in (0, 1)}
-    south = max(y for x, y in photos[16])
-    check(photos[16] and photos[16] < all16 and south < max(y for x, y in all16)
-          and all(bm.tab_wants(x, y, 16) for x, y in photos[16]), "and the closest stop short of the country")
+    photos = bm.pack_tiles(root, 18)
+    check(code == 0 and "for Tropo Tab's card" in text and sorted(photos) == list(range(8, 18)),
+          "it is the photos, zooms 8 to 17: %s" % text[:300])
+    for z in (16, 17):
+        under = {(2 * x + i, 2 * y + j) for x, y in photos[z - 1] for i in (0, 1) for j in (0, 1)}
+        check(photos[z] and photos[z] < under and all(bm.tab_wants(x, y, z) for x, y in photos[z])
+              and not any(bm.tab_wants(x, y, z) and bm.tile_touches_area(x, y, z) for x, y in under - photos[z]),
+              "zoom %d stops where the 5 km do" % z)
     with open(os.path.join(root, "info.txt")) as f:
         text = f.read()
-    check("Twice as sharp in the cities" in text and "zoom 8-17" in text, "it says so: %s" % text)
-    n = LINZ.total
-    code, text = run("--tab", "--out", out + "2", "--cache", kept, "--bbox", "175.24,-37.74,175.26,-37.73", "--rate", 400)
-    photos = bm.pack_tiles(os.path.join(out + "2", "maps", "aerial"), 17)
-    check(code == 0 and len(photos[17]) > 40 and LINZ.total > n, "in the north of Hamilton it goes to 17")
-    # What a run for a part closer in, as the guide had it before, has made is as it should be
-    before = stamps(os.path.join(out + "2", "maps", "aerial"))
-    code, text = run("--aerial", "--out", out + "2", "--cache", kept, "--bbox", "175.24,-37.74,175.26,-37.73",
-                     "--min-zoom", 17, "--max-zoom", 17, "--rate", 400)
-    after = stamps(os.path.join(out + "2", "maps", "aerial"))
-    check(code == 0 and {k: v for k, v in after.items() if k.startswith("17")} ==
-          {k: v for k, v in before.items() if k.startswith("17")}, "and is the same as that part by itself")
+    check("Closer in the cities and within 5 km of them (to zoom 17)" in text and "zoom 8-17" in text, "it says so: %s" % text)
+    # One closer still, later on: what is there stays as it is, and nothing is asked for again
+    before, had = stamps(root), tiles_asked()
+    pop_probes(had)
+    LINZ.reset()
+    code, text = run("--tab", "--max-zoom", 18, "--out", out, "--cache", kept, "--bbox", edge, "--rate", 400)
+    more = tiles_asked()
+    pop_probes(more)
+    after = stamps(root)
+    check(code == 0 and more and all(z == 18 for z, x, y in more) and all(after[k] == v for k, v in before.items())
+          and any(k.startswith("18") for k in after), "zoom 18 is added to it: %s" % text[-200:])
     code, text = run("--tab", "--synthetic", "--out", out + "3", "--max-zoom", 8)
     check(code == 0 and "north island, for Tropo Tab's card" in text, "by itself it's the North Island: %s" % text[:200])
 
