@@ -17,6 +17,7 @@ Point --out at the microSD card (FAT32 or exFAT), or at a folder you copy to the
     pip install requests pillow
     python3 build_mappack.py --out E:\\            (Windows, the card in E:; topo)
     python3 build_mappack.py --aerial --out E:\\   (the aerial photos)
+    python3 build_mappack.py --tab --out E:\\      (the aerial photos for Tropo Tab's own card)
     python3 build_mappack.py --out /media/sd      (Linux / Pi)
 
 The topo maps need a LINZ Data Service API key (data.linz.govt.nz), from LINZ_LDS_KEY or asked for. The aerial
@@ -38,7 +39,8 @@ ocean that the zoomed-out map leaves out is found. The aerial photos keep to whe
 something, so build the topo maps first: LINZ's imagery covers the sea around the islands too, most of the tiles
 inside their outlines, and the topo map's tiles are the land, the coast, the islands, and the rocks, reefs and
 whatever else Topo50 marks in the water (--with-sea takes the whole outline). That topo map is the one in --out, or
-else the topo tiles kept on this computer: so a card can have the photos alone, as Tropo Tab's own card does. A
+else the topo tiles kept on this computer: so a card can have the photos alone, as Tropo Tab's own card does (--tab:
+the North Island's photos, as the T-Deck has them, and one zoom closer only in the cities and within 5 km of them). A
 standard Basemaps key allows 1,000,000 tiles a month, so the aerial runs stop once LINZ has been asked 950,000
 times in the calendar month (--max-fetch; the count is kept beside the tiles, over every run): run it again the
 next month and it carries on. A zoom is made in a folder named <zoom>.part and gets its name when it's all there,
@@ -72,7 +74,7 @@ try:
 except ImportError:
     sys.exit("This needs Pillow: python -m pip install pillow")
 
-VERSION = "5"
+VERSION = "6"
 WIDE = "Topo50 looked for over the whole outline"  # in a topo pack's info.txt: islands and rocks in the ocean too
 RECIPE = "kd2"  # how tiles are packed, in every block's mark: a new one makes every block on every card again
 LAYER_TOPO50 = 50767
@@ -126,6 +128,130 @@ ISLANDS = {
     "south": ([SOUTH_ISLAND], "South Island"),
 }
 AREA = ISLANDS["both"][0]  # the outlines a tile has to touch (--islands)
+
+# Tropo Tab's own card (--tab) has the photos a zoom closer than the T-Deck's, twice as sharp, but only in the cities
+# and within 5 km of them: all of an island would be half a million more. The cities are Stats NZ's urban areas of
+# 30,000 people or more (Urban Rural 2026, the major and the large ones; CC BY 4.0), here with the 5 km already round
+# them (and never more than half a kilometre over, as the lines are simplified): lon lat lon lat ...
+EVERYWHERE_TO = 15
+NEAR_CITIES = (
+    # Whangarei
+    "174.389 -35.818 174.373 -35.823 174.351 -35.822 174.335 -35.818 174.319 -35.809 174.294 -35.809 174.272 "
+    "-35.802 174.248 -35.799 174.225 -35.788 174.210 -35.771 174.202 -35.745 174.206 -35.722 174.197 -35.700 "
+    "174.200 -35.678 174.212 -35.661 174.234 -35.648 174.250 -35.620 174.273 -35.606 174.300 -35.602 174.322 "
+    "-35.607 174.336 -35.615 174.351 -35.631 174.377 -35.645 174.387 -35.656 174.394 -35.671 174.399 -35.695 "
+    "174.417 -35.709 174.431 -35.733 174.436 -35.756 174.425 -35.787 174.407 -35.807",
+    # Auckland, Hibiscus Coast
+    "174.517 -36.828 174.534 -36.779 174.556 -36.752 174.569 -36.740 174.585 -36.732 174.601 -36.728 174.618 "
+    "-36.728 174.618 -36.703 174.624 -36.690 174.637 -36.677 174.614 -36.660 174.598 -36.652 174.587 -36.642 "
+    "174.576 -36.617 174.575 -36.599 174.584 -36.578 174.596 -36.567 174.612 -36.558 174.631 -36.538 174.662 "
+    "-36.522 174.689 -36.517 174.713 -36.521 174.733 -36.530 174.746 -36.544 174.753 -36.563 174.822 -36.546 "
+    "174.850 -36.547 174.870 -36.554 174.887 -36.567 174.895 -36.584 174.899 -36.603 174.893 -36.627 174.885 "
+    "-36.643 174.865 -36.659 174.814 -36.674 174.820 -36.695 174.814 -36.717 174.815 -36.724 174.834 -36.768 "
+    "174.861 -36.797 174.889 -36.801 174.911 -36.801 174.934 -36.808 174.950 -36.820 174.962 -36.842 174.991 "
+    "-36.861 175.003 -36.873 175.011 -36.892 175.013 -36.910 175.009 -36.928 175.000 -36.940 175.019 -36.959 "
+    "175.027 -36.981 175.025 -36.995 175.016 -37.010 175.029 -37.018 175.039 -37.029 175.049 -37.059 175.048 "
+    "-37.077 175.038 -37.095 175.010 -37.115 175.001 -37.130 174.974 -37.155 174.953 -37.164 174.924 -37.165 "
+    "174.908 -37.160 174.894 -37.152 174.876 -37.129 174.853 -37.112 174.844 -37.097 174.816 -37.084 174.801 "
+    "-37.064 174.792 -37.062 174.776 -37.065 174.755 -37.065 174.729 -37.055 174.697 -37.026 174.685 -37.003 "
+    "174.667 -37.017 174.645 -37.025 174.622 -37.026 174.600 -37.019 174.573 -36.999 174.560 -36.978 174.558 "
+    "-36.959 174.567 -36.931 174.551 -36.913 174.528 -36.897 174.514 -36.879 174.512 -36.861 174.518 -36.843",
+    # Tauranga
+    "176.036 -37.806 176.016 -37.785 176.011 -37.766 176.017 -37.733 176.036 -37.709 176.033 -37.692 176.038 "
+    "-37.673 176.048 -37.658 176.078 -37.630 176.096 -37.619 176.110 -37.614 176.118 -37.602 176.134 -37.589 "
+    "176.160 -37.579 176.184 -37.579 176.203 -37.585 176.228 -37.601 176.248 -37.619 176.282 -37.641 176.317 "
+    "-37.656 176.374 -37.676 176.444 -37.707 176.462 -37.719 176.473 -37.740 176.472 -37.758 176.461 -37.779 "
+    "176.444 -37.791 176.423 -37.797 176.398 -37.799 176.352 -37.792 176.330 -37.785 176.307 -37.771 176.273 "
+    "-37.771 176.255 -37.768 176.233 -37.785 176.192 -37.802 176.167 -37.806 176.147 -37.822 176.123 -37.829 "
+    "176.096 -37.831 176.079 -37.828",
+    # Hamilton
+    "175.232 -37.879 175.207 -37.879 175.190 -37.876 175.175 -37.869 175.163 -37.859 175.153 -37.838 175.152 "
+    "-37.811 175.157 -37.796 175.132 -37.765 175.126 -37.747 175.130 -37.724 175.149 -37.706 175.155 -37.685 "
+    "175.163 -37.673 175.179 -37.660 175.206 -37.653 175.229 -37.655 175.250 -37.664 175.266 -37.663 175.281 "
+    "-37.665 175.305 -37.673 175.327 -37.686 175.339 -37.696 175.347 -37.711 175.363 -37.729 175.381 -37.745 "
+    "175.400 -37.776 175.404 -37.790 175.401 -37.807 175.389 -37.824 175.381 -37.848 175.351 -37.878 175.338 "
+    "-37.886 175.317 -37.892 175.299 -37.892 175.273 -37.884 175.257 -37.872",
+    # Rotorua
+    "176.133 -38.128 176.137 -38.113 176.146 -38.100 176.201 -38.065 176.223 -38.058 176.244 -38.056 176.262 "
+    "-38.059 176.278 -38.066 176.299 -38.055 176.321 -38.052 176.354 -38.059 176.377 -38.072 176.388 -38.088 "
+    "176.396 -38.123 176.392 -38.145 176.384 -38.157 176.373 -38.167 176.359 -38.174 176.351 -38.188 176.339 "
+    "-38.198 176.318 -38.207 176.291 -38.208 176.262 -38.221 176.240 -38.224 176.213 -38.219 176.152 -38.187 "
+    "176.136 -38.162",
+    # Gisborne
+    "177.896 -38.658 177.898 -38.643 177.905 -38.628 177.924 -38.611 177.972 -38.592 177.998 -38.588 178.019 "
+    "-38.588 178.050 -38.595 178.076 -38.609 178.103 -38.611 178.139 -38.624 178.159 -38.642 178.166 -38.664 "
+    "178.158 -38.688 178.144 -38.702 178.129 -38.709 178.125 -38.725 178.116 -38.737 178.093 -38.751 178.070 "
+    "-38.755 178.021 -38.745 178.003 -38.734 177.993 -38.721 177.949 -38.715 177.928 -38.706 177.908 -38.689",
+    # New Plymouth
+    "173.967 -39.041 173.979 -39.026 173.999 -39.014 174.028 -39.007 174.060 -39.007 174.105 -38.979 174.127 "
+    "-38.972 174.144 -38.959 174.168 -38.950 174.197 -38.951 174.218 -38.959 174.241 -38.978 174.251 -39.000 "
+    "174.251 -39.018 174.237 -39.061 174.219 -39.079 174.193 -39.088 174.191 -39.109 174.179 -39.125 174.147 "
+    "-39.144 174.112 -39.151 174.095 -39.161 174.076 -39.166 174.039 -39.167 174.016 -39.161 173.999 -39.148 "
+    "173.988 -39.126 173.970 -39.117 173.958 -39.107 173.950 -39.094 173.948 -39.075",
+    # Hastings, Napier
+    "176.705 -39.613 176.707 -39.600 176.715 -39.588 176.733 -39.570 176.752 -39.560 176.752 -39.544 176.760 "
+    "-39.527 176.752 -39.509 176.754 -39.486 176.765 -39.467 176.773 -39.426 176.793 -39.396 176.801 -39.370 "
+    "176.821 -39.353 176.855 -39.343 176.879 -39.342 176.901 -39.348 176.926 -39.362 176.940 -39.376 176.946 "
+    "-39.398 176.938 -39.425 176.959 -39.433 176.974 -39.447 176.981 -39.459 176.985 -39.475 176.980 -39.508 "
+    "176.982 -39.541 176.987 -39.559 176.985 -39.572 176.979 -39.585 176.968 -39.596 176.953 -39.604 176.932 "
+    "-39.608 176.937 -39.622 176.936 -39.636 176.927 -39.666 176.919 -39.679 176.903 -39.693 176.883 -39.701 "
+    "176.853 -39.707 176.824 -39.705 176.782 -39.684 176.760 -39.676 176.728 -39.656 176.714 -39.641",
+    # Whanganui
+    "175.012 -39.848 175.037 -39.851 175.059 -39.845 175.082 -39.843 175.108 -39.846 175.134 -39.860 175.151 "
+    "-39.884 175.152 -39.920 175.146 -39.938 175.137 -39.949 175.114 -39.990 175.102 -40.000 175.080 -40.007 "
+    "175.057 -40.008 175.004 -40.001 174.957 -39.991 174.934 -39.976 174.909 -39.948 174.901 -39.935 174.899 "
+    "-39.921 174.902 -39.908 174.918 -39.888 174.936 -39.879 174.954 -39.875 174.966 -39.863 174.985 -39.853",
+    # Palmerston North
+    "175.499 -40.358 175.506 -40.341 175.529 -40.319 175.533 -40.305 175.541 -40.293 175.576 -40.264 175.601 "
+    "-40.250 175.618 -40.245 175.647 -40.245 175.668 -40.253 175.687 -40.270 175.712 -40.282 175.736 -40.315 "
+    "175.738 -40.334 175.728 -40.352 175.735 -40.383 175.731 -40.410 175.722 -40.427 175.706 -40.439 175.681 "
+    "-40.451 175.664 -40.454 175.643 -40.454 175.611 -40.467 175.587 -40.467 175.564 -40.461 175.536 -40.444 "
+    "175.516 -40.425 175.504 -40.403",
+    # Lower Hutt, Porirua, Upper Hutt, Wellington
+    "174.652 -41.276 174.663 -41.254 174.676 -41.244 174.694 -41.237 174.702 -41.223 174.729 -41.205 174.735 "
+    "-41.195 174.740 -41.181 174.724 -41.166 174.717 -41.149 174.717 -41.136 174.723 -41.123 174.755 -41.083 "
+    "174.778 -41.069 174.780 -41.049 174.795 -41.023 174.829 -40.996 174.845 -40.988 174.879 -40.981 174.907 "
+    "-40.982 174.930 -40.988 174.943 -40.996 174.955 -41.008 174.961 -41.025 174.958 -41.053 174.950 -41.069 "
+    "174.971 -41.087 174.981 -41.073 174.995 -41.064 175.017 -41.056 175.047 -41.056 175.055 -41.043 175.067 "
+    "-41.032 175.082 -41.025 175.104 -41.020 175.126 -41.021 175.181 -41.034 175.211 -41.049 175.225 -41.063 "
+    "175.230 -41.076 175.231 -41.089 175.226 -41.103 175.212 -41.120 175.185 -41.139 175.169 -41.145 175.148 "
+    "-41.148 175.127 -41.165 175.111 -41.173 175.102 -41.183 175.093 -41.202 175.077 -41.215 175.062 -41.222 "
+    "175.038 -41.227 175.027 -41.235 175.031 -41.287 175.027 -41.300 175.014 -41.315 174.989 -41.328 174.949 "
+    "-41.335 174.935 -41.350 174.920 -41.357 174.902 -41.362 174.885 -41.362 174.851 -41.386 174.828 -41.391 "
+    "174.767 -41.396 174.733 -41.394 174.712 -41.386 174.699 -41.376 174.680 -41.350 174.674 -41.330 174.657 "
+    "-41.305",
+    # Nelson
+    "173.145 -41.291 173.150 -41.278 173.165 -41.264 173.182 -41.255 173.200 -41.241 173.220 -41.234 173.240 "
+    "-41.218 173.262 -41.210 173.272 -41.196 173.285 -41.186 173.306 -41.178 173.338 -41.177 173.366 -41.187 "
+    "173.382 -41.200 173.399 -41.229 173.402 -41.247 173.396 -41.267 173.384 -41.283 173.371 -41.292 173.366 "
+    "-41.315 173.344 -41.348 173.316 -41.370 173.248 -41.392 173.221 -41.394 173.197 -41.390 173.182 -41.383 "
+    "173.152 -41.361 173.142 -41.349 173.137 -41.336",
+    # Christchurch
+    "172.474 -43.443 172.490 -43.435 172.523 -43.425 172.540 -43.409 172.561 -43.401 172.595 -43.393 172.643 "
+    "-43.388 172.662 -43.389 172.679 -43.394 172.723 -43.426 172.765 -43.442 172.780 -43.457 172.809 -43.529 "
+    "172.829 -43.543 172.840 -43.560 172.844 -43.581 172.834 -43.609 172.813 -43.625 172.785 -43.633 172.735 "
+    "-43.631 172.706 -43.635 172.683 -43.631 172.661 -43.660 172.646 -43.669 172.629 -43.674 172.604 -43.675 "
+    "172.577 -43.668 172.556 -43.667 172.538 -43.662 172.523 -43.653 172.471 -43.606 172.438 -43.605 172.412 "
+    "-43.593 172.367 -43.534 172.361 -43.520 172.360 -43.506 172.369 -43.480 172.387 -43.461 172.404 -43.453 "
+    "172.422 -43.450 172.442 -43.450 172.462 -43.454",
+    # Dunedin
+    "170.313 -45.913 170.312 -45.895 170.324 -45.874 170.347 -45.859 170.394 -45.842 170.405 -45.825 170.418 "
+    "-45.814 170.452 -45.795 170.470 -45.789 170.496 -45.786 170.532 -45.789 170.564 -45.765 170.587 -45.756 "
+    "170.619 -45.754 170.645 -45.757 170.663 -45.763 170.683 -45.776 170.693 -45.792 170.717 -45.809 170.728 "
+    "-45.824 170.732 -45.838 170.730 -45.851 170.711 -45.875 170.691 -45.886 170.665 -45.893 170.650 -45.907 "
+    "170.620 -45.919 170.600 -45.941 170.572 -45.953 170.544 -45.957 170.523 -45.957 170.442 -45.979 170.378 "
+    "-45.979 170.354 -45.972 170.334 -45.958 170.326 -45.946 170.323 -45.927",
+    # Invercargill
+    "168.185 -46.435 168.178 -46.417 168.178 -46.404 168.183 -46.391 168.193 -46.379 168.208 -46.370 168.226 "
+    "-46.364 168.264 -46.362 168.271 -46.347 168.287 -46.333 168.304 -46.326 168.341 -46.318 168.393 -46.319 "
+    "168.411 -46.324 168.427 -46.332 168.439 -46.343 168.446 -46.359 168.458 -46.371 168.478 -46.408 168.482 "
+    "-46.422 168.480 -46.435 168.472 -46.448 168.449 -46.464 168.433 -46.483 168.400 -46.500 168.362 -46.506 "
+    "168.329 -46.503 168.272 -46.508 168.236 -46.500 168.219 -46.491 168.206 -46.479 168.199 -46.463 168.198 "
+    "-46.448",
+)
+NEAR_CITIES = [list(zip(*[iter([float(v) for v in t.split()])] * 2)) for t in NEAR_CITIES]
+# And closer once more (zoom 17) in the north of Hamilton, where Tropo Tab's 3D map has the ground by laser
+BY_LASER = (175.17, -37.78, 175.34, -37.69)
 
 _lines = queue.Queue()
 _talk = threading.Lock()
@@ -227,6 +353,30 @@ def tile_touches_area(x, y, z):
             lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + dy) / n))))
             pts.append((lon, lat))
     return any(in_poly(lo, la, poly) for lo, la in pts for poly in AREA)
+
+
+def tab_wants(x, y, z):
+    """Is this one of the tiles for Tropo Tab's card? To EVERYWHERE_TO each is; at the next zoom those that touch a
+    city or the 5 km round it (the middle of the tile, a corner or the middle of a side in there), and after that
+    those of BY_LASER"""
+    if z <= EVERYWHERE_TO:
+        return True
+    n = 2 ** z
+    lons = [(x + i / 2) / n * 360.0 - 180.0 for i in range(3)]
+    lats = [math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + i / 2) / n)))) for i in range(3)]
+
+    def meets(lon0, lat0, lon1, lat1):
+        return lons[2] >= lon0 and lons[0] <= lon1 and lats[0] >= lat0 and lats[2] <= lat1
+
+    if z > EVERYWHERE_TO + 1:
+        return meets(*BY_LASER)
+    for ring, box in zip(NEAR_CITIES, _boxes):
+        if meets(*box) and any(in_poly(lo, la, ring) for lo in lons for la in lats):
+            return True
+    return False
+
+
+_boxes = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r)) for r in NEAR_CITIES]
 
 
 def start_tiles(z):
@@ -1338,6 +1488,8 @@ def build(a, src, pool, outdir, islands, mask=None):
                             "builders did. Another run tries the whole outline again." % (z, far[0], far[1]))
                 if wide:
                     todo = everywhere
+        if a.tab:
+            todo = [t for t in todo if tab_wants(t[0], t[1], z)]
         if mask:
             inside = len(todo)
             todo = [t for t in todo if in_mask(mask, z, t[0], t[1])]
@@ -1421,6 +1573,8 @@ def build(a, src, pool, outdir, islands, mask=None):
                 if a.aerial:
                     f.write("LINZ Basemaps aerial photos, JPEG quality %d%s\n" % (a.quality, part))
                     f.write("Sourced from LINZ. CC BY 4.0\n")
+                    if a.tab and a.max_zoom > EVERYWHERE_TO:
+                        f.write("Twice as sharp in the cities and within 5 km of them\n")
                     f.write("zoom %d-%d\n" % (a.min_zoom, a.max_zoom))
                 else:
                     f.write("Topo250 and Topo50%s\n" % part)
@@ -1447,7 +1601,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, help="the microSD card's root, or a folder to copy to it")
     ap.add_argument("--min-zoom", type=int, default=8)
-    ap.add_argument("--max-zoom", type=int, default=15, help="15 is Topo50 at about 3.8 m a pixel (the default)")
+    ap.add_argument("--max-zoom", type=int, default=None,
+                    help="15 is Topo50 at about 3.8 m a pixel (the default; with --tab it's 17)")
     ap.add_argument("--topo50-from", type=int, default=13, help="the first zoom drawn from Topo50 (Topo250 below)")
     ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".tdeck-tiles"),
                     help="where downloaded tiles are kept on this computer")
@@ -1458,6 +1613,10 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=8, help="tiles on their way, or being packed, at once")
     ap.add_argument("--synthetic", action="store_true", help="fake tiles, no download (for testing)")
     ap.add_argument("--aerial", action="store_true", help="the aerial photos (LINZ Basemaps) instead of the topo maps")
+    ap.add_argument("--tab", action="store_true",
+                    help="the aerial photos for Tropo Tab's own card: the North Island as on the T-Deck's, and zoom 16, "
+                         "twice as sharp, only in the cities and within 5 km of them (zoom 17 where its 3D map has the "
+                         "ground by laser, in the north of Hamilton)")
     ap.add_argument("--quality", type=int, default=75, help="the aerial photos' JPEG quality")
     ap.add_argument("--max-fetch", type=int, default=None,
                     help="the most times LINZ is asked. Aerial: in the calendar month, over every run (950000, "
@@ -1465,12 +1624,17 @@ def main(argv=None):
     ap.add_argument("--with-sea", action="store_true",
                     help="aerial: the photos for the whole outline, open sea too (about four times the tiles), "
                          "and not only where the finished topo map has something")
-    ap.add_argument("--islands", choices=sorted(ISLANDS), default="both",
-                    help="both (the default), north or south; Stewart Island comes with the South Island")
+    ap.add_argument("--islands", choices=sorted(ISLANDS), default=None,
+                    help="both (the default, but with --tab it's north), north or south; Stewart Island comes with the "
+                         "South Island")
     ap.add_argument("--bbox", help="only lon0,lat0,lon1,lat1 (a smaller pack, or a test)")
     ap.add_argument("--verify", action="store_true",
                     help="read back every finished block on the card and make a damaged one again")
     a = ap.parse_args(argv)
+    a.aerial = a.aerial or a.tab
+    a.islands = a.islands or ("north" if a.tab else "both")
+    if a.max_zoom is None:
+        a.max_zoom = EVERYWHERE_TO + 2 if a.tab else 15
     global BBOX, AREA
     AREA, islands = ISLANDS[a.islands]
     try:
@@ -1488,8 +1652,9 @@ def main(argv=None):
     if hasattr(signal, "SIGBREAK") and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGBREAK, signal.default_int_handler)  # Windows: Ctrl+Break stops it as Ctrl+C does
     try:
-        say("Tropo Deck map builder %s: %s, %s" % (VERSION, "aerial photos" if a.aerial else "topo maps",
-                                                       "part" if a.bbox else islands.lower()))
+        say("Tropo Deck map builder %s: %s, %s%s" % (VERSION, "aerial photos" if a.aerial else "topo maps",
+                                                     "part" if a.bbox else islands.lower(),
+                                                     ", for Tropo Tab's card" if a.tab else ""))
         key = None
         if not a.synthetic and a.aerial:
             key = os.environ.get("LINZ_BASEMAPS_KEY") or getpass.getpass(

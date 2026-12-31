@@ -129,18 +129,20 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
 ## A card for Tropo Tab
 
 [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab#a-memory-card-for-the-biggest-maps) can have a card of its own that stays in
-the tablet's slot, with photos far bigger than the tablet has room for. The topo maps are in the app already, so that
-card needs only the photos, and what this computer has kept of them for the T-Deck's card isn't downloaded again.
-First, if you like, a part that is to go closer than the rest, here the north of Hamilton, whose ground the tablet's
-3D map has by laser (a few minutes), and then the whole island:
+the tablet's slot. The topo maps are in the app already, so that card needs only the photos:
 
 ```
-python3 tools/mappack/build_mappack.py --aerial --bbox 175.17,-37.78,175.34,-37.69 --min-zoom 17 --max-zoom 17 --out E:\
-python3 tools/mappack/build_mappack.py --aerial --islands north --max-zoom 16 --out E:\
+python3 tools/mappack/build_mappack.py --tab --out E:\
 ```
 
-The part's `--min-zoom` is one more than the rest goes to, so neither run touches the other's files. (Don't put a card
-like that in the T-Deck: at zoom 17 it would have photos of that part only.)
+They are the North Island's, zooms 8 to 15, as on the T-Deck's card, and what this computer has kept of those isn't
+downloaded again. On top of that comes one zoom closer, twice as sharp, only in the cities and within 5 km of them:
+Whangarei, Auckland, Hamilton, Tauranga, Rotorua, Gisborne, New Plymouth, Napier and Hastings, Whanganui, Palmerston
+North, and Wellington with Porirua and the Hutt Valley. (Stats NZ's urban areas of 30,000 people or more. The whole
+island that close would be half a million photos; this is some 30,000, the better part of an hour.) The north of
+Hamilton, whose ground the tablet's 3D map has by laser, comes closer once more, in another 2,700.
+
+(Don't put a card like that in the T-Deck: past zoom 15 it would have photos of the cities only.)
 
 ## How it is stored
 
