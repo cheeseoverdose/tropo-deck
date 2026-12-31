@@ -139,16 +139,18 @@ They are the North Island's, zooms 8 to 15, as on the T-Deck's card, and what th
 downloaded again. On top of that come two zooms closer, to about a metre a pixel, only in the cities and within 5 km of
 them: Whangarei, Auckland, Hamilton, Tauranga, Rotorua, Gisborne, New Plymouth, Napier and Hastings, Whanganui,
 Palmerston North, and Wellington with Porirua and the Hutt Valley (Stats NZ's urban areas of 30,000 people or more), and
-Cambridge, Huntly and Ngaruawahia. How many photos that is, with a standard key's 12 a second:
+Cambridge, Huntly and Ngaruawahia. And one closer still in the north of Hamilton, where the tablet's 3D map has the
+ground by laser. How many photos that is, with a standard key's 12 a second:
 
 | Zoom | A pixel is | Photos | About |
 | ---- | ---------- | ------ | ----- |
 | 16 | 1.9 m | 33,000 | 45 minutes, 0.7 GB |
 | 17 | 0.9 m | 128,000 | 3 hours, 2.6 GB |
-| 18, with `--max-zoom 18` | 0.5 m | 506,000 | 12 hours, 10 GB |
+| 18, in the north of Hamilton | 0.5 m | 10,500 | 15 minutes, 0.2 GB |
+| 18, in all of those places: `--max-zoom 18` | 0.5 m | 506,000 | 12 hours, 10 GB |
 
-All three are some 670,000, and fit in one month's allowance. Zoom 19 would be two million more, and doesn't. Zoom 18 can
-be added later, with the same command and `--max-zoom 18`: what is on the card stays as it is.
+All of it is some 670,000, and fits in one month's allowance. Zoom 19 would be two million more, and doesn't. The last
+row can be added later, with the same command and `--max-zoom 18`: what is on the card stays as it is.
 
 (Don't put a card like that in the T-Deck: past zoom 15 it would have photos of the cities only.)
 

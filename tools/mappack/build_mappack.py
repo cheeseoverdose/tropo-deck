@@ -74,7 +74,7 @@ try:
 except ImportError:
     sys.exit("This needs Pillow: python -m pip install pillow")
 
-VERSION = "7"
+VERSION = "8"
 WIDE = "Topo50 looked for over the whole outline"  # in a topo pack's info.txt: islands and rocks in the ocean too
 RECIPE = "kd2"  # how tiles are packed, in every block's mark: a new one makes every block on every card again
 LAYER_TOPO50 = 50767
@@ -260,6 +260,9 @@ NEAR_CITIES = (
     "-46.448",
 )
 NEAR_CITIES = [list(zip(*[iter([float(v) for v in t.split()])] * 2)) for t in NEAR_CITIES]
+# And one zoom closer still, about half a metre a pixel, where Tropo Tab's 3D map has the ground by laser: the north of
+# Hamilton (lon0, lat0, lon1, lat1). That close in all of those places would be ten thousand megabytes; this is two hundred
+BY_LASER = (175.17, -37.78, 175.34, -37.69)
 
 _lines = queue.Queue()
 _talk = threading.Lock()
@@ -363,17 +366,23 @@ def tile_touches_area(x, y, z):
     return any(in_poly(lo, la, poly) for lo, la in pts for poly in AREA)
 
 
-def tab_wants(x, y, z):
-    """Is this one of the tiles for Tropo Tab's card? To EVERYWHERE_TO each is; at the zooms after it those that touch a
-    city or the 5 km round it (the middle of the tile, a corner or the middle of a side in there)"""
+def tab_wants(x, y, z, near_to=TAB_TO):
+    """Is this one of the tiles for Tropo Tab's card? To EVERYWHERE_TO each is; at the zooms after it, up to near_to,
+    those that touch a city or the 5 km round it (the middle of the tile, a corner or the middle of a side in there),
+    and past that those of BY_LASER"""
     if z <= EVERYWHERE_TO:
         return True
     n = 2 ** z
     lons = [(x + i / 2) / n * 360.0 - 180.0 for i in range(3)]
     lats = [math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + i / 2) / n)))) for i in range(3)]
-    for ring, (lon0, lat0, lon1, lat1) in zip(NEAR_CITIES, _boxes):
-        if (lons[2] >= lon0 and lons[0] <= lon1 and lats[0] >= lat0 and lats[2] <= lat1
-                and any(in_poly(lo, la, ring) for lo in lons for la in lats)):
+
+    def meets(lon0, lat0, lon1, lat1):
+        return lons[2] >= lon0 and lons[0] <= lon1 and lats[0] >= lat0 and lats[2] <= lat1
+
+    if z > near_to:
+        return meets(*BY_LASER)
+    for ring, box in zip(NEAR_CITIES, _boxes):
+        if meets(*box) and any(in_poly(lo, la, ring) for lo in lons for la in lats):
             return True
     return False
 
@@ -1491,7 +1500,7 @@ def build(a, src, pool, outdir, islands, mask=None):
                 if wide:
                     todo = everywhere
         if a.tab:
-            todo = [t for t in todo if tab_wants(t[0], t[1], z)]
+            todo = [t for t in todo if tab_wants(t[0], t[1], z, a.near_to)]
         if mask:
             inside = len(todo)
             todo = [t for t in todo if in_mask(mask, z, t[0], t[1])]
@@ -1576,7 +1585,8 @@ def build(a, src, pool, outdir, islands, mask=None):
                     f.write("LINZ Basemaps aerial photos, JPEG quality %d%s\n" % (a.quality, part))
                     f.write("Sourced from LINZ. CC BY 4.0\n")
                     if a.tab and a.max_zoom > EVERYWHERE_TO:
-                        f.write("Closer in the cities and within 5 km of them (to zoom %d)\n" % a.max_zoom)
+                        f.write("Closer in the cities and within 5 km of them (to zoom %d)\n"
+                                % min(a.near_to, a.max_zoom))
                     f.write("zoom %d-%d\n" % (a.min_zoom, a.max_zoom))
                 else:
                     f.write("Topo250 and Topo50%s\n" % part)
@@ -1604,7 +1614,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="the microSD card's root, or a folder to copy to it")
     ap.add_argument("--min-zoom", type=int, default=8)
     ap.add_argument("--max-zoom", type=int, default=None,
-                    help="15 is Topo50 at about 3.8 m a pixel (the default; with --tab it's 17, about a metre)")
+                    help="15 is Topo50 at about 3.8 m a pixel (the default; not with --tab)")
     ap.add_argument("--topo50-from", type=int, default=13, help="the first zoom drawn from Topo50 (Topo250 below)")
     ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".tdeck-tiles"),
                     help="where downloaded tiles are kept on this computer")
@@ -1616,9 +1626,10 @@ def main(argv=None):
     ap.add_argument("--synthetic", action="store_true", help="fake tiles, no download (for testing)")
     ap.add_argument("--aerial", action="store_true", help="the aerial photos (LINZ Basemaps) instead of the topo maps")
     ap.add_argument("--tab", action="store_true",
-                    help="the aerial photos for Tropo Tab's own card: the North Island as on the T-Deck's, and zooms 16 "
-                         "and 17 only in the cities, Cambridge, Huntly and Ngaruawahia, and within 5 km of them "
-                         "(--max-zoom 18 for one closer still, about half a metre a pixel)")
+                    help="the aerial photos for Tropo Tab's own card: the North Island as on the T-Deck's; zooms 16 and "
+                         "17, about a metre a pixel, only in the cities, Cambridge, Huntly and Ngaruawahia and within "
+                         "5 km of them; and 18, half a metre, in the north of Hamilton, where its 3D map has the ground "
+                         "by laser (--max-zoom 18: that close in all of those places)")
     ap.add_argument("--quality", type=int, default=75, help="the aerial photos' JPEG quality")
     ap.add_argument("--max-fetch", type=int, default=None,
                     help="the most times LINZ is asked. Aerial: in the calendar month, over every run (950000, "
@@ -1635,8 +1646,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     a.aerial = a.aerial or a.tab
     a.islands = a.islands or ("north" if a.tab else "both")
+    a.near_to = TAB_TO if a.max_zoom is None else a.max_zoom
     if a.max_zoom is None:
-        a.max_zoom = TAB_TO if a.tab else 15
+        a.max_zoom = TAB_TO + 1 if a.tab else 15
     global BBOX, AREA
     AREA, islands = ISLANDS[a.islands]
     try:
