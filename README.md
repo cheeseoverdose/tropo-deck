@@ -43,6 +43,7 @@ ESP-IDF v5.5.7 without a warning, which `.github/workflows/build.yml` checks on 
 | Wi-Fi (T-Display P4) | off, on a network that is there already (its password typed once and kept, eight networks), or a hotspot for the phone app; one at a time, chosen on one page (`docs/t-display-p4.md`). Not yet run on the board |
 | Tropo Chat (T-Display P4) | a board of messages and photos that every Tropo device on the same Wi-Fi shares, a Tropo Pi and a tablet with it: no radio, no internet, nothing on the air (`docs/chat.md`). Tested between programs on a computer, not yet on the board |
 | Tides (T-Display P4) | high and low water at the port nearest to where the GPS says you are, or at any of 192 places round New Zealand: now, today and on any other day, worked out on the radio with no network, from LINZ's tables; not for navigation (`docs/t-display-p4.md`) |
+| Star fix (T-Display P4) | where you are by the stars, with no GPS: it lies on its back, photographs them with its own camera, names them, and works the place out from which one is straight overhead by its tilt sensor and the time; within about a kilometre in made-up nights, not yet tried under a real sky (`docs/t-display-p4.md`) |
 | Phone app | the radio's own Wi-Fi and page (`docs/companion.md`): send a file or a message to a station from a phone, tablet or computer, watch it go, fetch the files that came; a file's size is fitted to the station (14 KB to a DM-32UV, up to 255 KB between LilyGO radios) and its time on the air is 2 min 30 s at most |
 | USB (T-Beam Supreme, T-Display P4) | a tablet with Tropo Tab, or a Tropo Pi, on the USB cable runs through it: the GPS track, APRS, messages, photos and files of up to some 200 KB, mail, packet radio, and its settings (`docs/cable.md`) |
 | CW | real Morse on 70 cm (`docs/cw.md`): the carrier keyed from a key on a pin, the keyboard or the phone page; a carrier heard by its strength, decoded to text and played as a tone by the phone page and the P4's own speaker. No key jack on these boards: the key goes on IO17 (T-Beam), across the trackball switch (T-Deck) or on the expansion header (P4, which has an iambic keyer for paddles). Not yet on a radio |
@@ -134,16 +135,19 @@ sea-floor map against a made-up coast, and the names printed on a made-up map) o
 | `tools/mappack/` | the map pack builder |
 | `tools/p4assets/` | makes the T-Display P4's letters and icons |
 | `tools/tides.py` | works the waves of each port's tide out of LINZ's tide tables |
+| `tools/stars.py` | packs the stars and the maps of how gravity leans that Star fix has in it |
 | `docs/` | the air protocol, the USB cable, maps, the T-Beams, the T-Display P4 |
 | `host/` | tests and the screen simulator |
 
 MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`). Codec2 in `components/codec2/` is under the
 LGPL 2.1 and its FFT under a BSD licence (`components/codec2/README.md`): a firmware image for the T-Deck or the
 T-Display P4 contains it. The P4's has Espressif's ESP-Hosted (`components_p4/`), the start-up tables of the TFT and the
-camera (`main/p4/hi8561_init.inc`, `main/p4/ov2710_init.inc`) and the numbers for the camera's colors
+camera (`main/p4/hi8561_init.inc`, `main/p4/ov2710_init.inc`, `main/p4/ov2710_full.inc`) and the numbers for the camera's colors
 (`main/p4/camtune.c`) in it as well, all Apache-2.0, and libwebp (BSD-3-Clause) and zlib (Zlib), whose copyright notices
 are in `components_p4/webp/COPYING` and `components_p4/zlib/LICENSE`. The small program that it gives a DM-32UV to write
 its memory with (`main/dm32_stub.h`) is RadioFoundry's, MIT as well. Its tides (`main/p4/tidedata.inc`) contain data
 sourced from Toitū Te Whenua Land Information New Zealand's tide tables and Nautical Almanac, licensed for reuse under
-CC BY 4.0 and worked up. The P4's image also carries a second program beside the firmware, the web browser's engine in
+CC BY 4.0 and worked up; so are the maps of how gravity leans in New Zealand that its Star fix has (`main/p4/star_data.inc`), from
+Toitū Te Whenua Land Information New Zealand's NZGeoid2016, licensed for reuse under CC BY 4.0. The stars beside them are from the Yale Bright Star Catalogue (Hoffleit and
+Warren, 5th edition), by way of YaleBrightStarCatalog (MIT, Bretton Wade). The P4's image also carries a second program beside the firmware, the web browser's engine in
 `browser/`, which is under the GNU GPL 2 (`browser/COPYING`): its whole source is there.

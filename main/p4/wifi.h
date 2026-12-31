@@ -40,6 +40,11 @@ void net_boot(void);		// once, when the screens are up: back to what was chosen
 void net_poll(void);		// from the main loop
 void net_use(void);		// it is being used now, so it isn't put to rest while the screen is off
 
+// The time from one of the internet's clocks by itself, to some hundredths of a second, with nothing in it of the GPS: what it said last, and hw_ms() then.
+// False: none has said anything since the P4 was switched on. net_clock_ask: one is asked again now, if the P4 is on a network
+bool net_clock(uint64_t *unix_ms, uint32_t *at);
+void net_clock_ask(void);
+
 #define NET_KEEP 8		// networks kept
 typedef struct {
 	char ssid[33];

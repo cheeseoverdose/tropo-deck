@@ -35,6 +35,8 @@ entries:
         qr (p4_outside)
         battery (p4_outside)
         tides (p4_outside)
+        starscr (p4_outside)
+        starfix (p4_outside)
         chatscr (p4_outside)
         tablet (p4_outside)
         # the photos

@@ -375,7 +375,7 @@ bool p4_audio_init(void)
 	if (!ok)
 		return false;
 	end();
-	beeps = xQueueCreate(4, sizeof(beep_t));
+	beeps = xQueueCreate(8, sizeof(beep_t));
 	xTaskCreate(beep_task, "beep", 4096, NULL, 3, NULL);
 	xTaskCreate(tone_task, "tone", 4096, NULL, 7, &tone_h);
 	return true;

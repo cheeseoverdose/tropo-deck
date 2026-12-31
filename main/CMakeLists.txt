@@ -31,6 +31,7 @@ elseif(CONFIG_KD_BOARD_TDP4)
               dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_dgram.c dm32_70cm.c dm32_power.c dm32_cps.c dm32_topo.c dm32_fw.c dm32_boot.c dm32_link.c
               p4/deep.c p4/sea3d.c p4/relief.c p4/rows.c p4/rows_p4.S p4/squares.c p4/sqpack.c p4/held.c
               p4/kbd.c p4/hw_p4_kb.c
+              p4/starfix.c p4/starscr.c
               cable.c p4/tablet.c p4/hw_p4_cable.c
               p4/chatscr.c chat.c chatnet.c
               p4/webscr.c p4/webtask.c p4/webkeep.c p4/webload.c p4/webnet.c p4/webwire.c p4/httpc.c ../browser/api/webfix.c
@@ -74,6 +75,8 @@ idf_component_register(
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${board_def})
 if(CONFIG_KD_BOARD_TDP4)
+    # Star fix is built small: its pages have no hurry, and of its sums only some have (p4/starfix.c says which)
+    set_source_files_properties(p4/starscr.c p4/starfix.c PROPERTIES COMPILE_OPTIONS -Os)
     # What the browser's engine does wrong in its own code is its own affair: it is closed, and the rest goes on (p4/webload.c)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=xt_unhandled_exception")
     # The screen's driver has its frames' memory from the screen's own part of this program (p4/hw_p4_lcd.c), not from the heap

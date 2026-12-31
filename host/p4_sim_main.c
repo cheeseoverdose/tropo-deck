@@ -10504,6 +10504,7 @@ static void test_keys(void)
 }
 
 #include "p4_rest.h"
+#include "p4_stars.h"
 
 int main(int argc, char **argv)
 {
@@ -10514,10 +10515,11 @@ int main(int argc, char **argv)
 	if (again)
 		argv++, argc--;
 	bool wild = argc > 3 && !strncmp(argv[1], "--shake", 7);
+	const bool nights = argc > 3 && !strcmp(argv[1], "--stars");
 	keys_mode = wild && !strcmp(argv[1], "--shake-keys");
 	apps_mode = keys_mode || (wild && !strcmp(argv[1], "--shake-apps"));
 	say = argc > 4 || getenv("SAY");
-	dir = argc > 1 && !wild ? argv[1] : NULL;
+	dir = argc > 1 && !wild && !nights ? argv[1] : NULL;
 	if (!dir) {			// (the pictures are taken with the bigger map of tools/mappack in /tmp/sdtest)
 		sim_sd = "/tmp/p4-sdtest";
 		pack_make(sim_sd, -39.2, 175.57);
@@ -10603,6 +10605,10 @@ int main(int argc, char **argv)
 		shake(seed, atoi(argv[3]));
 		return bad != 0;
 	}
+	if (nights) {			// (p4_stars.h)
+		stars_many((unsigned)strtoul(argv[2], NULL, 0), atoi(argv[3]));
+		return bad != 0;
+	}
 	if (again) {
 		test_again();
 		printf("T-Display P4 switched on again: %d checks, %d failed\n", checks, bad);
@@ -10615,9 +10621,11 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_tablet, test_wifi, test_chat, test_web, test_dm32, test_dm32_hides, test_deep, test_keys, test_rest, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_tablet, test_wifi, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_deep, test_keys, test_rest, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
+		if (getenv("ONLY") && atoi(getenv("ONLY")) != (int)i)	// (while something is being made)
+			continue;
 		if (side)		// (one that held it the other way round has left it so)
 			P4.side = !strcmp(side, "left") ? D_LEFT : D_RIGHT;
 		if (!side || scenes[i] != test_sideways)

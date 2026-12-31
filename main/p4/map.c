@@ -506,6 +506,7 @@ static void refresh_pins(void)
 enum { SEL_NONE, SEL_STA, SEL_WPT, SEL_SPOT, SEL_PHOTO, SEL_HEARD };
 static struct { uint8_t kind; char call[TL_CALL_LEN]; uint16_t num; int32_t lat, lon; photo_id_t photo; } sel;
 static char spot_name[NAV_NAME_LEN + 1];	// what a spot shown from elsewhere is called (scr_map_spot); "" one held here
+static float spot_m;				// ... and within how many metres of it that is, for a ring round it (scr_map_within)
 
 static bool on_map(float x, float y, float by)
 {
@@ -1728,6 +1729,11 @@ static void map_draw(scr_t *s)
 	if (sel.kind == SEL_SPOT) {
 		float x, y;
 		to_screen(sel.lat, sel.lon, &x, &y);
+		const float r = spot_name[0] ? spot_m / m_per_px() : 0;
+		if (r > 20 && r < 3000) {
+			d_ring(x, y, r + 1, 6, RGB(255, 255, 255));
+			d_ring(x, y, r - 1, 3, C_WPT);
+		}
 		d_disc(x, y, 15, RGB(255, 255, 255));
 		d_disc(x, y, 11, C_WPT);
 	} else if (!follow && sel.kind == SEL_NONE) {	// moved: a cross marks the middle
@@ -2529,6 +2535,15 @@ void scr_map_spot(int32_t lat, int32_t lon, const char *name)
 	sel.lat = lat;
 	sel.lon = lon;
 	snprintf(spot_name, sizeof(spot_name), "%s", name ? name : "");
+	spot_m = 0;
+}
+// ... that is only known to be within so many metres of there: a ring says so, and all of it is on the screen
+void scr_map_within(int32_t lat, int32_t lon, float m, const char *name)
+{
+	scr_map_spot(lat, lon, name);
+	spot_m = m;
+	const float room = (float)(LCD_W < 600 ? LCD_W : 600), dot = fmaxf(m, 60) * 3.2f / room;
+	set_zoom(log2f(156543.03f * cosf((float)lat * (float)(M_PI / 180.0 / 1e7)) / dot));
 }
 
 void scr_map_show_station(const char *call) { scr_map_station(call); }

@@ -81,6 +81,8 @@ ICONS = [
     # the web browser
     ("world", "world"), ("bookmark", "bookmark"), ("unlocked", "lock-open"), ("history", "history"), ("textsize", "text-size"),
     ("newtab", "external-link"), ("keyshide", "keyboard-hide"), ("blocked", "ban"),
+    # the place by the stars
+    ("star", "star"),
 ]
 ICON_SIZES = (32, 48, 64)
 

@@ -4,6 +4,7 @@
 // test says, and nothing that buzzes. hw_host.c has the rest
 #include "p4/p4.h"
 #include "p4/kbd.h"
+#include "star_pic.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -231,10 +232,129 @@ float sim_heading, sim_pitch, sim_roll, sim_off[3] = { 12, -31, 8 };
 int sim_motion_how;
 bool hw_motion_present(void) { return sim_motion; }
 void hw_motion_on(int how) { sim_motion_how = how; }
+
+// The stars: the P4 on its back at a place, under its sky at the time that the simulator has, turned so far round from north (star_pretend). What
+// its tilt sensor feels there, with what that chip gets wrong; and what its camera's chip gives, once hw_sky_look was asked for it
+star_night_t sim_night;				// lat 0 and lon 0: there is none, and its camera sees nothing
+double sim_night_ms;				// ... unix time at sim_ms 0
+bool sim_night_shakes;				// it is being turned, or somebody leans on the table
+bool sim_night_under;				// its tilt sensor is on the other side of the board, face down
+bool sim_night_mirrored;			// its camera's pictures have left and right changed round
+int sim_night_by = 2;				// how the camera's picture lies in it, quarter turns: upside down, as the photos do
+double sim_night_sky = 6, sim_night_blur = 0.95;	// how bright the sky is; how sharp the lens
+int sim_sky_starts, sim_sky_looks, sim_sky_lines, sim_sky_gain;
+static star_finder_t *night_finder;
+static double night_felt[3];
+static uint32_t night_seed = 7;
+static void night(double ms, star_dot_t *d, int *n)
+{
+	star_sky_t s;
+	star_night_t o = sim_night;
+	o.ms = ms;
+	o.w = sim_night_by & 1 ? SKY_H : SKY_W;	// (as the P4 lies: a camera that is a quarter turn round sees more of it from top to bottom)
+	o.h = sim_night_by & 1 ? SKY_W : SKY_H;
+	o.seed = &night_seed;
+	star_sky(ms, &s);
+	if (!night_finder)
+		night_finder = star_finder(&s);
+	static star_dot_t none[600];
+	*n = star_pretend(&o, &s, night_finder, d ? d : none, 600, night_felt);
+}
+void sim_night_new(void) { star_finder_free(night_finder); night_finder = NULL; }	// (another night)
+
+static struct { uint8_t what, state; uint32_t since, look_ms; uint16_t *sum; int looks, lines, gain; } star_cam;
+static uint32_t cam_since;
+static bool cam_on;
+bool sim_sky_deaf;				// it is asked for a look, and none comes
+void hw_sky(void)
+{
+	if (!star_cam.what)
+		sim_sky_starts++;
+	star_cam.what = 1;
+	star_cam.state = SKY_NONE;
+	cam_on = true;
+	cam_since = sim_ms;
+}
+bool hw_sky_flips(void) { return true; }
+bool hw_sky_look(uint16_t *sum, int looks, int lines, int gain)
+{
+	if (!star_cam.what || sim_ms - cam_since < 400u || star_cam.state == SKY_WAITS || star_cam.state == SKY_LOOKS)
+		return false;
+	star_cam.state = SKY_WAITS;
+	star_cam.sum = sum;
+	star_cam.looks = sim_sky_looks = looks;
+	star_cam.lines = sim_sky_lines = lines;
+	star_cam.gain = sim_sky_gain = gain;
+	star_cam.look_ms = sim_ms + (uint32_t)((float)lines * SKY_LINE_US / 2000) + 40;	// (what it was at is half over)
+	return true;
+}
+static void by_day(void)			// a room with a lamp in it: brighter and darker, no stars
+{
+	for (int y = 0; y < SKY_H; y++)
+		for (int x = 0; x < SKY_W; x++) {
+			const double u = (x - 1300) / 300.0, v = (y - 700) / 300.0, e = (900 + 2600 * exp(-u * u - v * v) + ((x / 160 + y / 160) & 1) * 260) * star_cam.lines * star_cam.gain / 400.0;
+			const double c = (y & 1 ? (x & 1 ? 0.7 : 1) : x & 1 ? 1 : 0.6) * e * 0.12 + 32;
+			star_cam.sum[y * SKY_W + x] = (uint16_t)((c > 1023 ? 1023 : c) * star_cam.looks);
+		}
+}
+void hw_sky_state(hw_sky_t *k)
+{
+	const double each = star_cam.lines * (double)SKY_LINE_US / 1000, all = each * star_cam.looks;
+	memset(k, 0, sizeof(*k));
+	k->from = star_cam.look_ms;
+	k->to = star_cam.look_ms + (uint32_t)all;
+	k->mid = all / 2;
+	k->each_us = k->apart_us = (uint32_t)(each * 1000);
+	if (star_cam.state == SKY_WAITS && !sim_sky_deaf && (int32_t)(sim_ms - star_cam.look_ms) >= 0)
+		star_cam.state = SKY_LOOKS;
+	if (star_cam.state == SKY_LOOKS && (int32_t)(sim_ms - k->to) >= 0) {
+		if (sim_night.lat == 0 && sim_night.lon == 0) {
+			by_day();
+		} else {
+			static star_dot_t d[600];
+			static star_fault_t fault[60];
+			int n;
+			night(sim_night_ms + k->from + k->mid, d, &n);
+			for (int i = 0; i < n; i++) {
+				const float x = d[i].x - (float)(sim_night_by & 1 ? SKY_H : SKY_W) / 2, y = d[i].y - (float)(sim_night_by & 1 ? SKY_W : SKY_H) / 2;
+				d[i].x = SKY_W / 2 + (sim_night_by == 1 ? y : sim_night_by == 2 ? -x : sim_night_by == 3 ? -y : x);
+				d[i].y = SKY_H / 2 + (sim_night_by == 1 ? -x : sim_night_by == 2 ? -y : sim_night_by == 3 ? x : y);
+				d[i].x = sim_night_mirrored ? SKY_W - d[i].x : d[i].x;
+			}
+			for (int i = 0; i < 60; i++)
+				fault[i] = (star_fault_t){ 31 + i * 30, 40 + (i * 389) % 1000, 100 + i * 60 };
+			star_draw(&(star_pic_t){ SKY_W, SKY_H, star_cam.looks, star_cam.gain, each / 1000, sim_night_sky, sim_night_blur, fault, 60 }, d, n, &night_seed, star_cam.sum);
+		}
+		star_cam.state = SKY_DONE;
+	}
+	k->state = star_cam.state;
+	k->looks = (uint8_t)(star_cam.state == SKY_DONE ? star_cam.looks : 0);
+}
+void hw_sky_stop(void) { star_cam.state = SKY_NONE; }
+
 bool hw_motion(hw_motion_t *m)
 {
 	if (!sim_motion || !sim_motion_how)
 		return false;
+	if (sim_night.lat != 0 || sim_night.lon != 0) {
+		static double at = -1;
+		int n;
+		if (fabs(sim_night_ms + sim_ms - at) > 30 || sim_night_shakes) {	// (as often as it is read)
+			at = sim_night_ms + sim_ms;
+			night(at, NULL, &n);
+		}
+		const double shake = sim_night_shakes ? 0.05 * sin(sim_ms * 0.02) : 0;
+		m->a[0] = (float)(night_felt[1] + shake + pic_bell(&night_seed) * 6e-4);	// (each reading by itself is ten times as rough as the average)
+		m->a[1] = (float)(-night_felt[0] + shake + pic_bell(&night_seed) * 6e-4);
+		m->a[2] = (float)(night_felt[2] + pic_bell(&night_seed) * 6e-4);
+		if (sim_night_under) {
+			m->a[1] = -m->a[1];
+			m->a[2] = -m->a[2];
+		}
+		m->m[0] = m->m[1] = m->m[2] = 0;
+		m->ms = sim_ms / 40u * 40u + 1u;
+		return true;
+	}
 	// the world: north, east, up. The field in New Zealand: 25 microtesla north, 49 up. The radio's axes in it: top
 	// (X), left (Y), out of the screen (Z), turned by the heading, then tipped up by the pitch, then rolled
 	float h = sim_heading * 0.0174533f, p = sim_pitch * 0.0174533f, r = sim_roll * 0.0174533f;
@@ -261,8 +381,7 @@ bool hw_motion(hw_motion_t *m)
 bool sim_cam_there = true;
 int sim_cam_starts;
 bool sim_cam_waits;		// it goes on starting for as long as this is set
-static bool cam_on, cam_held;
-static uint32_t cam_since;
+static bool cam_held;
 static uint8_t *cam_px;
 
 static void scene(int x, int y, uint8_t c[3])	// as others see it: red, green, blue
@@ -298,6 +417,8 @@ bool sim_cam_room = true;
 bool hw_cam_room(void) { return sim_cam_room; }
 void hw_cam(bool on)
 {
+	star_cam.what = 0;
+	star_cam.state = SKY_NONE;
 	if (on && !cam_on) {
 		cam_since = sim_ms;
 		sim_cam_starts++;

@@ -200,12 +200,13 @@ void p4_beacon(void)
 }
 
 // ---- The compass --------------------------------------------------------------------------------------------------
-static uint32_t cmp_want_ms, cmp_seen_ms;
+static uint32_t cmp_want_ms, cmp_seen_ms, still_want_ms;
 static bool way_wanted;			// which way up the radio is held has to be known (held_poll)
 static bool cmp_on, cmp_ok;
 static float cmp_deg;
 
 void p4_heading_want(void) { cmp_want_ms = hw_ms(); }
+void p4_still_want(void) { still_want_ms = ms_mark(hw_ms()); }
 
 bool p4_heading(float *deg)
 {
@@ -222,13 +223,14 @@ static void compass_poll(void)
 	if (want != cmp_on)
 		cmp_ok = false;
 	cmp_on = want;
-	int now = want ? MOTION_ALL : way_wanted ? MOTION_WAY : power_feels() ? MOTION_FEEL : MOTION_OFF;
+	const bool still = still_want_ms && hw_ms() - still_want_ms < 1500u;
+	int now = still ? MOTION_STILL : want ? MOTION_ALL : way_wanted ? MOTION_WAY : power_feels() ? MOTION_FEEL : MOTION_OFF;
 	if (now != how) {
 		how = now;
 		hw_motion_on(how);
 	}
 	hw_motion_t m;
-	if (!cmp_on || !P4.calibrated || !hw_motion(&m) || m.ms == cmp_seen_ms)
+	if (!cmp_on || still || !P4.calibrated || !hw_motion(&m) || m.ms == cmp_seen_ms)
 		return;
 	float off[3], d;
 	for (int i = 0; i < 3; i++)
@@ -338,7 +340,7 @@ void app_tab_badges(int n[TAB_N])
 // Three of them: Tropo complete's, with everything on it, and the homes of the two apps that each have a part of it,
 // the radio inside (433 radio) and where you are (GPS and maps). What they share is drawn and pressed by the same code
 enum { H_WHERE = 1, H_GOING, H_WX, H_CALL, H_MARK, H_SEND, H_APP, H_RADIO, H_RSEND, H_RMSG, H_GMARK, H_GMAP, H_ROW };
-enum { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET, A_ABOUT, A_TIDES, A_N };
+enum { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET, A_ABOUT, A_TIDES, A_STARS, A_N };
 enum { HOME_ALL, HOME_RADIO, HOME_MAPS };
 enum { G_WPTS, G_COURSES, G_TRIP, G_LAYERS };
 static int home_kind(const scr_t *s) { return s == &scr_radio_home ? HOME_RADIO : s == &scr_gps_home ? HOME_MAPS : HOME_ALL; }
@@ -524,15 +526,15 @@ static void home_draw(scr_t *s)
 tiles:;
 	// everything else, three to a line: all of it on Tropo complete's, on an app's what goes with it
 	static const char *const nm[A_N] = { "Voice", "Camera", "Photos", "CW", "WSPR", "Weather", "Kestrel", "Phone app",
-					    "Radio", "Battery", "Settings", "About", "Tides" };
+					    "Radio", "Battery", "Settings", "About", "Tides", "Star fix" };
 	static const uint8_t ic[A_N] = { IC_MIC, IC_CAMERA, IC_PHOTO, IC_CW, IC_WSPR, IC_WEATHER, IC_KESTREL, IC_PHONE,
-					IC_RADIO, IC_BATTERY, IC_SETTINGS, IC_INFO, IC_WAVES };
+					IC_RADIO, IC_BATTERY, IC_SETTINGS, IC_INFO, IC_WAVES, IC_STAR };
 	static const uint8_t all[12] = { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET,
 					 A_ABOUT };
 	static const uint8_t radio[9] = { A_VOICE, A_CW, A_WSPR, A_CAM, A_PHOTOS, A_PHONE, A_RADIO, A_SET, A_ABOUT };
-	static const uint8_t maps[8] = { A_TIDES, A_CAM, A_PHOTOS, A_WX, A_KES, A_POWER, A_SET, A_ABOUT };
+	static const uint8_t maps[9] = { A_TIDES, A_CAM, A_PHOTOS, A_STARS, A_WX, A_KES, A_POWER, A_SET, A_ABOUT };
 	const uint8_t *list = kind == HOME_RADIO ? radio : kind == HOME_MAPS ? maps : all;
-	int count = kind == HOME_RADIO ? 9 : kind == HOME_MAPS ? 8 : 12;
+	int count = kind == HOME_RADIO ? 9 : kind == HOME_MAPS ? 9 : 12;
 	int gap = 12, gw = (UI_W - 2 * gap) / 3, gh = 152;
 	for (int k = 0; k < count; k++) {
 		int i = list[k];
@@ -604,6 +606,7 @@ static void home_tap(scr_t *s, int id, int arg)
 		case A_RADIO: scr_radio_open(); break;
 		case A_SET: scr_settings_open(); break;
 		case A_TIDES: scr_tides_open(); break;
+		case A_STARS: scr_star_open(); break;
 		default: scr_about_open(); break;
 		}
 		break;
@@ -749,6 +752,7 @@ void p4_poll(void)
 	chat_poll();
 	voice_poll();
 	photos_poll();
+	star_poll();
 	card_poll();
 	net_poll();
 	web_poll();

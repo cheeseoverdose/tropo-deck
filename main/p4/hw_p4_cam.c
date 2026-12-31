@@ -6,8 +6,12 @@
 // PSRAM; every second one goes through its picture scaler for the screen. All of it, the sensor's supplies included, is
 // there only between hw_cam(true) and hw_cam(false).
 //
+// For the stars (hw_sky) it is all of the sensor, 1920 x 1080, for up to two seconds at a time, and nothing is done to
+// what it sends: some of those pictures are only added up.
+//
 // The wiring, the order of the supplies and how the picture lies are the board's, as LilyGO's drivers have them; the
-// sensor's table is Espressif's (ov2710_init.inc), and so are the figures its colors are tuned with (camtune.c).
+// sensor's tables are Espressif's (ov2710_init.inc, ov2710_full.inc), and so are the figures its colors are tuned with
+// (camtune.c).
 //   I2C 2: the sensor 0x36 (16-bit registers), its power chip, an SGM38121, 0x28
 #include "hw_p4_priv.h"
 #include "camtune.h"
@@ -19,6 +23,7 @@
 #include "esp_cam_ctlr_csi.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -35,7 +40,9 @@ static const char *TAG = "camera";
 #define VIEW_X		((CAM_W - CAM_VIEW_W * 16 / 7) / 2)	// 24 columns of the photo at each side aren't in the view
 #define SIDE_SCALE	0.375f			// 6/16: the smaller one, with all of them
 
-static volatile bool want, failed, running;	// what was asked for; how that went; pictures are coming
+enum { NO, VIEW, SKY };				// what it is on for: the screen and photos, or the stars
+static volatile uint8_t want;			// what was asked for
+static volatile bool failed, running;		// how that went; pictures are coming
 static volatile uint32_t serial;
 static char why[80];				// for a failure: written before failed is set
 static TaskHandle_t task;
@@ -106,11 +113,15 @@ static bool sensor_stream(bool on)
 	return sw(0x3008, 0x42) && sw(0x4201, 0x00) && sw(0x4202, 0x0F);
 }
 
-static bool sensor_start(void)
+static bool sensor_start(bool sky)
 {
-	static const uint16_t table[][2] = {
+	static const uint16_t part[][2] = {
 #include "ov2710_init.inc"
+	}, whole[][2] = {
+#include "ov2710_full.inc"
 	};
+	const uint16_t (*table)[2] = sky ? whole : part;
+	const size_t rows = sky ? sizeof(whole) / sizeof(whole[0]) : sizeof(part) / sizeof(part[0]);
 	uint8_t id[2] = { 0, 0 };
 	(void)supply(false);
 	vTaskDelay(pdMS_TO_TICKS(100));
@@ -136,16 +147,23 @@ static bool sensor_start(void)
 	}
 	seen_it = true;
 	bool ok = true;
-	for (size_t i = 0; ok && i < sizeof(table) / sizeof(table[0]); i++) {
+	for (size_t i = 0; ok && i < rows; i++) {
 		if (table[i][0] == 0xFFFE)
 			vTaskDelay(pdMS_TO_TICKS(table[i][1]) + 1);
 		else
 			ok = sw(table[i][0], (uint8_t)table[i][1]);
 	}
-	// how bright a picture its own exposure aims for, and how far off that it lets it wander
-	const int target = 0x30, low = target * 23 / 25, high = target * 27 / 25;
-	ok = ok && sw(0x3A0F, (uint8_t)high) && sw(0x3A10, (uint8_t)low) && sw(0x3A1B, (uint8_t)(high + 1)) &&
-		sw(0x3A1E, (uint8_t)(low - 1)) && sw(0x3A11, (uint8_t)(2 * high)) && sw(0x3A1F, (uint8_t)(low / 2));
+	if (sky) {
+		// how long, how much amplified and how many lines a picture: by hand. And nothing is mended: a star looks like a fault to what does
+		// that (0x5000: bright dots, dark dots, the lens's dim corners), and no color is made stronger (0x5001)
+		uint8_t v = 0;
+		ok = ok && sw(0x3503, 0x07) && sr(0x5000, &v, 1) && sw(0x5000, (uint8_t)(v & ~0x86)) && sw(0x5001, 0x4E);
+	} else {
+		// how bright a picture its own exposure aims for, and how far off that it lets it wander
+		const int target = 0x30, low = target * 23 / 25, high = target * 27 / 25;
+		ok = ok && sw(0x3A0F, (uint8_t)high) && sw(0x3A10, (uint8_t)low) && sw(0x3A1B, (uint8_t)(high + 1)) &&
+			sw(0x3A1E, (uint8_t)(low - 1)) && sw(0x3A11, (uint8_t)(2 * high)) && sw(0x3A1F, (uint8_t)(low / 2));
+	}
 	if (!ok)
 		snprintf(why, sizeof(why), "The camera stopped answering");
 	return ok;
@@ -158,6 +176,7 @@ static uint8_t *buf[BUFS];
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int filling = -1, next = -1, newest = -1, held = -1, scaling = -1;
 static volatile uint32_t frames;
+static volatile int64_t came_us;		// when the newest one was all there
 
 static bool IRAM_ATTR get_cb(esp_cam_ctlr_handle_t h, esp_cam_ctlr_trans_t *t, void *ctx)
 {
@@ -189,6 +208,7 @@ static bool IRAM_ATTR done_cb(esp_cam_ctlr_handle_t h, esp_cam_ctlr_trans_t *t, 
 	if (next != filling) {
 		newest = filling;
 		filling = next;
+		came_us = esp_timer_get_time();
 		frames++;
 	}
 	portEXIT_CRITICAL_ISR(&mux);
@@ -314,7 +334,7 @@ static bool preview(void)
 	portEXIT_CRITICAL(&mux);
 	if (ok) {
 		serial++;
-		running = true;
+		running = want == VIEW;
 	}
 	return ok;
 }
@@ -336,7 +356,7 @@ bool hw_cam_view(uint16_t *dst, int stride, bool side)
 bool hw_cam_hold(cam_frame_t *f)
 {
 	portENTER_CRITICAL(&mux);
-	bool ok = running && held < 0 && newest >= 0;
+	bool ok = running && want == VIEW && held < 0 && newest >= 0;
 	if (ok)
 		held = newest;
 	int k = held;
@@ -454,18 +474,223 @@ static bool isp_start(void)
 	return isp_on;
 }
 
+// ---- For the stars -------------------------------------------------------------------------------------------------
+// The chip looks for as long as it is told, and a picture lasts a few lines longer: 65,535 of 30.25 us at the most. What is changed
+// while it looks is so from the next picture on, or the one after
+#define SKY_BYTES	(SKY_W * SKY_H * 10 / 8)	// four dots in five bytes: the top eight bits of each, then the last two of all four
+#define SKY_ROWS_US	(int64_t)(SKY_H * SKY_LINE_US)	// from the first row's end to the last one's
+#define SKY_SHORTEST	1322				// lines of a picture: 40 ms
+static struct {
+	volatile uint8_t state;		// SKY_*
+	uint16_t *sum;
+	int looks, lines, gain;		// what was asked for
+	bool begun;			// ... has been told to the chip
+	int skip;			// so many pictures aren't for it yet: what is changed is so from the second one on
+	int set_lines, set_gain, high;	// what the chip has been told: also how many lines a picture is
+	bool alone;			// how long a picture is, is said in one place only: in both, this chip adds them up
+	volatile int n;
+	int64_t first_us, last_us;
+	uint32_t last_nth;		// ... and which picture of all that was
+	double mids;
+	hw_sky_t is;
+} sky;
+static bool sky_set(int lines, int gain)
+{
+	const int high = lines + 24 > SKY_SHORTEST ? lines + 24 : SKY_SHORTEST, bits = gain >= 16 ? 0xF0 : gain >= 8 ? 0x70 : gain >= 4 ? 0x30 : gain >= 2 ? 0x10 : 0;
+	const int more = sky.alone ? 0 : high;
+	const uint32_t e = (uint32_t)lines << 4;	// in sixteenths of a line
+	return sw(0x380E, (uint8_t)(high >> 8)) && sw(0x380F, (uint8_t)high) && sw(0x350C, (uint8_t)(more >> 8)) && sw(0x350D, (uint8_t)more) &&
+		sw(0x3500, (uint8_t)(e >> 16 & 15)) && sw(0x3501, (uint8_t)(e >> 8)) && sw(0x3502, (uint8_t)e) && sw(0x350A, 0) && sw(0x350B, (uint8_t)bits) &&
+		(sky.high = high, true);
+}
+
+static void sky_add(const uint8_t *p, uint16_t *s)
+{
+	for (int i = 0; i < SKY_W * SKY_H; i += 4, p += 5, s += 4) {
+		const uint32_t low = p[4];
+		s[0] = (uint16_t)(s[0] + ((uint32_t)p[0] << 2 | (low & 3)));
+		s[1] = (uint16_t)(s[1] + ((uint32_t)p[1] << 2 | (low >> 2 & 3)));
+		s[2] = (uint16_t)(s[2] + ((uint32_t)p[2] << 2 | (low >> 4 & 3)));
+		s[3] = (uint16_t)(s[3] + ((uint32_t)p[3] << 2 | low >> 6));
+	}
+}
+
+static bool sky_isp(void)			// it only hands on what comes
+{
+	esp_isp_processor_cfg_t c = {
+		.clk_hz = 240 * 1000 * 1000,
+		.input_data_source = ISP_INPUT_DATA_SOURCE_CSI,
+		.input_data_color_type = ISP_COLOR_RAW10,
+		.output_data_color_type = ISP_COLOR_RAW10,
+		.h_res = SKY_W,
+		.v_res = SKY_H,
+		.bayer_order = COLOR_RAW_ELEMENT_ORDER_BGGR,
+		.flags.bypass_isp = 1,
+	};
+	return esp_isp_new_processor(&c, &isp) == ESP_OK;
+}
+
+static bool sky_asked(void)			// what was asked for is told to the chip. False: it doesn't answer
+{
+	const bool other = sky.lines != sky.set_lines || sky.gain != sky.set_gain;
+	if (other && !sky_set(sky.lines, sky.gain))
+		return false;
+	sky.set_lines = sky.lines;
+	sky.set_gain = sky.gain;
+	sky.skip = other ? 2 : 0;
+	return sky.begun = true;
+}
+
+static bool sky_frame(void)			// a picture has come, and the next one is begun. False: the chip doesn't answer
+{
+	portENTER_CRITICAL(&mux);
+	const int k = scaling = newest;
+	const int64_t us = came_us, mid = us - SKY_ROWS_US / 2;	// (its last row is read that much later than the one in the middle)
+	const uint32_t nth = frames;
+	const uint8_t state = sky.state;
+	portEXIT_CRITICAL(&mux);
+	bool ok = true;
+	if (state == SKY_WAITS) {
+		if (sky.begun)
+			sky.skip--;
+		else
+			ok = sky_asked();
+		if (ok && sky.skip == 0) {		// the next one is the first
+			sky.n = 0;
+			sky.mids = 0;
+			sky.last_us = us;
+			sky.last_nth = nth;
+			sky.first_us = mid;
+			sky.is.from = (uint32_t)(mid / 1000);
+			portENTER_CRITICAL(&mux);
+			if (sky.state == SKY_WAITS)
+				sky.state = SKY_LOOKS;
+			portEXIT_CRITICAL(&mux);
+		}
+	} else if (state == SKY_LOOKS && k >= 0) {
+		const uint32_t apart = (uint32_t)(us - sky.last_us), all = (uint32_t)((float)sky.high * SKY_LINE_US), each = (uint32_t)((float)sky.lines * SKY_LINE_US);
+		if (sky.n == 0)
+			memset(sky.sum, 0, SKY_W * SKY_H * sizeof(uint16_t));
+		esp_cache_msync(buf[k], SKY_BYTES, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+		sky_add(buf[k], sky.sum);
+		sky.is.each_us = each < apart ? each : apart;	// (a look can't be longer than its picture is)
+		sky.is.apart_us = apart;
+		sky.is.to = (uint32_t)(mid / 1000);
+		sky.mids += (double)(mid - sky.is.each_us / 2 - sky.first_us) / 1000.0;
+		const bool next_to = nth == sky.last_nth + 1;	// (of short ones some go by while one is added up)
+		sky.last_us = us;
+		sky.last_nth = nth;
+		sky.n = sky.n + 1;
+		sky.is.mid = sky.mids / sky.n;
+		if (!sky.alone && next_to && apart > all + all / 2) {	// two pictures' time from one to the next: from the next look on without that
+			ESP_LOGW(TAG, "a picture of %d lines takes %lu ms", sky.high, (unsigned long)(apart / 1000));
+			sky.alone = true;
+			sky.set_lines = 0;
+		}
+		if (sky.n >= sky.looks) {
+			portENTER_CRITICAL(&mux);
+			if (sky.state == SKY_LOOKS)
+				sky.state = SKY_DONE;
+			portEXIT_CRITICAL(&mux);
+		}
+	}
+	portENTER_CRITICAL(&mux);
+	scaling = -1;
+	portEXIT_CRITICAL(&mux);
+	running = want == SKY;
+	return ok;
+}
+
+bool hw_sky_flips(void) { return flip_x && flip_y; }
+bool hw_sky_look(uint16_t *sum, int looks, int lines, int gain)
+{
+	if (want != SKY || !running || sky.state == SKY_WAITS || sky.state == SKY_LOOKS)
+		return false;
+	portENTER_CRITICAL(&mux);
+	sky.sum = sum;
+	sky.looks = looks < 1 ? 1 : looks > 60 ? 60 : looks;	// (more than 64 don't go into sixteen bits)
+	sky.lines = lines < 1 ? 1 : lines > SKY_LONGEST ? SKY_LONGEST : lines;
+	sky.gain = gain;
+	sky.begun = false;
+	sky.n = 0;
+	sky.is = (hw_sky_t){ 0 };
+	sky.state = SKY_WAITS;
+	portEXIT_CRITICAL(&mux);
+	return true;
+}
+void hw_sky_state(hw_sky_t *k)
+{
+	portENTER_CRITICAL(&mux);
+	*k = sky.is;
+	k->state = sky.state;
+	k->looks = (uint8_t)sky.n;
+	portEXIT_CRITICAL(&mux);
+}
+void hw_sky_stop(void)
+{
+	portENTER_CRITICAL(&mux);
+	sky.state = SKY_NONE;
+	portEXIT_CRITICAL(&mux);
+	while (scaling >= 0)			// (it may be adding one up just now)
+		vTaskDelay(1);
+}
+
 // ---- All of it, on and off ------------------------------------------------------------------------------------------
-static bool start(void)
+static bool sky_start(void)
+{
+	// how the scaler turns a picture over says how it lies (find_flips): asked once
+	ppa_client_config_t pc = { .oper_type = PPA_OPERATION_SRM };
+	if (!flips_known && ppa_register_client(&pc, &ppa) == ESP_OK) {
+		flips_known = find_flips();
+		ppa_unregister_client(ppa);
+	}
+	ppa = NULL;
+	sky.set_lines = sky.set_gain = 0;
+	sky.state = SKY_NONE;
+	esp_cam_ctlr_csi_config_t cc = {
+		.ctlr_id = 0,
+		.h_res = SKY_W,
+		.v_res = SKY_H,
+		.data_lane_num = 1,
+		.lane_bit_rate_mbps = 800,
+		.input_data_color_type = CAM_CTLR_COLOR_RAW10,
+		.output_data_color_type = CAM_CTLR_COLOR_RAW10,
+		.queue_items = 1,
+		.bk_buffer_dis = true,
+	};
+	const esp_cam_ctlr_evt_cbs_t cbs = { .on_get_new_trans = get_cb, .on_trans_finished = done_cb };
+	bool ok = esp_cam_new_csi_ctlr(&cc, &csi) == ESP_OK;
+	ok = ok && sky_isp();
+	ok = ok && esp_cam_ctlr_register_event_callbacks(csi, &cbs, NULL) == ESP_OK;
+	ok = ok && (csi_on = esp_cam_ctlr_enable(csi) == ESP_OK);
+	ok = ok && (csi_started = esp_cam_ctlr_start(csi) == ESP_OK);
+	if (!ok)
+		snprintf(why, sizeof(why), "The camera's receiver didn't start");
+	return ok;
+}
+
+static bool start(int what)
 {
 	why[0] = 0;
 	serial = 0;
 	view_there = false;
-	if (!sensor_start())
+	if (!sensor_start(what == SKY))
 		return false;
 	if (!view_mx)
 		view_mx = xSemaphoreCreateMutex();
 	if (!buffers_get())
 		return false;
+	filling = next = newest = scaling = -1;
+	if (what == SKY) {
+		if (!sky_start())
+			return false;
+		if (!sensor_stream(true)) {
+			snprintf(why, sizeof(why), "The camera stopped answering");
+			return false;
+		}
+		ESP_LOGI(TAG, "on, for the stars");
+		return true;
+	}
 	if (!view)
 		view = heap_caps_aligned_calloc(128, 1, VIEW_BYTES, MALLOC_CAP_SPIRAM);
 	ppa_client_config_t pc = { .oper_type = PPA_OPERATION_SRM };
@@ -490,7 +715,6 @@ static bool start(void)
 		.bk_buffer_dis = true,
 	};
 	const esp_cam_ctlr_evt_cbs_t cbs = { .on_get_new_trans = get_cb, .on_trans_finished = done_cb };
-	filling = next = newest = scaling = -1;
 	bool ok = esp_cam_new_csi_ctlr(&cc, &csi) == ESP_OK;
 	ok = ok && isp_start();
 	ok = ok && esp_cam_ctlr_register_event_callbacks(csi, &cbs, NULL) == ESP_OK;
@@ -551,64 +775,71 @@ static void stop(void)				// from wherever start got to
 static void cam_task(void *arg)
 {
 	(void)arg;
-	bool up = false;
+	int up = NO;
 	uint32_t seen = 0, n = 0, last_ms = 0;
 	for (;;) {
-		if (want && !up && !failed) {
-			up = start();
-			if (!up) {
+		if (up != NO && want != up) {
+			stop();
+			up = NO;
+		} else if (want != NO && up == NO && !failed) {
+			const int what = want;
+			up = start(what) ? what : NO;
+			if (up == NO) {
 				stop();
-				failed = want;
+				failed = want != NO;
 			}
 			seen = frames;
 			n = 0;
 			last_ms = hw_ms();
-		} else if (!want && up) {
-			stop();
-			up = false;
 		}
-		if (!up) {
-			if (!want || failed)
+		if (up == NO) {
+			if (want == NO || failed)
 				ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 			continue;
 		}
 		ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+		const char *wrong = NULL;
 		uint32_t f = frames;
 		if (f == seen) {
-			if (hw_ms() - last_ms > 1500u && want) {
+			// (a picture of the stars takes two seconds, and two of those if the chip counts another way)
+			if (hw_ms() - last_ms > (up == SKY ? 7000u : 1500u) && want == up) {
 				ESP_LOGE(TAG, "no pictures come");
-				snprintf(why, sizeof(why), "The camera sends no picture");
-				stop();
-				up = false;
-				failed = want;
+				wrong = "The camera sends no picture";
 			}
-			continue;
+		} else {
+			seen = f;
+			last_ms = hw_ms();
+			if (up == SKY)
+				wrong = sky_frame() ? NULL : "The camera stopped answering";
+			else if (++n % 2 == 0 && !preview())
+				wrong = "The picture scaler stopped";
+			else if (n % 10 == 5)
+				tune();
 		}
-		seen = f;
-		last_ms = hw_ms();
-		if (++n % 2 == 0 && !preview()) {
-			snprintf(why, sizeof(why), "The picture scaler stopped");
+		if (wrong) {
+			snprintf(why, sizeof(why), "%s", wrong);
 			stop();
-			up = false;
-			failed = want;
-		} else if (n % 10 == 5) {
-			tune();
+			up = NO;
+			failed = want != NO;
 		}
 	}
 }
 
-void hw_cam(bool on)
+static void turn_on(int what)
 {
-	if (on == want)
+	if (what == want)
 		return;
 	if (!task && xTaskCreatePinnedToCore(cam_task, "camera", 6144, NULL, 4, &task, 0) != pdPASS) {
 		task = NULL;
 		return;
 	}
 	failed = false;
-	want = on;
+	running = false;
+	want = (uint8_t)what;
 	xTaskNotifyGive(task);
 }
+void hw_cam(bool on) { turn_on(on ? VIEW : NO); }
+void hw_sky(void) { turn_on(SKY); }
 
 int hw_cam_state(char *text, size_t n)
 {

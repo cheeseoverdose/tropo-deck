@@ -93,6 +93,29 @@ typedef struct {
 bool hw_cam_hold(cam_frame_t *f);
 void hw_cam_release(void);
 
+// The same camera for the stars (starscr.c): all of its chip, just as it comes from it, ten bits a dot and each dot of one color. A photo of them is some looks of up to
+// two seconds, laid on top of one another. hw_cam_state and hw_cam(false) are as above; there is no picture for the screen
+#define SKY_W 1920
+#define SKY_H 1080
+#define SKY_FULL 1023			// the most that a dot can say in one look
+#define SKY_LONGEST 65500		// lines of the chip: how a look's length is given
+#define SKY_LINE_US 30.25f
+void hw_sky(void);			// on, once hw_cam_room()
+bool hw_sky_flips(void);		// its pictures lie the other way up, as is known once it runs: a half turn from how others see you
+// Takes one: looks of so many lines each, amplified by gain (1, 2, 4, 8 or 16), into sum, which has SKY_W x SKY_H numbers and stays the caller's.
+// What the camera was looking at when it was asked isn't in it. False: it isn't running, or is at one still
+bool hw_sky_look(uint16_t *sum, int looks, int lines, int gain);
+enum { SKY_NONE, SKY_WAITS, SKY_LOOKS, SKY_DONE };	// asked for, but not begun; at it; all of them are in sum
+typedef struct {
+	uint8_t state;			// SKY_*
+	uint8_t looks;			// so many are in it
+	uint32_t from, to;		// hw_ms() when the first one began and the last one ended, in the middle of the picture
+	double mid;			// the middle of them all: so many ms after from
+	uint32_t each_us, apart_us;	// how long each of them was; how far the pictures came apart
+} hw_sky_t;
+void hw_sky_state(hw_sky_t *k);
+void hw_sky_stop(void);			// sum isn't written to any more
+
 // ---- Saving power -------------------------------------------------------------------------------------------------
 // Some of the ways to save go deep into the chip, and may not work on every board. Each is tried with a net under it: if
 // the radio stops or starts afresh in the middle of one, that one isn't used again until it is allowed again. One that saves
@@ -159,8 +182,9 @@ typedef struct {
 } hw_motion_t;
 bool hw_motion_present(void);
 // Asleep until something needs it. FEEL: gravity alone, twice a second, for a hundredth of what the GPS takes; WAY: the
-// same eight times a second, for which way up the radio is held while its screen is on
-enum { MOTION_OFF, MOTION_FEEL, MOTION_WAY, MOTION_ALL };
+// same eight times a second, for which way up the radio is held while its screen is on; STILL: gravity alone, 25 times a second, as
+// steady as the sensor can say it, for which way is down to a thousandth of a degree or two (starscr.c)
+enum { MOTION_OFF, MOTION_FEEL, MOTION_WAY, MOTION_ALL, MOTION_STILL };
 void hw_motion_on(int how);
 bool hw_motion(hw_motion_t *m);		// the latest reading. False: none yet
 

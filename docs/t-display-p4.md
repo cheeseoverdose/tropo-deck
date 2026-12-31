@@ -82,7 +82,7 @@ It starts on a screen with them, one under the other. The DM-32's is there while
 |---|---|---|
 | **433 radio** | the radio inside, and nothing else | **Radio** (its channel, what it is doing, voice, CW, WSPR, photos to send, its settings), **Messages**, **Stations** |
 | **DM-32** | a DM-32UV on the USB socket, through its programming cable. Not there without it | **Radio**, **Messages**, **Pictures**, **GPS**, **More**: see **The DM-32 app**, below |
-| **GPS and maps** | where you are | **GPS** (your position, mark it, waypoints, courses, the trip, the map's layers, the tides, the camera and photos, the weather), **Map**, **Navigate** |
+| **GPS and maps** | where you are | **GPS** (your position, mark it, waypoints, courses, the trip, the map's layers, the tides, the camera and photos, the place by the stars, the weather), **Map**, **Navigate** |
 | **Tides** | high and low water where you are, today and on any other day | **Tides**, **Days**, **Places**: see **The tides**, below |
 | **Web browser** | pages from the internet, over Wi-Fi | none: its own buttons, at the foot of the page. See **The web browser**, below |
 | **Tropo complete** | everything in one, as it was before there were apps | **Home**, **Map**, **Nav**, **Messages**, **Stations** |
@@ -382,6 +382,62 @@ at Cape Reinga, 27 at Stewart Island) comes from the World Magnetic Model 2025.
 If north comes out a quarter or a half turn wrong, the sensor sits another way round than was assumed here: set
 **Turned by** on the Compass page until it agrees with the map. While you walk the GPS gives the direction, as on
 the T-Deck.
+
+## Star fix
+
+**Star fix**, in **GPS and maps** or under **Nav**, finds where you are with no GPS at all: the P4 photographs the stars, names them, and
+works out over which place on the Earth it stands. What it goes by is its camera, its tilt sensor and the time, and nothing else.
+It works as Star fix in Tropo Tab does, and says the same things.
+
+**It has never seen a real sky, nor run on a real P4.** The camera is on the front and looks up while the P4 lies on its back,
+which is what this wants, but how much its lens lets in isn't published. **Practice** shows by day whether the camera does
+what is asked of it; the first clear night shows the rest.
+
+1. Wait for a clear, dark sky, an hour and a half after sunset, away from lamps. Find something solid: a table, a deck, hard
+   ground. Not a boat or a car. Let the P4 cool there for ten minutes: its tilt sensor drifts while it does.
+2. Tap **Start**, lay the P4 on its back and let go. The screen goes black while the camera looks, for 8 to 12 seconds. Until
+   it beeps, don't touch it, or the table.
+3. When it beeps, turn it a quarter turn on the spot (half a turn on **Low**) and let go. It sees that it lies still and goes on
+   by itself. For **High** and **Super high** it asks for a thin book under one end, then under one side.
+4. The place comes up with how sure it is of it: see it on the map with a ring round it, mark it, or take **another reading** at the
+   same spot, which is averaged with it.
+
+**The first fix of all has two photos with the book**, under an end and under a side, whatever the accuracy. Which way round the camera sits
+in the P4 can't be told from photos taken lying flat, and with that wrong the place is a hundred kilometres and more out. The stars in
+those two show it once and for all, and how true the tilt sensor is as well, which every later fix is better for. The first fix also
+measures how long the lens is and how it bends: the first photo may take up to a minute for that.
+
+- **The stars** say which way the camera looked to a few thousandths of a degree. The star straight overhead then depends on **which way is
+  down**, and that the tilt sensor only knows to about a degree, which is 111 km. Turned on the spot, the P4 carries that error round with
+  it, so it shows, and cancels. An error that grows with the slope of what it lies on doesn't: that is what the book is for. The stars say
+  by how much the P4 was really lifted, and so how true the sensor is. This is kept; **High** and **Super high** measure it again each time.
+- **Down isn't quite down**: hills draw a plumb line to them, and the tilt sensor feels that too. It moves a fix by 280 m at half the towns
+  of New Zealand and by 730 m at Kaikōura. The first rough place says by how much it leans there, and the place is put right by that,
+  twice over. All of LINZ's map of it for the North Island is in the P4, a point every 1.8 km, and the South Island's at every 5.5 km. **How
+  gravity leans**, on Star fix's page, gets LINZ's map for all of New Zealand and one of the whole world (a point every 9 km) over
+  Wi-Fi and puts them on the card, 20 MB of them. Beyond New Zealand it needs that one: without it a fix says that it doesn't know how
+  gravity leans there, and is less sure of itself.
+- **The time**: each second it is out moves the place 370 m to the east or west. On Wi-Fi it asks one of the internet's clocks. Else it is the
+  P4's own, as its GPS or a phone last set that, right to about half a second; or the clock chip's, which may be some seconds out. The page says which,
+  and so does the fix. The GPS's time may come into it, but never its position: with a GPS fix there as well, the page of a
+  star fix says how far apart the two are, once it is done.
+- **What is kept**: each fix is a text file in `stars/` on the card (or in the radio), with every dot of every photo and what the tilt sensor said, and
+  a small picture of each photo when there is a card. One that failed is kept too, with why. If your first ones don't work, those files are
+  what is needed to put it right.
+
+How good it is, from 480 made-up nights for each line, with a tilt sensor, a lens and a clock that are out by as much as such things
+are (`host/test_star.c` has a short run of it; `p4-sim --stars 1 40` goes through the pages themselves for forty nights, with
+somebody who makes mistakes):
+
+| | Photos | Half of them within | 19 of 20 within |
+|---|---|---|---|
+| Low | 2, and 2 more the first time | 0.5 km | 1.1 km |
+| Medium | 4, and 2 more the first time | 0.5 km | 1 km |
+| High | 6 | 0.4 km | 0.9 km (the first of all: 1.1 km) |
+| Super high | 12 | 0.25 km | 0.5 km |
+| Super high, and another reading | 24 | 0.2 km | 0.4 km |
+
+What a fix says of itself is wider than that for the lower ones, some 2 km for a Low one: with so few photos it can't tell a good one from a poor one.
 
 ## CW
 
@@ -965,6 +1021,12 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
   had gone over the top of the glass, and don't any more. Since they turn with the radio they are still that upright, but
   for one more row in Settings; the tests turn every page they come to both ways, and check that whatever could be pressed
   upright can be, that none of it is behind the camera's hole, and that no text is cut short.
+- Star fix: `starfix.c` is its sums, Tropo Tab's `web/starfix.js` in C, and knows nothing of the P4: the dots in a picture, which stars they are, which way was
+  down, and what place that makes. `starscr.c` is its pages, and does the heavy work in the task that writes the photos. The camera
+  (`hw_p4_cam.c`, `hw_sky`) then gives all 1920 x 1080 of its dots as its chip has them, ten bits each and past the P4's own image processor, for looks of just under two
+  seconds that are laid on top of one another; the chip's start-up table for that is Espressif's (`ov2710_full.inc`). The stars and the maps of
+  how gravity leans are in `star_data.inc`, which `tools/stars.py` makes from Tropo Tab's. `host/test_star.c` holds the sums to Tropo Tab's, to made-up nights and to made-up
+  pictures as the chip would give them, faulty dots and all; the simulator has a whole night over it, with somebody who turns the P4 when it asks.
 - The tides: `tidecalc.c` adds up 64 waves, each at a speed of the moon's or the sun's, whose sizes and delays at each port
   are in `tidedata.inc`; `tides.c` is the pages. LINZ prints when it is high and how high, not the waves:
   `tools/tides.py` works them back out of its tables, by fitting them to the times and heights of some 4,000 highs and lows

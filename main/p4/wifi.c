@@ -224,12 +224,21 @@ static bool pick(void)
 enum { CK_IDLE, CK_ASKED, CK_GOT, CK_NONE };
 static volatile uint8_t clock_is;
 static uint8_t clock_tries;
+static uint64_t clock_ms;		// what it said last, ...
+static uint32_t clock_then;		// ... and hw_ms() then
+static volatile bool clock_has, clock_now;	// it has said something since the start; it is wanted now, whatever the GPS has
 static void clock_get(void)
 {
 	uint64_t ms;
 	const bool ok = hw_net_time(&ms);
-	if (ok)
+	if (ok) {
+		app_lock();
+		clock_ms = ms;
+		clock_then = hw_ms();
+		clock_has = true;
+		app_unlock();
 		app_time_from_phone(ms);
+	}
 	clock_is = ok ? CK_GOT : CK_NONE;
 }
 #ifdef ESP_PLATFORM
@@ -250,12 +259,13 @@ static void clock_due(uint32_t now)
 		clock_tries = clock_is == CK_GOT ? 0 : clock_tries < 3 ? clock_tries + 1 : 3;
 		clock_is = CK_IDLE;
 	}
-	if (clock_is == CK_ASKED || ms_ahead(now, clock_at))
+	if (clock_is == CK_ASKED || (!clock_now && ms_ahead(now, clock_at)))
 		return;
-	if (G.present && G.fix) {	// (it has it, and better)
+	if (G.present && G.fix && !clock_now) {	// (it has it, and better)
 		clock_at = now + CLOCK_NO_MS;
 		return;
 	}
+	clock_now = false;
 	clock_is = CK_ASKED;
 #ifdef ESP_PLATFORM
 	if (!clock_h && xTaskCreatePinnedToCoreWithCaps(clock_task, "clock", 6144, NULL, 3, &clock_h, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
@@ -464,6 +474,15 @@ void net_view(net_view_t *v)
 }
 
 bool net_up(void) { return want == NET_WIFI && V.state == NS_ON; }
+void net_clock_ask(void) { clock_now = net_up(); }
+bool net_clock(uint64_t *unix_ms, uint32_t *at)
+{
+	app_lock();
+	*unix_ms = clock_ms;
+	*at = clock_then;
+	app_unlock();
+	return clock_has;
+}
 void net_use(void) { used_ms = hw_ms(); }
 const char *net_hotspot_pw(void) { load(); return pw; }
 bool net_by_itself(void) { load(); return cfg.by_itself; }

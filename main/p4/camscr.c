@@ -1151,7 +1151,7 @@ void scr_photo_for(const char *to)
 
 // ---- Behind every screen ---------------------------------------------------------------------------------------------
 // The map's tiles, the 3D sea floor and the browser make room for the camera: they are read again when they are looked at. False: in a moment
-static bool make_room(void)
+bool cam_make_room(void)
 {
 	web_make_room();
 	tc_trim();
@@ -1168,7 +1168,7 @@ void photos_poll(void)
 		on = false;
 		off_ms = hw_ms();
 	}
-	if (want != on && (!want || hw_ms() - off_ms > 300u) && (!want || hw_cam_room() || make_room())) {
+	if (want != on && (!want || hw_ms() - off_ms > 300u) && (!want || hw_cam_room() || cam_make_room())) {
 		on = want;
 		if (!want)
 			off_ms = hw_ms();

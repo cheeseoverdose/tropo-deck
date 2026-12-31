@@ -30,9 +30,12 @@ WEBNET = $(BIN)/test_webnet
 endif
 endif
 
+# So many nights Star fix goes through, by itself (p4_stars.h)
+NIGHTS ?= 12
+
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_chat $(BIN)/test_http $(BIN)/p4-sim \
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_star $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_chat $(BIN)/test_http $(BIN)/p4-sim \
 	$(BIN)/test_ublox $(BIN)/test_cable $(BIN)/supreme-sim $(CARD) $(WEBNET)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
@@ -76,6 +79,7 @@ test: all
 	$(BIN)/test_cable
 	cd $(BIN)/.. && $(abspath $(BIN))/supreme-sim > /dev/null
 	$(BIN)/test_p4
+	$(BIN)/test_star
 	$(BIN)/test_kb
 	$(BIN)/test_tvrx
 	$(BIN)/test_dm32 $(NAVSIM) $(SATSIM)
@@ -109,6 +113,7 @@ test: all
 	$(BIN)/p4-sim --shake-apps 3 3000
 	$(BIN)/p4-sim --shake-keys 1 3000
 	$(BIN)/p4-sim --shake-keys 2 3000
+	$(BIN)/p4-sim --stars 1 $(NIGHTS)
 	@if [ -n "$(CARD)" ]; then $(BIN)/test_card $(BIN)/cards; \
 	else echo "card: not run (it takes cmake, and ESP-IDF's FatFs: IDF_PATH or FATFS says where that is)"; fi
 	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json \
@@ -258,6 +263,11 @@ $(BIN)/test_kb: test_kb.c ../main/p4/kbd.c ../main/p4/kbd.h ../main/p4/p4.h ../m
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main -I../main/p4 -DKD_TDP4=1 test_kb.c ../main/p4/kbd.c -o $@
 
+# Star fix: its sums, against Tropo Tab's, on made-up nights and on made-up pictures
+$(BIN)/test_star: test_star.c star_pic.h ../main/p4/starfix.c ../main/p4/starfix.h ../main/p4/star_data.inc
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Wshadow -I../main test_star.c ../main/p4/starfix.c -lz -lm -o $@
+
 $(BIN)/test_p4: test_p4.c $(addprefix ../main/p4/, compass.c compass.h wmm2025.inc keyer.c keyer.h qr.c qr.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main test_p4.c ../main/p4/compass.c ../main/p4/keyer.c ../main/p4/qr.c -lm -o $@
@@ -288,9 +298,9 @@ $(WEBPOBJ): $(BIN)/webp/%.o: %.c
 $(BIN)/libwebp.a: $(WEBPOBJ)
 	@rm -f $@
 	@$(AR) rcs $@ $^
-$(BIN)/test_photo: test_photo.c p4_host.c cable_host.c ../main/cable.c ../main/p4/kbd.c fake_dm32.c fake_data.c fake_cps.c fake_stub.c ../main/p4/cplug.c ../main/p4/hrcodec.c ../main/p4/sha256.c ../main/p4/satcalc.c ../main/p4/sats.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a $(wildcard ../main/p4/*.h)
+$(BIN)/test_photo: test_photo.c p4_host.c cable_host.c ../main/cable.c ../main/p4/kbd.c ../main/p4/starfix.c star_pic.h fake_dm32.c fake_data.c fake_cps.c fake_stub.c ../main/p4/cplug.c ../main/p4/hrcodec.c ../main/p4/sha256.c ../main/p4/satcalc.c ../main/p4/sats.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
-	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lm $(ZERO) -o $@
+	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lz -lm $(ZERO) -o $@
 
 # Its 3D sea floor: the map's files on the card, a small one of them made up, and the quick ways it draws
 DEEPSRC = $(addprefix ../main/p4/, sea3d.c relief.c rows.c squares.c sqpack.c ui.c draw.c)
@@ -306,7 +316,7 @@ P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ..
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
 	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c webp.c pack.c launch.c dmscr.c dmair.c tvcard.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c dmdata.c dmmail.c dmmailscr.c dmcps.c dmcpsscr.c dmfw.c dmfwscr.c dmtopo.c maillink.c mailfmt.c json.c ddbox.c dmrdata.c linkdata.c pkt.c pkmemo.c sats.c satcalc.c tides.c tidecalc.c tvrx.c \
-	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c webscr.c webtask.c webkeep.c webload.c chatscr.c tablet.c) ../main/chat.c ../main/chatnet.c ../main/cable.c \
+	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c starfix.c starscr.c webscr.c webtask.c webkeep.c webload.c chatscr.c tablet.c) ../main/chat.c ../main/chatnet.c ../main/cable.c \
 	$(DM32SRC) fake_dm32.c fake_data.c fake_cps.c fake_stub.c fake_home.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1 -I../browser/api -I../browser/dec/libwebp/src
 # Memory of no size at all is NULL, as on the P4 (zero.c)
@@ -334,7 +344,7 @@ WEBENGINE = ../browser/build/host/libweb.so
 engine:
 	$(MAKE) -C ../browser -s CC="$(firstword $(CC))" all
 $(BIN)/p4-sim: | engine
-$(BIN)/p4-sim: p4_sim_main.c fat_name.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c webnet_host.c kiss_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a p4_pack.h p4_rest.h quad_jpeg.h fake_dm32.h fake_data.h fake_cps.h fake_stub.h fake_home.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
+$(BIN)/p4-sim: p4_sim_main.c fat_name.c deep_card.c p4_host.c hw_host.c radio_host.c web_host.c webnet_host.c kiss_host.c kestrel_host.c $(P4SRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a p4_pack.h p4_rest.h p4_stars.h star_pic.h quad_jpeg.h fake_dm32.h fake_data.h fake_cps.h fake_stub.h fake_home.h tv_tone.h $(wildcard ../main/p4/*.h ../main/p4/assets/* ../main/dm32*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror -Drename=fat_rename $(filter-out %.h %.inc,$^) -lz -lm -ldl $(ZERO) -o $@
 
@@ -372,7 +382,7 @@ $(BIN)/test_ublox: test_ublox.c ../main/tbeam/ublox.c ../main/tbeam/ublox.h
 # Every test again, and the T-Beam's screens, under the compiler's checks for misused memory (overruns, use after
 # free, leaks) and undefined behavior, in a folder of its own. Anything they find stops the run
 san:
-	$(MAKE) BIN=build-san CC="$(CC) -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
+	$(MAKE) BIN=build-san NIGHTS=2 CC="$(CC) -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
 		test build-san/tbeam-sim
 	./build-san/tbeam-sim > /dev/null
 

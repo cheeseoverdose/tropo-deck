@@ -160,8 +160,12 @@ void dm_heard_page(const char *call, int kind);
 void dm_thread_open(const char *call);		// the messages with a station, by the DM-32UV
 void scr_map_heard(const char *call, int kind);	// the map on one of them, picked; NULL: on all of them
 void scr_map_spot(int32_t lat, int32_t lon, const char *name);	// the map on a place that isn't this radio's, named
+void scr_map_within(int32_t lat, int32_t lon, float m, const char *name);	// ... with a ring round it, so many metres wide each way
 // A sheet of the stations heard, and a callsign to type. now: the one it is now, or NULL. cb: the one chosen
 void scr_choose_station(const char *title, const char *now, void (*cb)(const char *call));
+bool cam_make_room(void);			// what has much memory gives it back for the camera. False: in a moment
+void scr_star_open(void);			// where this is, by the stars (starscr.c)
+void star_poll(void);
 void photos_poll(void);
 void scr_tablet_open(void);			// a tablet with Tropo Tab on the USB cable, with this as its radio (tablet.c)
 void tablet_line(char *b, size_t n);		// ... how that is, for a row that opens the page
@@ -183,6 +187,7 @@ void kestrel_poll(void);
 // The way the radio is held, from its compass: degrees from true north. False: no compass, or not calibrated yet
 bool p4_heading(float *deg);
 void p4_heading_want(void);			// a screen that shows it says so each time it is drawn
+void p4_still_want(void);			// ... and one that has to know which way is down, very closely: MOTION_STILL (p4.h)
 
 // A few things several screens say the same way
 bool here(nav_view_t *v);			// a copy of the navigation's state; true: it has a fix

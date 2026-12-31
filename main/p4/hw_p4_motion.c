@@ -4,8 +4,9 @@
 // The motion sensor and the compass in it, on the second I2C bus. T-Display P4s come with one of two sets: TDK's
 // ICM-20948, which has an AK09916 compass inside (reached here directly, through the chip's bypass), or QST's QMI8658
 // with a QMC6309 beside it. Only what is needed is on: for a screen that shows a direction the accelerometer and the
-// magnetometer, some 25 times a second; for which way up it is held the accelerometer, eight times a second; and to feel
-// whether the radio lies still, the same twice a second.
+// magnetometer, some 25 times a second; for which way up it is held the accelerometer, eight times a second; to feel
+// whether the radio lies still, the same twice a second; and for which way is down by the stars, the same 25 times a second and
+// smoothed over a tenth of a second by the sensor itself, so that nothing it feels between two readings is lost.
 #include "hw_p4_priv.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -72,8 +73,12 @@ static void turn(uint8_t how)
 	bool up = how != MOTION_OFF, all = how == MOTION_ALL;
 	if (kind == ICM) {
 		p4_reg_write(acc, 0x06, up ? 0x01 : 0x41);
-		if (up)
+		if (up) {
 			vTaskDelay(pdMS_TO_TICKS(10));
+			// +-2 g, and nothing faster than 5.7 Hz let through, or 246: in its third bank
+			const p4_regval_t a[] = { { 0x7F, 0x20 }, { 0x14, how == MOTION_STILL ? 0x31 : 0x01 }, { 0x7F, 0x00 } };
+			p4_regs(acc, a, 3);
+		}
 		p4_reg_write(mag, 0x31, all ? 0x06 : 0x00);	// 50 readings a second, or off
 	} else {
 		if (up) {
