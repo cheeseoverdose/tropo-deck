@@ -38,6 +38,7 @@ struct screen {
 	const char *back;		// what Backspace does, on the bar. NULL: "Back"; "": nothing
 	void (*about)(screen_t *s, char *b, size_t n);	// a line or two over the menu: what it is about (optional)
 	bool (*touch)(screen_t *s, int how, int x, int y);	// a finger on the screen's own part (UI_TAP, ...). True: handled
+	void (*roll)(screen_t *s, int dx, int dy, uint32_t ms);	// the ball, each step of it and when (hw_roll_t): it gives no K_UP and so on there
 	void *ctx;
 	int sel, top;
 	bool full;
@@ -68,6 +69,7 @@ void ui_hold(void);			// as if a key had been pressed now, where it is on: a rec
 int ui_cap(int x, int y, int key, uint16_t cap, uint16_t ink);	// a key as the bar has it, 14 high: returns its width
 int ui_cap_w(int key);
 void ui_run_once(void);			// input, ticks and drawing: call often
+bool ui_again(void);			// ... and at once: there is another picture to be drawn
 // The status bar: drawn by the app (main/status.c)
 void app_status_bar(const char *title);
 

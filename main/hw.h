@@ -99,6 +99,14 @@ typedef struct {
 } hw_touch_t;
 bool hw_touch_there(void);
 bool hw_touch(hw_touch_t *t);
+// The ball as it is rolled, for a screen that moves with it: how many steps of it one way and the other (right and down are more), and
+// when. A key (K_UP ...) is two of them. While they are asked for this way (hw_roll_on) it gives no such keys
+typedef struct {
+	uint32_t ms;
+	int8_t dx, dy;
+} hw_roll_t;
+void hw_roll_on(bool on);
+bool hw_roll(hw_roll_t *r);
 #endif
 
 // Power

@@ -25,6 +25,7 @@ extern bool sim_touch_there, sim_screen_off, sim_cw_key;
 void sim_key(int k);
 void sim_gps(const char *line);
 void sim_finger(bool on, int x, int y);
+void sim_roll(int dx, int dy);
 bool tnb_glue_init(void);
 
 static int checks, fails;
@@ -414,21 +415,81 @@ static void test_map(void)
 	press('W');
 	run(500);
 	CHECK(marks() == had + 2);
-	// rolled a step at a time it goes a little way, to put the crosshair on a spot; one after another, further
+	// each step that the ball is rolled counts. By itself it is a little way, to put the crosshair on a spot
 	double x0 = cx, y0 = cy;
 	run(1000);
-	press(K_RIGHT);
-	CHECK(panned && cx - x0 == 8 && cy == y0);
+	sim_roll(1, 0);
+	run(500);
+	CHECK(panned && fabs(cx - x0 - STEP_LEAST) < 1e-3 && cy == y0);
+	sim_roll(-1, 0);
+	run(500);
+	CHECK(fabs(cx - x0) < 1e-3);
+	for (int i = 0; i < 5; i++) {		// slowly on: a little each
+		sim_roll(0, -1);
+		run(200);
+	}
+	run(500);
+	CHECK(fabs(y0 - cy - 5 * STEP_LEAST) < 1e-3);
+	// a flick of the thumb: a screen, or not much less; it glides there, always on and less and less, and is still then
 	run(1000);
-	press(K_LEFT);
-	CHECK(cx == x0);
-	run(1000);
-	for (int i = 0; i < 10; i++)
-		press(K_DOWN);
-	CHECK(cy - y0 == 2 * 8 + 3 * 20 + 5 * 40);
 	y0 = cy;
-	press(K_UP);				// (back the other way: a little again)
-	CHECK(y0 - cy == 8);
+	double was = cy, step = 0;
+	int pictures = 0;
+	for (int i = 0; i < 8; i++) {
+		sim_roll(0, 1);
+		sim_ms += 20;
+		ui_run_once();
+		CHECK(cy >= was);
+		was = cy;
+	}
+	for (; ui_again() && pictures < 100; pictures++) {
+		const double at = cy;
+		sim_ms += 60;
+		ui_run_once();
+		CHECK(cy > at && (pictures == 0 || cy - at < step));
+		step = cy - at;
+	}
+	SAY(pictures >= 3 && pictures <= 12 && cy - y0 > 180 && cy - y0 < 330, "a flick: %d pictures more, %.0f dots", pictures, cy - y0);
+	was = cy;
+	run(1000);
+	CHECK(cy == was);
+	// faster is further, for as many steps
+	double went[4];
+	static const int gap[4] = { 20, 45, 90, 160 };
+	for (int g = 0; g < 4; g++) {
+		run(1000);
+		x0 = cx;
+		for (int i = 0; i < 10; i++) {
+			sim_roll(1, 0);
+			sim_ms += (uint32_t)gap[g];
+			ui_run_once();
+		}
+		run(1000);
+		went[g] = cx - x0;
+	}
+	SAY(went[0] > went[1] * 1.1 && went[1] > went[2] * 1.3 && went[2] > went[3] * 1.5 && went[3] < 100, "%.0f %.0f %.0f %.0f", went[0], went[1], went[2], went[3]);
+	// back the other way: what was left of the first is dropped, and it is a little again
+	for (int i = 0; i < 8; i++)
+		sim_roll(1, 0);
+	ui_run_once();
+	x0 = cx;
+	sim_roll(-1, 0);
+	run(1000);
+	CHECK(x0 - cx > STEP_LEAST - 1 && x0 - cx < STEP_LEAST + 1);
+	// a key while it glides: it is done where the crosshair is seen
+	for (int i = 0; i < 8; i++)
+		sim_roll(0, 1);
+	ui_run_once();
+	y0 = cy;
+	CHECK(ui_again());
+	press(K_OK);
+	CHECK(on("Map menu"));
+	press(K_BKSP);
+	run(1000);
+	CHECK(on("Map") && cy == y0);
+	// the picture that is drawn while the thumb is still isn't drawn over and over
+	run(3000);
+	CHECK(!ui_again());
 	shot("u1_crosshair");
 	// what is done at the crosshair says so
 	press(K_OK);
@@ -489,7 +550,8 @@ static void test_map(void)
 	navigate_view(&v);
 	CHECK(v.target.kind != NAV_TARGET_NONE && !strncmp(v.target.name, who, strlen(v.target.name)));
 	press('s');
-	press(K_RIGHT);				// away from it: the ball is the map's again
+	sim_roll(1, 0);				// away from it: the ball is the map's again
+	run(300);
 	CHECK(!sel_call[0]);
 	press(K_OK);
 	CHECK(on("APRS map menu") && !strcmp(row_at(0).label, "Mark a waypoint at the crosshair"));

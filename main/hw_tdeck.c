@@ -342,25 +342,58 @@ static void touch_look(uint32_t now)
 bool hw_touch_there(void) { return touch_ok; }
 bool hw_touch(hw_touch_t *t) { return touch_ok && xQueueReceive(touchq, t, 0) == pdTRUE; }
 
+// ---- The ball ----
+// Each of its four ways has a pin of its own, which changes with every step that it is rolled that way: some ten for a stroke of the
+// thumb. A screen that moves with it gets the steps as they are (hw_roll); for the rest two of them are one K_UP and so on. While it
+// is pressed it is no roll: a press moves it a little
+#define HALF_MS 1500			// one step by itself is forgotten after that: it was a press's, or a bump
+static QueueHandle_t rollq;
+static volatile bool roll_on;
+
+static void ball(bool pressed, uint32_t now)
+{
+	static const int way[4] = { K_UP, K_DOWN, K_LEFT, K_RIGHT };
+	static int last[4], half[4];
+	static uint32_t half_ms[4];
+	hw_roll_t r = { .ms = now };
+	for (int i = 0; i < 4; i++) {
+		const int c = tb_count[i], n = c - last[i];
+		last[i] = c;
+		if (half[i] && (pressed || roll_on || now - half_ms[i] > HALF_MS))
+			half[i] = 0;
+		if (!n || pressed)
+			continue;
+		if (roll_on) {
+			*(i < 2 ? &r.dy : &r.dx) += (int8_t)(i & 1 ? n : -n);
+			continue;
+		}
+		half_ms[i] = now;
+		half[i ^ 1] = 0;
+		for (half[i] += n; half[i] >= 2; half[i] -= 2)
+			xQueueSend(keyq, &way[i], 0);
+	}
+	if (r.dx || r.dy)
+		xQueueSend(rollq, &r, 0);
+}
+
+void hw_roll_on(bool on)
+{
+	if (on == roll_on)
+		return;
+	xQueueReset(rollq);
+	roll_on = on;
+}
+bool hw_roll(hw_roll_t *r) { return xQueueReceive(rollq, r, 0) == pdTRUE; }
+
 static void input_task(void *arg)
 {
 	(void)arg;
-	int last[4] = { 0 };
 	uint32_t press_t = 0;
 	bool pressed = false, long_sent = false;
 	for (;;) {
-		// trackball: each edge of a direction pin is a step; two edges make one move
-		static const int map[4] = { K_UP, K_DOWN, K_LEFT, K_RIGHT };
-		for (int i = 0; i < 4; i++) {
-			int c = tb_count[i];
-			while (c - last[i] >= 2) {
-				last[i] += 2;
-				int k = map[i];
-				xQueueSend(keyq, &k, 0);
-			}
-		}
 		bool p = !CONFIG_KD_EMULATOR && gpio_get_level(PIN_TB_PRESS) == 0;
 		uint32_t now = hw_ms();
+		ball(p || pressed, now);
 #if CONFIG_KD_EMULATOR		// its keys are what is typed at its log
 		int t = getchar();
 		if (t != EOF) {
@@ -869,6 +902,7 @@ void hw_init(void)
 {
 	app_mutex = xSemaphoreCreateRecursiveMutex();
 	keyq = xQueueCreate(32, sizeof(int));
+	rollq = xQueueCreate(32, sizeof(hw_roll_t));
 	gpio_config_t out = { .pin_bit_mask = (1ULL << PIN_POWER) | (1ULL << PIN_LCD_BL), .mode = GPIO_MODE_OUTPUT };
 	gpio_config(&out);
 	gpio_set_level(PIN_POWER, 1);	// the display, radio, keyboard and SD card

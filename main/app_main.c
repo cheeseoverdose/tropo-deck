@@ -105,6 +105,8 @@ void app_main(void)
 		splash("Opening the map");
 		tiles_open(hw_sd_root());
 	}
+	if (!tiles_start(ui_dirty_from_task))	// what the map lacks is read by a task of its own
+		ESP_LOGW("app", "no memory to read the map beside the rest: it waits for the card");
 	gps_start();
 	aprs_start();
 	radio_start();
@@ -150,6 +152,6 @@ void app_main(void)
 			aprs_poll();
 			scr_messages_poll();
 		}
-		vTaskDelay(pdMS_TO_TICKS(15));
+		vTaskDelay(pdMS_TO_TICKS(ui_again() ? 2 : 15));	// (the map glides: its next picture)
 	}
 }

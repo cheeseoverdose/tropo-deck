@@ -91,6 +91,33 @@ void sim_finger(bool on, int x, int y)
 	if (ntouch < 32)
 		touches[ntouch++] = (hw_touch_t){ .ms = sim_ms, .x = (int16_t)x, .y = (int16_t)y, .on = on };
 }
+static hw_roll_t rolls[64];		// the ball, step by step
+static int nrolls, rolls_got;
+static bool rolls_on;
+void sim_roll(int dx, int dy)
+{
+	if (rolls_on && nrolls < 64)
+		rolls[nrolls++] = (hw_roll_t){ .ms = sim_ms, .dx = (int8_t)dx, .dy = (int8_t)dy };
+	else			// two steps are a key where they aren't asked for
+		for (int i = 0; i < (abs(dx) + abs(dy)) / 2; i++)
+			sim_key(dx > 0 ? K_RIGHT : dx < 0 ? K_LEFT : dy > 0 ? K_DOWN : K_UP);
+}
+void hw_roll_on(bool on)
+{
+	if (on != rolls_on)
+		nrolls = rolls_got = 0;
+	rolls_on = on;
+}
+bool hw_roll(hw_roll_t *r)
+{
+	if (rolls_got == nrolls) {
+		nrolls = rolls_got = 0;
+		return false;
+	}
+	*r = rolls[rolls_got++];
+	return true;
+}
+
 bool hw_touch_there(void) { return sim_touch_there; }
 bool hw_touch(hw_touch_t *t)
 {

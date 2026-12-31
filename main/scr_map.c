@@ -4,7 +4,7 @@
 //
 // The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, with the track, waypoints, the way
 // to the target, where you are, and on the APRS map the stations heard. The ball moves the map (a crosshair then marks
-// the middle: slowly for a spot, in strides when it is rolled fast); i and o zoom; c or Space comes back to you; its
+// the middle: a little for a slow step, a screen for a flick, and it glides there); i and o zoom; c or Space comes back to you; its
 // press opens the menu of what can be done there, to mark a waypoint before all. On the APRS map n and p step through
 // the stations heard that sent a position: the one picked is ringed, the map goes to it, the top line says who it is,
 // how far, which way and how long ago, and the press is for that station. With a touch screen a finger drags the map,
@@ -34,7 +34,70 @@ static double cx, cy;		// the middle, world pixels at zoom zv
 static int zv = 14;		// the view's zoom (above the pack's top it magnifies)
 static int32_t clat, clon;	// the middle as lat/lon (1e-7)
 static const uint16_t SEA = RGB(206, 228, 242), LAND = RGB(238, 236, 226);
-static const uint16_t AERIAL_SEA = RGB(36, 60, 84);	// the sea beside the aerial photos
+static const uint16_t AERIAL_SEA = RGB(36, 60, 84), AERIAL_LAND = RGB(70, 80, 62);	// the sea beside the aerial photos; and where one is to come
+#define AHEAD 96		// so far outside of the picture the map is read too, so that it is there when it has been rolled there
+
+// ---- The ball -----------------------------------------------------------------------------------------------------
+// It gives coarse steps, one for each millimetre or so that it is rolled, so they only say where the map is to go: it glides there, picture
+// by picture. A step by itself is a little way, to put the crosshair on a spot; the faster they come the further each goes, and a
+// flick of the thumb is about a screen
+#define STEP_LEAST 6.0f		// dots, for a step a good while after the last one
+#define STEP_MOST 40.0f		// ... and for one of a flick
+#define SLOW_MS 140.0f		// from one step to the next: this and more is slow
+#define FAST_MS 25.0f
+#define GLIDE_MS 70.0f		// in that time it goes two thirds of the way that is left
+static float togo_x, togo_y;	// dots it has still to go
+static float pace = SLOW_MS;	// ms from one step to the next, of late
+static uint32_t rolled_ms, moved_ms;
+static int8_t was_dx, was_dy;
+
+static void stay(void) { togo_x = togo_y = 0; }	// where it is seen now is where it is
+
+static void map_roll(screen_t *s, int dx, int dy, uint32_t ms)
+{
+	(void)s;
+	const int n = abs(dx) + abs(dy);
+	const uint32_t since = ms - rolled_ms;
+	const bool back_x = dx * was_dx < 0, back_y = dy * was_dy < 0;
+	if (!n)
+		return;
+	if (since > 400 || back_x || back_y)	// another roll of it, or back the way it came: a little at first
+		pace = SLOW_MS;
+	else
+		for (int i = 0; i < n; i++)
+			pace += ((float)since / (float)n - pace) * 0.6f;
+	const float slow = pace >= SLOW_MS ? 1.0f : pace <= FAST_MS ? 0.0f : (pace - FAST_MS) / (SLOW_MS - FAST_MS);
+	const float step = STEP_MOST + (STEP_LEAST - STEP_MOST) * slow;
+	if (togo_x == 0 && togo_y == 0)
+		moved_ms = hw_ms() - 20u;	// (it has been at rest: it sets off from here)
+	togo_x = (back_x ? 0 : togo_x) + step * (float)dx;
+	togo_y = (back_y ? 0 : togo_y) + step * (float)dy;
+	if (dx)
+		was_dx = dx < 0 ? -1 : 1;
+	if (dy)
+		was_dy = dy < 0 ? -1 : 1;
+	rolled_ms = ms;
+	panned = true;
+	sel_call[0] = 0;
+	ui_dirty();
+}
+
+static void glide(void)			// as far as it has got by this picture
+{
+	const uint32_t now = hw_ms(), dt = now - moved_ms;
+	moved_ms = now;
+	if (togo_x == 0 && togo_y == 0)
+		return;
+	float part = 1.0f - expf(-(float)(dt > 150 ? 150 : dt < 10 ? 10 : dt) / GLIDE_MS);
+	if (fabsf(togo_x) + fabsf(togo_y) < 1.5f)
+		part = 1.0f;
+	cx += (double)(togo_x * part);
+	cy += (double)(togo_y * part);
+	togo_x -= togo_x * part;
+	togo_y -= togo_y * part;
+	if (togo_x != 0 || togo_y != 0)
+		ui_dirty();		// the next one at once
+}
 
 static double world_n(int z) { return 256.0 * (double)(1u << z); }
 
@@ -80,6 +143,7 @@ static void center_on_me(void)
 	}
 	ll_to_world(lat, lon, zv, &cx, &cy);
 	panned = false;
+	stay();
 }
 
 // ---- The APRS map's stations: one picked, the map put on it -------------------------------------------------------
@@ -95,6 +159,7 @@ static void center_on(int32_t lat, int32_t lon)
 {
 	ll_to_world(lat, lon, zv, &cx, &cy);
 	panned = true;
+	stay();
 }
 
 // The next station that sent a position (dir 1: heard before the one picked; -1: after it), round and round
@@ -146,20 +211,58 @@ static uint32_t m_per_px10(void)
 }
 
 // ---- Tiles --------------------------------------------------------------------------------------------------------
-static void draw_scaled(const uint16_t *t, int sx, int sy, int f, int ox, int oy, int w, int h)
+// Part of tile t, w x h dots of it from (ox, oy), magnified f times to the screen at (sx, sy)
+static void blow_up(const uint16_t *t, int sx, int sy, int f, int ox, int oy, int w, int h)
 {
-	// part of tile t from (ox, oy), w x h source pixels, magnified f times to the screen at (sx, sy)
 	uint16_t *fb = hw_fb();
-	for (int j = 0; j < h * f; j++) {
-		int yy = sy + j;
-		if (yy < MAP_Y || yy >= UI_END)
+	const int x0 = sx < 0 ? 0 : sx, x1 = sx + w * f > LCD_W ? LCD_W : sx + w * f;
+	const int y0 = sy < MAP_Y ? MAP_Y : sy, y1 = sy + h * f > UI_END ? UI_END : sy + h * f;
+	if (x0 >= x1)
+		return;
+	for (int y = y0; y < y1; y++) {
+		uint16_t *to = fb + y * LCD_W;
+		if (y > y0 && (y - sy) % f) {		// the row of the tile that the last one was, once more
+			memcpy(to + x0, to + x0 - LCD_W, (size_t)(x1 - x0) * 2);
 			continue;
-		const uint16_t *row = t + (oy + j / f) * 256 + ox;
-		for (int i = 0; i < w * f; i++) {
-			int xx = sx + i;
-			if (xx >= 0 && xx < LCD_W)
-				fb[yy * LCD_W + xx] = row[i / f];
 		}
+		const uint16_t *from = t + (oy + (y - sy) / f) * 256 + ox + (x0 - sx) / f;
+		int left = f - (x0 - sx) % f;
+		for (int x = x0; x < x1; x++) {
+			to[x] = *from;
+			if (!--left) {
+				left = f;
+				from++;
+			}
+		}
+	}
+}
+
+static void shrink(const uint16_t *t, int sx, int sy)	// to half its size: every other dot of it
+{
+	uint16_t *fb = hw_fb();
+	const int x0 = sx < 0 ? 0 : sx, x1 = sx + 128 > LCD_W ? LCD_W : sx + 128;
+	for (int y = sy < MAP_Y ? MAP_Y : sy; y < sy + 128 && y < UI_END; y++)
+		for (int x = x0; x < x1; x++)
+			fb[y * LCD_W + x] = t[(y - sy) * 512 + (x - sx) * 2];
+}
+
+// One that is still to come from the card: what is here of the same place on the map further out, or further in, until it has
+static void meanwhile(int layer, int zt, uint32_t tx, uint32_t ty, int sx, int sy, int f)
+{
+	for (int up = 1; up <= 4 && zt - up >= tiles_layer_zmin(layer); up++) {
+		const uint16_t *t = tiles_peek(layer, (uint8_t)(zt - up), tx >> up, ty >> up);
+		const uint32_t m = (1u << up) - 1u;
+		const int n = 256 >> up;
+		if (t) {
+			blow_up(t, sx, sy, f << up, (int)(tx & m) * n, (int)(ty & m) * n, n, n);
+			return;
+		}
+	}
+	g_fill(sx, sy, 256 * f, 256 * f, layer == TILES_AERIAL ? AERIAL_LAND : LAND);
+	for (uint32_t i = 0; i < 4 && f == 1 && zt < tiles_layer_zmax(layer); i++) {
+		const uint16_t *t = tiles_peek(layer, (uint8_t)(zt + 1), tx * 2 + (i & 1), ty * 2 + (i >> 1));
+		if (t)
+			shrink(t, sx + (int)(i & 1) * 128, sy + (int)(i >> 1) * 128);
 	}
 }
 
@@ -180,64 +283,129 @@ static void draw_tiles(void)
 		g_fill(0, MAP_Y, LCD_W, MAP_H, LAND);
 		return;
 	}
-	uint32_t ntile = 1u << zt;
-	for (int64_t ty = (int64_t)floor(wy0 / 256); ty <= (int64_t)floor(wy1 / 256); ty++) {
-		for (int64_t tx = (int64_t)floor(wx0 / 256); tx <= (int64_t)floor(wx1 / 256); tx++) {
-			int sx = (int)lround((tx * 256 - wx0) / scale), sy = MAP_Y + (int)lround((ty * 256 - wy0) / scale);
-			int size = 256 * f;
+	const int64_t ntile = (int64_t)1 << zt;
+	const bool aerial = tiles_layer() == TILES_AERIAL;
+	const bool under = aerial && zt >= tiles_layer_zmin(TILES_TOPO) && zt <= tiles_layer_zmax(TILES_TOPO);
+	const double more = AHEAD * scale;
+	const int size = 256 * f;
+	tiles_begin();
+	g_clip(0, MAP_Y, LCD_W, MAP_H);
+	for (int64_t ty = (int64_t)floor((wy0 - more) / 256); ty <= (int64_t)floor((wy1 + more) / 256); ty++) {
+		for (int64_t tx = (int64_t)floor((wx0 - more) / 256); tx <= (int64_t)floor((wx1 + more) / 256); tx++) {
+			const int sx = (int)lround((tx * 256 - wx0) / scale), sy = MAP_Y + (int)lround((ty * 256 - wy0) / scale);
+			const bool seen = sx < LCD_W && sx + size > 0 && sy < UI_END && sy + size > MAP_Y;
 			if (ty < 0 || ty >= ntile || tx < 0 || tx >= ntile) {
-				g_fill(sx, sy, size, size, SEA);
+				if (seen)
+					g_fill(sx, sy, size, size, SEA);
 				continue;
 			}
-			bool empty;
-			const uint16_t *t = tiles_get((uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &empty);
-			bool aerial = tiles_layer() == TILES_AERIAL;
-			if (!t && aerial && zt >= tiles_layer_zmin(TILES_TOPO) && zt <= tiles_layer_zmax(TILES_TOPO)) {
-				// no photo here: the topo map, where there is one
-				bool e2;
-				t = tiles_get_from(TILES_TOPO, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &e2);
+			// (what is in the middle comes first, and what isn't in the picture yet last)
+			const int far = abs(sx + size / 2 - LCD_W / 2) + abs(sy + size / 2 - (MAP_Y + MAP_H / 2)) + (seen ? 0 : TILE_NEAR);
+			int layer = tiles_layer(), how;
+			const uint16_t *t = tiles_look(layer, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, far, &how);
+			if (how == TILE_NONE && under) {	// no photo here: the topo map, where there is one
+				int also;
+				t = tiles_look(TILES_TOPO, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, far, &also);
+				if (also != TILE_NONE) {
+					layer = TILES_TOPO;
+					how = also;
+				}
 			}
-			if (!t) {
-				g_fill(sx, sy, size, size, empty ? (aerial ? AERIAL_SEA : SEA) : LAND);
+			if (!seen)
 				continue;
-			}
-			if (f == 1) {
-				g_clip(0, MAP_Y, LCD_W, MAP_H);
+			if (!t && how == TILE_NONE)
+				g_fill(sx, sy, size, size, aerial ? AERIAL_SEA : SEA);
+			else if (!t)
+				meanwhile(layer, zt, (uint32_t)tx, (uint32_t)ty, sx, sy, f);
+			else if (f == 1)
 				g_blit(sx, sy, 256, 256, t, 256);
-				g_noclip();
-			} else {
-				// only the part on the screen
-				int ox = sx < 0 ? (-sx) / f : 0, oy = sy < MAP_Y ? (MAP_Y - sy) / f : 0;
-				int w = 256 - ox, h = 256 - oy;
-				if (w > LCD_W / f + 2)
-					w = LCD_W / f + 2;
-				if (h > MAP_H / f + 2)
-					h = MAP_H / f + 2;
-				draw_scaled(t, sx + ox * f, sy + oy * f, f, ox, oy, w, h);
-			}
+			else
+				blow_up(t, sx, sy, f, 0, 0, 256, 256);
 		}
+	}
+	g_noclip();
+	// ... and last of all the same places from further out, round about: something to show where the ball has been faster than the card
+	const int up = zt - 2;
+	if (up >= tiles_layer_zmin(tiles_layer())) {
+		const double wide = LCD_W * scale;
+		for (int64_t ty = (int64_t)floor((wy0 - wide) / 1024); ty <= (int64_t)floor((wy1 + wide) / 1024); ty++)
+			for (int64_t tx = (int64_t)floor((wx0 - wide) / 1024); tx <= (int64_t)floor((wx1 + wide) / 1024); tx++) {
+				int how;
+				if (ty >= 0 && ty < ntile >> 2 && tx >= 0 && tx < ntile >> 2)
+					(void)tiles_look(tiles_layer(), (uint8_t)up, (uint32_t)tx, (uint32_t)ty, 2 * TILE_NEAR, &how);
+			}
 	}
 }
 
 // ---- Overlays -----------------------------------------------------------------------------------------------------
+// The track is in the flash, and to read all of a long one from there for each picture would take longer than all the rest. So there is a
+// copy of it, the newest TRACK_MOST points, which is kept up with (navigate_track_after)
+#define TRACK_MOST 20000
 typedef struct {
-	int px, py;
-	bool have;
-	int n;
-} track_ctx_t;
+	int32_t lat, lon;		// the lowest bit of lon: a segment begins with it (a hundredth of a meter either way is nothing)
+} tpt_t;
+static EXT_BSS tpt_t tk[TRACK_MOST];
+static int ntk;
+static nav_track_at_t tk_end;
+static bool tk_any;			// tk_end is a place
+static uint32_t tk_points;		// how many the track had then
+static uint16_t tk_gone;		// ... and how many times some of it had been deleted (a tablet that keeps a copy asks for that)
 
-static bool track_pt(const nav_point_t *p, void *c)
+static bool tk_add(const nav_point_t *p, const nav_track_at_t *at, void *from_oldest)
 {
-	track_ctx_t *t = c;
-	int x, y;
-	to_screen(p->lat, p->lon, &x, &y);
-	if (t->have && !p->seg_start && (abs(x - t->px) < 2000 && abs(y - t->py) < 2000))
-		g_line_w(t->px, t->py, x, y, 3, RGB(200, 30, 140));
-	t->px = x;
-	t->py = y;
-	t->have = true;
-	t->n++;
+	(void)at;
+	if (*(bool *)from_oldest) {	// (it isn't the track that this is a copy of any more)
+		ntk = 0;
+		*(bool *)from_oldest = false;
+	}
+	if (ntk == TRACK_MOST) {
+		ntk -= TRACK_MOST / 4;
+		memmove(tk, tk + TRACK_MOST / 4, (size_t)ntk * sizeof(tk[0]));
+	}
+	tk[ntk].lat = p->lat;
+	tk[ntk++].lon = (p->lon & ~1) | (p->seg_start ? 1 : 0);
 	return true;
+}
+
+static void track_sync(const nav_view_t *v)
+{
+	uint8_t waiting;
+	uint16_t gone;
+	navigate_track_forgets(&waiting, &gone);
+	if (v->points == tk_points && gone == tk_gone)
+		return;
+	if (v->points < tk_points || gone != tk_gone)	// some of it isn't there any more: all of it again
+		tk_any = false;
+	tk_gone = gone;
+	bool oldest = false;
+	nav_track_at_t end = tk_end;
+	(void)navigate_track_after(tk_any ? &tk_end : NULL, 0x7FFFFFFFu, &oldest, &end, tk_add, &oldest);
+	if (oldest)			// (nothing came: there is none)
+		ntk = 0;
+	tk_any = v->points > 0;
+	tk_end = end;
+	tk_points = v->points;
+}
+
+static void draw_track(void)
+{
+	const uint16_t c = RGB(200, 30, 140);
+	int px = 0, py = 0;
+	bool have = false;
+	for (int i = 0; i < ntk; i++) {
+		const int x = LCD_W / 2 + (int)((float)((int64_t)tk[i].lon - clon) * kx);
+		const int y = MAP_Y + MAP_H / 2 - (int)((float)((int64_t)tk[i].lat - clat) * ky);
+		if (tk[i].lon & 1)
+			have = false;
+		if (have && abs(x - px) + abs(y - py) < 3 && i + 1 < ntk && !(tk[i + 1].lon & 1))
+			continue;		// too near the last one to be seen apart from it
+		if (have && !((x < 0 && px < 0) || (x >= LCD_W && px >= LCD_W) || (y < MAP_Y && py < MAP_Y) || (y >= UI_END && py >= UI_END)) &&
+		    abs(x - px) < 2000 && abs(y - py) < 2000)
+			g_line_w(px, py, x, y, 3, c);
+		px = x;
+		py = y;
+		have = true;
+	}
 }
 
 static bool wpt_pt(const nav_wpt_t *w, void *c)
@@ -410,8 +578,9 @@ static void map_draw(screen_t *s)
 	app_unlock();
 	if (!panned && v.fix)
 		ll_to_world(v.pos.lat, v.pos.lon, zv, &cx, &cy);
+	else
+		glide();
 	prep_proj();
-	g_clip(0, MAP_Y, LCD_W, MAP_H);
 	draw_tiles();
 	g_clip(0, MAP_Y, LCD_W, MAP_H);
 	app_lock();
@@ -433,8 +602,8 @@ static void map_draw(screen_t *s)
 				     sel ? RGB(200, 100, 0) : RGB(255, 236, 200));
 		}
 	} else {
-		track_ctx_t tc = { 0, 0, false, 0 };
-		navigate_track_each(20000, track_pt, &tc);
+		track_sync(&v);
+		draw_track();
 		navigate_wpt_each(wpt_pt, NULL);
 		if (v.fix && v.target.kind != NAV_TARGET_NONE) {
 			int x0, y0, x1, y1;
@@ -508,20 +677,6 @@ const char *map_layer_name(void)
 	return tiles_layer() == TILES_AERIAL ? "Aerial photos" : "Topo";
 }
 
-// How far one step of the ball moves the map: a little for the first ones, to put the crosshair on a spot, and more as
-// they come one after another
-static int pan_step(int k)
-{
-	static uint32_t last;
-	static int run, was;
-	const uint32_t now = hw_ms();
-	const bool turned = (was ^ 1) == k;	// (back the way it came: K_UP and K_DOWN are a pair, and K_LEFT and K_RIGHT)
-	run = now - last < 150 && !turned ? run + 1 : 0;
-	last = now;
-	was = k;
-	return run < 2 ? 8 : run < 5 ? 20 : 40;
-}
-
 static void going_there(int32_t lat, int32_t lon, const char *name)
 {
 	app_lock();
@@ -537,13 +692,10 @@ static bool map_key(screen_t *s, int k)
 	nav_view_t v;
 	int32_t lat, lon;
 	if (k >= K_UP && k <= K_RIGHT) {
-		const int step = pan_step(k);
-		cx += k == K_LEFT ? -step : k == K_RIGHT ? step : 0;
-		cy += k == K_UP ? -step : k == K_DOWN ? step : 0;
-		panned = true;
-		sel_call[0] = 0;
+		map_roll(s, k == K_LEFT ? -1 : k == K_RIGHT ? 1 : 0, k == K_UP ? -1 : k == K_DOWN ? 1 : 0, hw_ms());
 		return true;
 	}
+	stay();				// (what is done now is done where the crosshair is seen)
 	switch (k >= 'A' && k <= 'Z' ? k + 32 : k) {
 	case 'i': case '+': set_zoom(zv + 1); return true;
 	case 'o': case '-': set_zoom(zv - 1); return true;
@@ -665,6 +817,7 @@ static void map_about(screen_t *s, char *b, size_t n)
 static bool map_touch(screen_t *s, int how, int x, int y)
 {
 	(void)s;
+	stay();
 	if (how == UI_DRAG) {
 		cx -= x;
 		cy -= y;
@@ -750,6 +903,7 @@ void scr_map_open(bool heard)
 	scr.title = heard ? "APRS map" : "Map";
 	scr.draw = map_draw;
 	scr.key = map_key;
+	scr.roll = map_roll;
 	scr.tick = map_tick;
 	scr.acts = map_acts;
 	scr.about = map_about;

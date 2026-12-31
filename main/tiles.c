@@ -9,6 +9,11 @@
 // Format 0 (topo): its palette (count, then RGB565 little endian) and the zlib-packed 256 x 256 palette indices.
 // Format 1 (aerial): a baseline JPEG, 256 x 256 (components/tjpgd). Decoded tiles stay in PSRAM, the most recently
 // used kept, whichever pack they came from.
+//
+// To read one and unpack it takes a tenth of a second or more, and a map that waited for that would stand still under the ball. So a
+// task does it, on the other processor: a picture of the map takes what is here and says what it lacks (tiles_look), and is drawn
+// again when that has come. Two locks: `own` for what is here and what is asked for, held for a moment; `card` for the files and the
+// memory that a tile is unpacked with, held for as long as one takes. Whoever wants both takes the card's first.
 #include "tiles.h"
 #include "hw.h"
 #include "tjpgd.h"
@@ -16,22 +21,52 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #ifdef ESP_PLATFORM
 #include "miniz.h"
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #define BIGALLOC(n) heap_caps_malloc((n), MALLOC_CAP_SPIRAM)
-#define FASTALLOC(n) heap_caps_malloc((n), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+#define FASTALLOC(n) heap_caps_malloc((n), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA)
+typedef SemaphoreHandle_t mutex_t;
+static mutex_t own, card;
+static TaskHandle_t task;
+static void locks(void)			// (from the screens' task, before anything else here)
+{
+	if (!own)
+		own = xSemaphoreCreateMutex();
+	if (!card)
+		card = xSemaphoreCreateMutex();
+}
+static void take(mutex_t *m) { xSemaphoreTake(*m, portMAX_DELAY); }
+static void give(mutex_t *m) { xSemaphoreGive(*m); }
+static void poke(void) { if (task) xTaskNotifyGive(task); }
 #else
+#include <pthread.h>
 #include <zlib.h>
 #define BIGALLOC(n) malloc(n)
 #define FASTALLOC(n) malloc(n)
+typedef pthread_mutex_t mutex_t;
+static mutex_t own = PTHREAD_MUTEX_INITIALIZER, card = PTHREAD_MUTEX_INITIALIZER;
+static void locks(void) {}
+static void take(mutex_t *m) { pthread_mutex_lock(m); }
+static void give(mutex_t *m) { pthread_mutex_unlock(m); }
+static void poke(void) {}
 #endif
 
 #define CACHE 24
+#define WANTS 32		// what one picture can ask for
+#define NONES 64		// tiles that there are none of, kept in mind so that the card isn't asked for each picture
+#define BADS 8			// ... and some that couldn't be read: not again before BAD_MS
+#define BAD_MS 3000
 #define FILES 4
 #define BLOCK 64
-#define JWORK (16 * 1024)	// TJpgDec's pool: its tables, the stream buffer and an MCU, with room to spare
+#define WORK (16 * 1024)	// what a tile is unpacked with: TJpgDec's pool (its tables, the stream buffer and an MCU, with room to spare), or
+				// zlib's tables. And before that what comes off the card
 #define ROOT_LEN 160		// where a pack is
 #define NAME_MOST 80		// ... in a folder with a name of no more than that
 enum { FMT_PALETTE, FMT_JPEG };
@@ -39,13 +74,18 @@ enum { FMT_PALETTE, FMT_JPEG };
 typedef struct {
 	uint8_t layer, z;
 	uint32_t x, y;
+} which_t;
+
+typedef struct {
+	which_t w;
 	uint32_t used;
-	bool valid, empty;
+	bool valid;
 	uint16_t *px;
 } ctile_t;
 
 typedef struct {
-	FILE *f;
+	int f;			// (not a FILE: one of those has the card read 128 bytes at a time)
+	bool open;
 	uint8_t layer, z, fmt;
 	uint32_t cx, cy;
 	uint32_t used;
@@ -66,10 +106,19 @@ static layer_t L[TILES_LAYERS] = {
 	[TILES_AERIAL] = { .dir = "aerial", .none = "no maps/aerial folder" },
 };
 static int cur = TILES_TOPO;
+// `own`: what is here, and what is asked for
 static ctile_t cache[CACHE];
+static which_t none[NONES];
+static struct { which_t w; uint32_t ms; } bad[BADS];
+static unsigned nnone, nbad;		// how many there have been: the newest are kept
+static struct { which_t w; int far; } want[WANTS];
+static int nwant;
+static uint32_t used_, picture;		// counts what is used; as the picture that is being drawn was begun
+static bool apart;			// they are read by who calls tiles_step, not as they are asked for
+// `card`
 static cfile_t files[FILES];
-static uint32_t clock_;
-static uint8_t *zbuf, *idx, *jwork;
+static uint32_t fclock;
+static uint8_t *zbuf, *idx, *work;
 
 bool tiles_ready(void) { return L[cur].ready; }
 uint8_t tiles_zmin(void) { return L[cur].zmin; }
@@ -166,70 +215,126 @@ static void open_layer(layer_t *l, const char *sd_root)
 	}
 }
 
+static void flush(void)			// (the card is ours)
+{
+	take(&own);
+	for (int i = 0; i < CACHE; i++)
+		cache[i].valid = false;
+	nnone = nbad = 0;
+	nwant = 0;
+	give(&own);
+	for (int i = 0; i < FILES; i++) {
+		if (files[i].open)
+			close(files[i].f);
+		files[i].open = files[i].missing = false;
+		files[i].used = 0;
+	}
+}
+
+void tiles_flush(void)
+{
+	take(&card);
+	flush();
+	give(&card);
+}
+
 bool tiles_open(const char *sd_root)
 {
+	locks();
+	take(&card);
 	for (int i = 0; i < TILES_LAYERS; i++)
 		open_layer(&L[i], sd_root);
 	if (!zbuf)
 		zbuf = BIGALLOC(256 * 256);
 	if (!idx)
 		idx = malloc(256 * 1024);
-	if (!jwork)
-		jwork = FASTALLOC(JWORK);
+	if (!work)
+		work = FASTALLOC(WORK);
 	for (int i = 0; i < CACHE; i++)
 		if (!cache[i].px)
 			cache[i].px = BIGALLOC(256 * 256 * 2);
-	tiles_flush();
+	flush();
 	if (!L[cur].ready)
 		cur = L[TILES_TOPO].ready || !L[TILES_AERIAL].ready ? TILES_TOPO : TILES_AERIAL;
+	give(&card);
 	return tiles_any();
 }
 
-static FILE *file_for(uint8_t layer, uint8_t z, uint32_t cx, uint32_t cy, uint8_t *fmt)
+// Whole sectors at a time, and into the chip's own memory first: the card's driver takes a run of them with one command then, and else one
+// after another, which takes several times as long. (4 KB keep the wires for 2 ms: the screen and the radio are on them too)
+#define RUN 4096u
+static bool read_at(int f, uint32_t off, uint8_t *to, uint32_t len)
+{
+	uint32_t skip = off & 511u;
+	if (!work || lseek(f, (off_t)(off - skip), SEEK_SET) < 0)
+		return false;
+	while (len) {
+		const uint32_t ask = skip + len < RUN ? (skip + len + 511u) & ~511u : RUN;
+		const ssize_t got = read(f, work, ask);
+		if (got <= (ssize_t)skip)
+			return false;
+		const uint32_t n = (uint32_t)got - skip < len ? (uint32_t)got - skip : len;
+		memcpy(to, work + skip, n);
+		to += n;
+		len -= n;
+		if (len && (uint32_t)got < ask)		// (the file ends before the tile does)
+			return false;
+		skip = 0;
+	}
+	return true;
+}
+
+// The file with a block of them, or NULL: there is none
+static const cfile_t *file_for(uint8_t layer, uint8_t z, uint32_t cx, uint32_t cy)
 {
 	int lru = 0;
 	for (int i = 0; i < FILES; i++) {
 		cfile_t *c = &files[i];
-		if ((c->f || c->missing) && c->layer == layer && c->z == z && c->cx == cx && c->cy == cy) {
-			c->used = ++clock_;
-			*fmt = c->fmt;
-			return c->f;
+		if ((c->open || c->missing) && c->layer == layer && c->z == z && c->cx == cx && c->cy == cy) {
+			c->used = ++fclock;
+			return c->open ? c : NULL;
 		}
 		if (files[i].used < files[lru].used)
 			lru = i;
 	}
 	cfile_t *c = &files[lru];
-	if (c->f)
-		fclose(c->f);
+	if (c->open)
+		close(c->f);
 	char p[ROOT_LEN + 40];
 	snprintf(p, sizeof(p), "%s/%u/%lu_%lu.tdp", L[layer].root, z, (unsigned long)cx, (unsigned long)cy);
-	c->f = fopen(p, "rb");
-	c->missing = c->f == NULL;
+	c->f = open(p, O_RDONLY);
+	c->open = c->f >= 0;
+	c->missing = !c->open;
 	c->layer = layer;
 	c->z = z;
 	c->cx = cx;
 	c->cy = cy;
 	c->fmt = FMT_PALETTE;
-	c->used = ++clock_;
-	if (c->f) {
+	c->used = ++fclock;
+	if (c->open) {
 		uint8_t hdr[8];
-		if (fread(hdr, 1, 8, c->f) != 8 || memcmp(hdr, "TDPK", 4) != 0 || hdr[7] > FMT_JPEG) {
-			fclose(c->f);
-			c->f = NULL;
+		if (!read_at(c->f, 0, hdr, 8) || memcmp(hdr, "TDPK", 4) != 0 || hdr[7] > FMT_JPEG) {
+			close(c->f);
+			c->open = false;
 			c->missing = true;
 		} else {
 			c->fmt = hdr[7];
 		}
 	}
-	*fmt = c->fmt;
-	return c->f;
+	return c->open ? c : NULL;
 }
 
 static bool inflate_to(const uint8_t *src, size_t n, uint8_t *dst, size_t dn)
 {
 #ifdef ESP_PLATFORM
-	size_t got = tinfl_decompress_mem_to_mem(dst, dn, src, n, TINFL_FLAG_PARSE_ZLIB_HEADER);
-	return got == dn;
+	_Static_assert(sizeof(tinfl_decompressor) <= WORK, "zlib's tables fit in there");
+	tinfl_decompressor *d = (tinfl_decompressor *)work;	// (its 11 KB are on nobody's stack)
+	size_t out = dn;
+	if (!d)
+		return false;
+	tinfl_init(d);
+	return tinfl_decompress(d, src, &n, dst, dst, &out, TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) ==
+	       TINFL_STATUS_DONE && out == dn;
 #else
 	uLongf out = dn;
 	return uncompress(dst, &out, src, n) == Z_OK && out == dn;
@@ -268,36 +373,37 @@ static int jpeg_out(JDEC *jd, void *bitmap, JRECT *r)
 
 static bool jpeg_to(const uint8_t *src, size_t n, uint16_t *px)
 {
-	if (!jwork)
+	if (!work)
 		return false;
 	JDEC jd;
 	jsrc_t s = { src, n, 0, px };
-	if (jd_prepare(&jd, jpeg_in, jwork, JWORK, &s) != JDR_OK || jd.width != 256 || jd.height != 256)
+	if (jd_prepare(&jd, jpeg_in, work, WORK, &s) != JDR_OK || jd.width != 256 || jd.height != 256)
 		return false;
 	return jd_decomp(&jd, jpeg_out, 0) == JDR_OK;
 }
 
-static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty)
+// A tile's bytes off the card into idx, and what they are: TILE_HERE; TILE_NONE, the pack has none there; or TILE_LATER, it couldn't be read
+static int bring(which_t w, uint32_t *len, uint8_t *fmt)
 {
-	*empty = false;
-	uint8_t fmt;
-	FILE *f = file_for(layer, z, x / BLOCK, y / BLOCK, &fmt);
-	if (!f) {
-		*empty = true;
-		return false;
-	}
-	uint32_t e = (y % BLOCK) * BLOCK + (x % BLOCK);
+	if (!idx || !zbuf || !work)
+		return TILE_LATER;
+	const cfile_t *f = file_for(w.layer, w.z, w.x / BLOCK, w.y / BLOCK);
+	const uint32_t e = (w.y % BLOCK) * BLOCK + (w.x % BLOCK);
 	uint8_t ent[8];
-	if (fseek(f, 32 + (long)e * 8, SEEK_SET) != 0 || fread(ent, 1, 8, f) != 8)
-		return false;
-	uint32_t off = (uint32_t)ent[0] | (uint32_t)ent[1] << 8 | (uint32_t)ent[2] << 16 | (uint32_t)ent[3] << 24;
-	uint32_t len = (uint32_t)ent[4] | (uint32_t)ent[5] << 8 | (uint32_t)ent[6] << 16 | (uint32_t)ent[7] << 24;
-	if (len == 0) {
-		*empty = true;
-		return false;
-	}
-	if (len > 256 * 1024 || fseek(f, (long)off, SEEK_SET) != 0 || fread(idx, 1, len, f) != len)
-		return false;
+	if (!f)
+		return TILE_NONE;
+	if (!read_at(f->f, 32 + e * 8, ent, 8))
+		return TILE_LATER;
+	const uint32_t off = (uint32_t)ent[0] | (uint32_t)ent[1] << 8 | (uint32_t)ent[2] << 16 | (uint32_t)ent[3] << 24;
+	*len = (uint32_t)ent[4] | (uint32_t)ent[5] << 8 | (uint32_t)ent[6] << 16 | (uint32_t)ent[7] << 24;
+	*fmt = f->fmt;
+	if (*len == 0)
+		return TILE_NONE;
+	return *len <= 256 * 1024 && read_at(f->f, off, idx, *len) ? TILE_HERE : TILE_LATER;
+}
+
+static bool unpack(uint8_t fmt, uint32_t len, uint16_t *px)
+{
 	if (fmt == FMT_JPEG)
 		return jpeg_to(idx, len, px);
 	unsigned ncol = idx[0] ? idx[0] : 256;
@@ -314,6 +420,76 @@ static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *p
 	return true;
 }
 
+// ---- What is here -------------------------------------------------------------------------------------------------
+static bool same(const which_t *a, const which_t *b) { return a->x == b->x && a->y == b->y && a->z == b->z && a->layer == b->layer; }
+
+static const uint16_t *here(const which_t *w)	// (`own`) and it has been used now
+{
+	for (int i = 0; i < CACHE; i++)
+		if (cache[i].valid && same(&cache[i].w, w)) {
+			cache[i].used = ++used_;
+			return cache[i].px;
+		}
+	return NULL;
+}
+
+static bool is_none(const which_t *w)		// (`own`)
+{
+	for (unsigned i = 0; i < nnone && i < NONES; i++)
+		if (same(&none[i], w))
+			return true;
+	return false;
+}
+
+static bool is_bad(const which_t *w)		// (`own`)
+{
+	for (unsigned i = 0; i < nbad && i < BADS; i++)
+		if (same(&bad[i].w, w) && hw_ms() - bad[i].ms < BAD_MS)
+			return true;
+	return false;
+}
+
+// It is read, and put in the place of the one that was used longest ago: never of one that the picture has which is being drawn
+static int fetch(which_t w)			// (`card`)
+{
+	uint32_t len = 0;
+	uint8_t fmt = 0;
+	int how = bring(w, &len, &fmt);
+	if (how == TILE_HERE) {
+		ctile_t *c = NULL;
+		take(&own);
+		for (int i = 0; i < CACHE; i++)
+			if (cache[i].px && (!cache[i].valid || !apart || cache[i].used <= picture) &&
+			    (!c || (cache[i].valid ? cache[i].used : 0) < (c->valid ? c->used : 0)))
+				c = &cache[i];
+		if (c)
+			c->valid = false;
+		give(&own);
+		if (!c)
+			return TILE_LATER;
+		if (!unpack(fmt, len, c->px)) {
+			how = TILE_LATER;
+		} else {
+			take(&own);
+			c->w = w;
+			c->used = ++used_;
+			c->valid = true;
+			give(&own);
+		}
+	}
+	take(&own);
+	if (how == TILE_NONE) {
+		none[nnone++ % NONES] = w;
+	} else if (how == TILE_LATER) {
+		bad[nbad % BADS].w = w;
+		bad[nbad++ % BADS].ms = hw_ms();
+	}
+	give(&own);
+	return how;
+}
+
+static bool has(int layer, uint8_t z) { return tiles_has(layer) && z >= L[layer].zmin && z <= L[layer].zmax; }
+
 const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty)
 {
 	return tiles_get_from(cur, z, x, y, empty);
@@ -321,45 +497,131 @@ const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty)
 
 const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, bool *empty)
 {
+	const which_t w = { (uint8_t)layer, z, x, y };
 	*empty = false;
-	if (!tiles_has(layer) || z < L[layer].zmin || z > L[layer].zmax)
+	if (!has(layer, z))
 		return NULL;
-	int lru = 0;
-	for (int i = 0; i < CACHE; i++) {
-		ctile_t *c = &cache[i];
-		if (c->valid && c->layer == layer && c->z == z && c->x == x && c->y == y) {
-			c->used = ++clock_;
-			*empty = c->empty;
-			return c->empty ? NULL : c->px;
-		}
-		if (cache[i].used < cache[lru].used)
-			lru = i;
+	take(&card);
+	take(&own);
+	const uint16_t *px = here(&w);
+	*empty = !px && is_none(&w);
+	const bool ask = !px && !*empty && !is_bad(&w);
+	give(&own);
+	if (ask) {
+		*empty = fetch(w) == TILE_NONE;
+		take(&own);
+		px = here(&w);
+		give(&own);
 	}
-	ctile_t *c = &cache[lru];
-	if (!c->px)
-		return NULL;
-	bool emp = false;
-	bool ok = decode((uint8_t)layer, z, x, y, c->px, &emp);
-	c->valid = ok || emp;	// remember the sea too, so it isn't looked up every frame
-	c->empty = !ok;
-	c->layer = (uint8_t)layer;
-	c->z = z;
-	c->x = x;
-	c->y = y;
-	c->used = ++clock_;
-	*empty = emp;
-	return ok ? c->px : NULL;
+	give(&card);
+	return px;
 }
 
-void tiles_flush(void)
+// ---- For a map that moves -----------------------------------------------------------------------------------------
+void tiles_apart(bool on) { apart = on; }
+
+void tiles_begin(void)
 {
-	for (int i = 0; i < CACHE; i++)
-		cache[i].valid = false;
-	for (int i = 0; i < FILES; i++) {
-		if (files[i].f)
-			fclose(files[i].f);
-		files[i].f = NULL;
-		files[i].missing = false;
-		files[i].used = 0;
+	if (!apart)
+		return;
+	take(&own);
+	nwant = 0;
+	picture = used_;
+	give(&own);
+}
+
+const uint16_t *tiles_peek(int layer, uint8_t z, uint32_t x, uint32_t y)
+{
+	const which_t w = { (uint8_t)layer, z, x, y };
+	if (!has(layer, z))
+		return NULL;
+	take(&own);
+	const uint16_t *px = here(&w);
+	give(&own);
+	return px;
+}
+
+const uint16_t *tiles_look(int layer, uint8_t z, uint32_t x, uint32_t y, int far, int *how)
+{
+	const which_t w = { (uint8_t)layer, z, x, y };
+	bool empty = false, asked = false;
+	*how = TILE_NONE;
+	if (!has(layer, z))
+		return NULL;
+	if (!apart) {
+		const uint16_t *px = far < TILE_NEAR ? tiles_get_from(layer, z, x, y, &empty) : NULL;	// (what isn't in sight can wait)
+		*how = px ? TILE_HERE : empty ? TILE_NONE : TILE_LATER;
+		return px;
+	}
+	take(&own);
+	const uint16_t *px = here(&w);
+	if (px) {
+		*how = TILE_HERE;
+	} else if (!is_none(&w)) {
+		*how = TILE_LATER;
+		asked = !is_bad(&w) && nwant < WANTS;
+		if (asked) {
+			want[nwant].w = w;
+			want[nwant++].far = far;
+		}
+	}
+	give(&own);
+	if (asked)
+		poke();
+	return px;
+}
+
+int tiles_step(void)
+{
+	int at = 0, far = 0;
+	which_t w = { 0 };
+	take(&own);
+	const bool any = nwant > 0;
+	if (any) {
+		for (int i = 1; i < nwant; i++)
+			if (want[i].far < want[at].far)
+				at = i;
+		w = want[at].w;
+		far = want[at].far;
+		want[at] = want[--nwant];
+	}
+	give(&own);
+	if (!any)
+		return 0;
+	take(&card);
+	take(&own);
+	const bool known = here(&w) || is_none(&w) || is_bad(&w);	// (a picture asked for it again while it was being read)
+	give(&own);
+	if (!known && tiles_has(w.layer))
+		(void)fetch(w);
+	give(&card);
+	return far < TILE_NEAR ? 2 : 1;
+}
+
+#ifdef ESP_PLATFORM
+static void (*came_)(void);
+static void tiles_task(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		const int got = tiles_step();
+		if (got == 2)
+			came_();
+		if (got)
+			vTaskDelay(1);		// (the idle task's turn: it has to have one now and then)
+		else
+			ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 	}
 }
+bool tiles_start(void (*came)(void))
+{
+	locks();
+	came_ = came;
+	if (!task && own && card && xTaskCreatePinnedToCore(tiles_task, "tiles", 6144, NULL, 1, &task, 1) != pdPASS)
+		task = NULL;
+	tiles_apart(task != NULL);
+	return task != NULL;
+}
+#else
+bool tiles_start(void (*came)(void)) { (void)came; return false; }
+#endif

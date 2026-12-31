@@ -386,6 +386,12 @@ void ui_run_once(void)
 	while (ui_top() && (k = hw_key()) != K_NONE)
 		if (!only_wakes(k))
 			give(k);
+	screen_t *top = ui_top();
+	hw_roll_t r;
+	hw_roll_on(top && top->roll && !out);
+	while (top && top->roll && hw_roll(&r))
+		if (!only_wakes(K_UP))
+			top->roll(top, r.dx, r.dy, r.ms);
 	uint32_t now = hw_ms();
 	fingers(now);
 	if (!out && off_ms[ui_off()] && hw_ms() - used_ms > off_ms[ui_off()]) {
@@ -410,6 +416,8 @@ void ui_run_once(void)
 		draw_all();
 	}
 }
+
+bool ui_again(void) { return dirty && !out; }
 
 // ---- Lists --------------------------------------------------------------------------------------------------------
 static bool row_says(list_t *l, int i)	// one that is there to be read: it isn't picked, so what is picked always does something
