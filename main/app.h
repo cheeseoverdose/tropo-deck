@@ -277,6 +277,7 @@ void scr_waypoints_open(void);
 void scr_weather_open(void);
 void scr_about_open(void);
 void scr_controls_open(void);		// how the controls work (the T-Deck)
+void scr_messages_poll(void);		// from the main loop: a new message puts the screen on, and says who it is from
 void scr_controls_first(void);		// ... before anything else, the first time
 void scr_station_open(const char *call);	// what can be done with a station heard
 void scr_deck_ask(void);		// which T-Deck this is (app_deck): once, at the first start

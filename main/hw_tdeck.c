@@ -166,24 +166,12 @@ static void lcd_init(void)
 
 uint16_t *hw_fb(void) { return fb; }
 
-void hw_flush(void)
-{
-	static const uint8_t ca[] = { 0, 0, (LCD_W - 1) >> 8, (LCD_W - 1) & 0xFF };
-	static const uint8_t ra[] = { 0, 0, (LCD_H - 1) >> 8, (LCD_H - 1) & 0xFF };
-	lcd_cmd(0x2A, ca, 4);
-	lcd_cmd(0x2B, ra, 4);
-	lcd_cmd(0x2C, NULL, 0);
-	for (int y = 0; !CONFIG_KD_EMULATOR && y < LCD_H; y += DMA_LINES) {
-		int lines = LCD_H - y < DMA_LINES ? LCD_H - y : DMA_LINES;
-		const uint16_t *s = fb + y * LCD_W;
-		for (int i = 0; i < lines * LCD_W; i++)
-			dma_buf[i] = (uint16_t)((s[i] >> 8) | (s[i] << 8));	// the panel takes big-endian
-		spi_transaction_t t = { .length = (size_t)lines * LCD_W * 16, .tx_buffer = dma_buf, .user = (void *)1 };
-		spi_device_polling_transmit(lcd, &t);	// a chunk at a time: the radio and SD card get the bus between
-	}
-}
+// ---- Its light, the keyboard's, and both of them out ----
+static uint8_t light, keys_light;	// as they were set last
+static volatile bool screen_on = true;
+static bool screen_new;			// it is on again, and dark until there is a picture on it
 
-void hw_backlight(uint8_t value)
+static void set_light(uint8_t value)
 {
 	// The backlight driver counts pulses: 16 steps, each falling edge one step dimmer (LilyGO's sequence)
 	static uint8_t level;
@@ -210,19 +198,81 @@ void hw_backlight(uint8_t value)
 	level = value;
 }
 
-// ---- Keyboard and trackball ---------------------------------------------------------------------------------------
-static volatile int tb_count[4];
-static void IRAM_ATTR tb_isr(void *arg)
-{
-	tb_count[(int)(intptr_t)arg]++;
-}
-
-void hw_kb_light(uint8_t level)
+static void set_keys_light(uint8_t level)
 {
 	if (!kb_ok)
 		return;
 	uint8_t c[2] = { 0x01, level };
 	i2c_master_transmit(kb_dev, c, 2, 20);
+}
+
+void hw_backlight(uint8_t value)
+{
+	light = value;
+	if (screen_on && !screen_new)
+		set_light(light);
+}
+
+void hw_kb_light(uint8_t level)
+{
+	keys_light = level;
+	if (screen_on && !screen_new)
+		set_keys_light(keys_light);
+}
+
+void hw_screen_on(bool on)
+{
+	static uint32_t slept;
+	if (on == screen_on)
+		return;
+	screen_on = on;
+	if (!on) {
+		set_light(0);
+		if (keys_light)
+			set_keys_light(0);
+		lcd_cmd(0x28, NULL, 0);		// display off
+		lcd_cmd(0x10, NULL, 0);		// sleep in: it keeps its picture and its settings
+		slept = hw_ms();
+	} else {
+		const uint32_t ago = hw_ms() - slept;
+		if (ago < 120)			// (the panel wants that long between the one and the other)
+			hw_delay_ms(120 - ago);
+		lcd_cmd(0x11, NULL, 0);		// sleep out
+		hw_delay_ms(20);		// (5 ms before it takes anything else)
+		screen_new = true;
+	}
+}
+
+void hw_flush(void)
+{
+	static const uint8_t ca[] = { 0, 0, (LCD_W - 1) >> 8, (LCD_W - 1) & 0xFF };
+	static const uint8_t ra[] = { 0, 0, (LCD_H - 1) >> 8, (LCD_H - 1) & 0xFF };
+	lcd_cmd(0x2A, ca, 4);
+	lcd_cmd(0x2B, ra, 4);
+	lcd_cmd(0x2C, NULL, 0);
+	for (int y = 0; !CONFIG_KD_EMULATOR && y < LCD_H; y += DMA_LINES) {
+		int lines = LCD_H - y < DMA_LINES ? LCD_H - y : DMA_LINES;
+		const uint16_t *s = fb + y * LCD_W;
+		for (int i = 0; i < lines * LCD_W; i++)
+			dma_buf[i] = (uint16_t)((s[i] >> 8) | (s[i] << 8));	// the panel takes big-endian
+		spi_transaction_t t = { .length = (size_t)lines * LCD_W * 16, .tx_buffer = dma_buf, .user = (void *)1 };
+		spi_device_polling_transmit(lcd, &t);	// a chunk at a time: the radio and SD card get the bus between
+	}
+	if (screen_new && screen_on) {
+		screen_new = false;
+		lcd_cmd(0x29, NULL, 0);		// display on
+		set_light(light);
+		if (keys_light)
+			set_keys_light(keys_light);
+	}
+}
+
+// ---- Keyboard and trackball ---------------------------------------------------------------------------------------
+static volatile int tb_count[4];
+static volatile bool tb_spent;		// the ball is held down since the screen was out: that puts it on, and is no Morse and no talking
+static void IRAM_ATTR tb_isr(void *arg)
+{
+	tb_count[(int)(intptr_t)arg]++;
 }
 
 // ---- Touch screen --------------------------------------------------------------------------------------------------
@@ -319,6 +369,7 @@ static void input_task(void *arg)
 		}
 #endif
 		if (p && !pressed) {
+			tb_spent = !screen_on;
 			pressed = true;
 			press_t = now;
 			long_sent = false;
@@ -327,7 +378,7 @@ static void input_task(void *arg)
 			xQueueSend(keyq, &k, 0);
 			long_sent = true;
 		} else if (!p && pressed) {
-			pressed = false;
+			tb_spent = pressed = false;
 			if (!long_sent && now - press_t > 20) {
 				int k = K_OK;
 				xQueueSend(keyq, &k, 0);
@@ -390,7 +441,7 @@ int hw_battery_pct(void)
 
 void hw_power_off(void)
 {
-	hw_backlight(0);
+	set_light(0);
 	gpio_set_level(PIN_POWER, 0);
 	esp_sleep_enable_ext0_wakeup(PIN_TB_PRESS, 0);
 	esp_deep_sleep_start();
@@ -618,7 +669,7 @@ static void beep_task(void *arg)
 	}
 }
 
-bool hw_cw_key(void) { return gpio_get_level(PIN_TB_PRESS) == 0; }
+bool hw_cw_key(void) { return gpio_get_level(PIN_TB_PRESS) == 0 && screen_on && !tb_spent; }
 
 void hw_beep(int hz, int ms)
 {

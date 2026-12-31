@@ -7,6 +7,7 @@
 #include "kestrel.h"
 #include "voice.h"
 #include "chatting.h"
+#include "cable.h"
 #include "deck.h"
 #include "net.h"
 #include "ui/ui.h"
@@ -228,6 +229,7 @@ static const char *home_tag(int h, char *b, size_t n, bool *loud)
 		snprintf(b, n, "%s", !R.present ? "none" : !S.call[0] ? "set up" : "");
 		*loud = b[0] != 0;
 		break;
+	case H_SET: snprintf(b, n, "%s", cable_there() ? "tablet" : ""); break;		// (it, or a Pi, is connected: Settings > Tablet or Pi)
 	default: break;
 	}
 	return b;
@@ -1103,6 +1105,25 @@ void scr_compose(const char *to)
 	write_to_peer();
 }
 
+// From the main loop: a message that has just come puts the screen on, and says who it is from
+void scr_messages_poll(void)
+{
+	static int was = -1;
+	const int now = msg_unread();
+	char from[TL_CALL_LEN] = "";
+	if (was >= 0 && now > was) {
+		app_lock();
+		for (int i = 0; i < msg_count() && !from[0]; i++)
+			if ((msg_at(i)->flags & (MSG_IN | MSG_READ)) == MSG_IN)
+				snprintf(from, sizeof(from), "%s", msg_at(i)->peer);
+		app_unlock();
+		ui_wake();
+		if (from[0] && (ui_top() != &thread || !tl_call_equal(from, peer_sel)))
+			ui_toast("Message from %s", from);
+	}
+	was = now;
+}
+
 // ---- Stations heard -----------------------------------------------------------------------------------------------
 LIST(slist);
 static int sl_count(void *c) { (void)c; return sta_count(); }
@@ -1500,17 +1521,18 @@ void scr_radio_open(void)
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 LIST(setl);
-enum { S_KEYS, S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_TOUCH, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
+enum { S_KEYS, S_BRIGHT, S_OFF, S_KB, S_NIGHT, S_BEEP, S_TOUCH, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
 static int set_count(void *c) { (void)c; return S_N; }
 static void set_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	static const char *const n[S_N] = { "How the controls work", "Brightness", "Keyboard light", "Night colors", "Beep for messages", "Touch screen", "Wi-Fi",
-					    "Tablet or Pi on USB", "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
+	static const char *const n[S_N] = { "How the controls work", "Brightness", "Screen off after", "Keyboard light", "Night colors", "Beep for messages", "Touch screen", "Wi-Fi",
+					    "Tablet or Pi", "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
 					    "Aerial photos", "Delete all messages", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	switch (i) {
 	case S_BRIGHT: snprintf(r->value, sizeof(r->value), "%u", S.brightness); break;
+	case S_OFF: snprintf(r->value, sizeof(r->value), "%s", ui_off_names[ui_off()]); break;
 	case S_KB: snprintf(r->value, sizeof(r->value), "%s", S.kb_light ? "On" : "Off"); break;
 	case S_NIGHT: snprintf(r->value, sizeof(r->value), "%s", S.night ? "On" : "Off"); break;
 	case S_BEEP: snprintf(r->value, sizeof(r->value), "%s", S.beep_msg ? "On" : "Off"); break;
@@ -1536,6 +1558,7 @@ static void set_row(void *c, int i, row_t *r)
 	}
 }
 static void set_bright(int32_t v, void *c) { (void)c; S.brightness = (uint8_t)v; hw_backlight(S.brightness); settings_save(); }
+static void set_off(int i, void *c) { (void)c; ui_set_off(i); }
 static void del_msgs(void *c) { (void)c; msg_delete_all(); ui_toast("Messages deleted"); }
 static void set_act(void *c, int i)
 {
@@ -1547,6 +1570,7 @@ static void set_act(void *c, int i)
 			ui_set_fingers(!ui_fingers());
 		return;
 	case S_BRIGHT: ui_edit_num("Brightness", S.brightness, 1, 16, 1, 0, "", set_bright, NULL); return;
+	case S_OFF: ui_pick("Screen off after", ui_off_names, UI_OFF_N, ui_off(), set_off, NULL); return;
 	case S_KB: S.kb_light = S.kb_light ? 0 : 127; hw_kb_light(S.kb_light); break;
 	case S_NIGHT: S.night = !S.night; gfx_theme(S.night); break;
 	case S_BEEP: S.beep_msg = !S.beep_msg; break;

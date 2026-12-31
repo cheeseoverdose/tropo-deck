@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Tropo Deck Authors
 #
-# The T-Beam Supreme's Bluetooth (../main/cable_ble.c) against a pretend tablet: the radio's own code on its own Bluetooth stack
-# (ESP-IDF's NimBLE), both built for this computer, with a pretend chip under each and a pretend air between them (Google's bumble).
-# Heard, refused, paired with the code, asked, gone, back again, forgotten.
+# The T-Beam Supreme's and the T-Deck's Bluetooth (../main/cable_ble.c) against a pretend tablet: the radio's own code on its own
+# Bluetooth stack (ESP-IDF's NimBLE), both built for this computer, with a pretend chip under each and a pretend air between them (Google's
+# bumble). Heard, refused, paired with the code, asked, gone, back again, forgotten. And a pretend Kestrel, which the T-Deck reads over the same
+# stack (../main/kestrel_nimble.c), with the tablet and without it.
 #
 #   host/ble/build.sh "$IDF_PATH"
 #   pip install bumble==0.0.236
-#   python3 host/test_ble.py host/build/cable-ble-sim
+#   python3 host/test_ble.py host/build/cable-ble-sim host/build/cable-ble-sim-tdeck
 import asyncio
 import json
 import os
@@ -20,7 +21,8 @@ import time
 from bumble import hci
 from bumble.controller import Controller
 from bumble.core import AdvertisingData, ProtocolError
-from bumble.device import Device, Peer
+from bumble.device import AdvertisingType, Device, Peer
+from bumble.gatt import Characteristic, CharacteristicValue, Service
 from bumble.host import Host
 from bumble.keys import JsonKeyStore
 from bumble.link import LocalLink
@@ -30,7 +32,7 @@ from bumble.transport.common import AsyncPipeSink
 
 BASE = "-7CA6-4489-9EFD-34E225A795D0"
 SERVICE, TO, FROM = "383D0001" + BASE, "383D0002" + BASE, "383D0003" + BASE
-SIM = os.path.abspath(sys.argv[1])
+KES = "1263%04X-CC25-497D-9854-9B6C02C77054"
 PING, VERSION, BOARD, NAV = 1, 2, 0x70, 0x29
 checks = 0
 
@@ -100,7 +102,7 @@ class Tablet:
         self.d.keystore = JsonKeyStore("t", self.keys)
 
     async def hear(self, s=4.0):
-        """What says it is a T-Beam: {address: how often}"""
+        """What says it is one of these radios: {address: how often}"""
         out = {}
 
         def heard(a):
@@ -166,35 +168,42 @@ class Tablet:
                 return json.loads(out)
 
 
-class TBeam:
-    """cable-ble-sim, a word a line"""
+class Radio:
+    """cable-ble-sim, or -tdeck: a word a line"""
 
-    def __init__(self, link, port, files, address="7C:DF:A1:12:1A:2B"):
-        self.link, self.port, self.files, self.address = link, port, files, address
+    def __init__(self, sim, link, port, files, address="7C:DF:A1:12:1A:2B"):
+        self.sim, self.link, self.port, self.files, self.address = sim, link, port, files, address
+        self.deck = "tdeck" in sim
+
+    def again(self):
+        """The same one, switched off and on"""
+        return Radio(self.sim, self.link, self.port + 100, self.files, self.address)
 
     async def start(self, crashed=False):
         self.t = await open_transport("tcp-server:127.0.0.1:%d" % self.port)
         self.chip = Chip("t-beam", host_source=self.t.source, host_sink=self.t.sink, link=self.link, public_address=self.address)
+        self.chip.le_features &= ~hci.LeFeatureMask.LE_EXTENDED_ADVERTISING     # (asked the older way, as the radio does, a chip tells what it hears the older way)
         self.p = await asyncio.create_subprocess_exec(
-            SIM, "--port", os.path.join(self.files, "tty"), "--dir", os.path.join(self.files, "sd"), "--call", "ZL0TST-7", "--air", "0", "--hci", str(self.port),
-            "--chip", "0x7CDFA1121A2B", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=dict(os.environ, NVS_FILES=self.files, **({"CRASHED": "1"} if crashed else {})))
+            self.sim, "--port", os.path.join(self.files, "tty"), "--dir", os.path.join(self.files, "sd"), "--call", "ZL0TST-7", "--air", "0", "--hci", str(self.port),
+            "--chip", "0x7CDFA1121A2B", *(["--deck", "1"] if self.deck else []), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=dict(os.environ, NVS_FILES=self.files, **({"CRASHED": "1"} if crashed else {})))
         while not (await self.p.stdout.readline()).startswith(b"ready"):
             pass
 
     async def say(self, word="view"):
         self.p.stdin.write(word.encode() + b"\n")
         await self.p.stdin.drain()
+        what = "kes " if word.startswith("kes") else "view "
         while True:
             line = (await asyncio.wait_for(self.p.stdout.readline(), 5)).decode()
             if not line:
-                raise SystemExit("FAILED: the T-Beam ended")
-            if line.startswith("view "):
-                return dict(x.split("=", 1) for x in __import__("re").split(r" (?=\w+=)", line[5:].rstrip("\n")))
+                raise SystemExit("FAILED: the radio ended")
+            if line.startswith(what):
+                return dict(x.split("=", 1) for x in __import__("re").split(r" (?=\w+=)", line[len(what):].rstrip("\n")))
 
-    async def until(self, s=5.0, **want):
+    async def until(self, s=5.0, word="view", **want):
         end = time.monotonic() + s
         while True:
-            v = await self.say()
+            v = await self.say(word)
             if all(v[k] == str(x) for k, x in want.items()):
                 return v
             if time.monotonic() > end:
@@ -219,17 +228,147 @@ async def refused(what, code=None):
     raise SystemExit("FAILED: it wasn't refused: %s" % code)
 
 
-async def main():
-    tmp = tempfile.mkdtemp(prefix="tbeam-ble-")
+class Kestrel:
+    """A Kestrel DROP: its measurement service, a characteristic a field, read and never written (../main/kestrel_parse.c)"""
+
+    def __init__(self, link, address="F1:E2:D3:C4:B5:A6"):
+        self.asked, self.v = 0, {1: struct.pack("<Bh", 7, 1534), 2: struct.pack("<BH", 7, 6240), 7: struct.pack("<BH", 7, 9876), 10: b"\x07" + (4120).to_bytes(3, "little"), 4: b"\0\0\0"}
+        c = Controller("kestrel", link=link, public_address=address)
+        self.d = Device(name="D3 - 2418765", address=hci.Address(address, hci.Address.PUBLIC_DEVICE_ADDRESS), host=Host(c, AsyncPipeSink(c)))
+        self.d.add_service(Service(KES % 0, [Characteristic(KES % f, Characteristic.Properties.READ, Characteristic.READABLE, CharacteristicValue(read=self.reads(f))) for f in self.v]))
+        self.c = None
+        self.d.on("connection", self.came)
+
+    def reads(self, f):
+        def read(connection):
+            self.asked += f == 1
+            return self.v[f]
+        return read
+
+    def came(self, c):
+        self.c = c
+        c.on("disconnection", lambda reason: setattr(self, "c", None))
+
+    async def on(self):
+        await self.d.power_on()
+        self.d.advertising_data = bytes(AdvertisingData([(AdvertisingData.COMPLETE_LOCAL_NAME, self.d.name.encode())]))
+        await self.d.start_advertising(advertising_type=AdvertisingType.UNDIRECTED_CONNECTABLE_SCANNABLE, own_address_type=hci.OwnAddressType.PUBLIC, auto_restart=True)
+
+    async def off(self):
+        await self.d.stop_advertising()
+        if self.c:
+            await self.c.disconnect()
+
+
+async def kestrel(tb, tab, link):
+    """The T-Deck's other use of the stack, beside a tablet that is paired and away"""
+    k = Kestrel(link)
+    await k.on()
+    check((await tb.say("kes"))["on"] == "0")
+    await tb.say("kes-on")
+    v = await tb.until(15, "kes", known=1, state=5, temp=1534, rh=6240, press=9876, da=4120)
+    check(v["name"] == "D3 - 2418765" and k.asked >= 1, v)
+    # The tablet comes meanwhile, and the two go on side by side
+    check(list(await tab.hear(2)) == [tb.address], "not heard with a Kestrel connected")
+    await tab.connect(tb.address)
+    await asyncio.wait_for(tab.c.encrypt(), 5)
+    await tab.listen()
+    await tb.until(there=1)
+    asked, end = k.asked, time.monotonic() + 17
+    k.v[1] = struct.pack("<Bh", 7, -250)
+    while time.monotonic() < end:
+        b = os.urandom(1000)
+        check(await tab.ask(PING, b) == b, "ping beside a Kestrel")
+    check(k.asked > asked, "the Kestrel wasn't read with a tablet connected")
+    await tb.until(3, "kes", state=5, temp=-250)
+    print("a Kestrel read, and a tablet beside it")
+    # The Kestrel goes and comes back: the tablet has nothing of it
+    await k.off()
+    await tb.until(5, "kes", state=2)
+    check(await tab.ask(PING, b"still here") == b"still here")
+    await k.on()
+    await tb.until(15, "kes", state=5)
+    check(await tab.ask(PING, b"still here") == b"still here")
+    # The tablet goes and comes back: nor has the Kestrel
+    await tab.c.disconnect()
+    await tb.until(there=0)
+    check((await tb.say("kes"))["state"] == "5" and k.c)
+    await tab.connect(tb.address)
+    await asyncio.wait_for(tab.c.encrypt(), 5)
+    await tab.listen()
+    await tb.until(there=1)
+    # Its Bluetooth for a tablet turned off: hung up on, and the Kestrel is read on; and the other way round
+    await tb.say("off")
+    await asyncio.wait_for(tab.gone.wait(), 5)
+    check((await tb.say("kes"))["state"] == "5" and k.c and await tab.hear(2) == {})
+    await tb.say("on")
+    await tab.connect(tb.address)
+    await asyncio.wait_for(tab.c.encrypt(), 5)
+    await tab.listen()
+    await tb.until(there=1)
+    await tb.say("kes-off")
+    await tb.until(5, "kes", state=0)
+    await asyncio.sleep(0.5)
+    check(k.c is None and await tab.ask(PING, b"without it") == b"without it")
+    await tb.say("kes-on")
+    await tb.until(15, "kes", state=5)
+    await tab.c.disconnect()
+    await tb.until(there=0)
+    print("each comes and goes by itself")
+    # Switched off and on with both: both are back
+    if k.c:
+        await k.c.disconnect()      # (this air tells nobody that a chip has gone)
+    await tb.stop()
+    tb = tb.again()
+    await tb.start()
+    await tb.until(15, "kes", state=5, temp=-250)
+    await tab.connect(tb.address)
+    await asyncio.wait_for(tab.c.encrypt(), 5)
+    await tab.listen()
+    check(await tab.ask(PING, b"both") == b"both")
+    await tab.c.disconnect()
+    await tb.until(there=0)
+    # A Kestrel alone: the radio says nothing of itself
+    await tb.say("off")
+    if k.c:
+        await k.c.disconnect()      # (this air tells nobody that a chip has gone)
+    await tb.stop()
+    tb = tb.again()
+    await tb.start()
+    await tb.until(15, "kes", state=5)
+    check((await tb.say())["on"] == "0" and await tab.hear(2) == {}, "heard with only a Kestrel wanted")
+    v = await tb.say("on")          # ... and with the stack up already, a tablet's Bluetooth turned on
+    check(v["up"] == "1" and list(await tab.hear(2)) == [tb.address], v)
+    await tab.connect(tb.address)
+    await asyncio.wait_for(tab.c.encrypt(), 5)
+    await tab.listen()
+    check(await tab.ask(PING, b"after it") == b"after it" and (await tb.say("kes"))["state"] == "5")
+    await tab.c.disconnect()
+    await tb.until(there=0)
+    await tb.say("kes-off")
+    await k.off()
+    print("both at once from the start, and either alone")
+    return tb
+
+
+async def main(sim):
+    tmp = tempfile.mkdtemp(prefix="tropo-ble-")
     link = Air()
-    tb = TBeam(link, 47800 + os.getpid() % 100, tmp)
+    tb = Radio(sim, link, 47800 + os.getpid() % 100, tmp)
+    print("--- " + ("the T-Deck" if tb.deck else "the T-Beam Supreme"))
     await tb.start()
     tab = Tablet(link, "C0:11:73:00:00:01", os.path.join(tmp, "keys.json"))
     await tab.start()
 
+    # A T-Deck's is off until somebody turns it on: a tablet hears nothing of it
+    if tb.deck:
+        v = await tb.say()
+        check((v["on"], v["up"], v["there"], v["paired"]) == ("0", "0", "0", "0") and await tab.hear(1) == {}, v)
+        await tb.say("on")
+
     # It says that it is here, by its name and its service
     v = await tb.until(up=1)
-    check((v["name"], v["addr"], v["open"], v["code"], v["paired"]) == ("Tropo T-Beam 1A2B", tb.address, "0", "", "0"), v)
+    check((v["name"], v["addr"], v["open"], v["code"], v["paired"]) == ("Tropo T-Deck 1A2B" if tb.deck else "Tropo T-Beam 1A2B", tb.address, "0", "", "0"), v)
     h = await tab.hear()
     check(list(h) == [tb.address] and h[tb.address] >= 10, h)
     # (what it adds for one that asks isn't carried over this air: it is read off its chip)
@@ -272,7 +411,7 @@ async def main():
     v = await tb.until(there=1, open=0, paired=1)
     await tab.listen()
     ver = (await tab.ask(VERSION)).decode()
-    check("board=T-BEAM-SUPREME" in ver and "LINK_MSG" in ver, ver)
+    check(("board=T-DECK\n" if tb.deck else "board=T-BEAM-SUPREME") in ver and "LINK_MSG" in ver, ver)
     t0 = time.monotonic()
     for i in range(40):
         b = os.urandom(1000)
@@ -280,7 +419,8 @@ async def main():
     print("paired; 40 KB there and 40 KB back in %.1f s" % (time.monotonic() - t0))
     check(await tab.ask(PING, b"in pieces" * 30, piece=20) == b"in pieces" * 30)
     s = await tab.board()
-    check(s["bt"]["there"] and s["bt"]["paired"] == 1 and "code" not in s["bt"] and s["own"][0]["rows"][0]["id"] == "bt_on", s["bt"])
+    check(s["bt"]["there"] and s["bt"]["paired"] == 1 and "code" not in s["bt"], s["bt"])
+    check([r["value"] for g in s["own"] for r in g["rows"] if r["id"] == "bt_on"] == [True], s["own"])
     check((await tab.ask(BOARD, b"\x02\x01")) == b"")        # (HOST: about the cable's power, so nothing here)
     check(len(await tab.ask(NAV, b"\x00")) > 60)
 
@@ -302,16 +442,16 @@ async def main():
     await tab.c.disconnect()
     await tb.until(there=0)
 
-    # The same after the T-Beam was off
+    # The same after the radio was off
     await tb.stop()
-    tb = TBeam(link, tb.port + 100, tmp)
+    tb = tb.again()
     await tb.start()
     await tb.until(up=1, paired=1)
     await tab.connect(tb.address)
     await asyncio.wait_for(tab.c.encrypt(), 5)
     await tab.listen()
     check(await tab.ask(PING, b"new start") == b"new start" and tab.asks.asked == asked)
-    print("and after the T-Beam has started again")
+    print("and after the radio has started again")
 
     # A tablet that forgot it pairs again, with a new code, while the page is open only
     await tab.c.disconnect()
@@ -329,6 +469,15 @@ async def main():
     check(await tab.ask(PING, b"paired again") == b"paired again")
     await tb.until(there=1, paired=1)
     print("a tablet that forgot it pairs again")
+
+    if tb.deck:
+        await tab.c.disconnect()
+        await tb.until(there=0)
+        tb = await kestrel(tb, tab, link)
+        await tab.connect(tb.address)
+        await asyncio.wait_for(tab.c.encrypt(), 5)
+        await tab.listen()
+        await tb.until(there=1)
 
     # Forgotten: hung up on, and its keys are worth nothing
     await tb.say("forget")
@@ -357,7 +506,7 @@ async def main():
         nonlocal tb
         await asyncio.sleep(0.1)
         await tb.stop()
-        tb = TBeam(link, tb.port + 100, tmp)
+        tb = tb.again()
         await tb.start(crashed)
         await asyncio.sleep(1)
         v = await tb.say()
@@ -376,8 +525,9 @@ async def main():
     await again(True, True)
     print("left off after two crashes in a row")
     await tb.stop()
-    print("Bluetooth: %d checks, 0 failed" % checks)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    for sim_ in sys.argv[1:]:
+        asyncio.run(main(os.path.abspath(sim_)))
+    print("Bluetooth: %d checks, 0 failed" % checks)

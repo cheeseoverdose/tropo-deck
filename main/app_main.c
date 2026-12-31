@@ -5,6 +5,7 @@
 #include "app.h"
 #include "wspr_svc.h"
 #include "cable.h"
+#include "cable_ble.h"
 #include "cw.h"
 #include "deck.h"
 #include "kestrel.h"
@@ -109,7 +110,7 @@ void app_main(void)
 	radio_start();
 	wspr_start();
 	cw_start();
-	kestrel_init();	// the Kestrel DROP over Bluetooth: its settings; the stack only if the Kestrel is on
+	kestrel_init();	// the Kestrel DROP over Bluetooth: its settings; the stack only if the Kestrel is on (or a tablet's Bluetooth: below)
 	voice_start();
 	chatting_start();	// Tropo Chat's board, and the Wi-Fi for it if that was left on
 	net_boot();
@@ -128,6 +129,7 @@ void app_main(void)
 	jobs = xQueueCreate(1, sizeof(job_t));
 	one_job = xSemaphoreCreateMutex();
 	job_done = xSemaphoreCreateBinary();
+	cable_ble_start();		// a tablet with no cable in, if that was turned on: it asks from a task of its own, and that waits for this one
 	ESP_LOGI("tropo", "running: %u KB free inside the chip, %u KB outside", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
 		 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 	uint32_t last = 0;
@@ -146,6 +148,7 @@ void app_main(void)
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();
+			scr_messages_poll();
 		}
 		vTaskDelay(pdMS_TO_TICKS(15));
 	}

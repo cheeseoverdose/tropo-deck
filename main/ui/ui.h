@@ -49,12 +49,22 @@ void ui_init(void);
 void ui_push(screen_t *s);
 void ui_pop(void);
 screen_t *ui_top(void);
+bool ui_is_open(const screen_t *s);	// it is on the stack: on top, or under what is
 void ui_home(void);			// back to the bottom screen
 void ui_dirty(void);
 void ui_toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void ui_menu(void);			// the menu of what can be done on the screen that is on top
 bool ui_fingers(void);			// there is a touch screen, and it isn't turned off (kept under a key of its own)
 void ui_set_fingers(bool on);
+// The screen goes out once nothing has been pressed for a while: which of these, kept as that is. What is pressed then puts it on
+// again, and does nothing else
+#define UI_OFF_N 6
+extern const char *const ui_off_names[UI_OFF_N];
+int ui_off(void);
+void ui_set_off(int i);
+bool ui_out(void);
+void ui_wake(void);			// on, and for that long again: something has come that is to be seen
+void ui_hold(void);			// as if a key had been pressed now, where it is on: a recording is going, a code is to be read
 int ui_cap(int x, int y, int key, uint16_t cap, uint16_t ink);	// a key as the bar has it, 14 high: returns its width
 int ui_cap_w(int key);
 void ui_run_once(void);			// input, ticks and drawing: call often

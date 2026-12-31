@@ -45,7 +45,8 @@ While it is on, a radio whose GPS hasn't given the time gets that from the inter
   time and the place that a phone or a camera writes in it.
 - The trackball goes down the board, the newest first. **Enter** on a photo opens it, and Enter there keeps it in `inbox/`; on a message of
   yours it takes that down, from every device; on anybody else's it writes an answer.
-- A new one says so at the bottom of whatever is up, with a beep if Beep for messages is on, and counts as MSG in the bar at the top.
+- A new one says so at the bottom of whatever is up, with a beep if Beep for messages is on, and counts as MSG in the bar at the top. It
+  puts the screen on if that was out.
 
 ## On the T-Beam
 

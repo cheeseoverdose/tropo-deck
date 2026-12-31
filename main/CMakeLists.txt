@@ -23,16 +23,17 @@ if(CONFIG_KD_BOARD_TBEAM1W)
 elseif(CONFIG_KD_BOARD_SUPREME)
     # The T-Beam Supreme with the 868/915 MHz radio: the 1W's screens on another board. cable.c: what a tablet or a
     # computer on its USB socket asks of it, or a tablet by Bluetooth (docs/cable.md)
-    set(board cable.c cable_usb.c cable_ble.c tbeam/tb_main.c tbeam/hw_supreme.c tbeam/ublox.c tbeam/sh1106.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c
+    set(board cable.c cable_usb.c cable_ble.c bt.c tbeam/tb_main.c tbeam/hw_supreme.c tbeam/ublox.c tbeam/sh1106.c tbeam/oled.c tbeam/tb_ui.c tbeam/tb_screens.c
               tbeam/tb_edit.c tbeam/tb_settings.c tbeam/tb_json.c tbeam/tb_web.c tbeam/tb_chat.c)
     set(embed tbeam/settings.html companion.html)
     set(board_def KD_TBEAM1W=1 KD_SUPREME=1)
 else()
-    # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md), the T-Deck's only Bluetooth device
+    # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md). bt.c: the one Bluetooth stack under that and under cable_ble.c
     # scr_chat.c: Tropo Chat's pages; pics.c, picture.c and jpg*.c: the photos on it
-    # cable.c, cable_usb.c, scr_tablet.c, json.c: what a tablet or a computer on its USB socket asks of it (docs/cable.md)
+    # cable.c, cable_usb.c, cable_ble.c, scr_tablet.c, json.c: what a tablet or a computer on its USB socket asks of it, or a tablet by
+    # Bluetooth (docs/cable.md)
     set(board app_main.c hw_tdeck.c cardkind.c tiles.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
-              scr_chat.c pics.c picture.c jpgdec.c jpgenc.c voice.c cable.c cable_usb.c scr_tablet.c json.c ui/gfx.c ui/ui.c)
+              scr_chat.c pics.c picture.c jpgdec.c jpgenc.c voice.c cable.c cable_usb.c cable_ble.c bt.c scr_tablet.c json.c ui/gfx.c ui/ui.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0)
 endif()

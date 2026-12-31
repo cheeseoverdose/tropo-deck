@@ -1258,10 +1258,11 @@ void cable_feed(int from, const uint8_t *p, size_t n)
 }
 
 bool cable_spoke(int from) { return way[from].asked; }
+bool cable_there_by(int from) { return way[from].asked && hw_ms() - way[from].asked_ms < CABLE_AWAY_MS; }
 bool cable_there(void)
 {
 	for (int i = 0; i < CABLE_WAYS; i++)
-		if (way[i].asked && hw_ms() - way[i].asked_ms < CABLE_AWAY_MS)
+		if (cable_there_by(i))
 			return true;
 	return false;
 }

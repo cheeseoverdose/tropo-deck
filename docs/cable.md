@@ -25,8 +25,10 @@ Which boards: the **T-Beam Supreme** and the **T-Deck**. The code that isn't abo
 
 - **The T-Deck starts it when it is needed.** It has less memory inside the chip to spare, so the driver and the task behind the
   socket begin once a computer has been on it for a second, and stay from then on.
-- **The T-Deck has no Bluetooth way in** (its Bluetooth is a Kestrel's), and `HOST` changes nothing on it: its charger isn't the
-  firmware's to switch.
+- **`HOST` changes nothing on the T-Deck:** its charger isn't the firmware's to switch.
+- **The T-Deck's Bluetooth is off until somebody turns it on**, on its own page or down the cable. It has other uses for the memory, and a
+  Kestrel that it reads over the same stack (`main/bt.c`; `docs/bluetooth.md`): the two can be connected at once. The Supreme's is on from the
+  start.
 
 ## The port
 
@@ -65,14 +67,14 @@ service of its own, which carries the bytes of the frames and nothing else:
 
 | | | |
 |---|---|---|
-| `383d0001-7ca6-4489-9efd-34e225a795d0` | the service | it is in what the radio says of itself on the air, and its name is in what it says when it is asked for more: `Tropo T-Beam 1A2B`, the last of the chip's own number |
+| `383d0001-7ca6-4489-9efd-34e225a795d0` | the service | it is in what the radio says of itself on the air, and its name is in what it says when it is asked for more: `Tropo T-Beam 1A2B` or `Tropo T-Deck 1A2B`, the last of the chip's own number |
 | `383d0002-…` | to the radio | write without response (or with one): a frame in as many pieces as it takes |
 | `383d0003-…` | from it | notifications: the answer, in pieces of 495 bytes at most |
 
 - **Who may ask:** what is asked for is this radio's track, its messages and its callsign on the air, so nothing is written
   or notified before the two are paired: LE Secure Connections only, with a code of six digits that the radio shows and the
   tablet types, and all of it encrypted. A tablet can pair only while the radio's **Bluetooth** page is open, for two minutes
-  each time (BOOT for two more), or after the `bt_pair` setting has come down the cable (below). A code is good for one try.
+  each time (BOOT for two more; on the T-Deck, **Pair a tablet**), or after the `bt_pair` setting has come down the cable (below). A code is good for one try.
   One that connects and isn't let in within 45 seconds is hung up on.
 - Four tablets are remembered, over a restart too; a fifth takes the place of the first. One at a time is connected, and
   the radio isn't heard meanwhile. It says that it is there ten times a second for a minute after a start or a tablet's going, and while its
@@ -85,8 +87,9 @@ service of its own, which carries the bytes of the frames and nothing else:
 - Should the radio crash twice in a row with it on, it starts without it, and says so (`crashed`, and on its page), until somebody turns it on or
   the power has been off: a radio with no Bluetooth is better than one that starts over and over.
 
-**Not yet tried with a real radio.** `host/test_ble.py` runs this file on ESP-IDF's own NimBLE on a computer, with a pretend
-tablet on a pretend air: heard, refused, paired, asked, gone and back, forgotten.
+**Not yet tried with a real radio.** `host/test_ble.py` runs this file on ESP-IDF's own NimBLE on a computer, as a T-Beam Supreme and as a
+T-Deck, with a pretend tablet on a pretend air: heard, refused, paired, asked, gone and back, forgotten; and with a pretend Kestrel that the
+T-Deck reads meanwhile.
 
 ## Commands
 
@@ -132,7 +135,7 @@ radio does it itself, so a message is handed over whole and fetched whole:
   thrown away past that. So a radio carried without its tablet hands over what came once it is plugged in again.
   Texts and files are in the radio's own list and flash all the same. Mail is kept only while a computer is there. A T-Deck
   keeps them once it has been on a computer's cable, and until **Keep what comes for it** is turned off
-  (Settings > Tablet or Pi on USB).
+  (Settings > Tablet or Pi).
 - A computer that has asked nothing for 15 s is taken to be gone.
 
 ## BOARD: the radio's own settings and state

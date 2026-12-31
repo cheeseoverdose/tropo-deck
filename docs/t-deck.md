@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
-# The T-Deck: which radio is inside it, and a tablet on its cable
+# The T-Deck: which radio is inside it, its screen, and a tablet on its cable or by Bluetooth
 
 **Not yet run on a T-Deck.** What is here passes its tests on a computer: the firmware's own code as two radios on two serial ports,
 with each other and with a T-Beam Supreme, through Tropo Pi's end-to-end tests and with Tropo Tab's own program. The firmware also
@@ -33,6 +33,18 @@ callsign: the two start on the same channel and level.
 The third choice, **868/915, tried on 70 cm**, puts that T-Deck on the DM-32UVs' channel at the least power that it has (-9 dBm), for
 trying things on a table. The top line says BENCH.
 
+## The screen goes out by itself
+
+A minute after anything was last pressed the screen goes out, and the keyboard's light with it: on the battery it is the hungriest thing
+there is. Everything else goes on: the GPS and your track, the radio, a tablet.
+
+- **Any key puts it on again**, and does nothing else that time. The ball does too, rolled or pressed, and so does a finger on the touch
+  screen, unless that is turned off. The page is the one that you left.
+- **A new message puts it on**, on the radio or in Tropo Chat, and says who it is from.
+- It stays on while a voice memo is being recorded, and while there is a code on it for a tablet.
+- With the screen out the ball held down is no talk key and no Morse key, so nothing goes out from inside a pocket.
+- **Settings > Screen off after** has 15 and 30 seconds, 1, 2 and 5 minutes, and Never. The tablet has the same on the T-Deck's page.
+
 ## On the cable of a tablet
 
 A T-Deck on the USB-C cable of a tablet with [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab), or of a Tropo Pi, is that one's
@@ -44,13 +56,25 @@ position, and its settings (`docs/cable.md`). Everything on the T-Deck itself go
 3. The radio's page is More > **T-Deck** on the tablet. If it says that the T-Deck hasn't been told which radio is inside it, choose it
    there. Then set your callsign, if it has none.
 
-**Settings > Tablet or Pi on USB** on the T-Deck shows whether one is there, and what waits for it. A T-Deck that has been on a tablet's
-cable once keeps what comes over the link while it is away (40 messages, 1 MB at most) and hands it over the next time; **Keep what
+**Settings > Tablet or Pi** on the T-Deck shows whether one is there, and what waits for it. A T-Deck that a tablet has been connected
+to once keeps what comes over the link while it is away (40 messages, 1 MB at most) and hands it over the next time; **Keep what
 comes for it** turns that off. It is in the T-Deck's own Messages all the same.
 
 - **It charges from the tablet.** The T-Deck's charger takes what it needs from the socket, and the firmware has no say in that, as it has
   on a T-Beam Supreme. How much that is hasn't been measured. If the T-Deck comes and goes on the cable, or the tablet says that it takes
   too much, charge the T-Deck on a charger first: with a full battery it takes a good deal less. On a long day away from power, unplug it
   when you don't need it.
-- **By cable only.** The T-Deck's Bluetooth is for a Kestrel (`docs/bluetooth.md`). The T-Beam Supreme does both.
+
+**Without the cable, by Bluetooth.** The two are paired once. On the T-Deck, Settings > Tablet or Pi > **Pair a tablet** turns Bluetooth on and
+shows six digits, for two minutes at a time. On the tablet, More > **Radio by Bluetooth** > Search, and type them there. (With the T-Deck on
+the tablet's cable that page pairs the two with one press, and nobody types anything.) From then on the tablet connects by itself when the
+T-Deck is near, up to about ten metres. All of it works as on the cable; the cable is needed to charge from the tablet and to put new
+firmware on. Up to four tablets are remembered, and one at a time is connected.
+
+- It is off until you turn it on, and it is remembered. **Bluetooth** on that page turns it off again, and **Forget the tablets** has each pair
+  again.
+- A Kestrel that the T-Deck reads by Bluetooth (`docs/bluetooth.md`) goes on beside it. A Kestrel takes one connection at a time, though: let
+  the T-Deck read it or the tablet, not both.
+- Should the T-Deck crash twice in a row with a tablet's Bluetooth on, it leaves that off by itself, and says so on that page, until you turn
+  it on again.
 - A Kestrel DROP that the tablet reads becomes the T-Deck's own weather too.

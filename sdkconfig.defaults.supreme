@@ -11,16 +11,10 @@ CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-tbeam1w.csv"
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_80M=y
-# Bluetooth for a tablet that has no cable in (main/cable_ble.c): NimBLE as a peripheral, one connection. Who pairs is remembered in NVS;
-# only LE Secure Connections (the older way to pair can be listened in on)
+# Bluetooth for a tablet that has no cable in (main/cable_ble.c) and nothing else: NimBLE as a peripheral, one connection
 CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
 CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
-CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
-CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
-CONFIG_BT_NIMBLE_NVS_PERSIST=y
-CONFIG_BT_NIMBLE_MAX_BONDS=4
-CONFIG_BT_NIMBLE_SM_LEGACY=n
-CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 # The USB socket is the tablet's (docs/cable.md). The console is on the pin header's TX and RX, and on USB only for what
 # comes before the firmware runs or after it has crashed
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y

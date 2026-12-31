@@ -6,7 +6,7 @@
 # voice memos, and everything that takes bytes from outside given wrong ones by the thousand) and
 # the T-Beams' screens driven through on the computer, all of it a second time under the compiler's checks for
 # misused memory and undefined behavior, then the firmware for each board with ESP-IDF, with no compiler
-# warnings, the T-Deck's and the T-Beam Supreme's started in Espressif's emulator, the Supreme's Bluetooth tried against a pretend tablet, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
+# warnings, the T-Deck's and the T-Beam Supreme's started in Espressif's emulator, their Bluetooth tried against a pretend tablet, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
 # (on main a release has the three images too, which Tropo Tab fetches and puts on a radio)
 # (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
 # (docs/maps.md). The script that builds it is put through its paces against a pretend LINZ, on Windows too, where
@@ -181,7 +181,7 @@ jobs:
 
   # Its Bluetooth: the radio's own code on ESP-IDF's own Bluetooth stack, both built for this computer (host/ble/build.sh), and a pretend tablet
   bluetooth:
-    name: The T-Beam Supreme's Bluetooth against a pretend tablet
+    name: The T-Beam Supreme's and the T-Deck's Bluetooth against a pretend tablet
     runs-on: ubuntu-24.04
     container: espressif/idf:v5.5.7
     steps:
@@ -195,7 +195,7 @@ jobs:
       - name: The radio's code and its stack, for this computer
         run: host/ble/build.sh "$IDF_PATH"
       - name: Heard, refused, paired with the code, asked, gone, back again, forgotten
-        run: /tmp/bumble/bin/python host/test_ble.py host/build/cable-ble-sim
+        run: /tmp/bumble/bin/python host/test_ble.py host/build/cable-ble-sim host/build/cable-ble-sim-tdeck
 
   # What is on main, when all of the above is well: each board's image where anybody can fetch it. Tropo Tab does, and puts it on a radio that is on the
   # tablet's cable: it goes by the names of the files, their SHA-256 and the commit

@@ -18,6 +18,12 @@ const char *board_build(void) { return esp_app_get_description()->version; }
 
 // The two ways in answer from tasks of their own (cable_ble.c has the other)
 static SemaphoreHandle_t turn;
+bool cable_turns(void)			// (both begin on one task, so it is made once)
+{
+	if (!turn)
+		turn = xSemaphoreCreateMutex();
+	return turn != NULL;
+}
 void cable_in(int way, const uint8_t *p, size_t n)
 {
 	xSemaphoreTake(turn, portMAX_DELAY);
@@ -75,7 +81,7 @@ void cable_usb_start(void)
 {
 	uart_config_t c = { .baud_rate = 921600, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
 			    .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT };
-	turn = xSemaphoreCreateMutex();
+	(void)cable_turns();
 	cable_init(CABLE_USB, usb_write);
 	uart_driver_install(PORT, FROM_HOST, TO_HOST, 0, NULL, 0);
 	uart_param_config(PORT, &c);
@@ -139,10 +145,8 @@ static void usb_task(void *arg)
 void cable_usb_start(void)
 {
 	usb_serial_jtag_driver_config_t c = { .tx_buffer_size = TO_HOST, .rx_buffer_size = FROM_HOST };
-	if (!turn)
-		turn = xSemaphoreCreateMutex();
 	cable_init(CABLE_USB, usb_write);
-	if (!turn || usb_serial_jtag_driver_install(&c) != ESP_OK)
+	if (!cable_turns() || usb_serial_jtag_driver_install(&c) != ESP_OK)
 		return;
 	if (xTaskCreatePinnedToCore(usb_task, "cable", STACK, NULL, 5, NULL, 0) != pdPASS) {
 		usb_serial_jtag_driver_uninstall();

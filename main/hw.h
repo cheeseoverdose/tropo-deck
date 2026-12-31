@@ -82,6 +82,9 @@ uint16_t *hw_fb(void);
 void hw_flush(void);
 void hw_backlight(uint8_t level);	// 0 off .. 16 brightest
 void hw_kb_light(uint8_t level);	// keyboard backlight, 0 off .. 255
+// Off: both lights out and the panel asleep. On again: with the next hw_flush, so that what comes up is a new picture, and with the
+// lights as they were set last, meanwhile too
+void hw_screen_on(bool on);
 #endif
 
 // Input: the next key, or K_NONE
@@ -136,7 +139,7 @@ static inline bool hw_gps_sure(hw_gps_sure_t *s) { (void)s; return false; }
 void hw_beep(int hz, int ms);
 // The Morse key's contact, closed: the T-Beam's IO17 button or the T-Deck's trackball press, and so a key wired
 // from that pin to ground (docs/cw.md). Read by the radio task every few milliseconds in CW mode, and by the
-// T-Deck's Voice screen, where it is the talk key
+// T-Deck's Voice screen, where it is the talk key. (With the T-Deck's screen out a press is neither: it puts that on)
 bool hw_cw_key(void);
 
 #if !KD_TBEAM1W

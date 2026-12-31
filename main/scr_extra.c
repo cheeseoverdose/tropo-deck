@@ -757,6 +757,7 @@ static void v_poll(void)
 		voice_status(&st);
 		if (!st.talking && st.state != VS_PACK)
 			v_rec = false;
+		ui_hold();
 	}
 }
 static const char *v_verb(void *c, int i)

@@ -6,17 +6,17 @@
 // here runs on NimBLE's host task: its events, the GATT procedures' callbacks, and a tick every 100 ms that
 // compares what the user wants (kesc_wants) with what is connected, scans while something is to be found, and
 // connects. The Kestrel DROP is connected while it is on; its measurement characteristics are read every 15 s.
-// Nothing is ever written to it, and nothing is paired.
+// Nothing is ever written to it, and nothing is paired. A tablet may be connected to this radio meanwhile (cable_ble.c): the stack
+// is one for both (bt.h).
 #include "kestrel.h"
+#include "bt.h"
 #include "hw.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include "esp_log.h"
 #include "nimble/nimble_port.h"
-#include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
-#include "host/util/util.h"
 
 static const char *TAG = "kestrel";
 #define NONE BLE_HS_CONN_HANDLE_NONE
@@ -45,7 +45,8 @@ typedef struct {
 
 static conn_t C;
 static uint8_t own_type;
-static bool synced, connecting;
+static volatile bool synced, needed;	// needed: a Kestrel is, or was since the start
+static bool connecting;
 static struct ble_npl_callout tick_co;
 static kesc_wants_t want;
 static bl_uuid_t u_kes_svc, u_kes[KD_N];
@@ -358,46 +359,40 @@ static void tick(struct ble_npl_event *ev)
 	ble_npl_callout_reset(&tick_co, ble_npl_time_ms_to_ticks32(TICK_MS));
 }
 
-static void on_sync(void)
-{
-	ble_hs_util_ensure_addr(0);
-	ble_hs_id_infer_auto(0, &own_type);
-	synced = true;
-	ble_npl_callout_reset(&tick_co, ble_npl_time_ms_to_ticks32(TICK_MS));
-	ESP_LOGI(TAG, "ready");
-}
-
-static void on_reset(int reason)
-{
-	synced = false;
-	connecting = false;
-	C.conn = NONE;
-	C.phase = P_IDLE;
-	ESP_LOGW(TAG, "reset: %d", reason);
-}
-
-static void host_task(void *arg)
-{
-	(void)arg;
-	nimble_port_run();
-	nimble_port_freertos_deinit();
-}
-
-bool kestrel_stack_start(void)
+static bool before(void)
 {
 	bl_kestrel_uuid(-1, &u_kes_svc);
 	for (int f = 0; f < KD_N; f++)
 		bl_kestrel_uuid(f, &u_kes[f]);
 	C.conn = NONE;
 	C.kread = -1;
-	esp_err_t e = nimble_port_init();
-	if (e != ESP_OK) {
-		ESP_LOGE(TAG, "nimble_port_init: %d", e);
+	return ble_npl_callout_init(&tick_co, nimble_port_get_dflt_eventq(), tick, NULL) == 0;
+}
+
+static void on_sync(uint8_t type)
+{
+	own_type = type;
+	synced = true;
+	if (needed)
+		ble_npl_callout_reset(&tick_co, ble_npl_time_ms_to_ticks32(TICK_MS));
+	ESP_LOGI(TAG, "ready");
+}
+
+static void on_reset(void)
+{
+	synced = false;
+	connecting = false;
+	C.conn = NONE;
+	C.phase = P_IDLE;
+}
+const bt_use_t kestrel_use = { before, on_sync, on_reset };
+
+bool kestrel_stack_start(void)
+{
+	needed = true;
+	if (!bt_start())
 		return false;
-	}
-	ble_hs_cfg.reset_cb = on_reset;
-	ble_hs_cfg.sync_cb = on_sync;
-	ble_npl_callout_init(&tick_co, nimble_port_get_dflt_eventq(), tick, NULL);
-	nimble_port_freertos_init(host_task);
+	if (synced)			// (it was up already, for a tablet)
+		ble_npl_callout_reset(&tick_co, ble_npl_time_ms_to_ticks32(TICK_MS));
 	return true;
 }

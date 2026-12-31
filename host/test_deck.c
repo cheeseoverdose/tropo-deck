@@ -9,6 +9,7 @@
 //   test_deck [folder for pictures]      test_deck --shake SEED STEPS: keys at random, on every page that it has
 #include "app.h"
 #include "cable_ask.h"
+#include "cable_ble.h"
 #include "chatting.h"
 #include "cw.h"
 #include "deck.h"
@@ -27,7 +28,9 @@
 extern uint32_t sim_ms;
 extern const char *sim_sd;
 extern uint8_t sim_light, sim_kb_light;
+extern bool sim_screen_off;
 extern int sim_wspr_jobs;
+extern ble_view_t sim_ble;
 void sim_key(int k);
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
@@ -534,7 +537,7 @@ static void test_tablet(void)
 	      js_num(js_nth(js_nth(r, 1), 1)) == 927.75);
 	CHECK(js_count(js_get(j, "freq_spots")) == FREQ_SPOTS && js_is(js_nth(js_get(j, "freq_spots"), 0), "mhz", "865.000"));
 	CHECK(js_count(js_get(j, "callings")) == 5 && js_int(js_nth(js_get(j, "callings"), 0), "id") == TL_L_LORA7 && js_count(js_get(j, "levels")) == TL_LADDER_FAST_LEN);
-	CHECK(!js_get(j, "replies").n && !js_get(j, "usb_charge").n && !js_get(j, "bt").n);	// (a T-Beam's)
+	CHECK(!js_get(j, "replies").n && !js_get(j, "usb_charge").n);	// (a T-Beam's)
 	CHECK(!js_get(js_nth(js_get(j, "own"), 0), "first").n && js_int(own_row(j, "deck"), "value") == DECK_900 && js_count(js_get(own_row(j, "deck"), "options")) == DECK_N);
 	CHECK(js_int(own_row(j, "brightness"), "value") == S.brightness && js_int(own_row(j, "volume"), "value") == VOICE.volume && js_true(js_get(own_row(j, "keep"), "value")));
 
@@ -557,11 +560,20 @@ static void test_tablet(void)
 	CHECK(S.brightness == 5 && sim_light == 5 && S.night && S.kb_light == 127 && sim_kb_light == 127 && !S.beep_msg && VOICE.volume == 9);
 	run(100);
 	shot("t3_night");
+	// when its screen goes out; and what is for the eye puts that on
+	r = own_row(tab_read(0), "screen_off");
+	CHECK(js_is(r, "name", "Screen off after") && js_is(r, "kind", "choice") && js_int(r, "value") == ui_off() && ui_off() == UI_OFF_N - 1 && js_count(js_get(r, "options")) == UI_OFF_N);
+	CHECK(tab_put("{\"screen_off\":2}") == 0 && ui_off() == 2 && js_int(own_row(tab_read(0), "screen_off"), "value") == 2 && tab_put("{\"screen_off\":6}") == 1 && ui_off() == 2);
+	run(61000);
+	CHECK(ui_out() && sim_screen_off && tab_put("{\"beep\":true}") == 0 && ui_out() && tab_put("{\"beep\":false}") == 0);
+	CHECK(tab_put("{\"brightness\":6}") == 0 && !ui_out() && sim_light == 6 && !sim_screen_off && tab_put("{\"brightness\":5}") == 0);
+	run(61000);
+	CHECK(ui_out() && tab_put("{\"screen_off\":5}") == 0 && !ui_out() && ui_off() == UI_OFF_N - 1);
 	// what it can't be is refused, each with its reason, and the rest goes in; what isn't a setting is left out
 	CHECK(tab_put("{\"call\":\"ZL\",\"ssid\":16,\"freq_mhz\":\"869.5\",\"power_dbm\":30,\"calling\":0,\"top\":250,\"beacon_min\":3,\"brightness\":0,\"deck\":3,\"volume\":4}") == 9);
 	CHECK(strstr(tab_why, "864.25 to 867.75 or 915.25 to 927.75 MHz") && VOICE.volume == 4 && !strcmp(S.call, "ZL2TDK") && S.ssid == 9 && S.freq_hz == 866012500u);
 	CHECK(S.power_dbm == 14 && S.brightness == 5 && S.calling == TL_L_FSK100K && app_deck() == DECK_900);
-	CHECK(tab_put("{\"call\":\"ZL2TDKLONG\",\"freq_mhz\":true,\"screen_off\":3,\"version\":\"9\"}") == 2);
+	CHECK(tab_put("{\"call\":\"ZL2TDKLONG\",\"freq_mhz\":true,\"contrast\":2,\"version\":\"9\"}") == 2);
 	CHECK(tab_put("[1,2]") < 0 && tab_put("{\"ssid\":}") < 0 && tab_put("{}") == 0 && tab_put("{\"night\":false,\"kb_light\":false}") == 0 && !S.night && !S.kb_light);
 	// to the other kind and back, with a frequency of that band in the same breath; and tried on 70 cm
 	CHECK(tab_put("{\"freq_mhz\":\"433.9\",\"deck\":0}") == 0 && app_deck() == DECK_433 && S.freq_hz == 433900000u && S.calling == TL_L_SHARED);
@@ -596,10 +608,10 @@ static void test_tablet(void)
 	CHECK(weather_local(&w, hw_ms()) && w.temp_c10 == 145 && w.press_hpa10 == 10180);
 	ui_home();
 	scr_settings_open();
-	CHECK(!strcmp(row_at(row_of("Tablet or Pi on USB")).value, "a tablet is on it"));
+	CHECK(!strcmp(row_at(row_of("Tablet or Pi")).value, "on USB"));
 	shot("t4_settings");
-	open_row("Tablet or Pi on USB");
-	CHECK(on("Tablet or Pi") && !strcmp(row_at(0).value, "a tablet is on it") && !strcmp(row_at(1).value, "On"));
+	open_row("Tablet or Pi");
+	CHECK(on("Tablet or Pi") && !strcmp(row_at(0).value, "a tablet is on it") && !strcmp(row_at(row_of("Keep what comes for it")).value, "On"));
 	shot("t5_page");
 	open_row("How it works");
 	shot("t6_how");
@@ -612,7 +624,7 @@ static void test_tablet(void)
 	cable_on_deliver("ZL2XYZ-9", "ZL0TST-7", TL_PT_FILE, (const uint8_t *)"x", 1, TL_L_FSK15K, -80);
 	cable_on_deliver("ZL2BBS", "ZL0TST-7", TL_PT_MAIL, (const uint8_t *)"m", 1, TL_L_FSK15K, -80);	// (mail is a conversation with one that is there)
 	run(300);
-	CHECK(cable_held() == 2 && !strcmp(row_at(0).value, "nothing on it") && !strcmp(row_at(2).value, "2"));
+	CHECK(cable_held() == 2 && !strcmp(row_at(0).value, "nothing on it") && !strcmp(row_at(row_of("Waiting for it")).value, "2"));
 	shot("t7_waiting");
 	open_row("Keep what comes for it");
 	CHECK(!board_keeps() && D.tablet == TABLET_DONT);
@@ -621,7 +633,7 @@ static void test_tablet(void)
 	open_row("Keep what comes for it");
 	CHECK(board_keeps());
 	key(K_BKSP);
-	CHECK(on("Settings") && !strcmp(row_at(row_of("Tablet or Pi on USB")).value, "2 wait for it"));
+	CHECK(on("Settings") && !strcmp(row_at(row_of("Tablet or Pi")).value, "2 wait for it"));
 	// back again: it gets them, the oldest first
 	CHECK(ASK(0x2F, &n, 21, 0, 0, 0, 0) == 0 && ans[0] == 2 && ans[5] == TL_PT_TEXT && u32(ans + 13) == 10);
 	const uint32_t seq1 = u32(ans + 1);
@@ -636,12 +648,123 @@ static void test_tablet(void)
 	ui_home();
 }
 
+// A tablet with no cable in (main/cable_ble.c, stood in for here by ble_host.c): its pages, its settings, and what is asked that way
+static void test_bluetooth(void)
+{
+	size_t n;
+	js_t j, bt;
+	start();
+	// off, until somebody turns it on
+	run((int)CABLE_AWAY_MS + 500);
+	CHECK(!cable_there() && !sim_ble.on);
+	j = tab_read(0);
+	bt = js_get(j, "bt");
+	CHECK(bt.n && !js_true(js_get(bt, "on")) && !js_true(js_get(bt, "up")) && js_is(bt, "name", "Tropo T-Deck 1A2B") && !js_get(bt, "code").n && js_int(bt, "paired") == 0);
+	CHECK(own_row(j, "bt_on").n && !js_true(js_get(own_row(j, "bt_on"), "value")));
+	run((int)CABLE_AWAY_MS + 500);
+	ui_home();
+	scr_settings_open();
+	CHECK(!strcmp(row_at(row_of("Tablet or Pi")).value, "not connected"));
+	open_row("Tablet or Pi");
+	CHECK(on("Tablet or Pi") && !strcmp(row_at(1).label, "Bluetooth") && !strcmp(row_at(1).value, "Off") && !row_at(row_of("Forget the tablets")).value[0]);
+	shot("b1_page");
+	open_row("Bluetooth");
+	CHECK(sim_ble.on && !sim_ble.open && !strcmp(row_at(1).value, "On"));
+	open_row("Bluetooth");
+	CHECK(!sim_ble.on);
+	// to pair one turns it on by itself; the code is on the page, and nobody can pair any more once that is closed (a menu over it closes nothing)
+	run(3000);
+	open_row("Pair a tablet");
+	CHECK(on("Pair a tablet") && sim_ble.on && sim_ble.open);
+	shot("b2_code");
+	ui_set_off(2);				// (it stays on for as long as there is a code to be read)
+	run(100000);
+	CHECK(!ui_out() && sim_ble.open);
+	sim_ble.open = false;
+	run(61000);
+	CHECK(ui_out());
+	key(K_OK);
+	CHECK(!ui_out() && on("Pair a tablet") && !sim_ble.open);
+	key(K_OK);
+	CHECK(sim_ble.open);
+	ui_set_off(UI_OFF_N - 1);
+	key(K_OK);
+	CHECK(on("Pair a tablet") && sim_ble.open);
+	key(K_MENU);
+	run(300);
+	CHECK(sim_ble.open);
+	key(K_BKSP);
+	sim_ble.open = false;			// two minutes later
+	run(300);
+	shot("b3_run_out");
+	key(K_OK);
+	CHECK(sim_ble.open);
+	key(K_BKSP);
+	run(100);
+	CHECK(on("Tablet or Pi") && !sim_ble.open && sim_ble.on);
+	// one is let in
+	run(3000);
+	open_row("Pair a tablet");
+	sim_ble.there = true;
+	sim_ble.open = false;
+	sim_ble.paired = 1;
+	run(300);
+	shot("b4_paired");
+	key(K_OK);
+	CHECK(on("Tablet or Pi") && !strcmp(row_at(1).value, "connected") && !strcmp(row_at(row_of("Forget the tablets")).value, "1"));
+	// ... and asks: by Bluetooth, by the cable, by both
+	cable_init(CABLE_BLE, came);
+	by = CABLE_BLE;
+	CHECK(ask(0x01, "air", 3, &n) == 0 && n == 3 && ask(0x02, NULL, 0, &n) == 0);
+	run(100);
+	CHECK(cable_there() && cable_there_by(CABLE_BLE) && !cable_there_by(CABLE_USB));
+	ui_home();
+	shot("b5_home");
+	scr_settings_open();
+	CHECK(!strcmp(row_at(row_of("Tablet or Pi")).value, "by Bluetooth"));
+	bt = js_get(tab_read(0), "bt");
+	CHECK(js_true(js_get(bt, "on")) && js_true(js_get(bt, "up")) && js_true(js_get(bt, "there")) && js_int(bt, "paired") == 1);
+	CHECK(tab_put("{\"brightness\":7}") == 0 && S.brightness == 7);
+	by = CABLE_USB;
+	CHECK(ask(0x01, "usb", 3, &n) == 0);
+	run(100);
+	CHECK(cable_there_by(CABLE_BLE) && cable_there_by(CABLE_USB) && !strcmp(row_at(row_of("Tablet or Pi")).value, "on USB"));
+	// a tablet on the cable has it say its code there, and nobody types anything
+	sim_ble.there = false;
+	CHECK(tab_put("{\"bt_on\":false}") == 0 && !sim_ble.on && tab_put("{\"bt_pair\":true}") == 0 && sim_ble.on && sim_ble.open);
+	CHECK(js_is(js_get(tab_read(0), "bt"), "code", "048213"));
+	run(1000);
+	CHECK(sim_ble.open);			// (the page was not open: that it isn't ends nothing)
+	CHECK(tab_put("{\"bt_pair\":false}") == 0 && !sim_ble.open && sim_ble.on);
+	CHECK(tab_put("{\"bt_on\":7,\"bt_pair\":\"yes\"}") == 0 && sim_ble.on && !sim_ble.open);
+	// it was left off after two crashes: turning it on tries it again
+	sim_ble.crashed = true;
+	sim_ble.up = false;
+	ui_home();
+	scr_tablet_open();
+	CHECK(!strcmp(row_at(1).value, "left off: crashed"));
+	open_row("Pair a tablet");
+	CHECK(!sim_ble.crashed && sim_ble.open);
+	key(K_BKSP);
+	// forgotten, when that is meant
+	open_row("Forget the tablets");
+	CHECK(on("Are you sure?") && sim_ble.paired == 1);
+	key(K_DOWN);
+	key(K_OK);
+	CHECK(on("Tablet or Pi") && sim_ble.paired == 0);
+	cable_ble_set(false);
+	cable_unplugged(CABLE_BLE);
+	cable_unplugged(CABLE_USB);
+	run(100);
+	ui_home();
+}
+
 // Anything at all for its settings: nothing is ever put where it can't be
 static void test_any_settings(void)
 {
 	static char v[1024];
 	static const char *const names[] = { "call", "ssid", "freq_mhz", "power_dbm", "radio_on", "calling", "top", "beacon_min", "beacon_text", "trim_ppm", "track_m",
-					     "beacon_wx", "deck", "brightness", "night", "kb_light", "beep", "volume", "keep", "own", "x" };
+					     "beacon_wx", "deck", "brightness", "screen_off", "night", "kb_light", "beep", "volume", "keep", "own", "x", "bt_on", "bt_pair" };
 	int took = 0;
 	srand(29);
 	for (int i = 0; i < 6000; i++) {
@@ -743,12 +866,16 @@ int main(int argc, char **argv)
 		return shake((unsigned)atoi(argv[2]), atoi(argv[3]));
 	if (argc > 1)
 		pics = argv[1];
+	ui_set_off(UI_OFF_N - 1);		// (the screen stays on: test_ui.c has its going out)
 	test_first_start();
 	test_home();
 	test_radio_page();
 	test_wspr();
 	test_tablet();
+	test_bluetooth();
 	test_any_settings();
+	ui_set_off(UI_OFF_N - 1);
+	key('q');
 	test_stations();
 	tl_link_free(&LINK);
 	printf("deck: %d checks, %d failed\n", checks, fails);

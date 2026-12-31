@@ -32,6 +32,7 @@ void cable_init(int way, cable_write_fn write);
 void cable_feed(int way, const uint8_t *p, size_t n);
 void cable_unplugged(int way);		// nobody is on that way's other end any more
 bool cable_there(void);			// a computer is, and has asked something within CABLE_AWAY_MS
+bool cable_there_by(int way);		// ... that way
 bool cable_spoke(int way);		// one has, since it was plugged in
 int cable_held(void);			// what came over the link and waits for it
 void cable_log(const char *line);	// a line of the firmware's log, kept for whoever asks (GET_LOG)
@@ -64,5 +65,6 @@ void cable_usb_start(void);
 void cable_usb_poll(void);		// from the main loop, in place of that: it is started once a computer is there
 void cable_in(int way, const uint8_t *p, size_t n);	// cable_feed and cable_unplugged, one task at a time
 void cable_gone(int way);
+bool cable_turns(void);			// before either way in begins: what has them take turns. False: no memory for it
 
 #endif

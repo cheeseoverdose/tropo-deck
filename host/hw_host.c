@@ -53,8 +53,10 @@ static uint16_t fb[LCD_W * LCD_H];
 uint16_t *hw_fb(void) { return fb; }
 void hw_flush(void) {}
 uint8_t sim_light, sim_kb_light;
+bool sim_screen_off;
 void hw_backlight(uint8_t l) { sim_light = l; }
 void hw_kb_light(uint8_t l) { sim_kb_light = l; }
+void hw_screen_on(bool on) { sim_screen_off = !on; }
 uint64_t sim_chip = 0xA1B2C3D4E5F6ull;
 uint64_t hw_chip_id(void) { return sim_chip; }
 void hw_rf_mode(int mode) { (void)mode; }
@@ -130,7 +132,11 @@ int hw_gps_read(char *buf, int max)
 void hw_gps_write(const char *s) { (void)s; }
 void hw_beep(int hz, int ms) { (void)hz; (void)ms; sim_beeps++; }
 bool sim_cw_key;
+#if KD_TBEAM1W
 bool hw_cw_key(void) { return sim_cw_key; }
+#else
+bool hw_cw_key(void) { return sim_cw_key && !sim_screen_off; }	// (and, on the T-Deck, not before it has been let go: hw_tdeck.c)
+#endif
 void app_lock(void) {}
 void app_unlock(void) {}
 
@@ -246,6 +252,13 @@ void hw_spk_end(void)
 
 #define KVS 20
 static struct { char key[16]; uint8_t data[8192]; size_t len; } kv[KVS];
+const char *sim_kv;		// a folder to keep them in, for a program that is to be switched off and on (cable_sim.c)
+static FILE *kv_file(const char *key, const char *how)
+{
+	char p[300];
+	snprintf(p, sizeof(p), "%s/kv-%s", sim_kv, key);
+	return fopen(p, how);
+}
 bool hw_kv_get(const char *key, void *buf, size_t len)
 {
 	for (int i = 0; i < KVS; i++)
@@ -253,10 +266,24 @@ bool hw_kv_get(const char *key, void *buf, size_t len)
 			memcpy(buf, kv[i].data, len);
 			return true;
 		}
+	FILE *f = sim_kv ? kv_file(key, "rb") : NULL;
+	if (f) {
+		uint8_t b[sizeof(kv[0].data) + 1];
+		const size_t n = fread(b, 1, sizeof(b), f);
+		fclose(f);
+		if (n == len)
+			memcpy(buf, b, len);
+		return n == len;
+	}
 	return false;
 }
 bool hw_kv_set(const char *key, const void *buf, size_t len)
 {
+	FILE *f = sim_kv ? kv_file(key, "wb") : NULL;
+	if (f) {
+		fwrite(buf, 1, len, f);
+		fclose(f);
+	}
 	for (int i = 0; i < KVS; i++)
 		if (kv[i].len == 0 || strcmp(kv[i].key, key) == 0) {
 			if (len > sizeof(kv[i].data))

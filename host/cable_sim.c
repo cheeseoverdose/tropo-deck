@@ -10,8 +10,9 @@
 //             [--nofix] [--freq HZ] [--calling LEVEL] [--hci PORT] [--deck 0|1|2] [--keys]
 //
 // --deck: which T-Deck it is (app.h), as if it had been said on it; without, nobody has said yet. --keys: keys at random on it, all the time
-// --hci: its Bluetooth, by the radio's own code (cable-ble-sim: ble/build.sh), with a chip that answers at a TCP port. It takes a
-// word a line then: open, close, on, off, forget, view.
+// --hci: its Bluetooth, by the radio's own code (cable-ble-sim, cable-ble-sim-tdeck: ble/build.sh), with a chip that answers at a TCP port.
+// It takes a word a line then: open, close, on, off, forget, view; and a T-Deck, which reads a Kestrel over the same stack: kes-on, kes-off,
+// kes-forget, kes.
 // --speed: its clock, and with it the air, runs this many times as fast. It prints a line for each thing worth knowing
 #define _GNU_SOURCE
 #include "app.h"
@@ -70,7 +71,13 @@ static void screens(bool keys)	// what the main loop does beside the services
 #include "cable_ble.h"
 #include <pthread.h>
 extern int hci_port;
+extern const char *sim_kv;
 static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;		// (what the app's lock and cable_usb.c's turns are on the radio)
+bool cable_turns(void) { return true; }
+#if !KD_TBEAM1W
+#include <zlib.h>
+int uncompress(Bytef *to, uLongf *n, const Bytef *from, uLong len) { return Z_DATA_ERROR; }	// (it has no map, and needs no 32-bit zlib for one)
+#endif
 void cable_in(int way, const uint8_t *p, size_t n)
 {
 	pthread_mutex_lock(&one);
@@ -86,6 +93,24 @@ void cable_gone(int way)
 static void word(const char *w)
 {
 	ble_view_t v;
+#if !KD_TBEAM1W
+	if (!strncmp(w, "kes", 3)) {
+		kes_dev_t d;
+		kes_status_t s;
+		bl_kestrel_t k;
+		uint32_t ms = 0;
+		if (!strcmp(w, "kes-on") || !strcmp(w, "kes-off"))
+			kestrel_set_on(!w[6]);
+		else if (!strcmp(w, "kes-forget"))
+			kestrel_forget();
+		kestrel_dev(&d);
+		kestrel_status(&s);
+		(void)kestrel_reading(&k, &ms);
+		printf("kes on=%d known=%d state=%d ms=%u temp=%d rh=%d press=%d da=%d name=%s text=%s\n", d.on, d.known, s.state, (unsigned)ms, (int)k.v[KD_TEMP], (int)k.v[KD_RH],
+		       (int)k.v[KD_PRESS], (int)k.v[KD_DA], d.name, s.text);
+		return;
+	}
+#endif
 	if (!strcmp(w, "open") || !strcmp(w, "close"))
 		cable_ble_open(w[0] == 'o');
 	else if (!strcmp(w, "on") || !strcmp(w, "off"))
@@ -186,6 +211,9 @@ int main(int argc, char **argv)
 	srand((unsigned)sim_chip ^ (unsigned)air);
 	mkdir(dir, 0755);
 	sim_sd = dir;
+#if SIM_BLE
+	sim_kv = getenv("NVS_FILES");
+#endif
 	pty = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
 	if (pty < 0 || grantpt(pty) || unlockpt(pty)) {
 		perror("pty");

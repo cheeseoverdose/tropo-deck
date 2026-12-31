@@ -168,6 +168,7 @@ int main(void)
 	voice_start();
 	ui_init();
 	screens_start();
+	ui_set_off(UI_OFF_N - 1);		// (the screen stays on, but for what tries it out)
 	babble();
 
 	// Home has it
@@ -264,6 +265,28 @@ int main(void)
 	      "Backspace throws the recording away and stays on the screen");
 	key(K_BKSP);
 	check(!on("Voice"), "Backspace with nothing going leaves the screen");
+
+	// While it records the screen doesn't go out, however long nothing else is pressed; and with the screen out the key is no talk key
+	scr_voice_to("ZL2BBB-7");
+	run(60);
+	ui_set_off(0);				// (15 s)
+	sim_cw_key = true;
+	run(25000);
+	check(now()->talking && !ui_out(), "a recording of 25 s, with the screen set to go out after 15");
+	key(K_BKSP);
+	sim_cw_key = false;
+	settle();
+	run(16000);
+	check(ui_out() && on("Voice"), "15 s after it the screen goes out");
+	sim_cw_key = true;
+	run(1000);
+	check(!now()->talking && now()->send_id == sent, "the ball held then starts no recording");
+	sim_key(K_MENU);
+	sim_cw_key = false;
+	run(60);
+	check(!ui_out() && on("Voice") && !now()->talking, "... and puts the screen on");
+	ui_set_off(UI_OFF_N - 1);
+	key(K_BKSP);
 
 	// Leaving the screen with the key still down: nothing is sent
 	scr_voice_to("ZL2BBB-7");

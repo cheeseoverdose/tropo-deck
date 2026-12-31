@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 // What a T-Beam Supreme's build has of Bluetooth settings (sdkconfig.defaults, sdkconfig.defaults.supreme, and ESP-IDF 5.5.7's own for the rest), for
-// ESP-IDF's NimBLE to be built with on a computer (build.sh)
+// ESP-IDF's NimBLE to be built with on a computer (build.sh); with SIM_TDECK a T-Deck's, which reads a Kestrel too
 #pragma once
 #define CONFIG_BT_ENABLED 1
 #define CONFIG_BT_NIMBLE_ENABLED 1
@@ -34,7 +34,14 @@
 #define CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT 1
 #define CONFIG_BT_NIMBLE_MAX_CONN_REATTEMPT 3
 #define CONFIG_BT_NIMBLE_HS_PVCY 1
+#if SIM_TDECK
+#define CONFIG_BT_NIMBLE_ROLE_CENTRAL 1
+#define CONFIG_BT_NIMBLE_ROLE_OBSERVER 1
+#define CONFIG_BT_NIMBLE_GATT_CLIENT 1
+#define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 2
+#else
 #define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 1
+#endif
 #define CONFIG_BT_NIMBLE_MAX_CCCDS 8
 #define CONFIG_BT_NIMBLE_HS_STOP_TIMEOUT_MS 2000
 #define CONFIG_BT_NIMBLE_USE_ESP_TIMER 1

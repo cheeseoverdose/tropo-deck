@@ -17,6 +17,13 @@ static uint32_t toast_until, last_tick;
 
 void ui_init(void) { depth = 0; }
 screen_t *ui_top(void) { return depth ? stack[depth - 1] : NULL; }
+bool ui_is_open(const screen_t *s)
+{
+	for (int i = 0; i < depth; i++)
+		if (stack[i] == s)
+			return true;
+	return false;
+}
 void ui_dirty(void) { dirty = true; }
 void ui_dirty_from_task(void) { dirty = true; }
 
@@ -235,6 +242,51 @@ static void draw_all(void)
 
 static screen_t *menu_scr(void);
 
+// ---- The screen goes out by itself --------------------------------------------------------------------------------
+#define ROLL_MS 400			// the rest of a roll of the ball that put it on, which is no more than that either
+
+const char *const ui_off_names[UI_OFF_N] = { "15 s", "30 s", "1 min", "2 min", "5 min", "Never" };
+static const uint32_t off_ms[UI_OFF_N] = { 15000, 30000, 60000, 120000, 300000, 0 };
+static int8_t off_at = -1;		// -1: not looked up yet
+static bool out, woken;			// woken: by what was pressed last, and a roll of the ball may not be over yet
+static uint32_t used_ms, woke_ms;	// when something was pressed last; when that put the screen on
+
+int ui_off(void)
+{
+	uint8_t v = 0;
+	if (off_at < 0)
+		off_at = hw_kv_get("screen_off", &v, 1) && v < UI_OFF_N ? (int8_t)v : 2;
+	return off_at;
+}
+void ui_set_off(int i)
+{
+	const uint8_t v = (uint8_t)i;
+	if (i < 0 || i >= UI_OFF_N)
+		return;
+	off_at = (int8_t)i;
+	hw_kv_set("screen_off", &v, 1);
+}
+bool ui_out(void) { return out; }
+void ui_hold(void) { used_ms = hw_ms(); }
+void ui_wake(void)
+{
+	used_ms = hw_ms();
+	if (!out)
+		return;
+	out = false;
+	hw_screen_on(true);
+	dirty = true;
+}
+static bool only_wakes(int k)		// it has put the screen on, and that was all
+{
+	const bool was = out;
+	ui_wake();
+	if (was)
+		woke_ms = used_ms;
+	woken = was || (woken && used_ms - woke_ms < ROLL_MS && (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT));
+	return woken;
+}
+
 static void give(int k)			// a key to the screen that is on top, and what it means where that has no use for it
 {
 	screen_t *s = ui_top();
@@ -289,10 +341,14 @@ static void tapped(int x, int y)
 static void fingers(uint32_t now)
 {
 	static struct { bool on, moved, held; int x0, y0, x, y; uint32_t at; } f;
+	static bool spent;			// this one has put the screen on: until it has gone
 	hw_touch_t t;
 	while (hw_touch(&t)) {			// what it did since the last look, one thing after another
 		screen_t *s = ui_top();
 		if (!ui_fingers()) {
+			f.on = false;
+		} else if (spent || only_wakes(K_NONE)) {
+			spent = t.on;
 			f.on = false;
 		} else if (!t.on) {
 			const bool tap = f.on && !f.moved && !f.held;
@@ -328,9 +384,14 @@ void ui_run_once(void)
 {
 	int k;
 	while (ui_top() && (k = hw_key()) != K_NONE)
-		give(k);
+		if (!only_wakes(k))
+			give(k);
 	uint32_t now = hw_ms();
 	fingers(now);
+	if (!out && off_ms[ui_off()] && hw_ms() - used_ms > off_ms[ui_off()]) {
+		out = true;
+		hw_screen_on(false);
+	}
 	if (now - last_tick >= 250) {
 		last_tick = now;
 		screen_t *s = ui_top();
@@ -344,7 +405,7 @@ void ui_run_once(void)
 			dirty = true;
 		}
 	}
-	if (dirty) {
+	if (dirty && !out) {			// (nothing is drawn while nobody can see it)
 		dirty = false;
 		draw_all();
 	}
@@ -430,9 +491,7 @@ static void list_draw(screen_t *s)
 			right -= 11;
 		} else if (verb == UI_TURN_ON || verb == UI_TURN_OFF) {
 			draw_switch(right, ry + 4, verb == UI_TURN_OFF, sel ? th.selfg : verb == UI_TURN_OFF ? th.acc : th.dim, sel ? th.sel : th.bg);
-			right -= 30;
-			if (!strcmp(r.value, "On") || !strcmp(r.value, "Off"))	// (the switch says that)
-				r.value[0] = 0;
+			right -= 30;		// (its value says On or Off beside it: on the row that is picked the two look much the same)
 		}
 		const font_t *vf = &F8;
 		int vw = r.value[0] ? g_textw(vf, r.value) : 0;

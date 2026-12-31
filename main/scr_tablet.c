@@ -2,13 +2,14 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 //
 // A tablet with Tropo Tab on it, or a Pi or a computer with Tropo Pi, on the T-Deck's USB-C socket, with this radio as its own (cable.h,
-// docs/cable.md): what the cable asks of this board, and the page in Settings. The settings belong to the screens' task, so whatever
-// reads or changes them for the cable is run there (deck_on_ui).
+// docs/cable.md); or a tablet by Bluetooth, with no cable in (cable_ble.h): what they ask of this board, and the pages in Settings. The
+// settings belong to the screens' task, so whatever reads or changes them for the cable is run there (deck_on_ui).
 //
 // What a T-Beam has under a name has the same one here. What only this board has goes as groups that say themselves what they are
 // ("own": a heading, and rows that are a switch, a slider or a choice), so the tablet needs no page made for it
 #include "app.h"
 #include "cable.h"
+#include "cable_ble.h"
 #include "deck.h"
 #include "json.h"
 #include "kestrel.h"
@@ -102,6 +103,22 @@ static void w_range(jw_t *w, const char *id, const char *name, int lo, int hi, i
 	jw_put(w, "}");
 }
 
+static void w_choice(jw_t *w, const char *id, const char *name, const char *note, const char *const *names, int n, int v)
+{
+	w_row(w, id, name, note, "choice");
+	w_name(w, "options");
+	jw_put(w, "[");
+	for (int i = 0; i < n; i++) {
+		w_sep(w);
+		jw_put(w, "[%d,", i);
+		jw_text(w, names[i]);
+		jw_put(w, "]");
+	}
+	jw_put(w, "]");
+	w_num(w, "value", v);
+	jw_put(w, "}");
+}
+
 static bool keeps(void) { return D.tablet == TABLET_KEEP; }
 
 static void settings(void *arg)
@@ -184,31 +201,40 @@ static void settings(void *arg)
 	nav_view_t v;
 	navigate_view(&v);
 	w_num(&w, "track_m", v.set.log_m);
+	// Its Bluetooth (cable_ble.h): what a tablet needs to pair with it, the code only while one may
+	ble_view_t bt;
+	cable_ble_view(&bt);
+	w_name(&w, "bt");
+	jw_put(&w, "{");
+	w_bool(&w, "on", bt.on);
+	w_bool(&w, "up", bt.up);
+	w_bool(&w, "crashed", bt.crashed);
+	w_bool(&w, "there", bt.there);
+	w_num(&w, "paired", bt.paired);
+	w_text(&w, "name", bt.name);
+	w_text(&w, "addr", bt.addr);
+	if (bt.code[0])
+		w_text(&w, "code", bt.code);
+	jw_put(&w, "}");
 
 	w_name(&w, "own");
 	jw_put(&w, "[");
 	w_group(&w, "Which T-Deck it is", !D.asked);
-	w_row(&w, "deck", "Radio inside", "Its frequency starts again on that band", "choice");
-	w_name(&w, "options");
-	jw_put(&w, "[");
-	for (int i = 0; i < DECK_N; i++) {
-		w_sep(&w);
-		jw_put(&w, "[%d,", i);
-		jw_text(&w, deck_names[i]);
-		jw_put(&w, "]");
-	}
-	jw_put(&w, "]");
-	w_num(&w, "value", app_deck());
-	jw_put(&w, "}]}");
+	w_choice(&w, "deck", "Radio inside", "Its frequency starts again on that band", deck_names, DECK_N, app_deck());
+	jw_put(&w, "]}");
 	w_group(&w, "Its screen", false);
 	w_range(&w, "brightness", "Brightness", 1, 16, S.brightness);
+	w_choice(&w, "screen_off", "Screen off after", "Any key turns it on again, and so does a new message", ui_off_names, UI_OFF_N, ui_off());
 	w_switch(&w, "night", "Night colors", "Red on black", S.night);
 	w_switch(&w, "kb_light", "Keyboard light", NULL, S.kb_light != 0);
 	jw_put(&w, "]}");
 	w_group(&w, "When a message comes", false);
 	w_switch(&w, "beep", "Beep", NULL, S.beep_msg);
 	w_range(&w, "volume", "Volume of voice memos", 1, VOICE_VOL_MAX, VOICE.volume);
-	w_switch(&w, "keep", "Keep what comes for here", "Up to 40 messages and files, while nothing is on its cable", keeps());
+	w_switch(&w, "keep", "Keep what comes for here", "Up to 40 messages and files, while no tablet is connected", keeps());
+	jw_put(&w, "]}");
+	w_group(&w, "Bluetooth", false);
+	w_switch(&w, "bt_on", "Bluetooth for a tablet", "It connects without the cable, once the two are paired", bt.on);
 	jw_put(&w, "]}]}");
 	*(char **)arg = w_done(&w);
 }
@@ -412,16 +438,24 @@ static void change_own(chg_t *c)
 	if (r_num(c, "brightness", 1, 16, S.brightness, &v)) {
 		S.brightness = (uint8_t)v;
 		hw_backlight(S.brightness);
+		ui_wake();			// (they are for the eye: it is on to show them)
 		c->common = true;
+	}
+	if (r_num(c, "screen_off", 0, UI_OFF_N - 1, ui_off(), &v)) {
+		ui_set_off(v);
+		ui_wake();
+		c->other = true;
 	}
 	if (r_bool(c, "night", S.night, &on)) {
 		S.night = on;
 		gfx_theme(S.night);
+		ui_wake();
 		c->common = true;
 	}
 	if (r_bool(c, "kb_light", S.kb_light != 0, &on)) {
 		S.kb_light = on ? 127 : 0;
 		hw_kb_light(S.kb_light);
+		ui_wake();
 		c->common = true;
 	}
 	if (r_bool(c, "beep", S.beep_msg, &on)) {
@@ -453,6 +487,23 @@ static void change_own(chg_t *c)
 	}
 }
 
+// Its Bluetooth isn't one of the settings that are saved here: it keeps that itself, and turning it on takes a moment
+static void change_bt(chg_t *c)
+{
+	ble_view_t v;
+	const js_t on = js_get(c->j, "bt_on"), pair = js_get(c->j, "bt_pair");
+	cable_ble_view(&v);
+	if (on.n && (*on.p == 't' || *on.p == 'f') && (js_true(on) != v.on || (js_true(on) && v.crashed))) {
+		cable_ble_set(js_true(on));
+		c->other = true;
+	}
+	if (pair.n && (*pair.p == 't' || *pair.p == 'f')) {	// a tablet may pair: the code is in "bt" then
+		if (js_true(pair))
+			cable_ble_set(true);
+		cable_ble_open(js_true(pair));
+	}
+}
+
 static void put(void *arg)
 {
 	put_t *p = arg;
@@ -472,6 +523,7 @@ static void put(void *arg)
 	change_radio(&c);
 	app_unlock();
 	change_own(&c);
+	change_bt(&c);
 	if (c.common)
 		settings_save();
 	if (c.radio) {
@@ -480,7 +532,7 @@ static void put(void *arg)
 	}
 	if (c.common || c.other) {
 		ui_dirty();
-		ui_toast(tablet ? "Set from the tablet" : "Set over USB");
+		ui_toast(tablet || !cable_there_by(CABLE_USB) ? "Set from the tablet" : "Set over USB");
 	}
 	jw_put(&c.no, "]}");
 	p->out = w_done(&c.no);
@@ -540,17 +592,30 @@ bool board_beacon_wx(void) { return kestrel_send_wx(); }
 void board_set_beacon_wx(bool on) { (void)put_one(on ? "{\"beacon_wx\":true}" : "{\"beacon_wx\":false}"); }
 bool board_keeps(void) { return keeps(); }
 
-// ---- Behind the screens, and the page ------------------------------------------------------------------------------------
+// ---- Behind the screens, and the pages -----------------------------------------------------------------------------------
+static screen_t pair;			// the page with the code
+static bool pairing;			// ... has let a tablet pair: that ends with it
+
 void tablet_poll(void)
 {
-	static bool was;
-	const bool on = cable_there();
-	if (on == was)
+	static int was;
+	const int now = (cable_there_by(CABLE_USB) ? 1 : 0) | (cable_there_by(CABLE_BLE) ? 2 : 0), came = now & ~was;
+	if (pairing && !ui_is_open(&pair)) {
+		pairing = false;
+		cable_ble_open(false);
+	}
+	if (pairing) {
+		ble_view_t v;
+		cable_ble_view(&v);
+		if (v.open)
+			ui_hold();	// the code has to be read from the screen
+	}
+	if (now == was)
 		return;
-	was = on;
-	app_wx_sources();		// its Kestrel's readings come down the cable
-	if (on) {
-		ui_toast("Connected over USB");
+	was = now;
+	app_wx_sources();		// its Kestrel's readings come with what it asks
+	if (came) {
+		ui_toast(came & 2 ? "Tablet connected by Bluetooth" : "Connected over USB");
 		if (D.tablet == TABLET_NONE) {		// the first: from now on what comes is kept for it
 			D.tablet = TABLET_KEEP;
 			deck_save();
@@ -563,25 +628,111 @@ void tablet_line(char *b, size_t n)
 {
 	const int k = cable_held();
 	if (cable_there())
-		snprintf(b, n, "%s", tablet ? "a tablet is on it" : "a Pi is on it");
+		snprintf(b, n, "%s", cable_there_by(CABLE_USB) ? "on USB" : "by Bluetooth");
 	else if (k)
 		snprintf(b, n, k == 1 ? "%d waits for it" : "%d wait for it", k);
 	else
-		snprintf(b, n, "nothing on it");
+		snprintf(b, n, "not connected");
 }
 
+// ---- To pair a tablet: the code, for two minutes, and again for a press
+static void pair_draw(screen_t *s)
+{
+	(void)s;
+	ble_view_t v;
+	const int m = LCD_W / 2;
+	int y = UI_BAR + 10;
+	cable_ble_view(&v);
+	if (v.there) {
+		g_text_c(&F12, m, y + 40, "Connected", th.ok);
+		g_text_c(&F8, m, y + 76, "From now on it connects by itself.", th.fg);
+	} else if (!v.on || v.crashed || v.failed) {
+		g_wrap(&F8, 10, y, LCD_W - 20, 5, !v.on ? "Bluetooth is off." : v.crashed ? "Bluetooth is left off: the T-Deck crashed twice in a row with it on." :
+		       "Bluetooth didn't start. Switch the T-Deck off and on, then try again.", th.fg);
+	} else if (!v.up) {
+		g_text_c(&F8, m, y + 50, "Bluetooth is starting", th.dim);
+	} else if (!v.open) {
+		g_text_c(&F8, m, y + 50, "The code has run out", th.fg);
+	} else {
+		y += 16 * g_wrap(&F8, 10, y, LCD_W - 20, 4, "On the tablet: More > Radio by Bluetooth. Tap Search, then type this code:", th.fg);
+		char b[16];
+		snprintf(b, sizeof(b), "%.3s %.3s", v.code, v.code + 3);
+		g_text_c(&F16, m, y + 18, b, th.acc);
+		g_text_c(&F8, m, y + 62, v.name, th.fg);
+		g_printf(&F6, 10, UI_END - 18, th.dim, "%u:%02u left", v.left_s / 60u, v.left_s % 60u);
+	}
+}
+static void pair_begin(void)
+{
+	pairing = true;
+	cable_ble_set(true);
+	cable_ble_open(true);
+	ui_dirty();
+}
+// What OK does on it, or NULL: nothing, while there is a code on it or about to be one
+static const char *pair_ok(void)
+{
+	ble_view_t v;
+	cable_ble_view(&v);
+	return v.there ? "Done" : !v.on ? "Turn on" : v.crashed ? "Try it again" : v.up && !v.open ? "New code" : NULL;
+}
+static bool pair_key(screen_t *s, int k)
+{
+	(void)s;
+	const char *what = pair_ok();
+	if (k != K_OK || !what)
+		return k == K_OK;
+	if (!strcmp(what, "Done"))
+		ui_pop();
+	else
+		pair_begin();
+	return true;
+}
+static int pair_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	a[0] = (ui_act_t){ K_OK, pair_ok(), NULL };
+	return a[0].label ? 1 : 0;
+}
+static void pair_tick(screen_t *s) { (void)s; ui_dirty(); }
+static void pair_open(void)
+{
+	memset(&pair, 0, sizeof(pair));
+	pair.title = "Pair a tablet";
+	pair.draw = pair_draw;
+	pair.key = pair_key;
+	pair.acts = pair_acts;
+	pair.tick = pair_tick;
+	ui_push(&pair);
+	pair_begin();
+}
+
+// ---- How things stand with it
 static list_t tabl;
-enum { TB_NOW, TB_KEEP, TB_WAIT, TB_HOW, TB_N };
+enum { TB_USB, TB_BT, TB_PAIR, TB_FORGET, TB_KEEP, TB_WAIT, TB_HOW, TB_N };
 static int tb_count(void *c) { (void)c; return TB_N; }
 static void tb_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	static const char *const n[TB_N] = { "USB cable", "Keep what comes for it", "Waiting for it", "How it works" };
+	static const char *const n[TB_N] = { "USB cable", "Bluetooth", "Pair a tablet", "Forget the tablets", "Keep what comes for it", "Waiting for it",
+					     "How it works" };
+	ble_view_t v;
+	cable_ble_view(&v);
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	switch (i) {
-	case TB_NOW:
-		snprintf(r->value, sizeof(r->value), "%s", !cable_there() ? "nothing on it" : tablet ? "a tablet is on it" : "a Pi is on it");
+	case TB_USB:
+		snprintf(r->value, sizeof(r->value), "%s", !cable_there_by(CABLE_USB) ? "nothing on it" : tablet ? "a tablet is on it" : "a Pi is on it");
 		r->flags = ROW_DIM;
+		break;
+	case TB_BT:
+		snprintf(r->value, sizeof(r->value), "%s", !v.on ? "Off" : v.there ? "connected" : v.crashed ? "left off: crashed" : v.failed ? "didn't start" :
+			 !v.up ? "starting" : "On");
+		break;
+	case TB_FORGET:
+		if (v.paired)
+			snprintf(r->value, sizeof(r->value), "%u", v.paired);
+		else
+			r->flags = ROW_DIM;
 		break;
 	case TB_KEEP: snprintf(r->value, sizeof(r->value), "%s", keeps() ? "On" : "Off"); break;
 	case TB_WAIT:
@@ -591,25 +742,54 @@ static void tb_row(void *c, int i, row_t *r)
 	default: break;
 	}
 }
+static void forget(void *c)
+{
+	(void)c;
+	cable_ble_forget();
+	ui_toast("Each has to pair again");
+}
 static void tb_act(void *c, int i)
 {
 	(void)c;
-	if (i == TB_KEEP) {
+	ble_view_t v;
+	cable_ble_view(&v);
+	if (i == TB_BT) {
+		const bool on = !v.on || v.crashed;
+		cable_ble_set(on);
+		if (on && !v.paired)
+			ui_toast("On. Now pair the tablet, once");
+	} else if (i == TB_PAIR) {
+		pair_open();
+	} else if (i == TB_FORGET && v.paired) {
+		ui_confirm("Forget every tablet? Each has to pair again to connect by Bluetooth.", "Forget", forget, NULL);
+	} else if (i == TB_KEEP) {
 		D.tablet = keeps() ? TABLET_DONT : TABLET_KEEP;
 		deck_save();
 		ui_toast(keeps() ? "Up to 40 are kept while it's away" : "Nothing is kept while it's away");
 	} else if (i == TB_HOW) {
-		ui_info("Tablet or Pi", "With this T-Deck on its cable, a tablet with Tropo Tab has it as its radio: messages and files, APRS, mail, packet "
-			"radio, the GPS and the track, and these settings. A Pi with Tropo Pi does the same. All of it goes on working here too.\n\n"
-			"Plug a USB cable into the T-Deck's USB-C socket and the other end into the tablet. It has to be a cable for data, not only for "
-			"charging.\n\n"
-			"The T-Deck's battery charges from the tablet, and nothing here can stop that. To spare the tablet, charge the T-Deck "
-			"first.\n\n"
+		ui_info("Tablet or Pi", "A tablet with Tropo Tab can have this T-Deck as its radio, on a cable or by Bluetooth: messages and files, APRS, mail, packet "
+			"radio, the GPS and the track, and these settings. A Pi with Tropo Pi can too, on a cable. All of it goes on working here as well.\n\n"
+			"By Bluetooth: Pair a tablet shows a code. Type it on the tablet, under More > Radio by Bluetooth. That is done once: from then on it "
+			"connects by itself when it is near, up to about ten metres.\n\n"
+			"On a cable: from the T-Deck's USB-C socket to the tablet. It has to be a cable for data, not only for charging. The T-Deck's battery "
+			"charges from the tablet then, and nothing here can stop that. To spare the tablet, charge the T-Deck first.\n\n"
 			"What comes for it while it is away waits here, up to 40 messages and files, until it is back or the T-Deck is switched off.");
 	}
 }
 static void tb_tick(screen_t *s) { (void)s; ui_dirty(); }
-static const char *tb_verb(void *c, int i) { (void)c; return i == TB_KEEP ? keeps() ? UI_TURN_OFF : UI_TURN_ON : i == TB_HOW ? UI_OPEN : NULL; }
+static const char *tb_verb(void *c, int i)
+{
+	(void)c;
+	ble_view_t v;
+	cable_ble_view(&v);
+	switch (i) {
+	case TB_BT: return v.on && !v.crashed ? UI_TURN_OFF : UI_TURN_ON;
+	case TB_FORGET: return v.paired ? "Forget" : NULL;
+	case TB_KEEP: return keeps() ? UI_TURN_OFF : UI_TURN_ON;
+	case TB_PAIR: case TB_HOW: return UI_OPEN;
+	default: return NULL;
+	}
+}
 void scr_tablet_open(void)
 {
 	list_init(&tabl, "Tablet or Pi", tb_count, tb_row, tb_act, NULL);

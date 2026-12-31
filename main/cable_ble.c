@@ -7,8 +7,10 @@
 // with a code that only somebody at this radio can read), and all of it is encrypted.
 //
 // Its events come on NimBLE's own task. An answer can take a while, so what a tablet writes is passed on to a task of this
-// file's, which also hangs up on who connects and isn't let in, and has it heard often at first and seldom later.
+// file's, which also hangs up on who connects and isn't let in, and has it heard often at first and seldom later. That task and its buffer
+// are there from the first time that it is turned on: on a T-Deck the stack may be up for a Kestrel alone (bt.h).
 #include "cable_ble.h"
+#include "bt.h"
 #include "cable.h"
 #include "hw.h"
 #include <stdio.h>
@@ -20,8 +22,6 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_system.h"
-#include "nimble/nimble_port.h"
-#include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
 #include "host/ble_store.h"
 #include "host/util/util.h"
@@ -38,14 +38,27 @@ static const char *TAG = "ble";
 #define OFTEN BLE_GAP_ADV_ITVL_MS(100)
 #define SELDOM BLE_GAP_ADV_ITVL_MS(700)	// ... and then as often as this: it is found in some seconds, and hardly takes power
 #define PIECE 495u		// two of the air's longest packets; the most that one value may have is 512
-#define IN_MAX 4096u		// (a request is 1 KB at most, and the tablet waits for its answer)
+// (A request is 1 KB at most, and the tablet waits for its answer. A T-Deck has other uses for the memory inside the chip, and its settings
+// are read and changed by the screens' task: as in cable_usb.c)
+#if KD_TBEAM1W
+#define IN_MAX 4096u
+#define TASK_STACK 8192
+#else
+#define IN_MAX 2048u
+#define TASK_STACK 6144
+#endif
 
 // 383d0001-7ca6-4489-9efd-34e225a795d0: the service; ...0002 is written by the tablet, ...0003 notified to it
 #define UUID(n) BLE_UUID128_INIT(0xd0, 0x95, 0xa7, 0x25, 0xe2, 0x34, 0xfd, 0x9e, 0x89, 0x44, 0xa6, 0x7c, n, 0x00, 0x3d, 0x38)
 static const ble_uuid128_t u_svc = UUID(1), u_in = UUID(2), u_out = UUID(3);
 
-static volatile uint8_t want_on = 1;	// (kept as "bt")
-static bool up, synced;
+#if KD_TBEAM1W
+#define CALLED "T-Beam"
+#else
+#define CALLED "T-Deck"
+#endif
+static volatile uint8_t want_on = KD_TBEAM1W;	// (kept as "bt")
+static bool up, synced, failed;
 static volatile bool open_, often, went;
 static volatile uint32_t open_ms, often_ms, since_ms, code;
 static volatile uint16_t conn = NONE, mtu = 23;
@@ -84,7 +97,7 @@ static int on_access(uint16_t c, uint16_t attr, struct ble_gatt_access_ctxt *x, 
 	(void)arg;
 	if (x->op != BLE_GATT_ACCESS_OP_WRITE_CHR || c != conn)
 		return BLE_ATT_ERR_UNLIKELY;
-	if (OS_MBUF_PKTLEN(x->om) > xStreamBufferSpacesAvailable(in))
+	if (!in || OS_MBUF_PKTLEN(x->om) > xStreamBufferSpacesAvailable(in))
 		return BLE_ATT_ERR_INSUFFICIENT_RES;	// (half of a request would be worse than none: it asks again)
 	for (const struct os_mbuf *m = x->om; m; m = SLIST_NEXT(m, om_next))
 		xStreamBufferSend(in, m->om_data, m->om_len, 0);
@@ -143,7 +156,7 @@ static int on_gap(struct ble_gap_event *ev, void *arg);
 
 static void advertise(void)
 {
-	if (!synced || !want_on || conn != NONE || ble_gap_adv_active())
+	if (!up || !synced || !want_on || conn != NONE || ble_gap_adv_active())
 		return;
 	struct ble_hs_adv_fields f, r;
 	struct ble_gap_adv_params p;
@@ -262,13 +275,14 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
 }
 
 // ---- The tasks ----------------------------------------------------------------------------------------------------------
-static void on_sync(void)
+static void on_sync(uint8_t type)
 {
 	uint8_t a[6];
-	if (ble_hs_util_ensure_addr(0) || ble_hs_id_infer_auto(0, &own_type) || ble_hs_id_copy_addr(BLE_ADDR_PUBLIC, a, NULL)) {
-		ESP_LOGE(TAG, "it has no address");
+	if (ble_hs_id_copy_addr(BLE_ADDR_PUBLIC, a, NULL)) {
+		ESP_LOGE(TAG, "it has no address of its own");
 		return;
 	}
+	own_type = type;
 	snprintf(addr, sizeof(addr), "%02X:%02X:%02X:%02X:%02X:%02X", a[5], a[4], a[3], a[2], a[1], a[0]);
 	synced = true;
 	often = true;
@@ -277,20 +291,12 @@ static void on_sync(void)
 	ESP_LOGI(TAG, "%s, %s", name, addr);
 }
 
-static void on_reset(int reason)
+static void on_reset(void)
 {
 	synced = false;
 	conn = NONE;
 	let_in = hears = false;
 	went = true;
-	ESP_LOGW(TAG, "reset: %d", reason);
-}
-
-static void host_task(void *arg)
-{
-	(void)arg;
-	nimble_port_run();
-	nimble_port_freertos_deinit();
 }
 
 static void ble_task(void *arg)
@@ -328,26 +334,11 @@ static void ble_task(void *arg)
 	}
 }
 
-static bool stack(void)
+// Before the stack runs: the service, and how one pairs with it
+static bool before(void)
 {
-	if (up)
-		return true;
-#if CONFIG_KD_EMULATOR
-	return false;		// (it has no radio for it, and the chip's code would wait for one for ever)
-#endif
-	ran = RUNS;
-	left_off = false;
-	up_ms = hw_ms();
 	const uint64_t id = hw_chip_id();
-	snprintf(name, sizeof(name), "Tropo T-Beam %02X%02X", (unsigned)(id >> 8 & 0xFF), (unsigned)(id & 0xFF));
-	in = xStreamBufferCreate(IN_MAX, 1);
-	const esp_err_t e = in ? nimble_port_init() : ESP_ERR_NO_MEM;
-	if (e != ESP_OK) {
-		ESP_LOGE(TAG, "Bluetooth didn't start: %d", e);
-		return false;
-	}
-	ble_hs_cfg.reset_cb = on_reset;
-	ble_hs_cfg.sync_cb = on_sync;
+	snprintf(name, sizeof(name), "Tropo " CALLED " %02X%02X", (unsigned)(id >> 8 & 0xFF), (unsigned)(id & 0xFF));
 	ble_hs_cfg.store_status_cb = ble_store_util_status_rr;	// (the oldest one makes room)
 	ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_DISP_ONLY;
 	ble_hs_cfg.sm_bonding = 1;
@@ -365,28 +356,47 @@ static bool stack(void)
 		rc = ble_svc_gap_device_name_set(name);
 	if (!rc)
 		rc = ble_att_set_preferred_mtu(PIECE + 3u + 19u);	// 517, what a tablet asks for
+	ble_store_config_init();
 	if (rc)
 		ESP_LOGE(TAG, "its service: %d", rc);
-	ble_store_config_init();
-	new_code();
-	cable_init(CABLE_BLE, ble_write);
-	up = true;
-	nimble_port_freertos_init(host_task);
-	xTaskCreatePinnedToCore(ble_task, "ble", 8192, NULL, 5, NULL, 0);
-	return true;
+	return rc == 0;
+}
+const bt_use_t cable_ble_use = { before, on_sync, on_reset };
+
+static bool begin(void)			// it is wanted, for the first time or once more
+{
+	if (up)
+		return true;
+#if CONFIG_KD_EMULATOR
+	return false;
+#endif
+	ran = RUNS;
+	left_off = false;
+	up_ms = hw_ms();
+	if (!in)
+		in = xStreamBufferCreate(IN_MAX, 1);
+	if (in && cable_turns() && bt_start()) {
+		new_code();
+		cable_init(CABLE_BLE, ble_write);
+		up = xTaskCreatePinnedToCore(ble_task, "ble", TASK_STACK, NULL, 5, NULL, 0) == pdPASS;
+	}
+	failed = !up;
+	if (failed)
+		ESP_LOGE(TAG, "Bluetooth didn't start");
+	return up;
 }
 
 // ---- What the radio's own page and its settings do -------------------------------------------------------------------------
 void cable_ble_start(void)
 {
-	uint8_t on = 1;
+	uint8_t on = KD_TBEAM1W;
 	(void)hw_kv_get("bt", &on, sizeof(on));
 	want_on = on;
 	left_off = crashed_twice();
 	if (left_off)
 		ESP_LOGW(TAG, "left off: two crashes with it on");
 	else if (on)
-		stack();
+		(void)begin();
 }
 
 void cable_ble_set(bool on)
@@ -397,7 +407,7 @@ void cable_ble_set(bool on)
 		(void)hw_kv_set("bt", &v, sizeof(v));
 	}
 	if (on) {
-		if (stack())
+		if (begin())
 			be_found();
 		return;
 	}
@@ -437,12 +447,16 @@ void cable_ble_view(ble_view_t *v)
 	v->on = want_on;
 	v->up = up && synced;
 	v->crashed = left_off;
+	v->failed = failed;
 	v->there = conn != NONE && let_in;
 	v->open = open_;
 	snprintf(v->name, sizeof(v->name), "%s", name);
 	snprintf(v->addr, sizeof(v->addr), "%s", addr);
-	if (v->open)
+	if (v->open) {
+		const uint32_t gone = hw_ms() - open_ms;
 		snprintf(v->code, sizeof(v->code), "%06lu", (unsigned long)code);
+		v->left_s = gone < OPEN_MS ? (uint8_t)((OPEN_MS - gone + 999u) / 1000u) : 0;
+	}
 	if (v->up) {
 		ble_addr_t p[BLE_TABLETS];
 		int n = 0;

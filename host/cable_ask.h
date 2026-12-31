@@ -52,6 +52,7 @@ static size_t frame(uint8_t *b, uint8_t cmd, uint8_t seq, const void *p, size_t 
 // A request and its answer: its bytes after the status, *n of them. The status is returned (-1: no answer, or a broken one)
 static uint8_t seq;
 static const uint8_t *ans;
+static int by = CABLE_USB;		// which way it is asked
 static __attribute__((unused)) int ask(uint8_t cmd, const void *p, size_t n, size_t *len)
 {
 	static uint8_t b[1200];
@@ -60,7 +61,7 @@ static __attribute__((unused)) int ask(uint8_t cmd, const void *p, size_t n, siz
 	size_t k = frame(b, cmd, ++seq, p, n);
 	// in pieces, as USB hands them over
 	for (size_t at = 0; at < k; at += 64)
-		cable_feed(CABLE_USB, b + at, k - at < 64 ? k - at : 64);
+		cable_feed(by, b + at, k - at < 64 ? k - at : 64);
 	if (frames != 1 || ngot < 9 || got[0] != 0xA5 || got[1] != 0x5A || got[2] != (cmd | 0x80) || got[3] != seq)
 		return -1;
 	size_t m = (size_t)(got[4] | got[5] << 8);

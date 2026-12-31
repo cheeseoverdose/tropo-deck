@@ -646,6 +646,18 @@ static void test_chat(void)
 	chat_card(CHAT_KEEP);
 	run(300);
 	CHECK(chat_photo_here(0x4444));
+	// ---- with the screen out a new one is new wherever it was left: that puts the screen on, and there it is seen
+	CHECK(on("Tropo Chat") && !chat_unread());
+	ui_set_off(2);
+	run(61000);
+	CHECK(ui_out());
+	beeps = sim_beeps;
+	co_post(CHAT_TABLET, 0x8888, 0, 0, "Kiri", "Anybody up?", NULL, 0, 0, 0);
+	run(500);
+	CHECK(!ui_out() && sim_beeps == beeps + 1 && !chat_unread() && chat_count() == k);
+	ui_set_off(UI_OFF_N - 1);
+	co_post(CHAT_TABLET, 0x8888, CHAT_GONE, 0, "Kiri", "", NULL, 0, 0, 0);
+	run(500);
 	// ---- the network goes, and what is on the board stays; what is written now goes out later
 	net_set(false);
 	run(500);
@@ -741,6 +753,7 @@ int main(int argc, char **argv)
 	net_boot();
 	ui_init();
 	screens_start();
+	ui_set_off(UI_OFF_N - 1);		// (the screen stays on, but for what tries it out)
 	if (argc > 3 && !strcmp(argv[1], "--shake")) {
 		seed = (uint32_t)atoi(argv[2]);
 		shake(atoi(argv[3]));

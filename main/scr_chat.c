@@ -723,7 +723,12 @@ void scr_chat_poll(void)
 		pics_let_go();
 		held = 0;
 	}
-	if (chatting_poll(ui_top() == &board, &p)) {
+	static bool dark;
+	if (dark && !ui_out() && ui_top() == &board)
+		chat_read();			// what came to the board while the screen was out is seen now
+	dark = ui_out();
+	if (chatting_poll(ui_top() == &board && !dark, &p)) {
+		ui_wake();
 		char who[2 * CHAT_NAME + 2], text[40];
 		chat_by(who, sizeof(who), &p);
 		chat_brief(text, sizeof(text), &p);

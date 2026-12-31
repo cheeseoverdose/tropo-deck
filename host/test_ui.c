@@ -21,7 +21,7 @@
 
 extern uint32_t sim_ms;
 extern const char *sim_sd, *sim_flash;
-extern bool sim_touch_there;
+extern bool sim_touch_there, sim_screen_off, sim_cw_key;
 void sim_key(int k);
 void sim_gps(const char *line);
 void sim_finger(bool on, int x, int y);
@@ -830,6 +830,8 @@ static int shake(unsigned seed, int steps)
 		const int x = rand() % (LCD_W + 20) - 10, y = rand() % (LCD_H + 20) - 10;
 		if (rand() % 60 == 0)
 			go(rand() % PAGES, -1);
+		if (rand() % 400 == 0)
+			run(61000);			// the screen goes out: the next key only puts it on
 		switch (rand() % 9) {
 		case 0: tap(x, y); break;
 		case 1: hold(x, y); break;
@@ -842,7 +844,8 @@ static int shake(unsigned seed, int steps)
 		if (rand() % 200 == 0)
 			sim_touch_there = !sim_touch_there;
 		const int was = fails;
-		bar_ok(ui_top()->title ? ui_top()->title : "?");
+		if (!ui_out())
+			bar_ok(ui_top()->title ? ui_top()->title : "?");
 		if (ui_top()->draw == list_draw) {
 			const list_t *l = (const list_t *)ui_top();
 			const int n = l->count(l->ctx);
@@ -856,6 +859,148 @@ static int shake(unsigned seed, int steps)
 	}
 	printf("shake %u: %d keys and fingers, nothing wrong\n", seed, steps);
 	return 0;
+}
+
+// The screen goes out once nothing has been pressed for a minute, and what is pressed then only puts it on again
+static uint32_t drawn_sum(void)
+{
+	uint32_t h = 2166136261u;
+	for (int i = 0; i < LCD_W * LCD_H; i++)
+		h = (h ^ hw_fb()[i]) * 16777619u;
+	return h;
+}
+static void put_out(void)
+{
+	ui_set_off(2);
+	press('q');			// (nothing's key on Home)
+	run(61000);
+	CHECK(ui_out() && sim_screen_off);
+}
+static void test_out(void)
+{
+	sim_touch_there = true;
+	ui_home();
+	run(3000);
+	// in the settings: beside the brightness, and there at once
+	press('s');
+	const int at = row_named("Screen off after");
+	CHECK(at > 0 && !strcmp(row_at(at).value, "Never") && !strcmp(row_at(at - 1).label, "Brightness"));
+	while (ui_top()->sel != at)
+		press(K_DOWN);
+	press(K_OK);
+	CHECK(on("Screen off after") && ui_top()->sel == 5);
+	shot("off");
+	for (int i = 0; i < 4; i++)
+		press(K_UP);
+	press(K_OK);
+	CHECK(on("Settings") && ui_off() == 1 && !strcmp(row_at(at).value, "30 s"));
+	run(29000);
+	CHECK(!ui_out() && !sim_screen_off);
+	run(2000);
+	CHECK(ui_out() && sim_screen_off);
+	// nothing is drawn while it is out, though the clock goes on; a key only puts it on: the page is as it was
+	const uint32_t was = drawn_sum();
+	const int sel = ui_top()->sel;
+	run(130000);
+	CHECK(ui_out() && drawn_sum() == was);
+	press(K_BKSP);
+	CHECK(!ui_out() && !sim_screen_off && on("Settings") && ui_top()->sel == sel && drawn_sum() != was);
+	press(K_BKSP);
+	CHECK(on("Tropo Deck"));
+	// a minute, as it comes; something pressed starts it again
+	ui_set_off(2);
+	run(50000);
+	press('q');
+	run(50000);
+	CHECK(!ui_out());
+	run(11000);
+	CHECK(ui_out());
+	// the ball: a roll of it puts the screen on, all of that roll and no more; the press as well
+	const int home = ui_top()->sel;
+	for (int i = 0; i < 4; i++)
+		sim_key(K_RIGHT);
+	run(50);
+	CHECK(!ui_out() && ui_top()->sel == home);
+	press(K_RIGHT);
+	CHECK(ui_top()->sel == home);
+	run(500);
+	press(K_RIGHT);
+	CHECK(ui_top()->sel != home);
+	press(K_LEFT);
+	put_out();
+	press(K_OK);
+	CHECK(!ui_out() && on("Tropo Deck"));
+	put_out();
+	press(K_MENU);			// (held)
+	CHECK(!ui_out() && on("Tropo Deck"));
+	put_out();
+	press('m');			// and typed words: the first letter
+	CHECK(!ui_out() && on("Tropo Deck"));
+	press('m');
+	CHECK(on("Map"));
+	ui_home();
+	// a finger, until it is let go
+	put_out();
+	tap(LCD_W / 8 + LCD_W / 4 * 3, home_y0() + 12);
+	CHECK(!ui_out() && on("Tropo Deck"));
+	tap(LCD_W / 8 + LCD_W / 4 * 3, home_y0() + 12);
+	CHECK(on("Messages"));
+	ui_home();
+	put_out();
+	hold(LCD_W / 8, home_y0() + 12);
+	CHECK(!ui_out() && on("Tropo Deck"));
+	put_out();
+	ui_set_fingers(false);		// with the touch screen turned off it is no input
+	tap(100, 100);
+	CHECK(ui_out());
+	press('q');
+	run(50000);
+	tap(100, 100);
+	run(11000);
+	CHECK(ui_out());
+	ui_set_fingers(true);
+	// the ball held with the screen out starts no recording, and keys no Morse
+	press('q');
+	press('v');
+	CHECK(on("Voice"));
+	put_out();
+	sim_cw_key = true;
+	run(3000);
+	CHECK(!voice_busy() && !hw_cw_key());
+	sim_cw_key = false;
+	ui_home();
+	press('q');
+	// a new message puts it on, and says who it is from. Ones that were there already don't
+	put_out();
+	scr_messages_poll();
+	run(1000);
+	CHECK(ui_out());
+	aprs_on_deliver("ZL2XYZ-7", "ZL0TST-7", TL_PT_TEXT, (const uint8_t *)"On my way", 9, TL_L_FSK15K, -80);
+	scr_messages_poll();
+	run(50);
+	CHECK(!ui_out() && !strcmp(toast, "Message from ZL2XYZ-7"));
+	shot("off_message");
+	scr_messages_poll();
+	run(61000);
+	scr_messages_poll();
+	CHECK(ui_out());
+	// kept over a restart; and what isn't one of them is a minute
+	const uint8_t odd = 77;
+	ui_set_off(4);
+	off_at = -1;
+	CHECK(ui_off() == 4);
+	hw_kv_set("screen_off", &odd, 1);
+	off_at = -1;
+	CHECK(ui_off() == 2);
+	ui_set_off(-1);
+	ui_set_off(UI_OFF_N);
+	CHECK(ui_off() == 2);
+	// never
+	press('q');
+	ui_set_off(UI_OFF_N - 1);
+	run(3600000);
+	CHECK(!ui_out());
+	ui_home();
 }
 
 int main(int argc, char **argv)
@@ -874,6 +1019,8 @@ int main(int argc, char **argv)
 		return shake((unsigned)atoi(argv[2]), atoi(argv[3]));
 	if (argc > 1)
 		pics = argv[1];
+	CHECK(ui_off() == 2 && !strcmp(ui_off_names[ui_off()], "1 min"));	// (as it comes)
+	ui_set_off(UI_OFF_N - 1);		// never: until its own test
 	test_first();
 	furnish();
 	test_home();
@@ -881,6 +1028,7 @@ int main(int argc, char **argv)
 	test_menu();
 	test_editors();
 	test_fingers();
+	test_out();
 	test_bar();
 	tl_link_free(&LINK);
 	printf("controls: %d checks, %d failed\n", checks, fails);

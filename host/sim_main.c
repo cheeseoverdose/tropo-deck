@@ -379,6 +379,7 @@ int main(void)
 	radio_start();
 	ui_init();
 	screens_start();
+	ui_set_off(UI_OFF_N - 1);		// (its clock runs ahead between two pictures)
 
 	// a walk: about 15 m a second north-east, after a minute of standing still for the lock
 	double lat = -39.2000, lon = 175.5600;

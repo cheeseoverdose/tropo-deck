@@ -80,7 +80,7 @@ CHATSRC = ../main/chat.c ../main/chatnet.c ../main/chatting.c ../main/letters.c 
 APPSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/scr_map.c \
 	../main/scr_main.c ../main/scr_extra.c ../main/scr_chat.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c \
-	../main/pics.c ../main/picture.c ../main/jpgdec.c ../main/jpgenc.c ../main/cable.c ../main/scr_tablet.c ../main/json.c deck_host.c $(CHATSRC)
+	../main/pics.c ../main/picture.c ../main/jpgdec.c ../main/jpgenc.c ../main/cable.c ../main/scr_tablet.c ../main/json.c deck_host.c ble_host.c $(CHATSRC)
 TNBSRC = $(wildcard $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
 SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include -I../components/tjpgd -I$(C2)/include
 
