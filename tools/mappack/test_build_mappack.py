@@ -7,6 +7,7 @@ won't take a write, damaged files, stops and restarts. No real LINZ server is as
 
     python3 tools/mappack/test_build_mappack.py        (needs requests and Pillow, as the builder does)
 """
+import calendar
 import contextlib
 import errno
 import http.server
@@ -91,15 +92,20 @@ class Linz:
             self.down_until = 0.0
             self.rules = rules
 
-    def tile(self, kind, z, x, y):
+    def tile(self, kind, z, x, y, layer=None):
+        west = x / 2.0 ** z * 360.0 - 180.0  # the tile's west edge
+        sea = west >= self.rules.get("sea_east_of", 999) or (
+            layer == bm.LAYER_TOPO250 and west >= self.rules.get("sea250_east_of", 999))
         with self.lock:
-            if (kind, z, x, y) in self.made:
-                return self.made[(kind, z, x, y)]
+            if (kind, z, x, y, sea) in self.made:
+                return self.made[(kind, z, x, y, sea)]
         b = io.BytesIO()
         if kind == "topo":
             img = side.synthetic_tile(z, x, y)
             if img is None:  # as LINZ does: a see-through tile where there's no map
                 img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+            elif sea:  # open sea on the map (sea250_east_of: on Topo250 only): one flat colour
+                img = Image.new("RGB", (256, 256), (206, 228, 242))
             img.save(b, "PNG")
         else:
             img = side.synthetic_photo(z, x, y)
@@ -107,7 +113,7 @@ class Linz:
                 img.save(b, "WEBP", lossless=True)
         body = b.getvalue() or None
         with self.lock:
-            self.made[(kind, z, x, y)] = body
+            self.made[(kind, z, x, y, sea)] = body
         return body
 
     @staticmethod
@@ -124,9 +130,10 @@ class Linz:
     def answer(self, h):
         path, _, query = h.path.partition("?")
         p = path.strip("/").split("/")
+        layer = None
         try:
             if p[0] == "lds":
-                kind, host, key = "topo", p[1], p[2]
+                kind, host, key, layer = "topo", p[1], p[2], int(p[3])
                 z, x, y = int(p[4]), int(p[5]), int(p[6].split(".")[0])
             else:
                 kind, host, key = "aerial", None, query.split("api=")[1]
@@ -158,13 +165,15 @@ class Linz:
             return self.send(h, 429, headers={"Retry-After": "1"})
         if t in r.get("broken", ()):
             return self.send(h, 500)
+        if t in r.get("forbidden", ()):
+            return self.send(h, 403)
         if n <= r.get("fail_times", {}).get(t, 0):
             return self.send(h, 503)
         if t in r.get("glitch_404", ()) and n == 1:
             return self.send(h, 404)
         if t in r.get("empty_200", ()) and n == 1:
             return self.send(h, 200)
-        body = self.tile(kind, z, x, y)
+        body = self.tile(kind, z, x, y, layer)
         if body is None:
             return self.send(h, 204)
         if t in r.get("junk_once", ()) and n == 1:  # half a picture, sent as if it were all of it
@@ -267,7 +276,10 @@ def reference(tmp, bbox, *more, zooms=(10, 13)):
 def cache_is_whole(tmp, name):
     """Every kept tile is a whole picture (or the empty "nothing there"), and nothing half-written lies about"""
     ok = True
-    for d, _, names in os.walk(os.path.join(tmp, name + "-kept")):
+    kept = os.path.join(tmp, name + "-kept")
+    for d, _, names in os.walk(kept):
+        if d == kept:  # beside the tiles: the month's count of requests
+            continue
         for n in names:
             with open(os.path.join(d, n), "rb") as f:
                 data = f.read()
@@ -292,7 +304,8 @@ def test_plain(tmp):
         empty = sorted(k for k in hits if aerial and side.synthetic_photo(*k) is None)
         check(hits and max(hits.values()) <= 2 and twice == empty and bool(empty) == bool(aerial),
               "every tile was asked for once, and \"nothing there\" twice before it's believed: %d" % len(twice))
-        check(os.path.exists(os.path.join(a[1], "maps", "aerial" if aerial else "topo", "info.txt")), "info.txt")
+        made = sorted(os.listdir(os.path.join(a[1], "maps", "aerial" if aerial else "topo")))
+        check(made == ["10", "11", "12", "13", "info.txt"], "the zooms are under their names, with info.txt: %s" % made)
         check(cache_is_whole(tmp, "plain" + "".join(aerial)), "the kept tiles are whole")
         before = stamps(a[1])
         for extra in ((), ("--verify",)):
@@ -525,7 +538,7 @@ def test_card(tmp):
             raise OSError(state["err"], os.strerror(state["err"]), str(path))
         return real(path, mode, *more, **kw)
 
-    z13 = os.sep + "13" + os.sep
+    z13 = os.sep + "13"  # the zoom's folder, 13.part while it's being made
     ref = reference(tmp, TWO, zooms=(10, 14))
     bm.open = flaky
     try:
@@ -658,17 +671,459 @@ def test_more_map(tmp):
 
 
 def test_max_fetch(tmp):
-    """--max-fetch stops the run; the next one carries on without asking again for what it has"""
+    """--max-fetch stops the run; for the aerial photos it's the month's count, over every run; a later run carries
+    on without asking again for what it has"""
     LINZ.reset()
     a = args_for(tmp, "max", LAND, "--aerial")
     code, out = run(*a, "--max-fetch", 15)
+    first = LINZ.total
     check(code == 2 and "--max-fetch" in out and "next month" in out, "it stops at the limit: %s" % out[-200:])
-    check(LINZ.total <= 15 + 8, "having asked about that many times (%d)" % LINZ.total)
+    check(first <= 15 + 8, "having asked about that many times (%d)" % first)
+    code, out = run(*a, "--max-fetch", 15)
+    check(code == 2 and LINZ.total == first and "this month" in out,
+          "a second run in the same month asks for nothing more (%d)" % (LINZ.total - first))
     code, out = run(*a)
     hits = tiles_asked()
     pop_probes(hits)
-    check(code == 0 and all(n == 1 for n in hits.values()), "the next run asks for no tile twice")
+    check(code == 0 and max(hits.values()) <= 2, "with room in the month, the next run asks for no tile again")
     check(same_map(os.path.join(a[1], "maps"), reference(tmp, LAND, "--aerial")), "and finishes the map")
+    with open(os.path.join(a[3], "basemaps-asked.txt")) as f:
+        month, n = f.read().split()
+    check(month == bm.Month.now() and int(n) == LINZ.total,
+          "the month's count is kept: %s of %d" % (n, LINZ.total))
+    b = args_for(tmp, "max2", LAND)
+    LINZ.reset()
+    code, out = run(*b, "--max-fetch", 10)
+    code2, out2 = run(*b)
+    check(code == 2 and "--max-fetch" in out and code2 == 0, "for the topo maps the limit is for the one run")
+
+
+def test_month(tmp):
+    """The month's count starts from the tiles already kept this month, and from nothing in a new month"""
+    kept = os.path.join(tmp, "m")
+    tiles = os.path.join(kept, "aerial-webp", "10", "1")
+    os.makedirs(tiles)
+    long_ago = time.time() - 40 * 86400
+    for i in range(7):
+        path = os.path.join(tiles, "%d.webp" % i)
+        with open(path, "wb") as f:
+            f.write(b"x")
+        if i < 3:
+            os.utime(path, (long_ago, long_ago))
+    m = bm.Month(kept, "webp")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        n = m.total(5)
+        bm._lines.join()
+    check(n == 4 + 5 and "4 aerial tiles" in out.getvalue(),
+          "with no count yet, the tiles kept this month are counted (older ones aren't), and it says so")
+    m.save(5)
+    check(bm.Month(kept, "webp").total(0) == 9, "and the count is there for the next run")
+    with open(m.path, "w") as f:
+        f.write("1999-01 123456\n")
+    check(bm.Month(kept, "webp").total(2) == 2, "a count from another month starts again")
+    # The month turns when it has by both clocks, this computer's and UTC's: an hour into the 1st in New Zealand
+    # it's still the old month in UTC, and the old month's count goes on
+    if not hasattr(time, "tzset"):  # Windows
+        return
+    real = time.time, time.gmtime, time.localtime, time.strftime
+    zone = os.environ.get("TZ")
+    clock = [calendar.timegm((2027, 1, 1, 0, 0, 0)) - 12 * 3600]  # 1 January, 01:00 in Auckland (UTC+13)
+    try:
+        os.environ["TZ"] = "Pacific/Auckland"
+        time.tzset()
+        time.time = lambda: clock[0]
+        time.gmtime = lambda *a: real[1](*(a or (clock[0],)))
+        time.localtime = lambda *a: real[2](*(a or (clock[0],)))
+        time.strftime = lambda f, *a: real[3](f, *(a or (real[2](clock[0]),)))
+        check(time.strftime("%Y-%m") == "2027-01" and bm.Month.now() == "2026-12",
+              "early on the 1st in New Zealand the count is still December's: %s" % bm.Month.now())
+        clock[0] += 13 * 3600
+        check(bm.Month.now() == "2027-01", "and January's once it's January in UTC too")
+    finally:
+        time.time, time.gmtime, time.localtime, time.strftime = real
+        if zone is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = zone
+        time.tzset()
+
+
+def test_sea(tmp):
+    """The aerial photos keep to where the finished topo map has something. LINZ's imagery covers the sea around the
+    islands too, most of the tiles inside their outlines; on the topo map open sea is one flat colour, which the
+    topo pack leaves out."""
+    line = 175.58  # east of this the topo map is open sea; the photos are there all the same
+    out, kept = os.path.join(tmp, "sea"), os.path.join(tmp, "sea-kept")
+    common = ("--out", out, "--cache", kept, "--min-zoom", 10, "--max-zoom", 14, "--bbox", LAND, "--rate", 400)
+    LINZ.reset(sea_east_of=line)
+    code, text = run(*common)
+    check(code == 0, "the topo map: %s" % text[-200:])
+    topo = bm.pack_tiles(os.path.join(out, "maps", "topo"), 13)
+    land13 = topo[13]
+    check(land13 and all(x / 8192.0 * 360 - 180 < line for x, y in land13), "has no tiles in the open sea")
+    LINZ.reset(sea_east_of=line)
+    code, text = run(*common, "--aerial")
+    got = tiles_asked()
+    pop_probes(got)
+    check(code == 0 and "open sea is left out" in text, "the photo run says what it keeps to: %s" % text[:400])
+    check(all({(x, y) for z, x, y in got if z == zz} == topo[zz] for zz in (10, 11, 12, 13)),
+          "up to zoom 13 the photos asked for are the topo map's tiles")
+    at14 = [(x, y) for z, x, y in got if z == 14]
+    check(at14 and all((x >> 1, y >> 1) in land13 for x, y in at14), "and after that, only what's under them")
+    photos = bm.pack_tiles(os.path.join(out, "maps", "aerial"), 14)
+    check(photos[13] == land13 and len(photos[14]) == len(at14), "and those are the photos on the card")
+    LINZ.reset(sea_east_of=line)
+    code, text = run(*common, "--aerial", "--with-sea")
+    more = tiles_asked()
+    pop_probes(more)
+    check(code == 0 and more and not any(k in got for k in more)
+          and all(x / 2.0 ** z * 360 - 180 >= line or z > 13 for z, x, y in more),
+          "--with-sea fetches the rest, the sea (%d more)" % len(more))
+    LINZ.reset()
+    code, text = run("--out", os.path.join(tmp, "nomap"), "--cache", kept, "--aerial", "--rate", 400)
+    check(code == 1 and "no finished topo map" in text and "Nor are the topo maps on this computer" in text
+          and "Build the topo maps first" in text
+          and LINZ.total == 0, "a whole-island run with no topo map to keep to doesn't start: %s" % text[-300:])
+
+
+def test_card_with_photos_alone(tmp):
+    """A card with no topo map (Tropo Tab's own has only the photos): where the land is, the topo tiles that are kept
+    on this computer say, and the photos are the very ones that the T-Deck's card gets, with none of them asked for
+    twice. A topo map that was never finished here says nothing; one by an earlier builder says a little less."""
+    line = 175.58  # east of this the topo map is open sea; the photos are there all the same
+    deck, tab, kept = (os.path.join(tmp, n) for n in ("alone-deck", "alone-tab", "alone-kept"))
+    common = ("--cache", kept, "--min-zoom", 10, "--max-zoom", 14, "--bbox", LAND, "--rate", 400)
+    LINZ.reset(sea_east_of=line)
+    code, text = run("--out", deck, *common)
+    code2, text2 = run("--out", deck, *common, "--aerial")
+    check(code == 0 and code2 == 0, "a card for the T-Deck: %s" % text2[-200:])
+    asked = LINZ.total
+    code, text = run("--out", tab, *common, "--aerial")
+    check(code == 0 and "the topo map kept on this computer has something" in text and "Running" not in text,
+          "the photos alone on another card: it says what it keeps to: %s" % text[:500])
+    check(LINZ.total == asked, "and asks for nothing (%d)" % (LINZ.total - asked))
+    check(same_map(os.path.join(tab, "maps", "aerial"), os.path.join(deck, "maps", "aerial"))
+          and sorted(os.listdir(os.path.join(tab, "maps"))) == ["aerial"], "they are the T-Deck card's, and only they")
+
+    # A part closer in than the rest, and then all of it again: neither touches the other's files
+    before = stamps(os.path.join(tab, "maps", "aerial"))
+    part = "175.50,-39.24,175.54,-39.20"
+    code, text = run("--out", tab, "--cache", kept, "--min-zoom", 15, "--max-zoom", 15, "--bbox", part, "--rate", 400,
+                     "--aerial")
+    root = os.path.join(tab, "maps", "aerial")
+    now = stamps(root)
+    check(code == 0 and sorted(os.listdir(root)) == ["10", "11", "12", "13", "14", "15", "info.txt"]
+          and all(now[k] == v for k, v in before.items()),
+          "a part of it closer in: %s" % text[-200:])
+    code, text = run("--out", tab, *common, "--aerial")
+    check(code == 0 and stamps(root) == now, "and the whole again after it: nothing is made twice")
+    with open(os.path.join(root, "info.txt")) as f:
+        check("zoom 10-14" in f.read(), "the last run signs it")
+
+    # The same from an earlier builder's tiles: it had looked for Topo50 only under what Topo250 shows
+    for z in os.listdir(os.path.join(kept, str(bm.LAYER_TOPO50))):
+        for d, _, names in os.walk(os.path.join(kept, str(bm.LAYER_TOPO50), z)):
+            x = int(os.path.basename(d)) if names else 0
+            if names and x / 2.0 ** int(z) * 360 - 180 >= line:
+                shutil.rmtree(d)
+    asked = LINZ.total
+    code, text = run("--out", tab + "2", *common, "--aerial")
+    check(code == 0 and "builders before version 4" in text and "Running the topo command again" in text
+          and LINZ.total == asked, "an earlier builder's tiles will do, and it says what may be missing: %s"
+          % text[:700])
+    check(same_map(os.path.join(tab + "2", "maps", "aerial"), os.path.join(deck, "maps", "aerial")), "here nothing is")
+
+    # A topo map that was stopped half way: a whole island isn't begun from it, and a part is fetched sea and all
+    half = sorted(os.listdir(os.path.join(kept, str(bm.LAYER_TOPO50), "13")))
+    for x in half[:len(half) // 2]:
+        shutil.rmtree(os.path.join(kept, str(bm.LAYER_TOPO50), "13", x))
+    code, text = run("--out", tab + "3", *common, "--aerial")
+    check(code == 0 and "Nor are the topo maps on this computer" in text and "any sea in it too" in text,
+          "with half a topo map a part is fetched whole: %s" % text[:500])
+
+
+def test_islands_and_rocks(tmp):
+    """An island or a rock in the ocean that the zoomed-out map (Topo250) leaves out is on Topo50 all the same. The
+    topo run looks at every Topo50 tile of the outline where Topo50 takes over, not only under Topo250's tiles with
+    map; and the photos are wherever the topo map's closest zoom has something, zoomed out too."""
+    line = 177.18  # east of this Topo250 shows plain sea; Topo50 has an island there
+    out, kept = os.path.join(tmp, "rock"), os.path.join(tmp, "rock-kept")
+    topo_root, photo_root = os.path.join(out, "maps", "topo"), os.path.join(out, "maps", "aerial")
+    common = ("--out", out, "--cache", kept, "--min-zoom", 11, "--max-zoom", 14, "--bbox", TWO, "--rate", 400)
+    whole = bm.pack_tiles(os.path.join(reference(tmp, TWO, zooms=(11, 14)), "topo"), 14)
+
+    def east(z, tiles):
+        return {(x, y) for x, y in tiles if x / 2.0 ** z * 360 - 180 >= line}
+
+    LINZ.reset(sea250_east_of=line)
+    code, text = run(*common)
+    topo = bm.pack_tiles(topo_root, 14)
+    check(code == 0 and all(topo[z] and not east(z, topo[z]) and east(z, whole[z]) for z in (11, 12)),
+          "zoomed out (Topo250) the map has plain sea there: %s" % text[-200:])
+    check(east(13, topo[13]) and topo[13] == whole[13] and topo[14] == whole[14],
+          "zoomed in (Topo50) the island is found, all of it: %d of %d tiles at zoom 13"
+          % (len(topo[13]), len(whole[13])))
+    asked = LINZ.total
+    code, text = run(*common)
+    check(code == 0 and LINZ.total == asked, "and a second run asks for nothing")
+    with open(os.path.join(topo_root, "info.txt")) as f:
+        info = f.read()
+    check(bm.WIDE in info and bm.topo_info(topo_root) == ("part", 14, True),
+          "the pack says Topo50 was looked for everywhere: %s" % (bm.topo_info(topo_root),))
+
+    LINZ.reset(sea250_east_of=line)
+    code, text = run(*common, "--aerial")
+    photos = bm.pack_tiles(photo_root, 14)
+    check(code == 0 and photos[13] == topo[13] and photos[14] == topo[14] and "whole outline" not in text,
+          "the photos are there too, zoomed in: %s" % text[-200:])
+    check(all(photos[z] == whole[z] and east(z, photos[z]) for z in (11, 12)),
+          "and zoomed out, where the topo map itself shows plain sea")
+
+    # A topo map that hasn't had Topo50 looked for everywhere (an earlier builder's) may lack an island or a rock:
+    # the photos are made from it all the same, and it's said
+    with open(os.path.join(topo_root, "info.txt"), "w") as f:
+        f.write(info.replace(bm.WIDE + "\n", ""))
+    asked = LINZ.total
+    code, text = run(*common, "--aerial")
+    check(code == 0 and "hasn't had Topo50 looked for over the whole outline" in text
+          and "Running the topo command again" in text and LINZ.total == asked,
+          "a topo map from before that is said: %s" % text[:500])
+    with open(os.path.join(topo_root, "info.txt"), "w") as f:
+        f.write(info)
+
+    # LINZ has only ever been asked for tiles near the map. If it won't answer for one far out, the run looks
+    # where the earlier builders did (and finishes), says so, and the pack doesn't claim the whole outline
+    far, far_kept = os.path.join(tmp, "rock3"), os.path.join(tmp, "rock3-kept")
+    there = ("--out", far, "--cache", far_kept, "--min-zoom", 11, "--max-zoom", 14, "--bbox", TWO, "--rate", 400)
+    far_topo = os.path.join(far, "maps", "topo")
+    LINZ.reset(sea250_east_of=line, broken={(13, x, y) for x, y in east(13, whole[13])})
+    code, text = run(*there)
+    got = bm.pack_tiles(far_topo, 14)
+    asked_east = [t for t in tiles_asked() if t[0] == 13 and (t[1], t[2]) in east(13, whole[13])]
+    check(code == 0 and "LINZ doesn't answer for a Topo50 tile well away from the map" in text
+          and not east(13, got[13]) and len(asked_east) == 1,
+          "with no answer far out, it looks only under Topo250's tiles: %s" % text[-300:])
+    check(bm.topo_info(far_topo) == ("part", 14, False), "and the pack doesn't say the whole outline was looked at")
+    LINZ.reset(sea250_east_of=line, forbidden={(13, x, y) for x, y in east(13, whole[13])})
+    code, text = run("--out", far + "b", "--cache", far_kept + "b", "--min-zoom", 11, "--max-zoom", 14,
+                     "--bbox", TWO, "--rate", 400)
+    check(code == 0 and "LINZ doesn't answer for a Topo50 tile well away from the map" in text
+          and "refused the key" not in text,
+          "\"not with this key\" for a tile far out isn't taken for a bad key: %s" % text[-300:])
+    LINZ.reset(sea250_east_of=line)
+    code, text = run(*there)
+    got = bm.pack_tiles(far_topo, 14)
+    check(code == 0 and got[13] == whole[13] and got[14] == whole[14] and bm.topo_info(far_topo)[2],
+          "the next run, with LINZ answering, finds the island")
+
+    # A part where Topo250 has nothing at all: Topo50 is looked at all the same, and the pack starts at its zoom
+    only, only_kept = os.path.join(tmp, "rock4"), os.path.join(tmp, "rock4-kept")
+    box = "177.20,-38.56,177.28,-38.44"
+    LINZ.reset(sea250_east_of=line)
+    code, text = run("--out", only, "--cache", only_kept, "--min-zoom", 10, "--max-zoom", 14, "--bbox", box,
+                     "--rate", 400)
+    ref = reference(tmp, box, zooms=(13, 14))
+    check(code == 0 and sorted(os.listdir(os.path.join(only, "maps", "topo"))) == ["13", "14", "info.txt"]
+          and same_map(os.path.join(only, "maps"), ref),
+          "where Topo250 has nothing at all, Topo50 is still found: %s" % text[-300:])
+    LINZ.reset(sea250_east_of=line)
+    code, text = run("--out", only, "--cache", only_kept, "--min-zoom", 10, "--max-zoom", 14, "--bbox", box,
+                     "--rate", 400, "--aerial")
+    photos = bm.pack_tiles(os.path.join(only, "maps", "aerial"), 14)
+    check(code == 0 and sorted(photos) == [10, 11, 12, 13, 14]
+          and photos[13] == bm.pack_tiles(os.path.join(only, "maps", "topo"), 13)[13],
+          "and its photos are made, zoomed out too: %s" % sorted(photos))
+
+    # Open sea on both maps stays out, as before
+    sea, sea_kept = os.path.join(tmp, "rock2"), os.path.join(tmp, "rock2-kept")
+    both = ("--out", sea, "--cache", sea_kept, "--min-zoom", 11, "--max-zoom", 14, "--bbox", TWO, "--rate", 400)
+    LINZ.reset(sea_east_of=line)
+    code, text = run(*both)
+    LINZ.reset(sea_east_of=line)
+    code2, text = run(*both, "--aerial")
+    photos = bm.pack_tiles(os.path.join(sea, "maps", "aerial"), 14)
+    check(code == 0 and code2 == 0 and all(photos[z] and not east(z, photos[z]) for z in (11, 12, 13))
+          and not {(x, y) for x, y in photos[14] if (x >> 1, y >> 1) not in photos[13]},
+          "what is open sea on Topo50 too has no photos")
+
+
+def test_topo_for_photos(tmp):
+    """Half a topo map mustn't quietly make half a photo map: the topo map the photos keep to has to be a finished
+    one for the islands they're of. Its info.txt (written last) says what a finished run made."""
+    out, kept = os.path.join(tmp, "cover"), os.path.join(tmp, "cover-kept")
+    topo = os.path.join(out, "maps", "topo")
+    small = ("--out", out, "--cache", kept, "--min-zoom", 6, "--max-zoom", 7, "--rate", 400)
+    LINZ.reset()
+    code, text = run(*small, "--islands", "north")
+    with open(os.path.join(topo, "info.txt")) as f:
+        first = f.readline()
+    check(code == 0 and first.startswith("North Island "), "a North Island topo map: %s" % text[-200:])
+    check(bm.topo_info(topo) == ("north", 7, True), "says what it is: %s" % (bm.topo_info(topo),))
+    for islands in ("both", "south"):
+        LINZ.reset()
+        code, text = run(*small, "--aerial", "--islands", islands)
+        check(code == 1 and "is the North Island only" in text and "--islands north keeps to it" in text
+              and LINZ.total == 0 and not os.path.exists(os.path.join(out, "maps", "aerial")),
+              "photos of %s don't start with only the North Island's topo map: %s" % (islands, text[-300:]))
+    LINZ.reset()
+    code, text = run(*small, "--aerial", "--islands", "north")
+    photos = bm.pack_tiles(os.path.join(out, "maps", "aerial"), 7)
+    check(code == 0 and "open sea is left out" in text and photos[7] == bm.pack_tiles(topo, 7)[7],
+          "the North Island's photos keep to it: %s" % text[-200:])
+    check("finished (tiles that" not in text and "whole outline" not in text, "with nothing to warn of")
+
+    # A run of an earlier builder that was stopped left its half-made zoom under the zoom's own name: the finished
+    # map is what info.txt says, and the photos past it go by its closest zoom
+    half = {(253, 156): b"0123456789"}
+    bm.write_block(os.path.join(topo, "8"), 8, 3, 2, half, bm.FMT_PALETTE)
+    LINZ.reset()
+    code, text = run(*small[:4], "--min-zoom", 6, "--max-zoom", 8, "--rate", 400, "--aerial", "--islands", "north")
+    photos = bm.pack_tiles(os.path.join(out, "maps", "aerial"), 8)
+    check(code == 0 and len(photos[8]) > 4 * len(half)
+          and all((x >> 1, y >> 1) in photos[7] for x, y in photos[8]),
+          "a half-made topo zoom doesn't cut the photos down (%d at zoom 8)" % len(photos.get(8, ())))
+    check("finished (tiles that" not in text, "nor is it anything to warn of")
+    shutil.rmtree(os.path.join(topo, "8"))
+
+    # A block of the finished map that a tile wouldn't come for (no mark): the photos are made, and it's said
+    name = sorted(k for k in blocks(topo) if k.startswith("7/"))[0]
+    with open(os.path.join(topo, name), "r+b") as f:
+        mark = f.read(24)[16:]
+        f.seek(16)
+        f.write(bm.NOSIG)
+    LINZ.reset()
+    code, text = run(*small, "--aerial", "--islands", "north")
+    check(code == 0 and "1 block of that topo map isn't finished" in text
+          and "Running the topo command again" in text and LINZ.total == 0,
+          "an unfinished block of the topo map is said: %s" % text[:500])
+    with open(os.path.join(topo, name), "r+b") as f:
+        f.seek(16)
+        f.write(mark)
+
+    # A part (--bbox) may be anywhere the topo map is; where it has nothing, there's nothing to fetch
+    LINZ.reset()
+    code, text = run("--out", out, "--cache", kept, "--min-zoom", 10, "--max-zoom", 11, "--rate", 400, "--aerial",
+                     "--bbox", LAND)
+    check(code == 0 and "open sea is left out" in text, "a part inside the topo map is made: %s" % text[-200:])
+    LINZ.reset()
+    code, text = run("--out", out, "--cache", kept, "--min-zoom", 10, "--max-zoom", 11, "--rate", 400, "--aerial",
+                     "--bbox", "170.00,-44.00,170.20,-43.90")
+    check(code == 1 and "nothing where these photos would be" in text and LINZ.total == 0,
+          "a part outside it has nothing to fetch, and says so: %s" % text[-300:])
+
+    # A --bbox topo map is no whole island's
+    part = os.path.join(tmp, "cover-part")
+    LINZ.reset()
+    code, text = run("--out", part, "--cache", kept, "--min-zoom", 10, "--max-zoom", 11, "--rate", 400,
+                     "--bbox", LAND)
+    check(code == 0 and bm.topo_info(os.path.join(part, "maps", "topo"))[:2] == ("part", 11), "a part's topo map")
+    LINZ.reset()
+    code, text = run("--out", part, "--cache", kept, "--min-zoom", 6, "--max-zoom", 7, "--rate", 400, "--aerial",
+                     "--islands", "north")
+    check(code == 1 and "only a part of the country" in text and LINZ.total == 0,
+          "an island's photos don't start with a part's topo map: %s" % text[-300:])
+
+    # What the first builders wrote in info.txt is read too
+    old = os.path.join(tmp, "cover-old")
+    os.makedirs(old)
+    with open(os.path.join(old, "info.txt"), "w") as f:
+        f.write("Topo250 and Topo50, North Island, 2026-12-01\nSourced from Toitu Te Whenua LINZ, CC BY 4.0\n"
+                "zoom 8-15, Topo50 from 13\n")
+    check(bm.topo_info(old) == ("north", 15, False), "the first builder's info.txt: %s" % (bm.topo_info(old),))
+    with open(os.path.join(old, "info.txt"), "w") as f:
+        f.write("Both islands 2026-12-20\nTopo250 and Topo50\nSourced from Toitu Te Whenua LINZ, CC BY 4.0\n"
+                "zoom 8-15, Topo50 from 13\n")
+    check(bm.topo_info(old) == ("both", 15, False) and bm.topo_info(os.path.join(tmp, "cover-none")) is None,
+          "both islands', and none at all")
+
+
+def test_whole_zooms(tmp):
+    """A zoom's folder gets its name when the zoom is all there; until then it's <zoom>.part, which the T-Deck
+    doesn't look in, and so are the zooms after it"""
+    ref = reference(tmp, TWO, zooms=(10, 14))
+    second = sorted(k for k in blocks(ref) if "/13/" in k)[1].split("/")[-1]
+    real = open
+
+    def flaky(path, mode="r", *more, **kw):
+        if str(path).endswith(second + ".part") and "w" in mode and os.sep + "13" in str(path):
+            raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+        return real(path, mode, *more, **kw)
+
+    LINZ.reset()
+    a = args_for(tmp, "zooms", TWO, zooms=(10, 14))
+    root = os.path.join(a[1], "maps", "topo")
+    bm.open = flaky
+    try:
+        code, out = run(*a)
+    finally:
+        bm.open = real
+    check(code == 4 and sorted(os.listdir(root)) == ["10", "11", "12", "13.part", "14.part"],
+          "a zoom with a block missing keeps its .part name, and so does the one after: %s" % sorted(os.listdir(root)))
+    code, out = run(*a)
+    check(code == 0 and sorted(os.listdir(root)) == ["10", "11", "12", "13", "14", "info.txt"]
+          and same_map(os.path.join(a[1], "maps"), ref), "the next run finishes them and gives them their names")
+
+    # A folder that can't be given its name (something has it open): the run says so, and the next one names it
+    b = args_for(tmp, "zooms2", TWO, zooms=(10, 12))
+    root = os.path.join(b[1], "maps", "topo")
+    rename, waits = bm._rename, bm.NAME_WAITS
+
+    def stuck(old, new):
+        if old.endswith("11.part"):
+            raise PermissionError(errno.EACCES, "Access is denied", old)
+        return rename(old, new)
+
+    bm._rename, bm.NAME_WAITS = stuck, (0.01, 0.01)
+    LINZ.reset()
+    try:
+        code, out = run(*b)
+    finally:
+        bm._rename, bm.NAME_WAITS = rename, waits
+    check(code == 4 and sorted(os.listdir(root)) == ["10", "11.part", "12.part"]
+          and "couldn't be given its name" in out and "it only gives the folders their names" in out
+          and "Finished, but not complete" in out,
+          "a folder that can't be renamed is said, with what to do: %s" % out[-400:])
+    asked = LINZ.total
+    code, out = run(*b)
+    check(code == 0 and sorted(os.listdir(root)) == ["10", "11", "12", "info.txt"] and LINZ.total == asked,
+          "and the next run only gives the folders their names")
+
+
+def test_stopped_zoom(tmp):
+    """A photo run that reaches the month's allowance partway through a zoom leaves that zoom as <zoom>.part: the
+    T-Deck goes on finding whole zooms only, and the next month's run finishes it and gives it its name"""
+    LINZ.reset()
+    full = args_for(tmp, "stopz-all", TWO, "--aerial", "--workers", 1)
+    code, out = run(*full)
+    hits = tiles_asked()
+    probes = pop_probes(hits)
+    ref = os.path.join(full[1], "maps", "aerial")
+    at13 = bm.pack_tiles(ref, 13)[13]
+    first = min((x // 64, y // 64) for x, y in at13)
+    upto = probes + sum(n for (z, x, y), n in hits.items() if z < 13 or (x // 64, y // 64) == first)
+    check(code == 0 and len({(x // 64, y // 64) for x, y in at13}) == 2, "the whole photo map, two blocks at 13")
+
+    a = args_for(tmp, "stopz", TWO, "--aerial", "--workers", 1)
+    root = os.path.join(a[1], "maps", "aerial")
+    LINZ.reset()
+    code, out = run(*a, "--max-fetch", upto + 2)
+    names = sorted(os.listdir(root))
+    check(code == 2 and names == ["10", "11", "12", "13.part"],
+          "stopped in zoom 13's second block: its folder hasn't its name yet (%s)" % names)
+    check(all(same_map(os.path.join(root, z), os.path.join(ref, z)) for z in ("10", "11", "12"))
+          and len(blocks(os.path.join(root, "13.part"))) == 1 and not os.path.exists(os.path.join(root, "info.txt")),
+          "the zooms with their names are whole, and the block that was done is kept")
+    code, out = run(*a, "--max-fetch", upto + 2)
+    check(code == 2 and sorted(os.listdir(root)) == names, "the same month again: nothing changes")
+    with open(os.path.join(a[3], "basemaps-asked.txt"), "w") as f:
+        f.write("1999-01 1\n")
+    code, out = run(*a, "--max-fetch", upto + 2)
+    check(code == 0 and sorted(os.listdir(root)) == ["10", "11", "12", "13", "info.txt"] and same_map(root, ref),
+          "the next month: zoom 13 is finished and gets its name: %s" % sorted(os.listdir(root)))
+    again = tiles_asked()
+    pop_probes(again)
+    check(again == hits, "and over the three runs every tile was asked for as often as one unbroken run asks")
 
 
 def test_frozen_window(tmp):
@@ -791,7 +1246,8 @@ def main():
     fast()
     tests = [test_plain, test_fast_and_paced, test_slow_server, test_bad_tiles, test_busy, test_lost_tile, test_key,
              test_outage, test_kept_damage, test_keep, test_card, test_damaged_card, test_older_pack, test_more_map,
-             test_max_fetch, test_frozen_window, test_stop]
+             test_max_fetch, test_month, test_sea, test_card_with_photos_alone, test_islands_and_rocks,
+             test_topo_for_photos, test_whole_zooms, test_stopped_zoom, test_frozen_window, test_stop]
     only = sys.argv[1:]
     test_parts()
     for t in tests:
