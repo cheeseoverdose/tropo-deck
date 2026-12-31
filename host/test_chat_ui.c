@@ -82,6 +82,23 @@ static void type(const char *t)
 		key(*t);
 }
 static bool on(const char *title) { return ui_top() && ui_top()->title && !strcmp(ui_top()->title, title); }
+static void to_row(const char *label)		// in the list that is on top
+{
+	const list_t *l = (const list_t *)ui_top();
+	for (int i = 0; i < l->count(l->ctx); i++) {
+		row_t r;
+		memset(&r, 0, sizeof(r));
+		l->row(l->ctx, l->s.sel, &r);
+		if (!strcmp(r.label, label))
+			break;
+		key(K_DOWN);
+	}
+}
+static void open_row(const char *label)		// ... and pressed
+{
+	to_row(label);
+	key(K_OK);
+}
 
 // ---- Photos made here -----------------------------------------------------------------------------------------------------
 static int mw, mh;
@@ -200,8 +217,7 @@ static void test_wifi(void)
 	CHECK(!v.on && v.state == NS_OFF && !sim_sta_up() && !net_up());
 	ui_home();
 	scr_settings_open();
-	keys(K_DOWN, 4);
-	key(K_OK);
+	open_row("Wi-Fi");
 	CHECK(on("Wi-Fi"));
 	shot("w0_wifi_off");
 	key(K_OK);
@@ -214,8 +230,7 @@ static void test_wifi(void)
 	CHECK(!strcmp(b, "None it knows is near"));
 	shot("w1_wifi_list");
 	// ---- the wrong password, one that can't be one, and the right one
-	keys(K_DOWN, 2);
-	key(K_OK);
+	open_row("Hill Road");
 	CHECK(on("Hill Road"));
 	type("short");
 	shot("w2_wifi_password");
@@ -254,7 +269,7 @@ static void test_wifi(void)
 	run(6000);
 	CHECK(net_up() && sim_joins == j + 1 && !strcmp(sim_net_asked, "correct horse"));
 	// ---- the row that is picked stays on its network when the list is another
-	keys(K_DOWN, 2);			// (to Hill Road: turned off, there was the first row alone)
+	to_row("Hill Road");			// (turned off, there was the first row alone)
 	sim_nets[5] = (wifi_net_t){ "Louder", -40, WA_WPA2 };
 	sim_nnets = 6;
 	net_look();

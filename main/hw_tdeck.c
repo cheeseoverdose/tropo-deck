@@ -65,6 +65,7 @@ static const char *TAG = "hw";
 #define PIN_MIC_BCK	47
 #define PIN_MIC_DIN	14
 #define KB_ADDR		0x55
+#define PIN_TOUCH_INT	16
 
 spi_host_device_t hw_spi_host = SPI2_HOST;
 static spi_device_handle_t lcd;
@@ -74,6 +75,8 @@ static uint16_t *dma_buf;
 static i2c_master_bus_handle_t i2c_bus;
 static i2c_master_dev_handle_t kb_dev;
 static bool kb_ok;
+static i2c_master_dev_handle_t touch_dev;
+static bool touch_ok;
 static adc_oneshot_unit_handle_t adc;
 static adc_cali_handle_t adc_cal;
 static i2s_chan_handle_t i2s_tx, i2s_rx;
@@ -218,6 +221,73 @@ void hw_kb_light(uint8_t level)
 	i2c_master_transmit(kb_dev, c, 2, 20);
 }
 
+// ---- Touch screen --------------------------------------------------------------------------------------------------
+// A GT911 on the keyboard's two wires, on those T-Decks that have one. Its axes are the panel's own, which lies on its side here:
+// x is its y, and y counts down its x from 240 (as LilyGO's examples/Touchpad has it). It is looked at every 15 ms, and says
+// whether there is anything new; what has been read it is told
+static QueueHandle_t touchq;		// what the finger did, for the screens
+static bool touch_on;			// there is one
+
+static void touch_say(bool on, int x, int y, uint32_t now)
+{
+	const hw_touch_t t = { .ms = now, .x = (int16_t)x, .y = (int16_t)y, .on = on };
+	if (on != touch_on || uxQueueSpacesAvailable(touchq) > 4)	// (room is kept for one that comes or goes: moves can be left out)
+		xQueueSend(touchq, &t, 0);
+	touch_on = on;
+}
+
+static bool touch_reg(uint16_t reg, uint8_t *b, size_t n)
+{
+	const uint8_t r[2] = { (uint8_t)(reg >> 8), (uint8_t)reg };
+	return i2c_master_transmit_receive(touch_dev, r, 2, b, n, 20) == ESP_OK;
+}
+
+static void touch_init(void)
+{
+	static const uint8_t at[] = { 0x5D, 0x14 };	// one or the other, by how its interrupt line stood as it got its power
+	gpio_config_t in = { .pin_bit_mask = 1ULL << PIN_TOUCH_INT, .mode = GPIO_MODE_INPUT };
+	gpio_config(&in);
+	for (unsigned i = 0; i < sizeof(at) && !touch_ok; i++) {
+		uint8_t id[4] = { 0 };
+		i2c_device_config_t dc = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = at[i], .scl_speed_hz = 100000 };
+		if (i2c_master_probe(i2c_bus, at[i], 50) != ESP_OK || i2c_master_bus_add_device(i2c_bus, &dc, &touch_dev) != ESP_OK)
+			continue;
+		touch_ok = touch_reg(0x8140, id, 4) && id[0] == '9';	// "911"
+		if (!touch_ok)
+			i2c_master_bus_rm_device(touch_dev);
+	}
+	touchq = xQueueCreate(24, sizeof(hw_touch_t));
+	touch_ok = touch_ok && touchq;
+	ESP_LOGI(TAG, "touch screen: %s", touch_ok ? "found" : "none");
+}
+
+static void touch_look(uint32_t now)
+{
+	static uint32_t last;
+	static const uint8_t done[3] = { 0x81, 0x4E, 0 };
+	uint8_t st = 0, p[5];		// (a finger: its number, then x and y, the low byte first)
+	if (!touch_ok || !touch_reg(0x814E, &st, 1))
+		return;
+	if (!(st & 0x80)) {		// nothing new. While there is a finger it says so many times a second
+		if (touch_on && now - last > 1500)	// (that it went was missed)
+			touch_say(false, 0, 0, now);
+		return;
+	}
+	if ((st & 15) && (st & 15) <= 5 && touch_reg(0x814F, p, sizeof(p))) {
+		int x = p[3] | p[4] << 8, y = LCD_H - (p[1] | p[2] << 8);
+		x = x >= LCD_W ? LCD_W - 1 : x;
+		y = y < 0 ? 0 : y >= LCD_H ? LCD_H - 1 : y;
+		touch_say(true, x, y, now);
+	} else if (touch_on) {
+		touch_say(false, 0, 0, now);
+	}
+	last = now;
+	i2c_master_transmit(touch_dev, done, sizeof(done), 20);
+}
+
+bool hw_touch_there(void) { return touch_ok; }
+bool hw_touch(hw_touch_t *t) { return touch_ok && xQueueReceive(touchq, t, 0) == pdTRUE; }
+
 static void input_task(void *arg)
 {
 	(void)arg;
@@ -268,6 +338,7 @@ static void input_task(void *arg)
 				xQueueSend(keyq, &k, 0);
 			}
 		}
+		touch_look(now);
 		vTaskDelay(pdMS_TO_TICKS(15));
 	}
 }
@@ -696,6 +767,8 @@ void hw_init(void)
 					   .scl_speed_hz = 100000 };
 		kb_ok = i2c_master_probe(i2c_bus, KB_ADDR, 50) == ESP_OK &&
 			i2c_master_bus_add_device(i2c_bus, &dc, &kb_dev) == ESP_OK;
+		if (!CONFIG_KD_EMULATOR)
+			touch_init();
 	}
 	ESP_LOGI(TAG, "keyboard: %s", kb_ok ? "found" : "none");
 

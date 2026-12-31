@@ -78,13 +78,13 @@ static void key(int k)
 // Nobody is on the air to take what is sent here, and three sends at most may be waiting: each is given up once
 // it has been looked at
 // What a toast looks like on the screen just drawn: the box its border makes and the box its letters fill, found by
-// their colors in the rows where a toast is (nothing else may be there). False: no toast
+// their colors in the rows where a toast is, over the bar with the keys (nothing else may be there). False: no toast
 typedef struct { int x0, y0, x1, y1; } box_t;
 static bool toast_seen(box_t *edge, box_t *ink)
 {
 	const uint16_t *fb = hw_fb();
 	*edge = *ink = (box_t){ LCD_W, LCD_H, -1, -1 };
-	for (int y = LCD_H - 70; y < LCD_H; y++)
+	for (int y = UI_END - 70; y < UI_END; y++)
 		for (int x = 0; x < LCD_W; x++) {
 			uint16_t c = fb[y * LCD_W + x];
 			box_t *b = c == th.acc ? edge : c == th.barfg ? ink : NULL;

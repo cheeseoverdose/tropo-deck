@@ -123,6 +123,7 @@ void app_main(void)
 	screens_start();
 	if (!D.asked)
 		scr_deck_ask();
+	scr_controls_first();		// (over that question: how to answer it)
 	screens_h = xTaskGetCurrentTaskHandle();
 	jobs = xQueueCreate(1, sizeof(job_t));
 	one_job = xSemaphoreCreateMutex();

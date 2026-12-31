@@ -86,6 +86,17 @@ void hw_kb_light(uint8_t level);	// keyboard backlight, 0 off .. 255
 
 // Input: the next key, or K_NONE
 int hw_key(void);
+#if !KD_TBEAM1W
+// The touch screen, which not every T-Deck has: whether there is one, and the next thing a finger did on it (false: nothing
+// more). They wait their turn, so a quick tap while the screen is being drawn isn't lost
+typedef struct {
+	uint32_t ms;			// when (hw_ms)
+	int16_t x, y;
+	bool on;			// it is there, at x, y; or it has gone
+} hw_touch_t;
+bool hw_touch_there(void);
+bool hw_touch(hw_touch_t *t);
+#endif
 
 // Power
 int hw_battery_mv(void);

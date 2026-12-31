@@ -6,6 +6,9 @@
 with each other and with a T-Beam Supreme, through Tropo Pi's end-to-end tests and with Tropo Tab's own program. The firmware also
 starts in Espressif's emulator, answers there on its cable, and keeps what it is told (`host/emulator.py`).
 
+The touch screen that some of them have is read as LilyGO's own example reads it, and has only been tried with a pretend finger. If it
+puts things in the wrong place, **Settings > Touch screen** turns it off: everything works without it.
+
 ## Which one you have
 
 LilyGO sells the T-Deck and the T-Deck Plus with one of two radios inside: for **433 MHz**, or for **868 and 915 MHz**. They look alike,

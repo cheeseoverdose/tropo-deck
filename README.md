@@ -77,10 +77,29 @@ This replaces whatever firmware is on it, and the settings with it; LilyGO's or 
    868/915 MHz radio on 865 MHz, where the T-Beam Supremes are.
 4. Put the map pack on the card (`docs/maps.md`).
 
-Keys: the trackball moves, pressing it is OK, holding it (or `$`) opens a screen's menu; Enter is OK and Backspace
-goes back. On Home, `m`, `n`, `t` and `v` open the map, navigation, messages and voice; on the Voice screen the
-trackball held down is the talk key. Map: `i` / `o` zoom, `c` or Space comes back to you, `g` goes to the crosshair, `h` the heard map, `a`
-topo or aerial photos, Enter marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 and Space is 0.
+## The controls
+
+**The bar along the bottom of every screen says what the keys do there.** They mean the same everywhere:
+
+| | |
+|---|---|
+| Roll the trackball | moves: the row, the tile, the map, the cursor in a text |
+| Press it, or Enter | OK |
+| Backspace | goes back; in a text it deletes |
+| `$`, or hold the trackball | the menu: everything that can be done there, each with its key. In a text it leaves it, and asks first when something would be lost |
+
+- **Home:** every tile has its letter, which opens it from anywhere there: `m` the map, `a` the APRS map, `n` navigate, `t` messages, `v` voice, and so on.
+- **The map:** rolled slowly the crosshair goes a little at a time, to put it on a spot; rolled fast it covers ground. A press opens the
+  menu: **Mark a waypoint** is first, and the menu says which place it is about. `c` finds you, `i` and `o` zoom in and out, `w` marks a waypoint, `g`
+  goes to the crosshair, `s` stops, `a` topo or aerial photos, `l` the waypoints, `t` tracks, trip and courses, `h` the stations heard, and among
+  those `n` and `p` the next and the one before. With a station picked, a press opens that one.
+- **Voice:** the trackball held down, or Space, is the talk key. **CW:** its press is the Morse key.
+- **A long list:** a letter goes to the next row that begins with it.
+- **Numbers without the Sym key:** `w e r s d f z x c` are 1 to 9, and Space is 0.
+- **A T-Deck with a touch screen:** tap a tile, or a key on the bar. In a list the first tap picks the row, as they are small, and the next opens
+  it. Drag a list or the map; held still, a finger opens the menu. **Settings > Touch screen** turns it off.
+
+**Settings > How the controls work** has the short version, which is also what a new T-Deck shows first.
 
 ## Build it
 
@@ -92,12 +111,13 @@ idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
        -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w" build merge-bin
 ```
 
-The radio link's, the modem's, the map reader's, the inbox's and the voice memos' tests and the screen drawings run on a PC: `make -C host test`,
+The radio link's, the modem's, the map reader's, the inbox's and the voice memos' tests, the screens' and the screen drawings run on a PC: `make -C host test`,
 `make -C host shots` (the T-Deck's; needs zlib and Pillow), `make -C host tbeam-shots` (the T-Beam's, by pressing
 its buttons), `make -C host supreme-shots` (the Supreme's) and `make -C host chat-shots` (Tropo Chat's, on both). `make -C host build/cable-sim build/cable-sim-tdeck` makes the T-Beam Supreme
 and the T-Deck programs with a serial port and a pretend air, which Tropo Pi's tests run two of (`docs/cable.md`; it takes cJSON from
 ESP-IDF: `IDF_PATH`). With Codec2's own `c2enc` and `c2dec` built somewhere, `CODEC2_TOOLS=<their folder> make -C host test`
-also checks the voice memos' files against them. One of the tests (`host/test_random.c`) gives everything that takes
+also checks the voice memos' files against them. `host/test_ui.c` goes through every page of the T-Deck, row by row and key by key: what
+the bar says is what the keys do, and no key does anything that isn't said. One of the tests (`host/test_random.c`) gives everything that takes
 bytes from outside (the link, APRS, the GPS, Bluetooth, memos, map tiles) wrong ones by the thousand, and
 `make -C host san` runs all of them again under the compiler's checks for misused memory and undefined behavior.
 GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, twice,

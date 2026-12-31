@@ -57,7 +57,7 @@ will change that.
 
 ## Using it
 
-- **T-Deck:** Home > **WSPR beacon**. **T-Beam:** Menu > **WSPR beacon**. The companion app has the same settings
+- **T-Deck:** Home > **WSPR**. **T-Beam:** Menu > **WSPR beacon**. The companion app has the same settings
   under **WSPR beacon**.
 - **Beacon:** off, or every 4, 10, 20 or 60 minutes. Every 10 minutes is the usual manners (one slot in five);
   which slot is taken from the callsign, so two radios don't always land on each other.

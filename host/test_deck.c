@@ -104,7 +104,7 @@ static bool open_row(const char *label)		// moved to, and pressed
 	if (at < 0)
 		return false;
 	for (int i = 0; ui_top()->sel != at && i < 40; i++)
-		key(K_DOWN);
+		key(on("Tropo Deck") ? K_RIGHT : K_DOWN);	// (Home has its rows as tiles, four beside each other)
 	key(K_OK);
 	return true;
 }
@@ -599,7 +599,7 @@ static void test_tablet(void)
 	CHECK(!strcmp(row_at(row_of("Tablet or Pi on USB")).value, "a tablet is on it"));
 	shot("t4_settings");
 	open_row("Tablet or Pi on USB");
-	CHECK(on("Tablet or Pi") && !strcmp(row_at(0).value, "a tablet is on it") && !strcmp(row_at(1).value, "Yes"));
+	CHECK(on("Tablet or Pi") && !strcmp(row_at(0).value, "a tablet is on it") && !strcmp(row_at(1).value, "On"));
 	shot("t5_page");
 	open_row("How it works");
 	shot("t6_how");

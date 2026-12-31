@@ -29,7 +29,7 @@ out.
 
 ## Sending one
 
-**Home > Voice** (or `v` on Home, or **Stations heard >** a station **> Voice memo**).
+**Home > Voice** (or `v` on Home, or **Stations >** a station **> Voice memo**).
 
 1. **To**: pick one of the stations heard, or type a callsign. It is kept for next time.
 2. **Hold the trackball down and talk.** Recording starts a third of a second after the press (a shorter press is

@@ -65,7 +65,7 @@ static void wifi_header(void *c, int *y)
 	(void)c;
 	g_text(&F6, 8, *y, "Join this Wi-Fi with a phone, tablet or computer.", th.fg);
 	g_text(&F6, 8, *y + 13, "The page opens by itself: files and messages to", th.dim);
-	g_text(&F6, 8, *y + 26, "stations on the link. Backspace: Wi-Fi off.", th.dim);
+	g_text(&F6, 8, *y + 26, "stations on the link. Leaving turns the Wi-Fi off.", th.dim);
 	*y += 42;
 }
 static void wifi_begin(void)
@@ -92,6 +92,7 @@ void scr_phone_open(void)
 	list_init(&wifi, "Phone app", wifi_count, wifi_row, NULL, NULL);
 	wifi.header = wifi_header;
 	wifi.s.tick = wifi_tick;
+	wifi.s.back = "Leave, Wi-Fi off";
 	net_lend(true);
 	w_lent = true;
 	w_tried = false;
@@ -158,9 +159,16 @@ static void ws_header(void *c, int *y)
 	*y += 29;
 }
 static void ws_tick(screen_t *s) { (void)s; ui_dirty(); }
+static const char *ws_verb(void *c, int i)
+{
+	(void)c;
+	return i == WSPR_ROW_STATUS || i == WSPR_ROW_SENT ? NULL : i != WSPR_ROW_ONCE ? "Change" :
+	       WS.state == WSPR_ST_SENDING || WS.state == WSPR_ST_READY ? "Stop" : "Send";
+}
 void scr_wspr_open(void)
 {
 	list_init(&wsl, "WSPR beacon", ws_count, ws_row, ws_act, NULL);
+	wsl.verb = ws_verb;
 	wsl.header = ws_header;
 	wsl.s.tick = ws_tick;
 	list_open(&wsl);
@@ -217,15 +225,15 @@ static void cw_header(void *c, int *y)
 	g_text(&F8, 50, *y + 12, tail(cw_heard(), 32), th.fg);
 	g_text(&F6, 8, *y + 32, "Sent", th.dim);
 	g_text(&F8, 50, *y + 30, tail(cw_keyed(), 32), th.acc);
-	g_text(&F6, 8, *y + 50, cw_note()[0] ? cw_note() : "Type to key it. The trackball's press is the key.", cw_note()[0] ? th.warn : th.dim);
+	g_text(&F6, 8, *y + 50, cw_note()[0] ? cw_note() : "Type: it goes out in Morse. The ball is a key too.", cw_note()[0] ? th.warn : th.dim);
 	*y += 66;
 }
 static bool cw_keyf(void *c, int i, int k)
 {
 	(void)c;
 	(void)i;
-	if (k == K_OK)
-		return true;	// the Morse key: the radio task has it
+	if (k == K_OK || (k == K_MENU && hw_cw_key()))
+		return true;	// the Morse key: the radio task has it (held, it isn't for the menu)
 	if (k >= 0x20 && k < 0x7F) {
 		char t[2] = { (char)k, 0 };
 		if (!cw_send_text(t) && k != ' ')
@@ -233,6 +241,13 @@ static bool cw_keyf(void *c, int i, int k)
 		return true;
 	}
 	return false;
+}
+static int cw_acts(void *c, int i, ui_act_t *a)
+{
+	(void)c;
+	(void)i;
+	a[0] = (ui_act_t){ K_OK, "Morse key", "" };
+	return 1;
 }
 static void cw_tick(screen_t *s)
 {
@@ -258,6 +273,7 @@ void scr_cw_open(void)
 	cwl.adj = cw_adj;
 	cwl.header = cw_header;
 	cwl.keyf = cw_keyf;
+	cwl.acts = cw_acts;
 	cwl.s.tick = cw_tick;
 	cw_by_screen = true;
 	cw_mode(true, hw_ms());
@@ -303,10 +319,12 @@ static void kf_tick(screen_t *s)
 		kfl.s.sel = 0;
 	ui_dirty();
 }
+static const char *kf_verb(void *c, int i) { (void)c; return i < nkfound ? "Take it" : NULL; }
 static void kfind_open_list(void)
 {
 	nkfound = 0;
 	list_init(&kfl, "Find a Kestrel", kf_count, kf_row, kf_act, NULL);
+	kfl.verb = kf_verb;
 	kfl.s.tick = kf_tick;
 	kfind_open = true;
 	kestrel_find(true);
@@ -388,9 +406,23 @@ static void k_act(void *c, int i)
 	}
 }
 static void k_tick(screen_t *s) { (void)s; ui_dirty(); }
+static const char *k_verb(void *c, int i)
+{
+	(void)c;
+	kes_dev_t d;
+	kestrel_dev(&d);
+	switch (i) {
+	case K_ON: return d.on ? UI_TURN_OFF : UI_TURN_ON;
+	case K_DEV: return "Find one";
+	case K_SENDWX: return kestrel_send_wx() ? UI_TURN_OFF : UI_TURN_ON;
+	case K_FORGET: return d.known ? "Forget it" : NULL;
+	default: return NULL;
+	}
+}
 void scr_kestrel_open(void)
 {
 	list_init(&kl, "Kestrel", k_count, k_row, k_act, NULL);
+	kl.verb = k_verb;
 	kl.s.tick = k_tick;
 	list_open(&kl);
 }
@@ -401,6 +433,7 @@ void scr_kestrel_open(void)
 // screen is left; a recording doesn't.
 static list_t vl, vml, vtl;
 static bool (*v_list_key)(screen_t *, int);
+static int (*v_list_acts)(screen_t *, ui_act_t *);
 static char v_to[TL_CALL_LEN];
 static bool v_down, v_tried, v_hold, v_eat, v_rec, v_test;
 static uint32_t v_down_ms, v_eat_ms;
@@ -458,7 +491,7 @@ static void v_row(void *c, int i, row_t *r)
 		if (st.have_last && v_to[0])
 			snprintf(r->value, sizeof(r->value), "to %s", v_to);
 		break;
-	case V_AUTO: snprintf(r->value, sizeof(r->value), "< %s >", VOICE.autoplay ? "on" : "off"); break;
+	case V_AUTO: snprintf(r->value, sizeof(r->value), "%s", VOICE.autoplay ? "On" : "Off"); break;
 	case V_VOL: snprintf(r->value, sizeof(r->value), "< %u >", (unsigned)VOICE.volume); break;
 	case V_QUAL: snprintf(r->value, sizeof(r->value), "< %s >", qual[VOICE.quality < VOICE_Q_N ? VOICE.quality : 0]); break;
 	default: break;
@@ -503,24 +536,24 @@ static void v_header(void *c, int *y)
 	bool bad = false;
 	int y0 = *y;
 	voice_status(&st);
-	const char *hint = "Hold the trackball down and talk. Space works too.";
+	const char *hint = "Hold the ball down and talk. Let go to send it.";
 	if (st.state == VS_REC) {
 		g_fcircle(14, y0 + 8, 6, th.warn);
 		g_printf(&F8, 26, y0, th.fg, "Recording for %s", v_to);
 		snprintf(line, sizeof(line), "%u s of %u", (unsigned)(st.rec_ms / 1000u), (unsigned)(st.max_ms / 1000u));
 		g_text_r(&F8, LCD_W - 8, y0, line, th.acc);
 		v_bar(8, y0 + 20, LCD_W - 16, 10, st.level[0] > st.level[1] ? st.level[0] : st.level[1], st.clip);
-		hint = v_hold ? "Let go to send it." : "Space or OK sends it. Backspace throws it away.";
+		hint = v_hold ? "Let go to send it." : "Talk. It isn't sent until you say so.";
 	} else if (st.state == VS_PACK) {
 		g_printf(&F8, 8, y0, th.fg, "Packing it: %u%%", (unsigned)st.pct);
 		v_bar(8, y0 + 20, LCD_W - 16, 10, st.pct, false);
-		hint = "Backspace throws it away.";
+		hint = "It goes by itself when that is done.";
 	} else if (st.state == VS_PLAY) {
 		g_printf(&F8, 8, y0, th.fg, "Playing %s", st.play_who[0] ? st.play_who : "a memo");
 		snprintf(line, sizeof(line), "%u s of %u", (unsigned)(st.play_ms / 1000u), (unsigned)((st.play_total_ms + 500u) / 1000u));
 		g_text_r(&F8, LCD_W - 8, y0, line, th.acc);
 		v_bar(8, y0 + 20, LCD_W - 16, 10, st.play_total_ms ? (int)(st.play_ms * 100u / st.play_total_ms) : 0, false);
-		hint = "Backspace stops it. The talk key does too.";
+		hint = "";
 	} else {
 		if (v_send_line(&st, line, sizeof(line), &bad))
 			g_text(&F8, 8, y0, line, bad ? th.warn : th.fg);
@@ -726,9 +759,45 @@ static void v_poll(void)
 			v_rec = false;
 	}
 }
+static const char *v_verb(void *c, int i)
+{
+	(void)c;
+	voice_status_t st;
+	voice_status(&st);
+	switch (i) {
+	case V_TO: return "Choose";
+	case V_MEMOS: case V_TEST: return UI_OPEN;
+	case V_LAST: return st.have_last ? "Play" : NULL;
+	case V_AGAIN: return st.have_last && v_to[0] ? "Send" : NULL;
+	case V_AUTO: return VOICE.autoplay ? UI_TURN_OFF : UI_TURN_ON;
+	default: return NULL;
+	}
+}
+static int v_acts(screen_t *s, ui_act_t *a)
+{
+	int n = 0;
+	voice_status_t st;
+	voice_status(&st);
+	if (st.state == VS_REC) {
+		if (!v_hold)
+			a[n++] = (ui_act_t){ ' ', "Send it", NULL };
+		a[n++] = (ui_act_t){ K_BKSP, "Throw it away", NULL };
+		return n;
+	}
+	if (st.state == VS_PACK || st.state == VS_PLAY) {
+		a[n++] = (ui_act_t){ K_BKSP, st.state == VS_PLAY ? "Stop" : "Throw it away", NULL };
+		return n;
+	}
+	n = v_list_acts(s, a);
+	a[n++] = (ui_act_t){ ' ', "Talk", "Talk: Space again sends it" };
+	return n;
+}
 static void v_open(void)
 {
 	list_init(&vl, "Voice", v_count, v_row, v_act, NULL);
+	vl.verb = v_verb;
+	v_list_acts = vl.s.acts;
+	vl.s.acts = v_acts;
 	vl.adj = v_adj;
 	vl.header = v_header;
 	vl.s.tick = v_tick;
@@ -780,12 +849,28 @@ static void vm_header(void *c, int *y)
 	voice_status_t st;
 	voice_status(&st);
 	if (st.state == VS_PLAY)
-		g_printf(&F6, 8, *y, th.acc, "Playing %s: %u s of %u. Backspace stops it.", st.play_who, (unsigned)(st.play_ms / 1000u),
+		g_printf(&F6, 8, *y, th.acc, "Playing %s: %u s of %u", st.play_who, (unsigned)(st.play_ms / 1000u),
 			 (unsigned)((st.play_total_ms + 500u) / 1000u));
 	else
-		g_text(&F6, 8, *y, v_nmemos ? "OK plays. R answers, D deletes, A deletes all." :
-		       "Memos sent to this radio are kept here.", th.dim);
+		g_text(&F6, 8, *y, v_nmemos ? "The newest first" : "Memos sent to this radio are kept here.", th.dim);
 	*y += 16;
+}
+static const char *vm_verb(void *c, int i) { (void)c; (void)i; return "Play"; }
+static int vm_acts(void *c, int i, ui_act_t *a)
+{
+	(void)c;
+	(void)i;
+	int n = 0;
+	voice_status_t st;
+	voice_status(&st);
+	if (v_nmemos) {
+		a[n++] = (ui_act_t){ 'r', "Answer", "Answer it with one of yours" };
+		a[n++] = (ui_act_t){ 'd', "Delete", "Delete it" };
+		a[n++] = (ui_act_t){ 'a', NULL, "Delete them all" };
+	}
+	if (st.state == VS_PLAY)
+		a[n++] = (ui_act_t){ K_BKSP, "Stop", NULL };
+	return n;
 }
 static void vm_act(void *c, int i)
 {
@@ -834,7 +919,7 @@ static bool vm_keyf(void *c, int i, int k)
 	if (v_nmemos && i < v_nmemos && (k == 'r' || k == 'R')) {	// back to the Voice screen, with its sender as To
 		snprintf(v_to, sizeof(v_to), "%s", v_memos[i].from);
 		ui_pop();
-		ui_toast("To %s: hold the trackball down and talk", v_to);
+		ui_toast("To %s: hold the ball down and talk", v_to);
 		return true;
 	}
 	return false;
@@ -852,6 +937,8 @@ static void vm_open(void)
 	list_init(&vml, "Voice memos", vm_count, vm_row, vm_act, NULL);
 	vml.header = vm_header;
 	vml.keyf = vm_keyf;
+	vml.verb = vm_verb;
+	vml.acts = vm_acts;
 	vml.s.tick = vm_tick;
 	list_open(&vml);
 }

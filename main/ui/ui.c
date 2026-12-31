@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <stdarg.h>
 
+const char UI_OPEN[] = "Open", UI_TURN_ON[] = "Turn on", UI_TURN_OFF[] = "Turn off", UI_MENU[] = "Menu";
+
 #define STACK 12
 static screen_t *stack[STACK];
 static int depth;
@@ -20,6 +22,9 @@ void ui_dirty_from_task(void) { dirty = true; }
 
 void ui_push(screen_t *s)
 {
+	for (int i = 0; i < depth; i++)
+		if (stack[i] == s)		// one that is open already: back to it, not a second time over it
+			depth = i;
 	if (depth < STACK)
 		stack[depth++] = s;
 	if (s->enter)
@@ -49,7 +54,8 @@ void ui_toast(const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
-	vsnprintf(toast, sizeof(toast), fmt, ap);
+	if (vsnprintf(toast, sizeof(toast), fmt, ap) >= (int)sizeof(toast))
+		memcpy(toast + sizeof(toast) - 3, "..", 3);		// (there was more of it)
 	va_end(ap);
 	toast_until = hw_ms() + 2500;
 	dirty = true;
@@ -68,6 +74,123 @@ char ui_digit_of(int k)
 	return 0;
 }
 
+// ---- What the keys do: the bar along the bottom -------------------------------------------------------------------
+#define CAP_H 14
+#define CAP_GAP 3			// from a key to what it does
+#define ACT_GAP 9			// ... and from there to the next
+
+static const char *cap_text(int key, char b[2])	// what is on a key, or NULL for one that is drawn
+{
+	if (key == ' ')
+		return "Space";
+	if (key == K_MENU)
+		return "$";
+	if (key <= ' ' || key >= 0x7F)
+		return NULL;
+	b[0] = (char)(key >= 'a' && key <= 'z' ? key - 32 : key);
+	b[1] = 0;
+	return b;
+}
+
+int ui_cap_w(int key)
+{
+	char b[2];
+	const char *t = cap_text(key, b);
+	return t ? g_textw(&F6, t) + 6 : key == UI_UD ? 13 : 17;
+}
+
+int ui_cap(int x, int y, int key, uint16_t cap, uint16_t ink)
+{
+	char b[2];
+	const char *t = cap_text(key, b);
+	const int w = ui_cap_w(key), mx = x + w / 2, my = y + CAP_H / 2;
+	g_fill(x + 1, y, w - 2, CAP_H, cap);
+	g_fill(x, y + 1, w, CAP_H - 2, cap);
+	if (t) {
+		g_text(&F6, x + 3, y + 1, t, ink);
+	} else if (key == K_OK) {		// the ball, pressed
+		g_circle(mx, my, 5, ink);
+		g_fcircle(mx, my, 2, ink);
+	} else if (key == K_ENTER) {
+		g_vline(x + 13, y + 3, 5, ink);
+		g_hline(x + 6, y + 7, 8, ink);
+		g_ftri(x + 3, y + 7, x + 7, y + 3, x + 7, y + 11, ink);
+	} else if (key == K_BKSP || key == K_BACK) {
+		g_fill(x + 7, y + 6, 7, 2, ink);
+		g_ftri(x + 3, y + 7, x + 8, y + 2, x + 8, y + 12, ink);
+	} else if (key == UI_UD || key == K_UP || key == K_DOWN) {
+		if (key != K_DOWN)
+			g_ftri(mx, y + 2, mx - 4, y + 5, mx + 4, y + 5, ink);
+		if (key != K_UP)
+			g_ftri(mx, y + 11, mx - 4, y + 8, mx + 4, y + 8, ink);
+	} else {
+		if (key != K_RIGHT)
+			g_ftri(x + 3, my, x + 6, my - 4, x + 6, my + 4, ink);
+		if (key != K_LEFT)
+			g_ftri(x + w - 4, my, x + w - 7, my - 4, x + w - 7, my + 4, ink);
+	}
+	return w;
+}
+
+static struct { int key, x, w; } spots[UI_ACTS + 2];	// where each is on the bar, for a finger
+static int nspots;
+
+static int acts_of(screen_t *s, ui_act_t *a)
+{
+	const int n = s->acts ? s->acts(s, a) : 0;
+	return n > UI_ACTS ? UI_ACTS : n;
+}
+
+static int act_w(int key, const char *label) { return ui_cap_w(key) + CAP_GAP + g_textw(&F6, label); }
+
+static void act_draw(int x, int key, const char *label)
+{
+	const int w = ui_cap(x, UI_END + 2, key, th.barfg, th.bar);
+	g_text(&F6, x + w + CAP_GAP, UI_END + 3, label, th.barfg);
+	spots[nspots].key = key;
+	spots[nspots].x = x;
+	spots[nspots++].w = act_w(key, label);
+}
+
+static void foot_draw(screen_t *s)
+{
+	ui_act_t a[UI_ACTS];
+	const int n = acts_of(s, a);
+	const char *back = s->back ? s->back : "Back";
+	int need = 0, right = LCD_W - 4, x = 4;
+	bool more = false, own = false;		// some are only in the menu; the bar needn't say how to get there
+	nspots = 0;
+	g_fill(0, UI_END, LCD_W, UI_FOOT, th.bar);
+	for (int i = 0; i < n; i++) {
+		if (a[i].key == K_BKSP)
+			back = a[i].label;
+		else if (a[i].label)
+			need += act_w(a[i].key, a[i].label) + ACT_GAP;
+		else
+			more = true;
+		own |= a[i].key == K_MENU || a[i].label == UI_MENU;
+	}
+	if (back && back[0]) {			// at the right, on every screen
+		right -= act_w(K_BKSP, back);
+		act_draw(right, K_BKSP, back);
+		right -= ACT_GAP;
+	}
+	if (!own && (more || need > right - x + ACT_GAP)) {
+		right -= act_w(K_MENU, "More");
+		act_draw(right, K_MENU, "More");
+		right -= ACT_GAP;
+	}
+	for (int i = 0; i < n; i++) {
+		if (a[i].key == K_BKSP || !a[i].label)
+			continue;
+		const int w = act_w(a[i].key, a[i].label);
+		if (x + w > right)
+			break;
+		act_draw(x, a[i].key, a[i].label);
+		x += w + ACT_GAP;
+	}
+}
+
 static void draw_all(void)
 {
 	screen_t *s = ui_top();
@@ -76,13 +199,15 @@ static void draw_all(void)
 		return;
 	if (s->full) {
 		s->draw(s);
+		g_noclip();
 	} else {
-		g_fill(0, UI_BAR, LCD_W, LCD_H - UI_BAR, th.bg);
-		g_clip(0, UI_BAR, LCD_W, LCD_H - UI_BAR);
+		g_fill(0, UI_BAR, LCD_W, UI_END - UI_BAR, th.bg);
+		g_clip(0, UI_BAR, LCD_W, UI_END - UI_BAR);
 		s->draw(s);
 		g_noclip();
 		app_status_bar(s->title);
 	}
+	foot_draw(s);
 	if (toast[0] && (int32_t)(toast_until - hw_ms()) > 0) {
 		// One line in the letters the lists use when it fits; one that is longer goes in the small letters, on
 		// two lines if it has to: none is cut off at the edge
@@ -96,7 +221,7 @@ static void draw_all(void)
 				lines = 3;
 		}
 		int w = lines > 1 ? inner + 16 : g_textw(f, toast) + 16, h = lines * f->h + 8;
-		int x = (LCD_W - w) / 2, y = LCD_H - 10 - h;
+		int x = (LCD_W - w) / 2, y = UI_END - 6 - h;
 		g_fill(x, y, w, h, th.bar);
 		g_rect(x, y, w, h, th.acc);
 		g_clip(x + 4, y, w - 8, h);
@@ -108,21 +233,104 @@ static void draw_all(void)
 	hw_flush();
 }
 
+static screen_t *menu_scr(void);
+
+static void give(int k)			// a key to the screen that is on top, and what it means where that has no use for it
+{
+	screen_t *s = ui_top();
+	if (!s)
+		return;
+	if (k == K_ENTER)
+		k = K_OK;
+	const bool done = s->key ? s->key(s, k) : false;
+	if (!done && (k == K_BKSP || k == K_BACK || (k == K_MENU && s == menu_scr())))
+		ui_pop();
+	else if (!done && k == K_MENU)
+		ui_menu();
+	dirty = true;
+}
+
+// ---- Fingers, on a T-Deck that has a touch screen -----------------------------------------------------------------
+#define FINGER_STILL 9			// a finger that has moved no more than this is a tap
+#define FINGER_HOLD_MS 600
+
+static int8_t fingers_on = -1;		// -1: not looked up yet
+bool ui_fingers(void)
+{
+	uint8_t v = 1;
+	if (fingers_on < 0)
+		fingers_on = !hw_kv_get("touch", &v, 1) || v;
+	return hw_touch_there() && fingers_on;
+}
+void ui_set_fingers(bool on)
+{
+	const uint8_t v = on;
+	fingers_on = on;
+	hw_kv_set("touch", &v, 1);
+}
+
+static void tapped(int x, int y)
+{
+	screen_t *s = ui_top();
+	// the bar: a little of what is above it counts too, as it is lower than a finger is wide
+	for (int i = 0; y >= UI_END - 6 && i < nspots; i++) {
+		const int l = spots[i].x - 4, w = spots[i].w + 8, half = x < l + w / 2;
+		if (x < l || x >= l + w)
+			continue;
+		const int k = spots[i].key;
+		give(k == UI_LR ? (half ? K_LEFT : K_RIGHT) : k == UI_UD ? (half ? K_UP : K_DOWN) : k);
+		return;
+	}
+	if (s && s->touch && y < UI_END)
+		(void)s->touch(s, UI_TAP, x, y);
+	dirty = true;
+}
+
+static void fingers(uint32_t now)
+{
+	static struct { bool on, moved, held; int x0, y0, x, y; uint32_t at; } f;
+	hw_touch_t t;
+	while (hw_touch(&t)) {			// what it did since the last look, one thing after another
+		screen_t *s = ui_top();
+		if (!ui_fingers()) {
+			f.on = false;
+		} else if (!t.on) {
+			const bool tap = f.on && !f.moved && !f.held;
+			f.on = false;
+			if (tap)
+				tapped(f.x0, f.y0);
+		} else if (!f.on) {
+			f.on = true;
+			f.moved = f.held = false;
+			f.x = f.x0 = t.x;
+			f.y = f.y0 = t.y;
+			f.at = t.ms;
+		} else if (!f.held) {
+			f.moved |= abs(t.x - f.x0) > FINGER_STILL || abs(t.y - f.y0) > FINGER_STILL;
+			if (f.moved && f.y0 < UI_END && (t.x != f.x || t.y != f.y)) {
+				if (s && s->touch && s->touch(s, UI_DRAG, t.x - f.x, t.y - f.y))
+					dirty = true;
+				f.x = t.x;
+				f.y = t.y;
+			}
+		}
+	}
+	if (f.on && !f.moved && !f.held && f.y0 < UI_END && (int32_t)(now - f.at) > FINGER_HOLD_MS) {
+		screen_t *s = ui_top();
+		f.held = true;
+		if (!(s && s->touch && s->touch(s, UI_HOLD, f.x0, f.y0)))
+			give(K_MENU);
+		dirty = true;
+	}
+}
+
 void ui_run_once(void)
 {
 	int k;
-	while ((k = hw_key()) != K_NONE) {
-		screen_t *s = ui_top();
-		if (!s)
-			break;
-		if (k == K_ENTER)
-			k = K_OK;
-		bool done = s->key ? s->key(s, k) : false;
-		if (!done && (k == K_BKSP || k == K_BACK))
-			ui_pop();
-		dirty = true;
-	}
+	while (ui_top() && (k = hw_key()) != K_NONE)
+		give(k);
 	uint32_t now = hw_ms();
+	fingers(now);
 	if (now - last_tick >= 250) {
 		last_tick = now;
 		screen_t *s = ui_top();
@@ -143,61 +351,14 @@ void ui_run_once(void)
 }
 
 // ---- Lists --------------------------------------------------------------------------------------------------------
-static void list_draw(screen_t *s)
-{
-	list_t *l = (list_t *)s;
-	int y = UI_BAR + 2;
-	if (l->header)
-		l->header(l->ctx, &y);
-	int n = l->count(l->ctx);
-	int vis = (LCD_H - y) / UI_ROW;
-	if (s->sel >= n)
-		s->sel = n ? n - 1 : 0;
-	if (s->sel < s->top)
-		s->top = s->sel;
-	if (s->sel >= s->top + vis)
-		s->top = s->sel - vis + 1;
-	for (int i = s->top; i < n && i < s->top + vis; i++) {
-		row_t r;
-		memset(&r, 0, sizeof(r));
-		l->row(l->ctx, i, &r);
-		int ry = y + (i - s->top) * UI_ROW;
-		bool sel = i == s->sel;
-		uint16_t fg = r.flags & ROW_WARN ? th.warn : (r.flags & ROW_DIM ? th.dim : th.fg);
-		if (r.flags & ROW_HEAD) {
-			g_text(&F6, 6, ry + 6, r.label, th.acc);
-			g_hline(6 + g_textw(&F6, r.label) + 4, ry + 12, LCD_W - 16 - g_textw(&F6, r.label), th.line);
-			continue;
-		}
-		if (sel) {
-			g_fill(2, ry, LCD_W - 10, UI_ROW - 1, th.sel);
-			fg = th.selfg;
-		}
-		int vw = r.value[0] ? g_textw(&F8, r.value) : 0;
-		g_clip(6, ry, LCD_W - 20 - vw, UI_ROW);
-		g_text(&F8, 8, ry + 2, r.label, fg);
-		g_clip(0, UI_BAR, LCD_W, LCD_H - UI_BAR);
-		if (r.value[0])
-			g_text_r(&F8, LCD_W - 12, ry + 2, r.value, sel ? th.selfg : (r.flags & ROW_DIM ? th.dim : th.acc));
-	}
-	if (n > vis) {	// scroll bar
-		int h = LCD_H - y - 4, bh = h * vis / n;
-		if (bh < 8)
-			bh = 8;
-		int by = y + (h - bh) * s->top / (n - vis);
-		g_fill(LCD_W - 5, y, 3, h, th.line);
-		g_fill(LCD_W - 5, by, 3, bh, th.dim);
-	}
-	if (n == 0)
-		g_text(&F8, 8, y + 4, "Nothing here yet", th.dim);
-}
-
-static bool row_is_head(list_t *l, int i)
+static bool row_says(list_t *l, int i)	// one that is there to be read: it isn't picked, so what is picked always does something
 {
 	row_t r;
 	memset(&r, 0, sizeof(r));
 	l->row(l->ctx, i, &r);
-	return r.flags & ROW_HEAD;
+	if (r.flags & (ROW_HEAD | ROW_SAYS))
+		return true;
+	return (r.flags & ROW_DIM) && l->act && l->verb && !l->verb(l->ctx, i) && !(l->adj && r.value[0] == '<');
 }
 
 // How many rows it has now, and the one that is picked among them: there can be fewer than when it was drawn last
@@ -209,17 +370,115 @@ static int list_count(list_t *l)
 	return n;
 }
 
+static const char *list_verb(list_t *l, int i)	// what OK does on a row, or NULL
+{
+	return !l->act || row_says(l, i) ? NULL : l->verb ? l->verb(l->ctx, i) : "Choose";
+}
+
+static int list_vis(const list_t *l) { return (UI_END - (l->y0 ? l->y0 : UI_BAR + 2)) / UI_ROW; }
+
+static void draw_switch(int xr, int y, bool on, uint16_t c, uint16_t knob)	// its right end at xr
+{
+	const int x = xr - 24;
+	g_fill(x + 2, y, 20, 12, c);
+	g_fill(x, y + 2, 24, 8, c);
+	g_fill(x + 1, y + 1, 22, 10, c);
+	if (!on)
+		g_fill(x + 3, y + 2, 18, 8, knob);
+	g_fill(on ? x + 14 : x + 3, y + 2, 7, 8, on ? knob : c);
+}
+
+static void list_draw(screen_t *s)
+{
+	list_t *l = (list_t *)s;
+	int y = UI_BAR + 2;
+	if (l->header)
+		l->header(l->ctx, &y);
+	l->y0 = y;
+	int n = list_count(l);
+	const int vis = list_vis(l);
+	const bool still = !l->act && !l->adj && !l->keyf;	// nothing to pick: a page of facts
+	if (s->sel < s->top)
+		s->top = s->sel;
+	if (s->sel >= s->top + vis)
+		s->top = s->sel - vis + 1;
+	for (int i = s->top; i < n && i < s->top + vis; i++) {
+		row_t r;
+		memset(&r, 0, sizeof(r));
+		l->row(l->ctx, i, &r);
+		int ry = y + (i - s->top) * UI_ROW, right = LCD_W - 12;
+		bool sel = i == s->sel && !still;
+		uint16_t fg = r.flags & ROW_WARN ? th.warn : (r.flags & ROW_DIM ? th.dim : th.fg);
+		if (r.flags & ROW_HEAD) {
+			g_text(&F6, 6, ry + 6, r.label, th.acc);
+			g_hline(6 + g_textw(&F6, r.label) + 4, ry + 12, LCD_W - 16 - g_textw(&F6, r.label), th.line);
+			continue;
+		}
+		if (sel) {
+			g_fill(2, ry, LCD_W - 10, UI_ROW - 1, th.sel);
+			fg = th.selfg;
+		}
+		const uint16_t vc = sel ? th.selfg : r.flags & ROW_DIM ? th.dim : th.acc;
+		const char *verb = list_verb(l, i);
+		if (r.key) {
+			right -= ui_cap_w(r.key);
+			ui_cap(right, ry + 2, r.key, sel ? th.selfg : th.dim, sel ? th.sel : th.bg);
+			right -= 6;
+		} else if (verb == UI_OPEN) {		// another page opens
+			g_line_w(right - 5, ry + 5, right - 1, ry + 9, 2, vc);
+			g_line_w(right - 1, ry + 9, right - 5, ry + 13, 2, vc);
+			right -= 11;
+		} else if (verb == UI_TURN_ON || verb == UI_TURN_OFF) {
+			draw_switch(right, ry + 4, verb == UI_TURN_OFF, sel ? th.selfg : verb == UI_TURN_OFF ? th.acc : th.dim, sel ? th.sel : th.bg);
+			right -= 30;
+			if (!strcmp(r.value, "On") || !strcmp(r.value, "Off"))	// (the switch says that)
+				r.value[0] = 0;
+		}
+		const font_t *vf = &F8;
+		int vw = r.value[0] ? g_textw(vf, r.value) : 0;
+		if (vw && 8 + g_textw(&F8, r.label) + 6 > right - vw) {	// no room for both: this one in the small letters
+			vf = &F6;
+			vw = g_textw(vf, r.value);
+		}
+		g_clip(6, ry, right - 8 - vw, UI_ROW);
+		g_text(&F8, 8, ry + 2, r.label, fg);
+		g_clip(0, UI_BAR, LCD_W, UI_END - UI_BAR);
+		if (r.value[0])
+			g_text_r(vf, right, vf == &F8 ? ry + 2 : ry + 5, r.value, vc);
+	}
+	if (n > vis) {	// scroll bar
+		int h = UI_END - y - 4, bh = h * vis / n;
+		if (bh < 8)
+			bh = 8;
+		int by = y + (h - bh) * s->top / (n - vis);
+		g_fill(LCD_W - 5, y, 3, h, th.line);
+		g_fill(LCD_W - 5, by, 3, bh, th.dim);
+	}
+	if (n == 0)
+		g_text(&F8, 8, y + 4, "Nothing here yet", th.dim);
+}
+
 static bool list_key(screen_t *s, int k)
 {
 	list_t *l = (list_t *)s;
 	int n = list_count(l);
 	if (k == K_UP || k == K_DOWN) {
-		int d = k == K_UP ? -1 : 1;
+		int i = s->sel;
 		for (int t = 0; t < n; t++) {
-			s->sel = (s->sel + d + n) % (n ? n : 1);
-			if (!row_is_head(l, s->sel))
+			i = (i + (k == K_UP ? n - 1 : 1)) % n;
+			if (!row_says(l, i))
 				break;
 		}
+		if (k == K_DOWN && i <= s->sel && s->top + list_vis(l) < n && s->top < s->sel) {
+			s->top++;		// under the last that can be picked there is more to read: that first
+			return true;
+		}
+		if (n)
+			s->sel = i;
+		while (i > 0 && row_says(l, i - 1))	// ... and what stands over the one picked is seen with it
+			i--;
+		if (i < s->top)
+			s->top = i;
 		return true;
 	}
 	if (k == K_OK && n && l->act) {
@@ -232,15 +491,91 @@ static bool list_key(screen_t *s, int k)
 	}
 	if (l->keyf && l->keyf(l->ctx, s->sel, k))
 		return true;
+	// in one that is longer than the screen a letter goes to the next row that begins with it
+	const int up = k >= 'a' && k <= 'z' ? k - 32 : k;
+	for (int t = 1; n > list_vis(l) && ((up >= 'A' && up <= 'Z') || (k >= '0' && k <= '9')) && t <= n; t++) {
+		row_t r;
+		const int i = (s->sel + t) % n;
+		memset(&r, 0, sizeof(r));
+		l->row(l->ctx, i, &r);
+		if (!row_says(l, i) && (r.label[0] == up || r.label[0] == k)) {
+			s->sel = i;
+			return true;
+		}
+	}
 	return false;
+}
+
+static int list_acts(screen_t *s, ui_act_t *a)
+{
+	list_t *l = (list_t *)s;
+	int n = 0;
+	if (list_count(l)) {
+		row_t r;
+		const char *v = list_verb(l, s->sel);
+		memset(&r, 0, sizeof(r));
+		l->row(l->ctx, s->sel, &r);
+		if (v) {
+			static char what[72];		// ("Turn on: Keyboard light", in the menu)
+			snprintf(what, sizeof(what), "%s: %s", v, r.label);
+			a[n++] = (ui_act_t){ K_OK, v, what };
+		}
+		if (l->adj && r.value[0] == '<')	// "< 8 >"
+			a[n++] = (ui_act_t){ UI_LR, "Change", NULL };
+	}
+	if (l->acts)
+		n += l->acts(l->ctx, s->sel, a + n);
+	return n;
+}
+
+static bool list_touch(screen_t *s, int how, int x, int y)
+{
+	static int rest;
+	list_t *l = (list_t *)s;
+	const int n = list_count(l), vis = list_vis(l);
+	if (how == UI_DRAG) {
+		if (n <= vis)
+			return true;
+		for (rest += y; rest >= UI_ROW; rest -= UI_ROW)
+			s->top -= s->top > 0;
+		for (; rest <= -UI_ROW; rest += UI_ROW)
+			s->top += s->top < n - vis;
+		if (s->sel < s->top)
+			s->sel = s->top;
+		if (s->sel >= s->top + vis)
+			s->sel = s->top + vis - 1;
+		for (int t = 1; row_says(l, s->sel) && t < vis; t++)	// (the nearest one in sight that can be)
+			for (int d = -t; d <= t; d += 2 * t)
+				if (s->sel + d >= s->top && s->sel + d < s->top + vis && !row_says(l, s->sel + d)) {
+					s->sel += d;
+					break;
+				}
+		return true;
+	}
+	rest = 0;
+	const int i = y < l->y0 ? -1 : s->top + (y - l->y0) / UI_ROW;
+	if (i < 0 || i >= n || i >= s->top + vis || row_says(l, i))
+		return false;
+	if (how == UI_HOLD || i != s->sel) {
+		s->sel = i;
+		return how == UI_TAP;		// (held: its menu)
+	}
+	row_t r;
+	memset(&r, 0, sizeof(r));
+	l->row(l->ctx, i, &r);
+	give(l->adj && r.value[0] == '<' && x >= LCD_W / 2 ? (x >= LCD_W * 3 / 4 ? K_RIGHT : K_LEFT) : K_OK);
+	return true;
 }
 
 static void list_enter(screen_t *s)
 {
 	list_t *l = (list_t *)s;
-	int n = list_count(l);
-	if (n && row_is_head(l, s->sel) && s->sel + 1 < n)
-		s->sel++;
+	const int n = list_count(l);
+	for (int i = s->sel; i < n; i++)
+		if (!row_says(l, i)) {
+			s->sel = i;
+			break;
+		}
 }
 
 void list_init(list_t *l, const char *title, int (*count)(void *), void (*row)(void *, int, row_t *),
@@ -251,10 +586,98 @@ void list_init(list_t *l, const char *title, int (*count)(void *), void (*row)(v
 	l->s.draw = list_draw;
 	l->s.key = list_key;
 	l->s.enter = list_enter;
+	l->s.acts = list_acts;
+	l->s.touch = list_touch;
 	l->count = count;
 	l->row = row;
 	l->act = act;
 	l->ctx = ctx;
+}
+
+// ---- The menu: everything that can be done on the screen under it --------------------------------------------------
+static struct {
+	list_t l;
+	ui_act_t a[UI_ACTS];
+	char text[UI_ACTS][48];		// (their words are kept here: the screen's own can be others by the next look at it)
+	int n;
+	char title[40], about[160];
+} mn;
+static const struct { const char *what; int key; } every[] = {	// ... and what holds on all of them
+	{ "Roll the ball: move", 0 }, { "OK: press the ball, or Enter", K_OK }, { "Go back", K_BKSP }, { "This menu: hold the ball, or", K_MENU }
+};
+#define EVERY ((int)(sizeof(every) / sizeof(every[0])))
+
+static screen_t *menu_scr(void) { return &mn.l.s; }
+static int mn_count(void *c) { (void)c; return mn.n + 1 + EVERY; }
+static void mn_row(void *c, int i, row_t *r)
+{
+	(void)c;
+	if (i < mn.n) {
+		snprintf(r->label, sizeof(r->label), "%s", mn.text[i]);
+		r->key = mn.a[i].key;
+	} else if (i == mn.n) {
+		snprintf(r->label, sizeof(r->label), "On every screen");
+		r->flags = ROW_HEAD;
+	} else {
+		snprintf(r->label, sizeof(r->label), "%s", every[i - mn.n - 1].what);
+		r->key = every[i - mn.n - 1].key;
+		r->flags = ROW_DIM | ROW_SAYS;
+	}
+}
+static void mn_do(int k)
+{
+	ui_pop();
+	give(k);
+}
+static void mn_act(void *c, int i)
+{
+	(void)c;
+	if (i < mn.n && mn.a[i].key < UI_UD)
+		mn_do(mn.a[i].key);
+}
+static const char *mn_verb(void *c, int i) { (void)c; return i < mn.n && mn.a[i].key < UI_UD ? "Do it" : NULL; }
+static bool mn_keyf(void *c, int i, int k)	// the keys that it shows work on it too
+{
+	(void)c;
+	(void)i;
+	const int low = k >= 'A' && k <= 'Z' ? k + 32 : k;
+	for (int j = 0; j < mn.n; j++)
+		if (k < 0x100 && k != K_BKSP && (mn.a[j].key == k || mn.a[j].key == low)) {
+			mn_do(mn.a[j].key);
+			return true;
+		}
+	return k > ' ' && k < 0x7F;
+}
+static void mn_header(void *c, int *y)
+{
+	(void)c;
+	if (mn.about[0])
+		*y += 12 * g_wrap(&F6, 8, *y, LCD_W - 16, 3, mn.about, th.dim) + 4;
+}
+
+void ui_menu(void)
+{
+	screen_t *s = ui_top();
+	ui_act_t a[UI_ACTS];
+	if (!s || s == &mn.l.s)
+		return;
+	const int n = acts_of(s, a);
+	list_init(&mn.l, mn.title, mn_count, mn_row, mn_act, NULL);
+	mn.l.verb = mn_verb;
+	mn.l.keyf = mn_keyf;
+	mn.l.header = mn_header;
+	mn.l.s.back = "Close";
+	mn.n = 0;
+	for (int i = 0; i < n; i++)
+		if (a[i].key != K_BKSP && !(a[i].more && !a[i].more[0])) {
+			snprintf(mn.text[mn.n], sizeof(mn.text[0]), "%s", a[i].more ? a[i].more : a[i].label);
+			mn.a[mn.n++] = a[i];
+		}
+	mn.about[0] = 0;
+	if (s->about)
+		s->about(s, mn.about, sizeof(mn.about));
+	snprintf(mn.title, sizeof(mn.title), "%.30s menu", s->title ? s->title : "The");
+	list_open(&mn.l);
 }
 
 // ---- Text editor --------------------------------------------------------------------------------------------------
@@ -263,16 +686,22 @@ void list_init(list_t *l, const char *title, int (*count)(void *), void (*row)(v
 static struct {
 	screen_t s;
 	char buf[ED_MAX + 1];
+	int at;				// where the next letter goes
 	int max, mode;
+	bool changed;
 	void (*done)(const char *, void *);
 	void *ctx;
-	char hint[100];
+	char hint[100], verb[12];
 } ed;
-static char next_hint[100];
+static char next_hint[100], next_verb[12];
 
 void ui_edit_hint(const char *hint)
 {
 	snprintf(next_hint, sizeof(next_hint), "%s", hint);
+}
+void ui_edit_verb(const char *verb)
+{
+	snprintf(next_verb, sizeof(next_verb), "%s", verb);
 }
 
 // Where each line of the text begins: broken at its spaces, the last one being typed on
@@ -294,37 +723,52 @@ static int ed_lines(uint16_t *at, int max)
 	return n;
 }
 
+// The line that the cursor is on
+static int ed_line(const uint16_t *at, int n)
+{
+	int l = 0;
+	while (l + 1 < n && at[l + 1] <= ed.at)
+		l++;
+	return l;
+}
+
+#define ED_LINES (ED_MAX / (ED_COLS / 2) + 2)
+
 static void ed_draw(screen_t *s)
 {
 	(void)s;
 	int y = UI_BAR + 8;
-	if (ed.hint[0]) {
-		y += 12 * g_wrap(&F6, 8, y, LCD_W - 16, 3, ed.hint, th.dim);
-	} else {
-		g_text(&F6, 8, y, ed.mode == ED_NUMBER ? "Type the number, Enter to keep it" : "Type, Enter to keep it",
-		       th.dim);
-		y += 12;
-	}
+	y += 12 * g_wrap(&F6, 8, y, LCD_W - 16, 3, ed.hint[0] ? ed.hint : ed.mode == ED_NUMBER ? "Type the number. No Sym key needed: W E R, S D F and Z X C "
+			 "are 1 to 9, Space is 0" : "Type it in", th.dim);
 	y += 6;
-	uint16_t at[ED_MAX / (ED_COLS / 2) + 2];
-	const int len = (int)strlen(ed.buf), n = ed_lines(at, (int)(sizeof(at) / sizeof(at[0]))), room = (LCD_H - 42 - y) / F9.h;
-	const int from = n > room ? n - room : 0;	// more than there is room for: its end, where it is being typed on
-	g_rect(6, y, LCD_W - 12, 8 + F9.h * (n - from), th.acc);
-	for (int i = from; i < n; i++) {
+	uint16_t at[ED_LINES];
+	const int len = (int)strlen(ed.buf), n = ed_lines(at, ED_LINES), room = (UI_END - 26 - y) / F9.h, now = ed_line(at, n);
+	int from = n > room ? n - room : 0;	// more than there is room for: its end, or where it is being typed in
+	if (now < from)
+		from = now;
+	const int to = n - from > room ? from + room : n;
+	g_rect(6, y, LCD_W - 12, 8 + F9.h * (to - from), th.acc);
+	for (int i = from; i < to; i++) {
 		char line[ED_COLS + 1];
 		const int end = i + 1 < n ? at[i + 1] : len;
 		snprintf(line, sizeof(line), "%.*s", end - at[i], ed.buf + at[i]);
 		g_text(&F9, 12, y + 5 + (i - from) * F9.h, line, th.fg);
 	}
-	g_fill(12 + (len - at[n - 1]) * F9.w, y + 5 + (n - 1 - from) * F9.h, 2, F9.h, th.acc);	// cursor
-	g_printf(&F6, 8, LCD_H - 30, th.dim, "%d of %d", len, ed.max);
-	g_text(&F6, 8, LCD_H - 16, "Backspace deletes, and on an empty line goes back", th.dim);
+	g_fill(12 + (ed.at - at[now]) * F9.w - (ed.at < len), y + 5 + (now - from) * F9.h, 2, F9.h, th.acc);	// cursor
+	g_printf(&F6, 8, UI_END - 15, th.dim, "%d of %d", len, ed.max);
+}
+
+static void ed_leave(void *c)
+{
+	(void)c;
+	if (ui_top() == &ed.s)
+		ui_pop();
 }
 
 static bool ed_key(screen_t *s, int k)
 {
 	(void)s;
-	int len = (int)strlen(ed.buf);
+	const int len = (int)strlen(ed.buf);
 	if (k == K_OK) {
 		char keep[sizeof(ed.buf)];	// (what is done with it may open another)
 		memcpy(keep, ed.buf, sizeof(keep));
@@ -336,11 +780,37 @@ static bool ed_key(screen_t *s, int k)
 	if (k == K_BKSP) {
 		if (len == 0)
 			return false;	// Back
-		ed.buf[len - 1] = 0;
+		if (ed.at > 0) {
+			memmove(ed.buf + ed.at - 1, ed.buf + ed.at, (size_t)(len - ed.at) + 1);
+			ed.at--;
+			ed.changed = true;
+		}
 		return true;
 	}
-	if (k == K_BACK || k == K_MENU)
-		return k == K_MENU;
+	if (k == K_MENU) {			// away from it, as it was
+		if (ed.changed && len)
+			ui_confirm("Leave this, and lose what you typed?", "Leave", ed_leave, NULL);
+		else
+			ui_pop();
+		return true;
+	}
+	if (k == K_LEFT || k == K_RIGHT) {
+		ed.at += k == K_LEFT ? -(ed.at > 0) : ed.at < len;
+		return true;
+	}
+	if (k == K_UP || k == K_DOWN) {
+		uint16_t at[ED_LINES];
+		const int n = ed_lines(at, ED_LINES), now = ed_line(at, n), to = now + (k == K_UP ? -1 : 1), col = ed.at - at[now];
+		if (to >= 0 && to < n) {
+			const int end = to + 1 < n ? at[to + 1] - 1 : len;
+			ed.at = at[to] + col < end ? at[to] + col : end;
+		} else {
+			ed.at = k == K_UP ? 0 : len;
+		}
+		return true;
+	}
+	if (k == K_BACK)
+		return false;
 	if (k >= 0x20 && k < 0x7F && len < ed.max) {
 		char c = (char)k;
 		if (ed.mode == ED_UPPER && c >= 'a' && c <= 'z')
@@ -356,11 +826,24 @@ static bool ed_key(screen_t *s, int k)
 			if (c == 'i')
 				c = '-';
 		}
-		ed.buf[len] = c;
-		ed.buf[len + 1] = 0;
+		memmove(ed.buf + ed.at + 1, ed.buf + ed.at, (size_t)(len - ed.at) + 1);
+		ed.buf[ed.at++] = c;
+		ed.changed = true;
 		return true;
 	}
 	return true;
+}
+
+static int ed_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	int n = 0;
+	a[n++] = (ui_act_t){ K_ENTER, ed.verb, NULL };
+	a[n++] = (ui_act_t){ K_MENU, "Leave", NULL };
+	if (ed.buf[0])
+		a[n++] = (ui_act_t){ UI_LR, "Move", NULL };
+	a[n++] = (ui_act_t){ K_BKSP, ed.buf[0] ? "Delete" : "Back", NULL };
+	return n;
 }
 
 void ui_edit_text(const char *title, const char *init, int maxlen, int mode, void (*done)(const char *, void *), void *ctx)
@@ -369,13 +852,17 @@ void ui_edit_text(const char *title, const char *init, int maxlen, int mode, voi
 	ed.s.title = title;
 	ed.s.draw = ed_draw;
 	ed.s.key = ed_key;
+	ed.s.acts = ed_acts;
 	snprintf(ed.buf, sizeof(ed.buf), "%s", init ? init : "");
+	ed.at = (int)strlen(ed.buf);
+	ed.changed = false;
 	ed.max = maxlen < ED_MAX ? maxlen : ED_MAX;
 	ed.mode = mode;
 	ed.done = done;
 	ed.ctx = ctx;
 	snprintf(ed.hint, sizeof(ed.hint), "%s", next_hint);
-	next_hint[0] = 0;
+	snprintf(ed.verb, sizeof(ed.verb), "%s", next_verb[0] ? next_verb : "Keep");
+	next_hint[0] = next_verb[0] = 0;
 	ui_push(&ed.s);
 }
 
@@ -410,14 +897,33 @@ static void ne_draw(screen_t *s)
 		snprintf(b, sizeof(b), "%s", ne.typed);
 	else
 		fmt_fixed(b, sizeof(b), ne.v, ne.dec);
-	g_text_c(&F16, LCD_W / 2, UI_BAR + 50, b, th.fg);
-	g_text_c(&F8, LCD_W / 2, UI_BAR + 88, ne.unit, th.dim);
+	const int m = LCD_W / 2;
+	g_ftri(m, UI_BAR + 18, m - 14, UI_BAR + 32, m + 14, UI_BAR + 32, th.acc);	// (up and down: the ball, or a finger there)
+	g_ftri(m, UI_BAR + 124, m - 14, UI_BAR + 110, m + 14, UI_BAR + 110, th.acc);
+	g_text_c(&F16, m, UI_BAR + 44, b, th.fg);
+	g_text_c(&F8, m, UI_BAR + 82, ne.unit, th.dim);
 	char lo[16], hi[16];
 	fmt_fixed(lo, sizeof(lo), ne.min, ne.dec);
 	fmt_fixed(hi, sizeof(hi), ne.max, ne.dec);
-	g_printf(&F6, 8, LCD_H - 44, th.dim, "From %s to %s", lo, hi);
-	g_text(&F6, 8, LCD_H - 30, "Trackball up/down steps it, or type the number", th.dim);
-	g_text(&F6, 8, LCD_H - 16, "Enter keeps it, Backspace goes back", th.dim);
+	g_printf(&F6, 8, UI_END - 46, th.dim, "From %s to %s", lo, hi);
+	g_text(&F6, 8, UI_END - 31, "Roll the ball up or down, or type the number:", th.dim);
+	g_text(&F6, 8, UI_END - 18, "WER SDF ZXC are 1 to 9 without Sym, Space is 0", th.dim);
+}
+static int ne_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	a[0] = (ui_act_t){ K_ENTER, "Keep", NULL };
+	a[1] = (ui_act_t){ UI_UD, "Change", NULL };
+	a[2] = (ui_act_t){ K_BKSP, ne.typed[0] ? "Delete" : "Back", NULL };
+	return 3;
+}
+static bool ne_touch(screen_t *s, int how, int x, int y)
+{
+	(void)s;
+	(void)x;
+	if (how == UI_TAP)
+		give(y < UI_BAR + 72 ? K_UP : K_DOWN);
+	return how == UI_TAP;
 }
 
 static int32_t parse_fixed(const char *s, int dec)
@@ -486,6 +992,8 @@ static bool ne_key(screen_t *s, int k)
 		ne.typed[n - 1] = 0;
 		return true;
 	}
+	if (k == K_MENU || k == K_BACK)
+		return false;
 	char d = ui_digit_of(k);
 	if (k == 'm' || k == '.')
 		d = '.';
@@ -506,6 +1014,8 @@ void ui_edit_num(const char *title, int32_t value, int32_t min, int32_t max, int
 	ne.s.title = title;
 	ne.s.draw = ne_draw;
 	ne.s.key = ne_key;
+	ne.s.acts = ne_acts;
+	ne.s.touch = ne_touch;
 	ne.v = value;
 	ne.min = min;
 	ne.max = max;
@@ -592,7 +1102,7 @@ void ui_confirm(const char *question, const char *yes, void (*fn)(void *), void 
 }
 
 // ---- Info page ----------------------------------------------------------------------------------------------------
-#define INF_LINES 18
+#define INF_LINES ((UI_END - UI_BAR - 6) / 12)
 #define INF_W (LCD_W - 26)	// room at the right for the marks that say there is more
 static struct {
 	screen_t s;
@@ -615,7 +1125,7 @@ static void inf_draw(screen_t *s)
 	// a mark where there is more: below, and above once it has been moved
 	inf.more = g_wrap_lines(&F6, INF_W, t) > INF_LINES;
 	if (inf.more)
-		g_ftri(LCD_W - 15, LCD_H - 10, LCD_W - 5, LCD_H - 10, LCD_W - 10, LCD_H - 4, th.acc);
+		g_ftri(LCD_W - 15, UI_END - 10, LCD_W - 5, UI_END - 10, LCD_W - 10, UI_END - 4, th.acc);
 	if (inf.scroll)
 		g_ftri(LCD_W - 15, UI_BAR + 10, LCD_W - 5, UI_BAR + 10, LCD_W - 10, UI_BAR + 4, th.acc);
 }
@@ -637,12 +1147,34 @@ static bool inf_key(screen_t *s, int k)
 	return true;
 }
 
+static int inf_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	a[0] = (ui_act_t){ K_OK, "Done", NULL };
+	a[1] = (ui_act_t){ UI_UD, "Read on", NULL };
+	return inf.more || inf.scroll ? 2 : 1;
+}
+static bool inf_touch(screen_t *s, int how, int x, int y)
+{
+	static int rest;
+	(void)x;
+	if (how != UI_DRAG)
+		return false;
+	for (rest += y; rest >= 24; rest -= 24)
+		(void)inf_key(s, K_UP);
+	for (; rest <= -24; rest += 24)
+		(void)inf_key(s, K_DOWN);
+	return true;
+}
+
 void ui_info(const char *title, const char *text)
 {
 	memset(&inf.s, 0, sizeof(inf.s));
 	inf.s.title = title;
 	inf.s.draw = inf_draw;
 	inf.s.key = inf_key;
+	inf.s.acts = inf_acts;
+	inf.s.touch = inf_touch;
 	inf.text = text;
 	inf.scroll = 0;
 	ui_push(&inf.s);

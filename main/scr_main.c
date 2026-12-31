@@ -182,24 +182,188 @@ static void home_header(void *c, int *y)
 	g_hline(6, *y + 2, LCD_W - 12, th.line);
 	*y += 6;
 }
-static bool home_key(void *c, int i, int k)
+// All of it at once, as tiles: the ball goes between them, and the letter on each opens it from anywhere here
+#define HOME_COLS 4
+static const struct { char letter; const char *name; } tile[H_N] = {
+	[H_MAP] = { 'm', "Map" }, [H_APRS] = { 'a', "APRS map" }, [H_NAV] = { 'n', "Navigate" }, [H_MSG] = { 't', "Messages" },
+	[H_VOICE] = { 'v', "Voice" }, [H_STA] = { 'h', "Stations" }, [H_WX] = { 'w', "Weather" }, [H_KES] = { 'k', "Kestrel" },
+	[H_PHONE] = { 'p', "Phone app" }, [H_WSPR] = { 'b', "WSPR" }, [H_CW] = { 'c', "CW" }, [H_RADIO] = { 'r', "Radio" },
+	[H_SET] = { 's', "Settings" }, [H_ABOUT] = { 'i', "About" },
+};
+static int home_y, home_h;		// where the first ones are, and how far one is under another
+
+// A word or two in a tile's corner: what is new there, or wants doing
+static const char *home_tag(int h, char *b, size_t n, bool *loud)
 {
-	(void)c;
-	(void)i;
-	if (k == 'm') { scr_map_open(false); return true; }
-	if (k == 'n') { scr_nav_menu(); return true; }
-	if (k == 't') { scr_messages_open(); return true; }
-	if (k == 'v') { scr_voice_open(); return true; }
-	if (k == K_BKSP || k == K_BACK) return true;	// nowhere further back
+	kes_dev_t kd;
+	kes_status_t ks;
+	int k = 0;
+	b[0] = 0;
+	*loud = false;
+	switch (h) {
+	case H_MAP: snprintf(b, n, "%s", map_ready() ? "" : "no card"); break;
+	case H_APRS:
+		for (int i = 0; i < sta_count(); i++)
+			k += sta_at(i)->pos ? 1 : 0;
+		if (k)
+			snprintf(b, n, "%d", k);
+		break;
+	case H_MSG: case H_VOICE:
+		k = h == H_MSG ? msg_unread() + chat_unread() : voice_fresh();
+		if (k)
+			snprintf(b, n, "%d new", k);
+		*loud = k > 0;
+		break;
+	case H_STA:
+		if (sta_count())
+			snprintf(b, n, "%d", sta_count());
+		break;
+	case H_KES:
+		kestrel_dev(&kd);
+		kestrel_status(&ks);
+		snprintf(b, n, "%s", !kd.on ? "off" : ks.state == KS_READY ? "on" : "looking");
+		break;
+	case H_WSPR: snprintf(b, n, "%s", W.every_min ? "on" : "off"); break;
+	case H_RADIO:
+		snprintf(b, n, "%s", !R.present ? "none" : !S.call[0] ? "set up" : "");
+		*loud = b[0] != 0;
+		break;
+	default: break;
+	}
+	return b;
+}
+static void home_draw(screen_t *s)
+{
+	const int n = home_count(NULL), rows = (n + HOME_COLS - 1) / HOME_COLS, w = LCD_W / HOME_COLS;
+	int y = UI_BAR + 2;
+	home_header(NULL, &y);
+	home_y = y;
+	home_h = (UI_END - y) / rows;
+	if (s->sel >= n)
+		s->sel = n - 1;
+	for (int i = 0; i < n; i++) {
+		const int h = home_at(i), x = i % HOME_COLS * w + 2, ty = y + i / HOME_COLS * home_h;
+		const bool sel = i == s->sel;
+		const uint16_t bg = sel ? th.sel : th.panel;
+		char b[16];
+		bool loud;
+		const int gap = home_h > 36 ? 3 : 1;	// (lower ones, when there is more over them)
+		g_fill(x, ty, w - 4, home_h - 3, bg);
+		ui_cap(x + 3, ty + gap, tile[h].letter, sel ? th.selfg : th.dim, bg);
+		home_tag(h, b, sizeof(b), &loud);
+		g_text_r(&F6, x + w - 7, ty + gap + 1, b, sel ? th.selfg : loud ? th.warn : th.acc);
+		g_text(&F8, x + 3, ty + home_h - 18 - gap / 2, tile[h].name, sel ? th.selfg : th.fg);
+	}
+}
+static bool home_key(screen_t *s, int k)
+{
+	const int n = home_count(NULL), rows = (n + HOME_COLS - 1) / HOME_COLS;
+	const int low = k >= 'A' && k <= 'Z' ? k + 32 : k;
+	if (s->sel >= n)		// (one fewer than there were: it isn't the T-Deck that it was)
+		s->sel = n - 1;
+	switch (k) {
+	case K_LEFT: s->sel = (s->sel + n - 1) % n; return true;
+	case K_RIGHT: s->sel = (s->sel + 1) % n; return true;
+	case K_UP: case K_DOWN: {
+		int row = s->sel / HOME_COLS, col = s->sel % HOME_COLS;
+		do
+			row = (row + (k == K_UP ? rows - 1 : 1)) % rows;
+		while (row * HOME_COLS + col >= n);	// (the last row can be a short one)
+		s->sel = row * HOME_COLS + col;
+		return true;
+	}
+	case K_OK: home_act(NULL, s->sel); return true;
+	case '?': scr_controls_open(); return true;
+	case K_BKSP: case K_BACK: return true;		// nowhere further back
+	default: break;
+	}
+	for (int i = 0; i < n; i++)
+		if (tile[home_at(i)].letter == low) {
+			s->sel = i;
+			home_act(NULL, i);
+			return true;
+		}
 	return false;
+}
+static int home_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	a[0] = (ui_act_t){ K_OK, "Open", NULL };
+	a[1] = (ui_act_t){ '?', NULL, "How the controls work" };
+	return 2;
+}
+static bool home_touch(screen_t *s, int how, int x, int y)
+{
+	const int i = y < home_y ? -1 : (y - home_y) / home_h * HOME_COLS + x / (LCD_W / HOME_COLS);
+	if (how != UI_TAP || i < 0 || i >= home_count(NULL))
+		return false;
+	s->sel = i;
+	home_act(NULL, i);
+	return true;
 }
 
 void screens_start(void)
 {
 	list_init(&home, APP_NAME, home_count, home_row, home_act, NULL);
-	home.header = home_header;
-	home.keyf = home_key;
+	home.s.draw = home_draw;
+	home.s.key = home_key;
+	home.s.acts = home_acts;
+	home.s.touch = home_touch;
+	home.s.back = "";
 	ui_push(&home.s);
+}
+
+// ---- How the controls work: once before anything else, and from Settings after that ---------------------------------
+static screen_t ctl;
+static void ctl_draw(screen_t *s)
+{
+	(void)s;
+	static const struct { int key; const char *what, *more; } is[] = {
+		{ UI_UD, "Roll the ball", "to move: the row, or the map" },
+		{ K_OK, "Press it, or Enter", "is OK: open or choose" },
+		{ K_BKSP, "Backspace", "goes back" },
+		{ K_MENU, "$, or hold the ball", "shows everything you can do there" },
+	};
+	int y = UI_BAR + 10;
+	for (unsigned i = 0; i < sizeof(is) / sizeof(is[0]); i++) {
+		ui_cap(10, y + 5, is[i].key, th.acc, th.bg);
+		g_text(&F8, 38, y, is[i].what, th.fg);
+		g_text(&F6, 38, y + 16, is[i].more, th.dim);
+		y += 36;
+	}
+	g_hline(6, y, LCD_W - 12, th.line);
+	g_wrap(&F8, 10, y + 6, LCD_W - 20, 2, ui_fingers() ? "What the keys do is always along the bottom. You can tap it, too." :
+	       "What the keys do is always along the bottom of the screen.", th.fg);
+}
+static bool ctl_key(screen_t *s, int k)
+{
+	(void)s;
+	if (k == K_OK)
+		ui_pop();
+	return k == K_OK;		// ($ has its menu here too, for one who tries what it says)
+}
+static int ctl_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	a[0] = (ui_act_t){ K_OK, "Got it", NULL };
+	return 1;
+}
+void scr_controls_open(void)
+{
+	const uint8_t v = 1;
+	memset(&ctl, 0, sizeof(ctl));
+	ctl.title = "Controls";
+	ctl.draw = ctl_draw;
+	ctl.key = ctl_key;
+	ctl.acts = ctl_acts;
+	hw_kv_set("controls", &v, 1);
+	ui_push(&ctl);
+}
+void scr_controls_first(void)
+{
+	uint8_t v = 0;
+	if (!hw_kv_get("controls", &v, 1) || !v)
+		scr_controls_open();
 }
 
 // ---- Navigation menu ----------------------------------------------------------------------------------------------
@@ -218,7 +382,7 @@ static void navm_row(void *c, int i, row_t *r)
 						"Clear track", "Reset trip" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
 	switch (i) {
-	case N_REC: snprintf(r->value, sizeof(r->value), "%s", v.log_on ? (v.gps_lock ? "Yes" : "Yes, waiting") : "No"); break;
+	case N_REC: snprintf(r->value, sizeof(r->value), "%s", v.log_on ? (v.gps_lock ? "On" : "waiting for GPS") : "Off"); break;
 	case N_WPT: snprintf(r->value, sizeof(r->value), "%u", v.wpt_count); break;
 	case N_COURSES: snprintf(r->value, sizeof(r->value), "%u", v.course_count); break;
 	case N_STOP: if (v.target.kind == NAV_TARGET_NONE) r->flags = ROW_DIM; break;
@@ -307,9 +471,26 @@ static void navm_act(void *c, int i)
 	}
 	app_unlock();
 }
+static const char *navm_verb(void *c, int i)
+{
+	(void)c;
+	nav_view_t v;
+	navigate_view(&v);
+	switch (i) {
+	case N_REC: return v.log_on ? UI_TURN_OFF : UI_TURN_ON;
+	case N_MARK: return "Mark it";
+	case N_BACK: case N_TB: return "Go";
+	case N_STOP: return v.target.kind == NAV_TARGET_NONE ? NULL : "Stop";
+	case N_SPACING: case N_NORTH: case N_VAR: return "Change";
+	case N_CLEAR: return "Delete";
+	case N_RESET: return "Reset";
+	default: return UI_OPEN;
+	}
+}
 void scr_nav_menu(void)
 {
 	list_init(&navm, "Navigate", navm_count, navm_row, navm_act, NULL);
+	navm.verb = navm_verb;
 	list_open(&navm);
 }
 
@@ -368,11 +549,51 @@ static void ptr_draw(screen_t *s)
 		g_text(&F12, 178, 200, "Arrived", th.ok);
 }
 static void ptr_tick(screen_t *s) { (void)s; ui_dirty(); }
+static bool ptr_going(void)
+{
+	nav_view_t v;
+	navigate_view(&v);
+	return v.target.kind != NAV_TARGET_NONE;
+}
+static bool ptr_key(screen_t *s, int k)
+{
+	(void)s;
+	const bool going = ptr_going();
+	if (k == 'm' || k == 'M' || (k == K_OK && going)) {
+		scr_map_open(false);
+	} else if (k == K_OK || ((k == 'l' || k == 'L') && going)) {
+		scr_waypoints_open();
+	} else if ((k == 's' || k == 'S') && going) {
+		app_lock();
+		navigate_stop();
+		app_unlock();
+		ui_toast("Stopped");
+	} else {
+		return false;
+	}
+	return true;
+}
+static int ptr_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	int n = 0;
+	if (ptr_going()) {
+		a[n++] = (ui_act_t){ K_OK, "Map", "See it on the map" };
+		a[n++] = (ui_act_t){ 's', "Stop", "Stop going there" };
+		a[n++] = (ui_act_t){ 'l', "Waypoints", "Go to another waypoint" };
+	} else {
+		a[n++] = (ui_act_t){ K_OK, "Waypoints", "Pick a waypoint to go to" };
+		a[n++] = (ui_act_t){ 'm', "Map", "See the map" };
+	}
+	return n;
+}
 void scr_pointer_open(void)
 {
 	memset(&ptr, 0, sizeof(ptr));
 	ptr.title = "Pointer";
 	ptr.draw = ptr_draw;
+	ptr.key = ptr_key;
+	ptr.acts = ptr_acts;
 	ptr.tick = ptr_tick;
 	ui_push(&ptr);
 }
@@ -427,11 +648,27 @@ static void trip_draw(screen_t *s)
 		g_text(&F8, 8, y, "Sunrise and sunset need a GPS fix", th.dim);
 	}
 }
+static bool trip_key(screen_t *s, int k)
+{
+	(void)s;
+	if (k != 'r' && k != 'R')
+		return false;
+	ui_confirm("Set the trip computer to zero?", "Reset trip", reset_trip, NULL);
+	return true;
+}
+static int trip_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	a[0] = (ui_act_t){ 'r', "Reset", "Set it to zero" };
+	return 1;
+}
 static void scr_trip_open(void)
 {
 	memset(&trip, 0, sizeof(trip));
 	trip.title = "Trip";
 	trip.draw = trip_draw;
+	trip.key = trip_key;
+	trip.acts = trip_acts;
 	trip.tick = ptr_tick;
 	ui_push(&trip);
 }
@@ -528,6 +765,13 @@ static void wp_act(void *c, int i)
 		ui_confirm("Delete this waypoint? It leaves every course too.", "Delete", w_delete, NULL);
 	}
 }
+static const char *wp_verb(void *c, int i)
+{
+	static const char *const v[] = { "Go there", "Rename", "Delete" };
+	(void)c;
+	return i < 3 ? v[i] : NULL;
+}
+static const char *opens(void *c, int i) { (void)c; (void)i; return UI_OPEN; }
 static void wl_act(void *c, int i)
 {
 	(void)c;
@@ -538,6 +782,7 @@ static void wl_act(void *c, int i)
 	if (!ok)
 		return;
 	list_init(&wpage, wcur.name, wp_count, wp_row, wp_act, NULL);
+	wpage.verb = wp_verb;
 	list_open(&wpage);
 }
 static void wl_enter(screen_t *s)
@@ -551,9 +796,17 @@ static void wl_enter(screen_t *s)
 	if (wv.fix)
 		qsort(wl, (size_t)wn, sizeof(wl[0]), wcmp);
 }
+static void wl_header(void *c, int *y)
+{
+	(void)c;
+	if (!wn)
+		*y += 12 * g_wrap(&F6, 8, *y + 2, LCD_W - 16, 3, "To mark one: on the map, press the ball and choose Mark a waypoint.", th.dim) + 8;
+}
 void scr_waypoints_open(void)
 {
 	list_init(&wlist, "Waypoints", wl_count, wl_row, wl_act, NULL);
+	wlist.verb = opens;
+	wlist.header = wl_header;
 	wlist.s.enter = wl_enter;
 	list_open(&wlist);
 }
@@ -597,8 +850,9 @@ static void course_pick_next(void)
 	for (int i = 0; i < wn; i++)
 		pick_names[i] = wl[i].name;
 	static char title[32];
-	snprintf(title, sizeof(title), "Point %u (Back: done)", (unsigned)cnew.count + 1u);
+	snprintf(title, sizeof(title), "Point %u", (unsigned)cnew.count + 1u);
 	ui_pick(title, pick_names, wn, 0, course_add_pt, NULL);
+	ui_top()->back = cnew.count >= 2 ? "Done" : "Cancel";
 }
 static void course_add_pt(int i, void *c)
 {
@@ -656,9 +910,11 @@ static void cl_enter(screen_t *s)
 	navigate_course_each(course_collect, NULL);
 	app_unlock();
 }
+static const char *cl_verb(void *c, int i) { (void)c; return i ? UI_OPEN : "Make one"; }
 static void scr_courses_open(void)
 {
 	list_init(&clist, "Courses", cl_count, cl_row, cl_act, NULL);
+	clist.verb = cl_verb;
 	clist.s.enter = cl_enter;
 	list_open(&clist);
 }
@@ -721,16 +977,22 @@ static void ml_row(void *c, int i, row_t *r)
 		r->flags = ROW_WARN;
 }
 static screen_t thread;
+static int th_back;			// how many of the newest are below the screen: the ball rolled up goes back through them
+static bool th_older;			// there are more above
 static void thread_draw(screen_t *s)
 {
 	(void)s;
-	int y = LCD_H - 22;
-	g_text(&F6, 8, LCD_H - 14, "Enter: reply", th.dim);
+	int y = UI_END - 2, skip = th_back;
+	th_older = false;
 	app_lock();
-	for (int k = 0; k < msg_count() && y > UI_BAR + 10; k++) {
+	for (int k = 0; k < msg_count(); k++) {
 		const msg_t *m = msg_at(k);
-		if (!tl_call_equal(m->peer, peer_sel))
+		if (!tl_call_equal(m->peer, peer_sel) || skip-- > 0)
 			continue;
+		if (y <= UI_BAR + 10) {
+			th_older = true;
+			break;
+		}
 		bool in = m->flags & MSG_IN;
 		char st[24] = "";
 		if (!in)
@@ -753,15 +1015,45 @@ static void reply_done(const char *t, void *c)
 	if (t[0] && !msg_send(peer_sel, t))
 		ui_toast("Set your callsign under Radio");
 }
+static void write_to_peer(void)
+{
+	th_back = 0;
+	ui_edit_hint("Type the message");
+	ui_edit_verb("Send");
+	ui_edit_text(peer_sel, "", MSG_TEXT, ED_TEXT, reply_done, NULL);	// (its title stays: to can be what was just typed, and is gone by then)
+}
 static bool thread_key(screen_t *s, int k)
 {
 	(void)s;
 	if (k == K_OK) {
-		ui_edit_hint("Type the message. Enter sends it");
-		ui_edit_text(peer_sel, "", MSG_TEXT, ED_TEXT, reply_done, NULL);
+		write_to_peer();
+		return true;
+	}
+	if (k == K_UP || k == K_DOWN) {
+		if (k == K_UP ? th_older : th_back > 0)
+			th_back += k == K_UP ? 1 : -1;
 		return true;
 	}
 	return false;
+}
+static int thread_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	a[0] = (ui_act_t){ K_OK, "Write", "Write to them" };
+	a[1] = (ui_act_t){ UI_UD, "Older", "Older and newer ones" };
+	return th_older || th_back ? 2 : 1;
+}
+static bool thread_touch(screen_t *s, int how, int x, int y)
+{
+	static int rest;
+	(void)x;
+	if (how != UI_DRAG)
+		return false;
+	for (rest += y; rest >= 30; rest -= 30)
+		(void)thread_key(s, K_UP);
+	for (; rest <= -30; rest += 30)
+		(void)thread_key(s, K_DOWN);
+	return true;
 }
 static void thread_open(const char *peer)
 {
@@ -771,7 +1063,10 @@ static void thread_open(const char *peer)
 	thread.title = peer_sel;
 	thread.draw = thread_draw;
 	thread.key = thread_key;
+	thread.acts = thread_acts;
+	thread.touch = thread_touch;
 	thread.tick = ptr_tick;
+	th_back = 0;
 	ui_push(&thread);
 }
 static void to_done(const char *t, void *c)
@@ -786,15 +1081,18 @@ static void ml_act(void *c, int i)
 	if (i == ML_CHAT) {
 		scr_chat_open();
 	} else if (i == ML_NEW) {
-		ui_edit_hint("Their callsign, like ZL1ABC-7. Enter goes on to the message");
+		ui_edit_hint("Their callsign, like ZL1ABC-7");
+		ui_edit_verb("Next");
 		ui_edit_text("To (callsign)", "", 9, ED_UPPER, to_done, NULL);
 	} else {
 		thread_open(peers[i - ML_PEERS]);
 	}
 }
+static const char *ml_verb(void *c, int i) { (void)c; return i == ML_NEW ? "Write" : UI_OPEN; }
 void scr_messages_open(void)
 {
 	list_init(&mlist, "Messages", ml_count, ml_row, ml_act, NULL);
+	mlist.verb = ml_verb;
 	mlist.s.enter = ml_enter;
 	mlist.s.tick = ptr_tick;
 	list_open(&mlist);
@@ -802,8 +1100,7 @@ void scr_messages_open(void)
 void scr_compose(const char *to)
 {
 	thread_open(to);
-	ui_edit_hint("Type the message. Enter sends it");
-	ui_edit_text(peer_sel, "", MSG_TEXT, ED_TEXT, reply_done, NULL);	// (its title stays: to can be what was just typed, and is gone by then)
+	write_to_peer();
 }
 
 // ---- Stations heard -----------------------------------------------------------------------------------------------
@@ -870,9 +1167,21 @@ static void sl_act(void *c, int i)
 	if (s)
 		ui_pick(scur.call, sacts, 5, 0, st_do, NULL);
 }
+void scr_station_open(const char *call)	// what can be done with one of them (from the map)
+{
+	int at = -1;
+	app_lock();
+	for (int i = 0; i < sta_count() && at < 0; i++)
+		if (tl_call_equal(sta_at(i)->call, call))
+			at = i;
+	app_unlock();
+	if (at >= 0)
+		sl_act(NULL, at);
+}
 void scr_stations_open(void)
 {
 	list_init(&slist, "Stations heard", sl_count, sl_row, sl_act, NULL);
+	slist.verb = opens;
 	slist.s.tick = ptr_tick;
 	list_open(&slist);
 }
@@ -1092,7 +1401,7 @@ static void peers_info(void)
 			      tl_levels[p->top].name, p->rssi);
 	}
 	app_unlock();
-	ui_info("Stations and levels", txt);
+	ui_info("Levels", txt);
 }
 static void rl_act(void *c, int i)
 {
@@ -1135,6 +1444,17 @@ static void rl_act(void *c, int i)
 	}
 }
 // The same, asked at the first start: the two kinds are sold under one name and look alike, and either would send on the other's band
+static const char *rl_verb(void *c, int i)
+{
+	(void)c;
+	switch (i) {
+	case R_ON: return S.radio_on ? UI_TURN_OFF : UI_TURN_ON;
+	case R_BNOW: return "Send";
+	case R_PEERS: return UI_OPEN;
+	case R_STATE: case R_NOISE: case R_LAST: case R_COUNT: return NULL;
+	default: return "Change";
+	}
+}
 LIST(dkl);
 static int dk_count(void *c) { (void)c; return 2; }
 static void dk_row(void *c, int i, row_t *r)
@@ -1166,24 +1486,26 @@ void scr_deck_ask(void)
 	list_init(&dkl, "Before you start", dk_count, dk_row, dk_act, NULL);
 	dkl.header = dk_header;
 	dkl.s.tick = dk_tick;
+	dkl.s.back = "Later";
 	list_open(&dkl);
 	dkl.s.sel = app_deck() == DECK_433 ? 0 : 1;
 }
 void scr_radio_open(void)
 {
 	list_init(&rlist, "Radio", rl_count, rl_row, rl_act, NULL);
+	rlist.verb = rl_verb;
 	rlist.s.tick = ptr_tick;
 	list_open(&rlist);
 }
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 LIST(setl);
-enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
+enum { S_KEYS, S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_TOUCH, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
 static int set_count(void *c) { (void)c; return S_N; }
 static void set_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	static const char *const n[S_N] = { "Brightness", "Keyboard light", "Night colors", "Beep for messages", "Wi-Fi",
+	static const char *const n[S_N] = { "How the controls work", "Brightness", "Keyboard light", "Night colors", "Beep for messages", "Touch screen", "Wi-Fi",
 					    "Tablet or Pi on USB", "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
 					    "Aerial photos", "Delete all messages", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
@@ -1192,6 +1514,10 @@ static void set_row(void *c, int i, row_t *r)
 	case S_KB: snprintf(r->value, sizeof(r->value), "%s", S.kb_light ? "On" : "Off"); break;
 	case S_NIGHT: snprintf(r->value, sizeof(r->value), "%s", S.night ? "On" : "Off"); break;
 	case S_BEEP: snprintf(r->value, sizeof(r->value), "%s", S.beep_msg ? "On" : "Off"); break;
+	case S_TOUCH:
+		snprintf(r->value, sizeof(r->value), "%s", !hw_touch_there() ? "none found" : ui_fingers() ? "On" : "Off");
+		r->flags = hw_touch_there() ? 0 : ROW_DIM;
+		break;
 	case S_WIFI: net_line(r->value, sizeof(r->value)); break;
 	case S_TABLET: tablet_line(r->value, sizeof(r->value)); break;
 	case S_WX: snprintf(r->value, sizeof(r->value), "%s", S.aprs_wx == 0 ? "Off" : (S.aprs_wx == 1 ? "All" : "Own call")); break;
@@ -1215,6 +1541,11 @@ static void set_act(void *c, int i)
 {
 	(void)c;
 	switch (i) {
+	case S_KEYS: scr_controls_open(); return;
+	case S_TOUCH:
+		if (hw_touch_there())
+			ui_set_fingers(!ui_fingers());
+		return;
 	case S_BRIGHT: ui_edit_num("Brightness", S.brightness, 1, 16, 1, 0, "", set_bright, NULL); return;
 	case S_KB: S.kb_light = S.kb_light ? 0 : 127; hw_kb_light(S.kb_light); break;
 	case S_NIGHT: S.night = !S.night; gfx_theme(S.night); break;
@@ -1229,9 +1560,24 @@ static void set_act(void *c, int i)
 	}
 	settings_save();
 }
+static const char *set_verb(void *c, int i)
+{
+	(void)c;
+	switch (i) {
+	case S_KB: return S.kb_light ? UI_TURN_OFF : UI_TURN_ON;
+	case S_NIGHT: return S.night ? UI_TURN_OFF : UI_TURN_ON;
+	case S_BEEP: return S.beep_msg ? UI_TURN_OFF : UI_TURN_ON;
+	case S_TOUCH: return !hw_touch_there() ? NULL : ui_fingers() ? UI_TURN_OFF : UI_TURN_ON;
+	case S_KEYS: case S_WIFI: case S_TABLET: case S_ABOUT: return UI_OPEN;
+	case S_SD: case S_MAP: case S_AERIAL: return NULL;
+	case S_DELMSG: return "Delete";
+	default: return "Change";
+	}
+}
 void scr_settings_open(void)
 {
 	list_init(&setl, "Settings", set_count, set_row, set_act, NULL);
+	setl.verb = set_verb;
 	list_open(&setl);
 }
 
@@ -1246,10 +1592,7 @@ void scr_about_open(void)
 		 "Navigation, APRS formats and weather: Tropo, Tramper Nav Basic and RadioFoundry, MIT.\n"
 		 "Fonts: Spleen by Frederic Cambus (BSD-2-Clause); JetBrains Mono (OFL-1.1).\n"
 		 "This firmware: MIT.\n\n"
-		 "Keys: trackball moves, press is OK, hold it (or $) for a screen's menu. Enter is OK, Backspace "
-		 "goes back. On the map: i and o zoom, c comes back to you, g goes to the crosshair, h the APRS map, n and p the "
-		 "next station heard and the one before.\n"
-		 "Numbers without Sym: w e r s d f z x c are 1 to 9, Space is 0.\n\n"
+		 "How the controls work: Settings has a page on it.\n\n"
 		 "Carry a map and compass in the hills.",
 		 BAND_HAS_DM32 ? "Talks to DM-32UVs running Tropo on the shared level, and faster to other LilyGO radios." :
 		 "Talks to LilyGO radios with an 868/915 MHz radio in them and Tropo on it.");

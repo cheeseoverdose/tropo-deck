@@ -80,6 +80,26 @@ uint32_t hw_rand(void) { return (uint32_t)rand(); }
 void hw_delay_ms(uint32_t ms) { sim_ms += ms; }
 void sim_key(int k) { keys[kh++ & 255] = k; }
 int hw_key(void) { return kt == kh ? K_NONE : keys[kt++ & 255]; }
+#if !KD_TBEAM1W
+bool sim_touch_there;	// its touch screen, and what a finger does on it
+static hw_touch_t touches[32];
+static int ntouch, touch_next;
+void sim_finger(bool on, int x, int y)
+{
+	if (ntouch < 32)
+		touches[ntouch++] = (hw_touch_t){ .ms = sim_ms, .x = (int16_t)x, .y = (int16_t)y, .on = on };
+}
+bool hw_touch_there(void) { return sim_touch_there; }
+bool hw_touch(hw_touch_t *t)
+{
+	if (touch_next >= ntouch) {
+		touch_next = ntouch = 0;
+		return false;
+	}
+	*t = touches[touch_next++];
+	return sim_touch_there;
+}
+#endif
 void hw_power_off(void) {}
 bool hw_sd_ok(void) { return !sim_sd_out; }
 const char *hw_sd_root(void) { return sim_sd; }

@@ -21,7 +21,7 @@
 
 #define SIDE 8
 #define WIDE (LCD_W - 2 * SIDE)
-#define VIEW (LCD_H - UI_BAR)
+#define VIEW (UI_END - UI_BAR)
 #define THUMB_H 120			// a photo on the board is at most so high: at 1280 x 960 an eighth of it
 
 static const char *files_root(void) { return hw_sd_ok() ? hw_sd_root() : hw_flash_root(); }
@@ -65,7 +65,8 @@ static void posted(const char *t, void *c)
 }
 static void write_one(const char *begun)
 {
-	ui_edit_hint(with[0] ? "A few words to go with the photo, or nothing. Enter posts it" : "Everyone on this Wi-Fi with a Tropo device sees it. Enter posts it");
+	ui_edit_hint(with[0] ? "A few words to go with the photo, or nothing" : "Everyone on this Wi-Fi with a Tropo device sees it");
+	ui_edit_verb("Post");
 	ui_edit_text(with[0] ? "With the photo" : "To everyone here", begun, 400, ED_TEXT, posted, NULL);
 }
 
@@ -80,7 +81,9 @@ static void ask_name(bool then_write)
 	char u[CHAT_NAME + 1], b[CHAT_NAME + 1];
 	chat_name(u, sizeof(u));
 	text_show(b, sizeof(b), u);
-	ui_edit_hint(then_write ? "First your name: it goes with what you post. Enter goes on" : "Your name: it goes with what you post. Enter keeps it");
+	ui_edit_hint(then_write ? "First your name: it goes with what you post" : "Your name: it goes with what you post");
+	if (then_write)
+		ui_edit_verb("Next");
 	ui_edit_text("Your name", b, CHAT_NAME, ED_TEXT, named, then_write ? &board : NULL);
 }
 static void begin(void)			// the first time it asks whose name is to go with it
@@ -118,15 +121,18 @@ static void one_draw(screen_t *s)
 {
 	(void)s;
 	int w = 0, h = 0, state = PIC_COMING;
-	const uint16_t *px = pics_get(O.id ? O.id : 0xF11E00000000ull | inbox_crc32((const uint8_t *)O.path, (uint32_t)strlen(O.path)), O.path, LCD_W, LCD_H, &w, &h, &state);
-	g_fill(0, 0, LCD_W, LCD_H, 0);
+	const uint16_t *px = pics_get(O.id ? O.id : 0xF11E00000000ull | inbox_crc32((const uint8_t *)O.path, (uint32_t)strlen(O.path)), O.path, LCD_W, UI_END, &w, &h, &state);
+	g_fill(0, 0, LCD_W, UI_END, 0);
 	if (px)
-		g_blit((LCD_W - w) / 2, (LCD_H - h) / 2, w, h, px, w);
+		g_blit((LCD_W - w) / 2, (UI_END - h) / 2, w, h, px, w);
 	else
-		g_text_c(&F8, LCD_W / 2, LCD_H / 2 - 8, state == PIC_NONE ? "It can't be shown" : "Opening it", RGB(210, 216, 212));
-	const char *t = O.id ? (O.own ? "Enter: keep it, or take it down" : "Enter: keep it") : "Enter: post this one";
-	if (px || O.id)
-		g_text_plate(&F6, LCD_W / 2 - g_textw(&F6, t) / 2, LCD_H - 14, t, RGB(230, 234, 230), RGB(16, 18, 18));
+		g_text_c(&F8, LCD_W / 2, UI_END / 2 - 8, state == PIC_NONE ? "It can't be shown" : "Opening it", RGB(210, 216, 212));
+}
+static int one_acts(screen_t *s, ui_act_t *a)
+{
+	(void)s;
+	a[0] = (ui_act_t){ K_OK, O.id ? (O.own ? "Keep or take down" : "Keep it") : "Post this one", NULL };
+	return 1;
 }
 
 static void keep_it(void)		// put with the files that came, which the phone app has too
@@ -190,7 +196,7 @@ static void one_open(uint64_t id, bool own, const char *path)
 	O.id = id;
 	O.own = own;
 	snprintf(O.path, sizeof(O.path), "%s", path);
-	one = (screen_t){ .title = "Photo", .draw = one_draw, .key = one_key, .full = true };
+	one = (screen_t){ .title = "Photo", .draw = one_draw, .key = one_key, .acts = one_acts, .full = true };
 	ui_push(&one);
 }
 
@@ -256,11 +262,13 @@ static void fl_header(void *c, int *y)
 	*y += 12 * g_wrap(&F6, SIDE, *y, WIDE, 3, nfiles ? "Those that came over the link, and any that you put on the card, in photos/ or beside its folders." :
 			  "None here. JPEG photos that come over the link are, and any that you put on the card, in photos/ or beside its folders.", th.dim) + 6;
 }
+static const char *fl_verb(void *c, int i) { (void)c; (void)i; return "Look at it"; }
 static void choose_open(void)
 {
 	files_look();
 	list_init(&fl, "Which photo?", fl_count, fl_row, fl_act, NULL);
 	fl.header = fl_header;
+	fl.verb = fl_verb;
 	list_open(&fl);
 }
 
@@ -420,13 +428,13 @@ static void bd_draw(screen_t *s)
 	const int top = UI_BAR - scroll;
 	g_wrap(&F6, SIDE, top + 4, WIDE, 0, chat_about, th.dim);
 	for (int i = 0; i < R_POSTS; i++)
-		if (top + at[i].y < LCD_H && top + at[i].y + at[i].h > UI_BAR)
+		if (top + at[i].y < UI_END && top + at[i].y + at[i].h > UI_BAR)
 			draw_row(i, top + at[i].y);
 	const int under = top + at[R_WIFI].y + UI_ROW;
 	g_wrap(&F6, SIDE, under + 2, WIDE, 0, here, th.dim);
 	for (int k = 0; k < nposts; k++) {
 		const int y = top + at[R_POSTS + k].y, h = at[R_POSTS + k].h;
-		if (y >= LCD_H || y + h <= UI_BAR)
+		if (y >= UI_END || y + h <= UI_BAR)
 			continue;
 		bool is = false;
 		for (int i = chat_count() - 1 - k; !is && i >= 0 && i < CHAT_KEEP; i--)	// (it is there, unless it has just gone)
@@ -491,6 +499,41 @@ static bool bd_key(screen_t *s, int k)
 	return false;
 }
 
+static int bd_acts(screen_t *s, ui_act_t *a)
+{
+	static const char *const v[R_POSTS] = { "Write", "Choose one", "Change", "Open" };
+	(void)s;
+	const char *what = board.sel < R_POSTS ? v[board.sel] : "Answer";
+	chat_post_t p;
+	for (int i = 0; board.sel >= R_POSTS && chat_get(i, &p); i++)
+		if (p.id == picked)
+			what = p.bytes && chat_photo_here(p.id) ? "Look at it" : p.flags & CHAT_MINE ? "Take it down" : "Answer";
+	a[0] = (ui_act_t){ K_OK, what, NULL };
+	a[1] = (ui_act_t){ UI_UD, "Read on", "Read on, through the messages" };
+	return 2;
+}
+static bool bd_touch(screen_t *s, int how, int x, int y)
+{
+	(void)x;
+	if (how == UI_DRAG) {
+		scroll -= y;
+		lay();
+		return true;
+	}
+	lay();
+	for (int i = 0; i < R_POSTS + nposts; i++) {
+		const int top = UI_BAR - scroll + at[i].y;
+		if (y < top || y >= top + at[i].h)
+			continue;
+		if (i == board.sel && how == UI_TAP)
+			return bd_key(s, K_OK);
+		board.sel = i;
+		picked = i >= R_POSTS ? ids[i - R_POSTS] : 0;
+		return how == UI_TAP;
+	}
+	return false;
+}
+
 static void bd_enter(screen_t *s)
 {
 	(void)s;
@@ -503,7 +546,7 @@ void scr_chat_open(void)
 	if (ui_top() == &board)
 		return;
 	scroll = 0;
-	board = (screen_t){ .title = "Tropo Chat", .enter = bd_enter, .draw = bd_draw, .key = bd_key };
+	board = (screen_t){ .title = "Tropo Chat", .enter = bd_enter, .draw = bd_draw, .key = bd_key, .acts = bd_acts, .touch = bd_touch };
 	ui_push(&board);
 }
 
@@ -584,7 +627,8 @@ static void pw_typed(const char *t, void *c)
 }
 static void ask_pw(void)
 {
-	ui_edit_hint("The network's password, big and small letters as they are. It is kept on the T-Deck. Enter joins");
+	ui_edit_hint("The network's password, big and small letters as they are. It is kept on the T-Deck");
+	ui_edit_verb("Join");
 	ui_edit_text(title, "", 63, ED_TEXT, pw_typed, NULL);
 }
 static void join_open(void *c) { (void)c; net_join(ssid, ""); }
@@ -634,12 +678,18 @@ static void wf_enter(screen_t *s)
 	(void)s;
 	net_shown(true);
 }
+static const char *wf_verb(void *c, int i)
+{
+	(void)c;
+	return i == WF_ON ? wf_is_on() ? UI_TURN_OFF : UI_TURN_ON : i == WF_NOW ? NULL : i == WF_NETS + nnets ? "Look" : nets[i - WF_NETS].kept ? UI_OPEN : "Join";
+}
 void scr_wifi_open(void)
 {
 	list_init(&wf, "Wi-Fi", wf_count, wf_row, wf_act, NULL);
 	nnets = 0;
 	nets_of = UINT32_MAX;
 	wf.header = wf_header;
+	wf.verb = wf_verb;
 	wf.s.enter = wf_enter;
 	list_open(&wf);
 }

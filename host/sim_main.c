@@ -22,6 +22,7 @@ extern uint32_t sim_ms;
 extern bool sim_cw_key;
 extern const int16_t *sim_mic;
 extern int sim_mic_pairs, sim_mic_dead;
+extern bool sim_touch_there;
 void sim_key(int k);
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
@@ -100,13 +101,23 @@ static void keys(const int *k, int n)
 	ui_run_once();
 }
 
-// Down n rows, then OK when asked
-static void down(int n, bool ok)
+// Down to the row that begins with that, in the list that is on top; then OK when asked
+static void to(const char *label, bool ok)
 {
-	for (int i = 0; i < n; i++)
+	const list_t *l = (const list_t *)ui_top();
+	for (int i = 0; i < 60; i++) {
+		row_t r;
+		memset(&r, 0, sizeof(r));
+		l->row(l->ctx, l->s.sel, &r);
+		if (!strncmp(r.label, label, strlen(label))) {
+			if (ok)
+				keys((int[]){ K_ENTER }, 1);
+			return;
+		}
 		keys((int[]){ K_DOWN }, 1);
-	if (ok)
-		keys((int[]){ K_ENTER }, 1);
+	}
+	printf("no row \"%s\" on %s\n", label, l->s.title);
+	exit(1);
 }
 
 // Something like talking for the voice screens: a buzz that comes and goes four times a second. step: every how
@@ -173,7 +184,7 @@ static void voice_shots(void)
 	sim_ms += 1000;	// an OK that comes right after the talk key is let go is that press's own, and isn't taken
 	scr_extra_poll();
 	shot("48_voice_sent");
-	keys((int[]){ K_DOWN, K_OK }, 2);
+	to("Memos", true);
 	shot("49a_voice_memos");
 	keys((int[]){ K_DOWN, K_OK }, 2);
 	for (int i = 0; i < 60; i++)
@@ -185,7 +196,7 @@ static void voice_shots(void)
 	shot("49c_voice_playing_main");
 	while (voice_step())
 		;
-	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_OK }, 7);
+	to("Microphone test", true);
 	scr_extra_poll();
 	for (int i = 0; i < 30; i++)
 		voice_step();
@@ -229,8 +240,13 @@ static void voice_shots(void)
 static void more_shots(void)
 {
 	ui_home();
-	down(12, false);
+	keys((int[]){ K_DOWN, K_DOWN, K_DOWN }, 3);
 	shot("50_home_bottom");
+	keys((int[]){ K_MENU }, 1);
+	shot("50b_home_menu");
+	ui_home();
+	scr_controls_open();
+	shot("50c_controls");
 	ui_home();
 	scr_about_open();
 	shot("51_about");
@@ -243,89 +259,98 @@ static void more_shots(void)
 	shot("52_settings");
 	ui_home();
 	scr_radio_open();
-	down(16, false);
+	to("Stations and levels", false);
 	shot("53_radio_bottom");
 	ui_home();
 	scr_radio_open();
-	down(1, true);
+	to("Callsign", true);
 	shot("54_edit_call");
 	ui_home();
 	scr_radio_open();
-	down(4, true);
+	to("Power", true);
 	shot("55_edit_power");
 	ui_home();
 	scr_radio_open();
-	down(5, true);
+	to("Calling level", true);
 	shot("56_pick_calling");
 	ui_home();
 	scr_radio_open();
-	down(6, true);
+	to("Fastest level", true);
 	shot("57_pick_fastest");
 	ui_home();
 	scr_radio_open();
-	down(7, true);
+	to("Position beacon", true);
 	shot("58_pick_beacon");
 	ui_home();
 	scr_radio_open();
-	down(3, true);
-	down(5, true);
+	to("Frequency", true);
+	to("Tune or type", true);
 	shot("59_tune_freq");
 	ui_home();
 	scr_stations_open();
-	down(0, true);
+	to("ZL1WX", true);
 	shot("60_station");
 	ui_home();
 	scr_map_show_station("ZL2TDK");
 	shot("61_map_station");
+	keys((int[]){ K_OK }, 1);
+	shot("61b_map_station_ok");
+	keys((int[]){ K_BKSP, K_MENU }, 2);
+	shot("61c_map_station_menu");
 	ui_home();
 	scr_waypoints_open();
-	down(0, true);
+	to("HUT", true);
 	shot("62_waypoint");
 	ui_home();
 	scr_nav_menu();
-	down(13, false);
+	to("Clear track", false);
 	shot("63_nav_bottom");
 	ui_home();
 	scr_stations_open();
-	down(0, true);
-	down(4, true);
+	to("ZL1WX", true);
+	to("Details", true);
 	shot("60b_station_details");
 	ui_home();
 	scr_radio_open();
-	down(16, true);
+	to("Stations and levels", true);
 	shot("53b_stations_levels");
 	ui_home();
 	scr_nav_menu();
-	down(4, true);
+	to("Courses", true);
 	shot("64_courses");
 	ui_home();
 	scr_nav_menu();
-	down(3, true);
+	to("Mark waypoint", true);
 	shot("65_mark");
 	sim_ms += 5000;	// the toast gone
 	ui_home();
 	scr_settings_open();
-	down(10, true);
+	to("Delete all messages", true);
 	shot("66_confirm_delete");
 	ui_home();
+	scr_settings_open();
+	to("Keyboard light", false);
+	keys((int[]){ K_MENU }, 1);
+	shot("66b_settings_menu");
+	ui_home();
 	scr_wspr_open();
-	down(0, true);
+	to("Beacon", true);
 	shot("67_wspr_pick");
 	ui_home();
 	scr_wspr_open();
-	down(6, true);
+	to("Locator", true);
 	shot("68_wspr_locator");
 	ui_home();
 	scr_kestrel_open();
-	down(1, true);
+	to("Device", true);
 	shot("69_kestrel_find");
 	ui_home();
 	scr_kestrel_open();
-	down(8, true);
+	to("Forget", true);
 	shot("70_kestrel_forget");
 	ui_home();
 	scr_messages_open();
-	down(1, true);
+	to("New message", true);
 	shot("71_new_message");
 	ui_home();
 }
@@ -398,8 +423,17 @@ int main(void)
 	shot("03_map_z15");
 	keys((int[]){ K_RIGHT, K_RIGHT, K_UP, K_UP, K_UP }, 5);
 	shot("04_map_crosshair");
+	keys((int[]){ K_OK }, 1);
+	shot("04b_map_menu");
+	keys((int[]){ K_BKSP }, 1);
 	keys((int[]){ 'c', 'o', 'o', 'o' }, 4);
 	shot("05_map_z11");
+	keys((int[]){ K_OK }, 1);
+	shot("05b_map_menu_here");
+	keys((int[]){ K_BKSP }, 1);
+	sim_touch_there = true;
+	shot("05c_map_touch");
+	sim_touch_there = false;
 	ui_home();
 	scr_map_open(true);
 	keys((int[]){ 'c', 'o' }, 2);
@@ -410,8 +444,8 @@ int main(void)
 	navigate_goto_wpt(3);
 	navigate_poll(hw_ms());
 	scr_pointer_open();
-	sim_ms += 1000;
-	fix(lat, lon, 241, 1340);
+	sim_ms += 3000;	// the toast gone
+	fix(lat, lon, 243, 1340);
 	shot("07_pointer");
 	ui_home();
 	scr_nav_menu();
@@ -421,8 +455,12 @@ int main(void)
 	shot("09_messages");
 	keys((int[]){ K_DOWN, K_DOWN, K_OK }, 3);	// (past Tropo Chat and New message)
 	shot("10_thread");
-	keys((int[]){ K_OK, 'O', 'n', ' ', 'm', 'y', ' ', 'w', 'a', 'y' }, 10);
+	keys((int[]){ K_OK, 'B', 'a', 'c', 'k', ' ', 'a', 't', ' ', '6' }, 10);
 	shot("11_compose");
+	keys((int[]){ K_LEFT, 'h', 'a', 'l', 'f', ' ', 'p', 'a', 's', 't', ' ' }, 11);
+	shot("11b_compose_middle");
+	keys((int[]){ K_MENU }, 1);
+	shot("11c_compose_leave");
 	ui_home();
 	scr_stations_open();
 	shot("12_stations");
@@ -438,11 +476,11 @@ int main(void)
 	ui_home();
 	// the trip computer is on the navigation menu
 	scr_nav_menu();
-	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_OK }, 9);
+	to("Trip computer", true);
 	shot("19_trip");
 	ui_home();
 	scr_radio_open();
-	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_OK }, 4);
+	to("Frequency", true);
 	shot("20_edit_freq");
 	ui_home();
 	S.night = true;
@@ -459,7 +497,7 @@ int main(void)
 	keys((int[]){ 'a' }, 1);
 	ui_home();
 	scr_settings_open();
-	down(10, false);
+	to("Delete all messages", false);
 	shot("31_settings_maps");
 	// the phone app's Wi-Fi screen
 	ui_home();

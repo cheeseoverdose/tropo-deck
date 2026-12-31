@@ -583,7 +583,7 @@ static void tb_row(void *c, int i, row_t *r)
 		snprintf(r->value, sizeof(r->value), "%s", !cable_there() ? "nothing on it" : tablet ? "a tablet is on it" : "a Pi is on it");
 		r->flags = ROW_DIM;
 		break;
-	case TB_KEEP: snprintf(r->value, sizeof(r->value), "%s", keeps() ? "Yes" : "No"); break;
+	case TB_KEEP: snprintf(r->value, sizeof(r->value), "%s", keeps() ? "On" : "Off"); break;
 	case TB_WAIT:
 		snprintf(r->value, sizeof(r->value), "%d", cable_held());
 		r->flags = ROW_DIM;
@@ -609,9 +609,11 @@ static void tb_act(void *c, int i)
 	}
 }
 static void tb_tick(screen_t *s) { (void)s; ui_dirty(); }
+static const char *tb_verb(void *c, int i) { (void)c; return i == TB_KEEP ? keeps() ? UI_TURN_OFF : UI_TURN_ON : i == TB_HOW ? UI_OPEN : NULL; }
 void scr_tablet_open(void)
 {
 	list_init(&tabl, "Tablet or Pi", tb_count, tb_row, tb_act, NULL);
+	tabl.verb = tb_verb;
 	tabl.s.tick = tb_tick;
 	list_open(&tabl);
 }

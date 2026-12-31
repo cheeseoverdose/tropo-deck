@@ -10,7 +10,8 @@ BIN = build
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion $(BIN)/test_waits \
 	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random \
-	$(BIN)/test_ublox $(BIN)/test_still $(BIN)/test_cable $(BIN)/test_deck $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat
+	$(BIN)/test_ublox $(BIN)/test_still $(BIN)/test_cable $(BIN)/test_deck $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat \
+	$(BIN)/test_ui
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
@@ -41,6 +42,8 @@ test: all
 	$(BIN)/test_ublox
 	$(BIN)/test_still
 	$(BIN)/test_cable
+	$(BIN)/test_ui
+	$(BIN)/test_ui --shake 1 6000
 	$(BIN)/test_deck
 	$(BIN)/test_deck --shake 1 4000
 	rm -rf $(BIN)/chat && mkdir -p $(BIN)/chat && $(BIN)/test_chat $(BIN)/chat
@@ -89,6 +92,11 @@ $(BIN)/sim: sim_main.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC
 $(BIN)/test_voice_ui: test_voice_ui.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $^ -lz -lm -o $@
+
+# ... its controls on every page: what the bar along the bottom says is what the keys do. (It has ui.c and scr_map.c in it, to look inside)
+$(BIN)/test_ui: test_ui.c hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
+	@mkdir -p $(BIN)
+	$(CC) $(SIMFLAGS) -Werror $(filter-out ../main/ui/ui.c ../main/scr_map.c,$^) -lz -lm -o $@
 
 # ... and which T-Deck it is, asked at its first start, with what goes by it; and a tablet or a Pi on its USB cable
 $(BIN)/test_deck: test_deck.c cable_ask.h hw_host.c radio_host.c web_host.c kestrel_host.c $(APPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a

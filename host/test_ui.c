@@ -1,0 +1,888 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Tropo Deck Authors
+//
+// The T-Deck's controls, on every page it has: what the bar along the bottom says is what the keys do, all of it is on the screen,
+// $ has a menu of all that can be done, nothing is only to be found by trying keys, and a press of the ball never does what it
+// doesn't say. The map, the editors and Home, key by key; fingers on a touch screen; and all of it at random. The screens are
+// the firmware's: ui.c and scr_map.c are put in here, to look at what they keep to themselves.
+//
+//   test_ui [folder for pictures]      test_ui --shake SEED STEPS
+#include "../main/ui/ui.c"
+#include "../main/scr_map.c"
+#include "chat.h"
+#include "chatting.h"
+#include "cw.h"
+#include "deck.h"
+#include "kestrel.h"
+#include "net.h"
+#include "voice.h"
+#include "wspr_svc.h"
+#include "aprs/ax25.h"
+
+extern uint32_t sim_ms;
+extern const char *sim_sd, *sim_flash;
+extern bool sim_touch_there;
+void sim_key(int k);
+void sim_gps(const char *line);
+void sim_finger(bool on, int x, int y);
+bool tnb_glue_init(void);
+
+static int checks, fails;
+#define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
+#define SAY(x, ...) do { checks++; if (!(x)) { fails++; printf("FAILED %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static const char *pics;
+static void shot(const char *name)
+{
+	if (!pics)
+		return;
+	char p[200];
+	ui_dirty();
+	ui_run_once();
+	snprintf(p, sizeof(p), "%s/%s.ppm", pics, name);
+	FILE *f = fopen(p, "wb");
+	if (!f)
+		return;
+	fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
+	for (int i = 0; i < LCD_W * LCD_H; i++) {
+		const uint16_t c = hw_fb()[i];
+		const unsigned char rgb[3] = { (unsigned char)((c >> 11) << 3), (unsigned char)(((c >> 5) & 63) << 2), (unsigned char)((c & 31) << 3) };
+		fwrite(rgb, 1, 3, f);
+	}
+	fclose(f);
+}
+
+static int fixes;			// 0: no GPS yet; else how many seconds of it there have been
+static void fix(int t);
+static void run(int ms)
+{
+	static uint32_t last;
+	for (; ms > 0; ms -= 50) {
+		sim_ms += 50;
+		if (fixes && sim_ms - last >= 1000) {
+			last = sim_ms;
+			fix(fixes++);
+		}
+		navigate_poll(hw_ms());
+		ui_run_once();
+		scr_extra_poll();
+		wspr_poll();
+		voice_step();
+	}
+}
+static void press(int k)
+{
+	sim_key(k);
+	run(50);
+}
+static void type(const char *t)
+{
+	for (; *t; t++)
+		press(*t);
+}
+static void tap(int x, int y)		// down and up between two looks at it: as quick as they come
+{
+	sim_finger(true, x, y);
+	sim_finger(false, 0, 0);
+	run(50);
+}
+static void hold(int x, int y)
+{
+	sim_finger(true, x, y);
+	run(800);
+	sim_finger(false, 0, 0);
+	run(50);
+}
+static void drag(int x0, int y0, int x1, int y1)
+{
+	for (int i = 0; i <= 8; i++) {
+		sim_finger(true, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8);
+		run(50);
+	}
+	sim_finger(false, 0, 0);
+	run(50);
+}
+static bool on(const char *title) { return ui_top() && ui_top()->title && !strcmp(ui_top()->title, title); }
+static row_t row_at(int i)
+{
+	list_t *l = (list_t *)ui_top();
+	row_t r;
+	memset(&r, 0, sizeof(r));
+	if (i < l->count(l->ctx))
+		l->row(l->ctx, i, &r);
+	return r;
+}
+static bool open_row(const char *label)
+{
+	for (int i = 0; i < 60; i++) {
+		if (!strcmp(row_at(ui_top()->sel).label, label)) {
+			press(K_OK);
+			return true;
+		}
+		press(on("Tropo Deck") ? K_RIGHT : K_DOWN);
+	}
+	printf("no row \"%s\" on %s\n", label, ui_top()->title);
+	return false;
+}
+
+static void nmea(const char *body)
+{
+	unsigned cs = 0;
+	char line[128];
+	for (const char *p = body; *p; p++)
+		cs ^= (unsigned char)*p;
+	snprintf(line, sizeof(line), "$%s*%02X\r\n", body, cs);
+	sim_gps(line);
+}
+static void fix(int t)
+{
+	char b[120];
+	snprintf(b, sizeof(b), "GNGGA,%02d%02d%02d.00,3911.0870,S,17534.8890,E,1,09,0.9,1340.0,M,0.0,M,,", 1 + t / 3600, t / 60 % 60, t % 60);
+	nmea(b);
+	snprintf(b, sizeof(b), "GNRMC,%02d%02d%02d.00,A,3911.0870,S,17534.8890,E,0.1,62.0,311226,,,A", 1 + t / 3600, t / 60 % 60, t % 60);
+	nmea(b);
+	gps_poll();
+}
+static void heard(const char *from, const char *info)
+{
+	tl_hdr_t h = { .kind = TL_K_UI, .level = TL_L_SHARED, .top = TL_L_FSK15K, .nblk = 1, .blen = 100, .burst = 3 };
+	uint8_t hb[TL_HDR_LEN], buf[300];
+	tl_rxplan_t plan;
+	ax25_frame_t f;
+	snprintf(h.src, sizeof(h.src), "%s", from);
+	snprintf(h.dst, sizeof(h.dst), "%s", TL_CALL_ALL);
+	tl_hdr_encode(&h, hb);
+	tl_link_rx_header(&LINK, hb, NULL, -90, hw_ms(), &plan);
+	memset(&f, 0, sizeof(f));
+	ax25_addr_parse("APZTDK", 6, &f.dst);
+	ax25_addr_parse(from, strlen(from), &f.src);
+	f.control = 3;
+	f.pid = 0xF0;
+	f.info = (const uint8_t *)info;
+	f.info_len = (uint16_t)strlen(info);
+	const size_t n = ax25_encode(&f, buf, sizeof(buf));
+	aprs_on_deliver(from, TL_CALL_ALL, TL_PT_AX25, buf, (uint32_t)n, TL_L_SHARED, -90);
+	tl_link_rx_end(&LINK, hw_ms());
+}
+
+static void start(void)
+{
+	settings_load();
+	snprintf(S.call, sizeof(S.call), "ZL0TST");
+	gfx_theme(S.night);
+	weather_init();
+	app_wx_sources();
+	aprs_start();
+	tl_link_free(&LINK);
+	radio_start();
+	radio_reconfigure();
+	wspr_start();
+	cw_start();
+	kestrel_init();
+	voice_start();
+	ui_init();
+	screens_start();
+	D.asked = true;
+	scr_controls_first();
+	run(100);
+}
+
+// What there is to see and to do: a fix, stations heard, messages, waypoints
+static void furnish(void)
+{
+	fixes = 1;
+	run(4000);
+	heard("ZL1DMR-7", "=3911.40S/17535.70E[On the tops");
+	heard("ZL2TDK-9", "=3912.90S/17533.10E[In the valley");
+	heard("ZL2BBB-7", ">no position in this one");
+	aprs_on_deliver("ZL2TDK-9", "ZL0TST-7", TL_PT_TEXT, (const uint8_t *)"Kettle on?", 10, TL_L_FSK15K, -80);
+	char name[NAV_NAME_LEN + 1] = "HUT";
+	navigate_mark_at(-391870000, 1755905000, name);
+	run(3000);
+}
+
+// ---- The bar says what the keys do, on every page -------------------------------------------------------------------
+static uint16_t before[LCD_W * LCD_H];
+static screen_t *was_top;
+static int was_sel;
+static void look(void)
+{
+	toast[0] = 0;
+	ui_dirty();
+	ui_run_once();
+	memcpy(before, hw_fb(), sizeof(before));
+	was_top = ui_top();
+	was_sel = was_top->sel;
+}
+static bool changed(void)		// something is not as it was when it was looked at, the status bar apart
+{
+	ui_dirty();
+	ui_run_once();
+	return ui_top() != was_top || memcmp(before + UI_BAR * LCD_W, hw_fb() + UI_BAR * LCD_W, sizeof(before) - 2 * UI_BAR * LCD_W) != 0;
+}
+static bool on_bar(int key)
+{
+	for (int i = 0; i < nspots; i++)
+		if (spots[i].key == key)
+			return true;
+	return false;
+}
+
+static void bar_ok(const char *page)
+{
+	ui_act_t a[UI_ACTS];
+	ui_dirty();
+	ui_run_once();
+	const int n = acts_of(ui_top(), a);
+	bool menu = on_bar(K_MENU), rest = false;
+	for (int i = 0; i < nspots; i++) {
+		SAY(spots[i].x >= 0 && spots[i].x + spots[i].w <= LCD_W, "%s: key %x is off the bar's end", page, spots[i].key);
+		for (int j = 0; j < i; j++)
+			SAY(spots[i].x >= spots[j].x + spots[j].w || spots[j].x >= spots[i].x + spots[i].w, "%s: keys %x and %x are over each other", page,
+			    spots[i].key, spots[j].key);
+	}
+	for (int i = 0; i < n; i++) {
+		menu |= a[i].label == UI_MENU;
+		rest |= !on_bar(a[i].key);
+		SAY(!a[i].label || strlen(a[i].label) <= 24, "%s: \"%s\" is a lot for the bar", page, a[i].label);
+	}
+	SAY(!rest || menu, "%s, row %d: some of it isn't on the bar, and the bar doesn't say where it is", page, ui_top()->sel);
+	SAY(on_bar(K_BKSP) || on("Tropo Deck"), "%s: no way back on the bar", page);
+}
+
+static void map0(void) { scr_map_open(false); }
+static void map1(void) { scr_map_open(true); }
+static void sta1(void) { scr_station_open("ZL2TDK-9"); }
+static void wpt1(void) { scr_waypoints_open(); press(K_OK); }
+static void trip1(void) { scr_nav_menu(); (void)open_row("Trip computer"); }
+static void courses1(void) { scr_nav_menu(); (void)open_row("Courses"); }
+static void thread1(void) { scr_messages_open(); (void)open_row("ZL2TDK-9"); }
+static void text1(void) { scr_compose("ZL2TDK-9"); }
+static void num1(void) { scr_radio_open(); (void)open_row("Power"); }
+static void pick1(void) { scr_radio_open(); (void)open_row("Calling level"); }
+static void mic1(void) { scr_voice_open(); (void)open_row("Microphone test"); }
+static void sure1(void) { ui_confirm("Really?", "Yes", NULL, NULL); }
+static void nothing(void) { }
+enum { TYPED = 1 };			// (what is typed there is a text, so any key does something)
+static const struct { const char *name; void (*open)(void); int how; } page[] = {
+	{ "Home", nothing, 0 }, { "Map", map0, 0 }, { "APRS map", map1, 0 }, { "Navigate", scr_nav_menu, 0 }, { "Pointer", scr_pointer_open, 0 },
+	{ "Waypoints", scr_waypoints_open, 0 }, { "A waypoint", wpt1, 0 }, { "Trip", trip1, 0 }, { "Courses", courses1, 0 },
+	{ "Messages", scr_messages_open, 0 }, { "A conversation", thread1, TYPED }, { "A text", text1, TYPED }, { "A number", num1, TYPED },
+	{ "A list to choose from", pick1, 0 }, { "Are you sure?", sure1, 0 }, { "Tropo Chat", scr_chat_open, TYPED }, { "Wi-Fi", scr_wifi_open, 0 },
+	{ "Voice", scr_voice_open, 0 }, { "Microphone test", mic1, 0 }, { "Stations", scr_stations_open, 0 }, { "A station", sta1, 0 },
+	{ "Weather", scr_weather_open, 0 }, { "Kestrel", scr_kestrel_open, 0 }, { "Phone app", scr_phone_open, 0 }, { "WSPR", scr_wspr_open, 0 },
+	{ "CW", scr_cw_open, TYPED }, { "Radio", scr_radio_open, 0 }, { "Settings", scr_settings_open, 0 }, { "Controls", scr_controls_open, 0 },
+	{ "Tablet or Pi", scr_tablet_open, 0 }, { "About", scr_about_open, 0 },
+};
+#define PAGES ((int)(sizeof(page) / sizeof(page[0])))
+
+static settings_t as_was;
+static void go(int p, int row)		// that page, as it was at first, with that row picked
+{
+	ui_home();
+	if (cw_on())
+		cw_mode(false, hw_ms());
+	S = as_was;
+	S.night = false;
+	gfx_theme(false);
+	run(100);				// (what was asked of the navigation is done a little later)
+	navigate_stop();
+	run(100);
+	sel_call[0] = 0;
+	center_on_me();
+	zv = 14;
+	ui_top()->sel = 0;
+	page[p].open();
+	run(100);
+	if (row >= 0)
+		ui_top()->sel = row;
+	look();
+}
+
+static bool does(int p, int r, int k)	// that key does something there, and it isn't only that the page changes by itself
+{
+	for (int t = 0; t < 3; t++) {
+		go(p, r);
+		press(k);
+		const bool with = changed();
+		go(p, r);
+		run(50);
+		if (!with || changed())
+			return false;
+	}
+	return true;
+}
+
+static void test_bar(void)
+{
+	as_was = S;
+	for (int p = 0; p < PAGES; p++) {
+		go(p, -1);
+		const bool list = ui_top()->draw == list_draw;
+		const int rows = list ? list_count((list_t *)ui_top()) : p == 0 ? ((list_t *)ui_top())->count(NULL) : 1, first = ui_top()->sel;
+		if (list) {			// (a page of facts, or one with nothing on it, can have none that is picked)
+			SAY(rows == 0 || !row_says((list_t *)ui_top(), first) || !list_verb((list_t *)ui_top(), first), "%s begins on a row that can't be picked", page[p].name);
+		}
+		for (int r = list || p == 0 ? 0 : -1; r < (list || p == 0 ? rows : 0); r++) {
+			go(p, r);
+			if (list && row_says((list_t *)ui_top(), r))
+				continue;
+			const bool jumps = list && rows > list_vis((list_t *)ui_top());	// (in a long list letters go to rows)
+			char where[60];
+			snprintf(where, sizeof(where), "%s, row %d", page[p].name, r);
+			bar_ok(where);
+			// each key that it names, on the bar or in the menu, does something; and OK only where it is named
+			ui_act_t a[UI_ACTS];
+			const int n = acts_of(ui_top(), a);
+			bool ok = false;
+			for (int i = 0; i < n; i++) {
+				const int k = a[i].key;
+				char what[60];
+				if (k == K_BKSP)
+					continue;
+				snprintf(what, sizeof(what), "%s", a[i].more && a[i].more[0] ? a[i].more : a[i].label);
+				ok |= k == K_OK || k == K_ENTER;
+				go(p, r);
+				if (k == UI_UD || k == UI_LR) {
+					press(k == UI_UD ? K_DOWN : K_RIGHT);
+					bool did = changed();
+					press(k == UI_UD ? K_UP : K_LEFT);
+					press(k == UI_UD ? K_UP : K_LEFT);
+					SAY(did || changed(), "%s: rolling the ball does nothing", where);
+				} else {
+					press(k);
+					SAY(changed() || cw_on(), "%s: \"%s\" does nothing", where, what);
+				}
+			}
+			if (!ok) {
+				go(p, r);
+				press(K_OK);
+				SAY(!changed(), "%s: OK does something, and the bar doesn't say so", where);
+			}
+			// ... and there is no other key that does anything
+			for (int k = ' '; !(page[p].how & TYPED) && k < 0x7F; k++) {
+				bool said = k == '$' || (p == 0 && k != ' ');		// (Home's are on its tiles)
+				for (int i = 0; i < n; i++)
+					said |= a[i].key == k || (k >= 'A' && k <= 'Z' && a[i].key == k + 32) || (a[i].key == 'i' && k == '+') ||
+						(a[i].key == 'o' && k == '-') || (a[i].key == 'c' && (k == ' ' || (k | 32) == 'g'));
+						// (the same by another key; and G on the map says what to do first)
+				if (said || jumps)
+					continue;
+				SAY(!does(p, r, k), "%s: '%c' does something that nothing tells", where, k);
+			}
+		}
+		// $ (and the ball held) has the menu everywhere, and Back leaves it as it was
+		go(p, -1);
+		if (!strcmp(page[p].name, "A text"))	// (there it is the way out: Backspace deletes)
+			continue;
+		press(K_MENU);
+		SAY(ui_top() == menu_scr(), "%s: $ has no menu", page[p].name);
+		bar_ok("a menu");
+		press(K_BKSP);
+		SAY(ui_top() == was_top && ui_top()->sel == was_sel, "%s: not as it was after its menu", page[p].name);
+		go(p, -1);
+		press(K_BKSP);
+		SAY(p == 0 ? on("Tropo Deck") : ui_top() != was_top, "%s: Backspace doesn't go back", page[p].name);
+	}
+	S = as_was;
+	settings_save();
+	ui_home();
+}
+
+// ---- The map --------------------------------------------------------------------------------------------------------
+static bool one_more(const nav_wpt_t *w, void *c) { (void)w; ++*(int *)c; return true; }
+static int marks(void) { int n = 0; navigate_wpt_each(one_more, &n); return n; }
+static void test_map(void)
+{
+	nav_view_t v;
+	ui_home();
+	run(3000);
+	press('m');
+	CHECK(on("Map") && !panned && zv == 14);
+	const int had = marks();
+	// a press of the ball marks nothing: it has the menu, whose first row does that, and says where
+	press(K_OK);
+	CHECK(on("Map menu") && marks() == had && !strcmp(row_at(0).label, "Mark a waypoint where I am") && row_at(0).key == 'w' && strstr(mn.about, "Where you are"));
+	press(K_BKSP);
+	CHECK(on("Map") && marks() == had);
+	press(K_MENU);				// ... and so has the ball held, and $
+	CHECK(on("Map menu"));
+	press(K_OK);
+	CHECK(on("Map") && strstr(toast, "marked"));
+	run(500);				// (it goes onto the card)
+	CHECK(marks() == had + 1);
+	press('W');
+	run(500);
+	CHECK(marks() == had + 2);
+	// rolled a step at a time it goes a little way, to put the crosshair on a spot; one after another, further
+	double x0 = cx, y0 = cy;
+	run(1000);
+	press(K_RIGHT);
+	CHECK(panned && cx - x0 == 8 && cy == y0);
+	run(1000);
+	press(K_LEFT);
+	CHECK(cx == x0);
+	run(1000);
+	for (int i = 0; i < 10; i++)
+		press(K_DOWN);
+	CHECK(cy - y0 == 2 * 8 + 3 * 20 + 5 * 40);
+	y0 = cy;
+	press(K_UP);				// (back the other way: a little again)
+	CHECK(y0 - cy == 8);
+	shot("u1_crosshair");
+	// what is done at the crosshair says so
+	press(K_OK);
+	CHECK(on("Map menu") && !strcmp(row_at(0).label, "Mark a waypoint at the crosshair") && !strcmp(row_at(1).label, "Go to the crosshair") && strstr(mn.about, "crosshair") && strstr(mn.about, "from you"));
+	shot("u2_map_menu");
+	press(K_DOWN);
+	press(K_OK);
+	navigate_view(&v);
+	CHECK(on("Map") && v.target.kind != NAV_TARGET_NONE && abs(v.target.lat - clat) < 200 && abs(v.target.lon - clon) < 200);
+	press(K_OK);
+	CHECK(!strncmp(row_at(2).label, "Stop going to ", 14) && row_at(2).key == 's');
+	press('s');				// (a key that the menu shows works on it too)
+	navigate_view(&v);
+	CHECK(on("Map") && v.target.kind == NAV_TARGET_NONE);
+	press('c');
+	CHECK(!panned && !sel_call[0]);
+	press(' ');
+	CHECK(!panned && on("Map"));
+	press('g');				// nowhere to go to: it says what to do first
+	navigate_view(&v);
+	CHECK(v.target.kind == NAV_TARGET_NONE && strstr(toast, "Roll the ball"));
+	// in and out, to the ends and no further
+	press('i');
+	CHECK(zv == 15);
+	press('o');
+	press('-');
+	CHECK(zv == 13);
+	press('+');
+	CHECK(zv == 14);
+	for (int i = 0; i < 9; i++)
+		press('i');
+	CHECK(zv == ZMAX_DIGITAL && strstr(toast, "close"));
+	for (int i = 0; i < 20; i++)
+		press('o');
+	CHECK(zv == ZMIN && strstr(toast, "far out"));
+	for (int i = 0; i < 9; i++)
+		press('i');
+	CHECK(zv == 14);
+	// stations: the next one picked, and the ball is that one's
+	press('n');				// (on the other map there is no next one)
+	CHECK(on("Map") && !sel_call[0]);
+	press('h');
+	press('n');
+	CHECK(on("APRS map") && sel_call[0]);
+	char who[12];
+	snprintf(who, sizeof(who), "%s", sel_call);
+	shot("u3_station");
+	press(K_OK);
+	CHECK(on(who));
+	press(K_BKSP);
+	CHECK(on("APRS map") && !strcmp(sel_call, who));
+	press(K_MENU);
+	CHECK(on("APRS map menu") && !strncmp(row_at(0).label, who, strlen(who)) && row_at(0).key == K_OK && !strncmp(row_at(1).label, "Go to ", 6));
+	press(K_OK);
+	CHECK(on(who));
+	press(K_BKSP);
+	press('g');
+	navigate_view(&v);
+	CHECK(v.target.kind != NAV_TARGET_NONE && !strncmp(v.target.name, who, strlen(v.target.name)));
+	press('s');
+	press(K_RIGHT);				// away from it: the ball is the map's again
+	CHECK(!sel_call[0]);
+	press(K_OK);
+	CHECK(on("APRS map menu") && !strcmp(row_at(0).label, "Mark a waypoint at the crosshair"));
+	press(K_BKSP);
+	press('h');
+	CHECK(on("Map"));
+	press('c');
+	press(K_BKSP);
+	CHECK(on("Tropo Deck"));
+}
+
+// ---- The editors ----------------------------------------------------------------------------------------------------
+static char given[ED_MAX + 1];
+static int ngiven;
+static int32_t gave;
+static void take(const char *t, void *c) { (void)c; snprintf(given, sizeof(given), "%s", t); ngiven++; }
+static void take_n(int32_t n, void *c) { (void)c; gave = n; ngiven++; }
+static void test_editors(void)
+{
+	ui_home();
+	ui_edit_verb("Send");
+	ui_edit_text("To me", "", 40, ED_TEXT, take, NULL);
+	run(50);
+	CHECK(on("To me") && on_bar(K_ENTER) && on_bar(K_MENU) && !strcmp(ed.verb, "Send"));
+	type("on my way");
+	for (int i = 0; i < 3; i++)
+		press(K_LEFT);
+	type("long ");
+	CHECK(!strcmp(ed.buf, "on my long way") && ed.at == 11);
+	for (int i = 0; i < 5; i++)
+		press(K_BKSP);
+	CHECK(!strcmp(ed.buf, "on my way") && ed.at == 6);
+	press(K_UP);
+	CHECK(ed.at == 0);
+	press(K_BKSP);				// nothing before it: nothing goes, and it stays
+	CHECK(on("To me") && !strcmp(ed.buf, "on my way"));
+	press(K_LEFT);
+	CHECK(ed.at == 0);
+	press(K_DOWN);
+	press(K_RIGHT);
+	CHECK(ed.at == 9);
+	// away from it: asked, when something would be lost
+	press(K_MENU);
+	CHECK(on("Are you sure?") && ui_top()->sel == 0);
+	press(K_OK);				// No
+	CHECK(on("To me") && !strcmp(ed.buf, "on my way"));
+	press(K_MENU);
+	press(K_DOWN);
+	press(K_OK);
+	CHECK(on("Tropo Deck") && ngiven == 0);
+	ui_edit_text("Name", "HUT", 8, ED_UPPER, take, NULL);
+	run(50);
+	press(K_MENU);				// nothing changed, nothing asked
+	CHECK(on("Tropo Deck") && ngiven == 0);
+	ui_edit_text("Name", "HUT", 8, ED_UPPER, take, NULL);
+	run(50);
+	CHECK(!strcmp(ed.verb, "Keep"));	// (the one before had a word of its own)
+	press(K_LEFT);
+	type("3a");
+	press(K_ENTER);
+	CHECK(on("Tropo Deck") && ngiven == 1 && !strcmp(given, "HU3AT"));
+	ui_edit_text("Name", "x", 8, ED_TEXT, take, NULL);
+	run(50);
+	press(K_BKSP);
+	CHECK(on("Name"));
+	press(K_BKSP);				// empty: Back
+	CHECK(on("Tropo Deck") && ngiven == 1);
+	// over more lines: up and down keep to the column, and what is typed goes in where the cursor is
+	ui_edit_text("Long", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen", 200, ED_TEXT, take, NULL);
+	run(50);
+	const int len = (int)strlen(ed.buf);
+	press(K_UP);
+	const int second = ed.at;
+	press(K_UP);
+	const int first = ed.at;
+	CHECK(second < len && first < second && first > 0);
+	press(K_DOWN);
+	press(K_DOWN);
+	CHECK(ed.at == len);
+	press(K_ENTER);
+	CHECK(ngiven == 2);
+	// a number: the ball, or typed, with the letters that have the digits on them
+	ui_edit_num("Power", 10, -9, 22, 1, 0, "dBm", take_n, NULL);
+	run(50);
+	press(K_UP);
+	press(K_UP);
+	press(K_DOWN);
+	press(K_OK);
+	CHECK(ngiven == 3 && gave == 11);
+	ui_edit_num("Trim", 0, -2000, 2000, 5, 2, "ppm", take_n, NULL);
+	run(50);
+	type("-wm");
+	press(' ');
+	type("e");
+	CHECK(!strcmp(ne.typed, "-1.02"));
+	press(K_BKSP);
+	press('r');
+	press(K_OK);
+	CHECK(ngiven == 4 && gave == -103);
+	ui_edit_num("Power", 10, -9, 22, 1, 0, "dBm", take_n, NULL);
+	run(50);
+	type("99");
+	press(K_OK);
+	CHECK(on("Power") && ngiven == 4 && strstr(toast, "Out of range"));
+	press(K_BKSP);
+	press(K_BKSP);
+	press(K_BKSP);
+	CHECK(on("Tropo Deck") && ngiven == 4);
+}
+
+// ---- Home, and the page about the controls ----------------------------------------------------------------------------
+static void test_home(void)
+{
+	static const struct { char k; const char *page; } is[] = {
+		{ 'm', "Map" }, { 'a', "APRS map" }, { 'n', "Navigate" }, { 't', "Messages" }, { 'v', "Voice" }, { 'h', "Stations heard" }, { 'w', "Weather" },
+		{ 'k', "Kestrel" }, { 'p', "Phone app" }, { 'b', "WSPR beacon" }, { 'c', "CW" }, { 'r', "Radio" }, { 's', "Settings" }, { 'i', "About" },
+	};
+	for (unsigned i = 0; i < sizeof(is) / sizeof(is[0]); i++)
+		for (int big = 0; big < 2; big++) {
+			ui_home();
+			press(big ? is[i].k - 32 : is[i].k);
+			SAY(on(is[i].page), "Home: %c opens %s", is[i].k, ui_top()->title);
+			ui_home();
+			SAY(ui_top()->sel == (int)i, "Home: %c leaves tile %d picked", is[i].k, ui_top()->sel);
+			run(50);
+			if (cw_on())
+				cw_mode(false, hw_ms());
+		}
+	// four beside each other: right and left go through them all, up and down stay in their column
+	ui_home();
+	ui_top()->sel = 0;
+	for (int i = 0; i < 14; i++) {
+		CHECK(ui_top()->sel == i);
+		press(K_RIGHT);
+	}
+	CHECK(ui_top()->sel == 0);
+	press(K_LEFT);
+	CHECK(ui_top()->sel == 13);
+	press(K_UP);
+	CHECK(ui_top()->sel == 9);
+	press(K_DOWN);
+	press(K_DOWN);
+	CHECK(ui_top()->sel == 1);
+	press(K_RIGHT);
+	press(K_UP);				// (its last row is a short one)
+	CHECK(ui_top()->sel == 10);
+	press(K_DOWN);
+	CHECK(ui_top()->sel == 2);
+	press(K_BKSP);
+	CHECK(on("Tropo Deck"));
+	press('?');
+	CHECK(on("Controls"));
+	press(K_OK);
+	CHECK(on("Tropo Deck"));
+}
+
+static void test_first(void)
+{
+	start();
+	CHECK(on("Controls"));			// before anything else, once
+	shot("u0_controls");
+	press(K_OK);
+	CHECK(on("Tropo Deck"));
+	start();
+	CHECK(on("Tropo Deck"));
+	press('s');
+	CHECK(on("Settings") && open_row("How the controls work") && on("Controls"));
+	press(K_BKSP);
+	CHECK(on("Settings"));
+	ui_home();
+}
+
+// The menu: what is under the last thing that can be done there is seen before it goes round to the first
+static void test_menu(void)
+{
+	ui_home();
+	press('a');
+	press('n');
+	press(K_MENU);
+	const int n = mn.n, vis = list_vis(&mn.l), all = mn_count(NULL);
+	CHECK(on("APRS map menu") && n > 8 && all > vis);
+	for (int i = 1; i < n; i++)
+		press(K_DOWN);
+	CHECK(ui_top()->sel == n - 1);
+	for (int i = 0; i < 20 && ui_top()->top + vis < all; i++)
+		press(K_DOWN);
+	CHECK(ui_top()->sel == n - 1 && ui_top()->top + vis == all);
+	shot("u4_menu_end");
+	press(K_DOWN);
+	CHECK(ui_top()->sel == 0);
+	press(K_UP);
+	CHECK(ui_top()->sel == n - 1);
+	press('c');
+	CHECK(on("APRS map") && !panned);
+	ui_home();
+	// the same, with a row's own words: which switch it is
+	press('s');
+	for (int i = 0; strcmp(row_at(ui_top()->sel).label, "Keyboard light") && i < 30; i++)
+		press(K_DOWN);
+	const uint8_t light = S.kb_light;
+	press(K_MENU);
+	CHECK(on("Settings menu") && !strcmp(row_at(0).label, light ? "Turn off: Keyboard light" : "Turn on: Keyboard light"));
+	press(K_OK);
+	CHECK(on("Settings") && S.kb_light != light && !strcmp(row_at(ui_top()->sel).label, "Keyboard light"));
+	press(K_OK);
+	CHECK(S.kb_light == light);
+	ui_home();
+}
+
+// ---- Fingers ----------------------------------------------------------------------------------------------------------
+static int home_y0(void) { return UI_BAR + 2 + 40 + 13 + 6 + 4; }	// (in the first row of tiles, with one line or none over them)
+static int row_named(const char *label)
+{
+	for (int i = 0; i < list_count((list_t *)ui_top()); i++)
+		if (!strcmp(row_at(i).label, label))
+			return i;
+	return -1;
+}
+static screen_t *was_under(void) { return depth > 1 ? stack[depth - 2] : NULL; }
+static bool tap_key(int key)
+{
+	for (int i = 0; i < nspots; i++)
+		if (spots[i].key == key) {
+			tap(spots[i].x + spots[i].w / 2, UI_END + UI_FOOT / 2);
+			return true;
+		}
+	return false;
+}
+static void test_fingers(void)
+{
+	// none there: nothing happens, and the settings say so
+	sim_touch_there = false;
+	ui_home();
+	tap(40, home_y0());
+	CHECK(on("Tropo Deck"));
+	press('s');
+	const int at = row_named("Touch screen");
+	CHECK(at > 0 && !strcmp(row_at(at).value, "none found") && row_says((list_t *)ui_top(), at));
+	sim_touch_there = true;
+	ui_dirty();
+	run(50);
+	CHECK(!strcmp(row_at(at).value, "On") && !row_says((list_t *)ui_top(), at));
+	// a tile opens; a row is picked by the first tap, and the next is OK; Back on the bar goes back
+	ui_home();
+	run(50);
+	tap(LCD_W / 8 + LCD_W / 4 * 3, home_y0() + 12);		// (the fourth: Messages)
+	CHECK(on("Messages"));
+	tap(100, UI_BAR + 2 + UI_ROW + 8);
+	CHECK(on("Messages") && ui_top()->sel == 1);
+	tap(100, UI_BAR + 2 + UI_ROW + 8);
+	CHECK(on("To (callsign)"));
+	CHECK(tap_key(K_BKSP) && on("Messages"));
+	CHECK(tap_key(K_OK) && on("To (callsign)"));
+	CHECK(tap_key(K_MENU) && on("Messages"));
+	hold(100, UI_BAR + 2 + 8);
+	CHECK(on("Messages menu") && was_under()->sel == 0);
+	tap(100, UI_BAR + 2 + 8);
+	CHECK(on("Tropo Chat"));
+	ui_home();
+	// a list goes with the finger, and what is picked stays in sight
+	press('s');
+	const int vis = list_vis((list_t *)ui_top()), n = list_count((list_t *)ui_top());
+	CHECK(n > vis && ui_top()->top == 0);
+	drag(150, 180, 150, 60);
+	CHECK(ui_top()->top == (n - vis < 6 ? n - vis : 6) && ui_top()->sel >= ui_top()->top && ui_top()->sel < ui_top()->top + vis && on("Settings"));
+	drag(150, 60, 150, 200);
+	CHECK(ui_top()->top == 0);
+	// a number: up and down at its arrows
+	ui_home();
+	ui_edit_num("Power", 10, -9, 22, 1, 0, "dBm", take_n, NULL);
+	run(50);
+	tap(160, UI_BAR + 25);
+	tap(160, UI_BAR + 25);
+	tap(160, UI_BAR + 117);
+	CHECK(ne.v == 11);
+	// the map: under the finger, wherever it goes; a tap puts the crosshair there; held, its menu for that place
+	ui_home();
+	press('m');
+	press('c');
+	const double x0 = cx, y0 = cy;
+	drag(200, 150, 120, 110);
+	CHECK(panned && cx - x0 == 80 && cy - y0 == 40);
+	tap(100, 60);
+	CHECK(on("Map") && cx - x0 == 80 + 100 - LCD_W / 2 && cy - y0 == 40 + 60 - (MAP_Y + MAP_H / 2));
+	const int had = marks();
+	hold(220, 170);
+	CHECK(on("Map menu") && marks() == had && !strcmp(row_at(0).label, "Mark a waypoint at the crosshair") && cx - x0 == 80 + 100 - LCD_W / 2 + 220 - LCD_W / 2);
+	press(K_BKSP);
+	const int z = zv;
+	tap(ZB_X + ZB_W / 2, ZB_Y + ZB_W / 2);
+	CHECK(zv == z + 1);
+	tap(ZB_X + ZB_W / 2, ZB_Y + ZB_W + 8 + ZB_W / 2);
+	CHECK(zv == z && tap_key('i') && zv == z + 1 && tap_key('o') && zv == z);
+	CHECK(tap_key('c') && !panned);
+	// a station under the finger is picked, and the next tap on the bar is that one's
+	press('h');
+	press('o');
+	press('o');
+	int sx = 0, sy = 0;
+	char who[12] = "";
+	for (int i = 0; i < sta_count(); i++)
+		if (sta_at(i)->pos) {
+			snprintf(who, sizeof(who), "%s", sta_at(i)->call);
+			to_screen(sta_at(i)->lat, sta_at(i)->lon, &sx, &sy);
+			if (sx > 10 && sx < 250 && sy > 50 && sy < 200)
+				break;
+		}
+	tap(sx + 5, sy - 5);
+	CHECK(!strcmp(sel_call, who));
+	CHECK(tap_key(K_OK) && on(who));
+	ui_home();
+	// turned off: none of it, and it is remembered
+	press('s');
+	CHECK(open_row("Touch screen") && !ui_fingers());
+	tap(100, UI_BAR + 30);
+	CHECK(on("Settings") && !strcmp(row_at(ui_top()->sel).label, "Touch screen"));
+	fingers_on = -1;
+	CHECK(!ui_fingers());
+	press(K_OK);
+	CHECK(ui_fingers());
+	fingers_on = -1;
+	CHECK(ui_fingers());
+	sim_touch_there = false;
+	ui_home();
+}
+
+// ---- Anything at all --------------------------------------------------------------------------------------------------
+static int shake(unsigned seed, int steps)
+{
+	static const int ks[] = { K_UP, K_DOWN, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_OK, K_BKSP, K_BKSP, K_MENU, ' ', '?', '4', '.', '-', '+' };
+	srand(seed);
+	start();
+	press(K_OK);
+	furnish();
+	as_was = S;
+	sim_touch_there = true;
+	for (int i = 0; i < steps; i++) {
+		const int x = rand() % (LCD_W + 20) - 10, y = rand() % (LCD_H + 20) - 10;
+		if (rand() % 60 == 0)
+			go(rand() % PAGES, -1);
+		switch (rand() % 9) {
+		case 0: tap(x, y); break;
+		case 1: hold(x, y); break;
+		case 2: drag(x, y, x + rand() % 200 - 100, y + rand() % 200 - 100); break;
+		case 3: press('a' + rand() % 26); break;
+		case 4: sim_finger(rand() % 2, x, y); run(50); break;
+		case 5: (void)(nspots && tap_key(spots[rand() % nspots].key)); break;
+		default: press(ks[(unsigned)rand() % (sizeof(ks) / sizeof(ks[0]))]); break;
+		}
+		if (rand() % 200 == 0)
+			sim_touch_there = !sim_touch_there;
+		const int was = fails;
+		bar_ok(ui_top()->title ? ui_top()->title : "?");
+		if (ui_top()->draw == list_draw) {
+			const list_t *l = (const list_t *)ui_top();
+			const int n = l->count(l->ctx);
+			CHECK(l->s.sel >= 0 && l->s.top >= 0 && (n == 0 || (l->s.sel < n && l->s.sel >= l->s.top)));
+		}
+		CHECK(zv >= ZMIN && zv <= ZMAX_DIGITAL && depth > 0 && depth <= STACK && ed.at >= 0 && ed.at <= (int)strlen(ed.buf));
+		if (fails != was) {
+			printf("shake %u: after %d of them, on %s\n", seed, i, ui_top()->title ? ui_top()->title : "a page with no title");
+			return 1;
+		}
+	}
+	printf("shake %u: %d keys and fingers, nothing wrong\n", seed, steps);
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	sim_ms = 5000;
+	sim_sd = "/tmp/tdeck-ui";
+	sim_flash = "/tmp/tdeck-ui-flash";
+	(void)!system("rm -rf /tmp/tdeck-ui /tmp/tdeck-ui-flash && mkdir -p /tmp/tdeck-ui /tmp/tdeck-ui-flash");
+	tnb_glue_init();
+	app_navigate_init();
+	gps_start();
+	chatting_start();
+	net_boot();
+	if (argc > 3 && !strcmp(argv[1], "--shake"))
+		return shake((unsigned)atoi(argv[2]), atoi(argv[3]));
+	if (argc > 1)
+		pics = argv[1];
+	test_first();
+	furnish();
+	test_home();
+	test_map();
+	test_menu();
+	test_editors();
+	test_fingers();
+	test_bar();
+	tl_link_free(&LINK);
+	printf("controls: %d checks, %d failed\n", checks, fails);
+	return fails != 0;
+}
