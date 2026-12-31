@@ -730,11 +730,12 @@ static void kb_poll(void)
 		news = msg_unread() + (dm32_shows() ? dm32_unread() : 0) + chat_unread() > 0;
 	}
 	// The keys are lit for half a minute after the last of them, or a touch. At night a glimmer: they are white
-	int l = ui_asleep() || ui_idle_ms() > 30000u ? 0 : kb_light_set();
+	const bool dark = star_dark();		// (nothing is to shine while the camera looks at the stars)
+	int l = ui_asleep() || ui_idle_ms() > 30000u || dark ? 0 : kb_light_set();
 	l = th_night && l > 1 ? 1 : l;
 	hw_kb_light((uint8_t)(l == 1 ? 5 : l * l * 255 / 100));	// (the squares: each step looks as large as the last)
 	// red while it sends; yellow for a message that hasn't been read: with the screen off a blink every four seconds
-	hw_kb_lamps(R.state == RADIO_TX, news && (!ui_asleep() || hw_ms() % 4096u < 100u));
+	hw_kb_lamps(R.state == RADIO_TX && !dark, news && !dark && (!ui_asleep() || hw_ms() % 4096u < 100u));
 }
 
 void p4_poll(void)

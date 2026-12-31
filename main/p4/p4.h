@@ -112,6 +112,7 @@ typedef struct {
 	uint32_t from, to;		// hw_ms() when the first one began and the last one ended, in the middle of the picture
 	double mid;			// the middle of them all: so many ms after from
 	uint32_t each_us, apart_us;	// how long each of them was; how far the pictures came apart
+	uint8_t packed;			// how the chip's ten bits lie in memory (raw10.h): 0 is as they should
 } hw_sky_t;
 void hw_sky_state(hw_sky_t *k);
 void hw_sky_stop(void);			// sum isn't written to any more

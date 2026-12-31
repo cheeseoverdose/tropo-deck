@@ -15,6 +15,7 @@
 //   I2C 2: the sensor 0x36 (16-bit registers), its power chip, an SGM38121, 0x28
 #include "hw_p4_priv.h"
 #include "camtune.h"
+#include "raw10.h"
 #include "photo.h"
 #include "driver/isp.h"
 #include "driver/ppa.h"
@@ -477,7 +478,7 @@ static bool isp_start(void)
 // ---- For the stars -------------------------------------------------------------------------------------------------
 // The chip looks for as long as it is told, and a picture lasts a few lines longer: 65,535 of 30.25 us at the most. What is changed
 // while it looks is so from the next picture on, or the one after
-#define SKY_BYTES	(SKY_W * SKY_H * 10 / 8)	// four dots in five bytes: the top eight bits of each, then the last two of all four
+#define SKY_BYTES	(SKY_W * SKY_H * 10 / 8)	// (raw10.h)
 #define SKY_ROWS_US	(int64_t)(SKY_H * SKY_LINE_US)	// from the first row's end to the last one's
 #define SKY_SHORTEST	1322				// lines of a picture: 40 ms
 static struct {
@@ -502,17 +503,6 @@ static bool sky_set(int lines, int gain)
 	return sw(0x380E, (uint8_t)(high >> 8)) && sw(0x380F, (uint8_t)high) && sw(0x350C, (uint8_t)(more >> 8)) && sw(0x350D, (uint8_t)more) &&
 		sw(0x3500, (uint8_t)(e >> 16 & 15)) && sw(0x3501, (uint8_t)(e >> 8)) && sw(0x3502, (uint8_t)e) && sw(0x350A, 0) && sw(0x350B, (uint8_t)bits) &&
 		(sky.high = high, true);
-}
-
-static void sky_add(const uint8_t *p, uint16_t *s)
-{
-	for (int i = 0; i < SKY_W * SKY_H; i += 4, p += 5, s += 4) {
-		const uint32_t low = p[4];
-		s[0] = (uint16_t)(s[0] + ((uint32_t)p[0] << 2 | (low & 3)));
-		s[1] = (uint16_t)(s[1] + ((uint32_t)p[1] << 2 | (low >> 2 & 3)));
-		s[2] = (uint16_t)(s[2] + ((uint32_t)p[2] << 2 | (low >> 4 & 3)));
-		s[3] = (uint16_t)(s[3] + ((uint32_t)p[3] << 2 | low >> 6));
-	}
 }
 
 static bool sky_isp(void)			// it only hands on what comes
@@ -569,10 +559,14 @@ static bool sky_frame(void)			// a picture has come, and the next one is begun. 
 		}
 	} else if (state == SKY_LOOKS && k >= 0) {
 		const uint32_t apart = (uint32_t)(us - sky.last_us), all = (uint32_t)((float)sky.high * SKY_LINE_US), each = (uint32_t)((float)sky.lines * SKY_LINE_US);
-		if (sky.n == 0)
-			memset(sky.sum, 0, SKY_W * SKY_H * sizeof(uint16_t));
 		esp_cache_msync(buf[k], SKY_BYTES, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
-		sky_add(buf[k], sky.sum);
+		if (sky.n == 0) {
+			memset(sky.sum, 0, SKY_W * SKY_H * sizeof(uint16_t));
+			sky.is.packed = (uint8_t)raw10_how(buf[k], SKY_W, SKY_H);
+			if (sky.is.packed != RAW10_MIPI)
+				ESP_LOGW(TAG, "its raw pictures lie in memory in way %u", sky.is.packed);
+		}
+		raw10_add(buf[k], sky.sum, SKY_W * SKY_H, sky.is.packed);
 		sky.is.each_us = each < apart ? each : apart;	// (a look can't be longer than its picture is)
 		sky.is.apart_us = apart;
 		sky.is.to = (uint32_t)(mid / 1000);

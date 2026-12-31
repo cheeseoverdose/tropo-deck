@@ -240,6 +240,7 @@ double sim_night_ms;				// ... unix time at sim_ms 0
 bool sim_night_shakes;				// it is being turned, or somebody leans on the table
 bool sim_night_under;				// its tilt sensor is on the other side of the board, face down
 bool sim_night_mirrored;			// its camera's pictures have left and right changed round
+bool sim_sky_hasty;				// its camera doesn't look for as long as it is asked to
 int sim_night_by = 2;				// how the camera's picture lies in it, quarter turns: upside down, as the photos do
 double sim_night_sky = 6, sim_night_blur = 0.95;	// how bright the sky is; how sharp the lens
 int sim_sky_starts, sim_sky_looks, sim_sky_lines, sim_sky_gain;
@@ -304,7 +305,7 @@ void hw_sky_state(hw_sky_t *k)
 	k->from = star_cam.look_ms;
 	k->to = star_cam.look_ms + (uint32_t)all;
 	k->mid = all / 2;
-	k->each_us = k->apart_us = (uint32_t)(each * 1000);
+	k->each_us = k->apart_us = (uint32_t)(sim_sky_hasty ? 40000 : each * 1000);
 	if (star_cam.state == SKY_WAITS && !sim_sky_deaf && (int32_t)(sim_ms - star_cam.look_ms) >= 0)
 		star_cam.state = SKY_LOOKS;
 	if (star_cam.state == SKY_LOOKS && (int32_t)(sim_ms - k->to) >= 0) {

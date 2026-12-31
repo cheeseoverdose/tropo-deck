@@ -439,8 +439,8 @@ static void put_photo(jw_t *w, const snap_t *p, bool counts)
 {
 	static const char *const how[] = { "ok", "few", "none", "time" };
 	const star_named_t *s = &p->s.s;
-	jw_put(w, "\n{\"photo\":%d,\"counts\":%s,\"ms\":%.0f,\"lift\":%d,\"looks\":%d,\"each_ms\":%.1f,\"apart_ms\":%.1f,\"lines\":%d,\"gain\":%d", p->n, counts ? "true" : "false", p->s.ms, p->lift, p->look.looks,
-	       (double)p->look.each_us / 1000, (double)p->look.apart_us / 1000, p->lines, p->gain);
+	jw_put(w, "\n{\"photo\":%d,\"counts\":%s,\"ms\":%.0f,\"lift\":%d,\"looks\":%d,\"each_ms\":%.1f,\"apart_ms\":%.1f,\"lines\":%d,\"gain\":%d,\"packed\":%d", p->n, counts ? "true" : "false", p->s.ms, p->lift, p->look.looks,
+	       (double)p->look.each_us / 1000, (double)p->look.apart_us / 1000, p->lines, p->gain, p->look.packed);
 	put_list(w, "felt", p->s.felt, 3, 7);
 	if (b.practice)
 		put_list(w, "real", p->felt, 3, 7);
@@ -1047,6 +1047,13 @@ static void took(const hw_sky_t *k)		// all of its looks are there
 	if (felt.all < 10) {
 		free(p);
 		fail("The tilt sensor said nothing while the camera looked.");
+		return;
+	}
+	// (this chip has never been asked for looks like these on a real P4: if it doesn't do it, that is said, and not that there are no stars)
+	const float want = (float)b.lines * SKY_LINE_US / 1e6f, was = (float)k->each_us / 1e6f;
+	if (b.lines > 10000 && was < 0.6f * want) {
+		free(p);
+		fail("The camera looked for only %.2f seconds at a time when it was asked for %.2f. It can't see stars like that.", (double)was, (double)want);
 		return;
 	}
 	for (int i = 0; i < 3; i++)
@@ -2310,9 +2317,9 @@ int star_asks(int *turn_, int *lift, bool *stay, bool *flat)
 	*flat = b.now.flat;
 	return n;
 }
-bool star_dark(void) { return b.dark; }
 bool star_going(void) { return b.st != ST_NONE; }
 #endif
+bool star_dark(void) { return b.dark; }
 
 void scr_star_open(void)
 {

@@ -8,13 +8,13 @@
 #include <sys/stat.h>
 extern star_night_t sim_night;
 extern double sim_night_ms, sim_night_sky, sim_night_blur;
-extern bool sim_night_shakes, sim_night_under, sim_night_mirrored, sim_sky_deaf;
+extern bool sim_night_shakes, sim_night_under, sim_night_mirrored, sim_sky_deaf, sim_sky_hasty;
 extern int sim_night_by, sim_sky_starts, sim_sky_looks, sim_sky_lines, sim_sky_gain;
 void sim_night_new(void);
 extern uint64_t sim_net_time;
 extern bool sim_motion, sim_cam_there;
 int star_asks(int *turn, int *lift, bool *stay, bool *flat);
-bool star_dark(void), star_going(void);
+bool star_going(void);
 
 enum { SP_LEVEL = 1, SP_GO, SP_TRY, SP_CLOCK, SP_MAPS, SP_BEEPS, SP_FIX };	// its pages' numbers
 enum { SF_MAP = 1, SF_MARK, SF_MORE, SF_PHOTO, SF_DROP };
@@ -323,6 +323,13 @@ static void test_stars(void)
 	press(SR_SHUT, -1);
 	run(300);
 	sim_sky_deaf = false;
+	sim_sky_hasty = true;
+	reach(SP_GO, -1);
+	CHECK(star_through(60000, 0) && ui_find(SR_SHUT, -1, &x, &y) && !star_dark());
+	shot("sd_fix_hasty");
+	press(SR_SHUT, -1);
+	run(300);
+	sim_sky_hasty = false;
 	reach(SP_GO, -1);
 	CHECK(star_through(60000, 2));
 	press(SR_STOP, -1);

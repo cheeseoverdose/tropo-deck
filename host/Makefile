@@ -264,7 +264,7 @@ $(BIN)/test_kb: test_kb.c ../main/p4/kbd.c ../main/p4/kbd.h ../main/p4/p4.h ../m
 	$(CC) $(CFLAGS) -I../main -I../main/p4 -DKD_TDP4=1 test_kb.c ../main/p4/kbd.c -o $@
 
 # Star fix: its sums, against Tropo Tab's, on made-up nights and on made-up pictures
-$(BIN)/test_star: test_star.c star_pic.h ../main/p4/starfix.c ../main/p4/starfix.h ../main/p4/star_data.inc
+$(BIN)/test_star: test_star.c star_pic.h ../main/p4/starfix.c ../main/p4/starfix.h ../main/p4/star_data.inc ../main/p4/raw10.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -Wshadow -I../main test_star.c ../main/p4/starfix.c -lz -lm -o $@
 

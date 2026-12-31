@@ -4,6 +4,7 @@
 // Star fix's sums (main/p4/starfix.c): against Tropo Tab's own, which have been held against astropy; on made-up nights in many places; and on pictures drawn
 // as the camera's chip would give them, one color to a dot, with its grain and its faults.   test_star [NIGHTS]
 #include "star_pic.h"
+#include "p4/raw10.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -317,8 +318,51 @@ static void test_none(void)
 	star_finder_free(f);
 }
 
+// The chip's ten bits, however they lie in memory: a night's picture, hardly more than its grain; one by day; and one with nothing in it at all
+static void test_raw(void)
+{
+	enum { WIDE = 320, TALL = 60 };
+	static uint8_t pic[WIDE * TALL * 10 / 8];
+	static uint16_t dot[WIDE * TALL], onto[WIDE * TALL];
+	uint32_t from = 5;
+	for (int kind = 0; kind < 4; kind++)
+		for (int how = 0; how < RAW10_WAYS; how++) {
+			for (int i = 0; i < WIDE * TALL; i++) {
+				const int x = i % WIDE, y = i / WIDE;
+				const double v = kind == 0 ? 41 + 6 * pic_bell(&from) + (i % 997 == 0 ? 600 : 0) : kind == 1 ? 500 + 300 * sin(x * 0.02) * cos(y * 0.05) + 40 * ((x ^ y) & 1) + 5 * pic_bell(&from) : kind == 2 ? 1023 : 0;
+				dot[i] = (uint16_t)(v < 0 ? 0 : v > 1023 ? 1023 : v);
+			}
+			for (int i = 0; i < WIDE * TALL; i += 4) {
+				uint8_t *p = pic + i / 4 * 5;
+				const uint16_t *d = dot + i;
+				const uint64_t run = d[0] | (uint64_t)d[1] << 10 | (uint64_t)d[2] << 20 | (uint64_t)d[3] << 30;
+				for (int k = 0; k < 4; k++)
+					p[k] = (uint8_t)(d[k] >> 2);
+				p[4] = (uint8_t)((d[0] & 3) | (d[1] & 3) << 2 | (d[2] & 3) << 4 | (d[3] & 3) << 6);
+				for (int k = 0; k < 5 && how == RAW10_RUN; k++)
+					p[k] = (uint8_t)(run >> (8 * k));
+			}
+			for (size_t i = 0; i < sizeof(pic) && how == RAW10_TURNED; i += 4)
+				for (int k = 0; k < 2; k++) {
+					const uint8_t t = pic[i + k];
+					pic[i + k] = pic[i + 3 - k];
+					pic[i + 3 - k] = t;
+				}
+			const int is = raw10_how(pic, WIDE, TALL);
+			CHECK(is == (kind < 2 ? how : RAW10_MIPI));	// (all of it white or black is the same in any)
+			memset(onto, 0, sizeof(onto));
+			raw10_add(pic, onto, WIDE * TALL, is);
+			raw10_add(pic, onto, WIDE * TALL, is);
+			int wrong = 0;
+			for (int i = 0; i < WIDE * TALL; i++)
+				wrong += onto[i] != 2 * dot[i];
+			CHECK(!wrong);
+		}
+}
+
 int main(int argc, char **argv)
 {
+	test_raw();
 	test_sky();
 	test_lean();
 	test_average();

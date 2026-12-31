@@ -166,6 +166,7 @@ void scr_choose_station(const char *title, const char *now, void (*cb)(const cha
 bool cam_make_room(void);			// what has much memory gives it back for the camera. False: in a moment
 void scr_star_open(void);			// where this is, by the stars (starscr.c)
 void star_poll(void);
+bool star_dark(void);			// its camera looks just now: nothing is to shine
 void photos_poll(void);
 void scr_tablet_open(void);			// a tablet with Tropo Tab on the USB cable, with this as its radio (tablet.c)
 void tablet_line(char *b, size_t n);		// ... how that is, for a row that opens the page

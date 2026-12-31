@@ -1024,7 +1024,8 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
 - Star fix: `starfix.c` is its sums, Tropo Tab's `web/starfix.js` in C, and knows nothing of the P4: the dots in a picture, which stars they are, which way was
   down, and what place that makes. `starscr.c` is its pages, and does the heavy work in the task that writes the photos. The camera
   (`hw_p4_cam.c`, `hw_sky`) then gives all 1920 x 1080 of its dots as its chip has them, ten bits each and past the P4's own image processor, for looks of just under two
-  seconds that are laid on top of one another; the chip's start-up table for that is Espressif's (`ov2710_full.inc`). The stars and the maps of
+  seconds that are laid on top of one another; the chip's start-up table for that is Espressif's (`ov2710_full.inc`). How those bits lie in the P4's
+  memory isn't written down anywhere, so each picture is asked (`raw10.h`): read any way but the right one it is nonsense. The stars and the maps of
   how gravity leans are in `star_data.inc`, which `tools/stars.py` makes from Tropo Tab's. `host/test_star.c` holds the sums to Tropo Tab's, to made-up nights and to made-up
   pictures as the chip would give them, faulty dots and all; the simulator has a whole night over it, with somebody who turns the P4 when it asks.
 - The tides: `tidecalc.c` adds up 64 waves, each at a speed of the moon's or the sun's, whose sizes and delays at each port
