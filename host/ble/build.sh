@@ -51,7 +51,7 @@ for b in $which; do
 			$jobs "one {} -w $fw"
 		gcc -m32 $san -o build/cable-ble-sim "$out"/*.o -lpthread -lm
 	else
-		fw="$app"
+		fw="-Ible/nozlib $app"
 		printf '%s\n' ../main/{cable_ble,bt,kestrel_nimble}.c | $jobs "one {} $ours $stack $fw"
 		c2="-D__EMBEDDED__ -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 -DCODEC2_MODE_1300_EN=1 -DCODEC2_MODE_700C_EN=1 -DGIT_HASH='\"\"' -I$C2/include/codec2 -I$C2/src"
 		printf '%s\n' cable_sim.c radio_air.c hw_host.c web_host.c net_host.c deck_host.c ../main/{kestrel,kestrel_parse,voice,tiles,scr_map,scr_main,scr_extra,scr_chat,scr_tablet}.c \
