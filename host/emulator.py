@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -158,9 +159,10 @@ def runs_as(path, name):
     c.s.close()
 
 
-def run(flash, elf, octal, seconds, d, n, does=(), crashes=False, again=4):
+def run(flash, elf, octal, seconds, d, n, does=(), crashes=False, again=20):
     """One start of it. does: what is done on its cable once it runs. crashes: it has to"""
     log, monitor, cable = (os.path.join(d, "%s%d-%d" % (what, n, again)) for what in ("log", "monitor", "cable"))
+    shutil.copyfile(flash, flash + ".before")
     q = subprocess.Popen(["qemu-system-xtensa", "-M", "esp32s3", "-m", "8M", "-display", "none", "-serial", "file:" + log,
                           "-serial", "unix:%s,server=on,wait=off" % cable, "-monitor", "unix:%s,server,nowait" % monitor,
                           "-drive", "file=%s,if=mtd,format=raw" % flash, "-global", "driver=ssi_psram,property=is_octal,value=" + octal,
@@ -182,8 +184,13 @@ def run(flash, elf, octal, seconds, d, n, does=(), crashes=False, again=4):
                     break
             if up is not None and time.time() - up > seconds:
                 break
-        if q.poll() == -signal.SIGSEGV and up is None and again:
-            print("(the emulator itself fell over: it reads a byte before its octal memory, and nothing may be there. Once more)")
+        try:
+            q.wait(1 if wrong else 0)
+        except subprocess.TimeoutExpired:
+            pass
+        if q.returncode == -signal.SIGSEGV and again:
+            print("(the emulator itself fell over: it reads a byte before its octal memory, and nothing may be there. Once more, with the flash as it was)")
+            os.replace(flash + ".before", flash)
             return run(flash, elf, octal, seconds, d, n, does, crashes, again - 1)
         text = open(log, "rb").read()
         if crashes:

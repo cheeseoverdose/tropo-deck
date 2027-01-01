@@ -385,7 +385,7 @@ bool ble_npl_hw_is_in_critical(void) { return critical.depth > 0; }
 // ---- NVS: a file for each thing kept -------------------------------------------------------------------------------------------
 static const char *file(const char *k)
 {
-	static char b[300];
+	static __thread char b[300];		// (the stack's own threads and rtc() below write at once)
 	const char *d = getenv("NVS_FILES");
 	snprintf(b, sizeof(b), "%s/%s", d ? d : "/tmp", k);
 	return b;
@@ -398,11 +398,14 @@ esp_err_t nvs_erase_key(nvs_handle_t h, const char *k) { (void)h; return unlink(
 esp_err_t nvs_set_blob(nvs_handle_t h, const char *k, const void *v, size_t n)
 {
 	(void)h;
-	FILE *f = fopen(file(k), "wb");
+	char part[330], all[300];		// (whole or not at all, as it is on the chip: the power may go in the middle)
+	snprintf(all, sizeof(all), "%s", file(k));
+	snprintf(part, sizeof(part), "%s.%lx", all, (unsigned long)pthread_self());
+	FILE *f = fopen(part, "wb");
 	if (!f)
 		return ESP_FAIL;
 	const bool ok = fwrite(v, 1, n, f) == n;
-	return fclose(f) == 0 && ok ? ESP_OK : ESP_FAIL;
+	return fclose(f) == 0 && ok && rename(part, all) == 0 ? ESP_OK : ESP_FAIL;
 }
 esp_err_t nvs_get_blob(nvs_handle_t h, const char *k, void *v, size_t *n)
 {
