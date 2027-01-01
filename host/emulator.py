@@ -166,7 +166,10 @@ def run(flash, elf, octal, seconds, d, n, does=(), crashes=False, again=20):
     q = subprocess.Popen(["qemu-system-xtensa", "-M", "esp32s3", "-m", "8M", "-display", "none", "-serial", "file:" + log,
                           "-serial", "unix:%s,server=on,wait=off" % cable, "-monitor", "unix:%s,server,nowait" % monitor,
                           "-drive", "file=%s,if=mtd,format=raw" % flash, "-global", "driver=ssi_psram,property=is_octal,value=" + octal,
-                          "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true"])
+                          "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true"],
+                         # (with octal memory beside the chip the emulator reads a byte before that, and falls over where the computer has nothing there.
+                         # With each larger piece of its own memory laid out by itself there is something)
+                         env=dict(os.environ, MALLOC_MMAP_THRESHOLD_="4096", MALLOC_MMAP_MAX_="1000000"))
     t0, up, wrong = time.time(), None, None
     try:
         while time.time() - t0 < 4 * seconds + 60 and q.poll() is None:
@@ -189,7 +192,7 @@ def run(flash, elf, octal, seconds, d, n, does=(), crashes=False, again=20):
         except subprocess.TimeoutExpired:
             pass
         if q.returncode == -signal.SIGSEGV and again:
-            print("(the emulator itself fell over: it reads a byte before its octal memory, and nothing may be there. Once more, with the flash as it was)")
+            print("(the emulator itself fell over. Once more, with the flash as it was)")
             os.replace(flash + ".before", flash)
             return run(flash, elf, octal, seconds, d, n, does, crashes, again - 1)
         text = open(log, "rb").read()
