@@ -180,7 +180,7 @@ static void send_text(const char *text)
 	if (!text[0])
 		return;
 	if (msg_send(to_call, text))
-		tb_toast("Sending to %s", to_call);
+		tb_toast("Sending to %s", msg_to_all(to_call) ? "everyone" : to_call);
 	else
 		tb_toast("Couldn't send that");
 }
@@ -208,7 +208,7 @@ static void reply_done(int i, void *c)
 	}
 }
 
-// A reply to someone: the set replies, then typing one
+// A reply to someone, or something for everyone: the set replies, then typing one
 static void reply_to(const char *call)
 {
 	if (need_call())
@@ -219,14 +219,14 @@ static void reply_to(const char *call)
 		reply_items[i] = T.replies[i];
 	reply_items[n] = "Type a message...";
 	static char title[TL_CALL_LEN + 4];
-	snprintf(title, sizeof(title), "To %s", call);
+	snprintf(title, sizeof(title), "To %s", msg_to_all(call) ? "everyone" : call);
 	tb_pick(title, reply_items, n + 1, 0, reply_done, NULL);
 }
 
 // A new message: who to, from those heard and written to, or typed
 #define CAND_MAX 24
 static char cands[CAND_MAX][TL_CALL_LEN];
-static const char *cand_items[CAND_MAX + 1];
+static const char *cand_items[CAND_MAX + 2];
 static int ncand;
 
 static void add_cand(const char *call)
@@ -260,8 +260,10 @@ static void call_typed(const char *t, void *c)
 static void cand_done(int i, void *c)
 {
 	(void)c;
-	if (i < ncand)
-		reply_to(cands[i]);
+	if (i == 0)
+		reply_to(MSG_EVERYONE);
+	else if (i <= ncand)
+		reply_to(cands[i - 1]);
 	else
 		tb_edit_text("To (callsign)", "", 9, TB_ED_TEXT, call_typed, NULL);
 }
@@ -276,11 +278,13 @@ static void new_message(void)
 		add_cand(st.call);
 	msg_t m;
 	for (int i = 0; msg_copy(i, &m); i++)
-		add_cand(m.peer);
+		if (!msg_to_all(m.peer))
+			add_cand(m.peer);
+	cand_items[0] = "Everyone in range";
 	for (int i = 0; i < ncand; i++)
-		cand_items[i] = cands[i];
-	cand_items[ncand] = "Type a callsign...";
-	tb_pick("Message to", cand_items, ncand + 1, 0, cand_done, NULL);
+		cand_items[i + 1] = cands[i];
+	cand_items[ncand + 1] = "Type a callsign...";
+	tb_pick("Message to", cand_items, ncand + 2, ncand ? 1 : 0, cand_done, NULL);	// (on the first station: one that is there is what is mostly meant)
 }
 
 static void mark_here(void)
@@ -482,9 +486,26 @@ static void mark_read(const msg_t *m)
 {
 	if ((m->flags & MSG_IN) && !(m->flags & MSG_READ)) {
 		app_lock();
-		msg_mark_read(m->peer);
+		msg_mark_read(m->flags & MSG_ALL ? MSG_EVERYONE : m->peer);
 		app_unlock();
 	}
+}
+
+// Who it is from or to; and how it stands with one of ours
+static void m_who(const msg_t *m)
+{
+	if (!(m->flags & MSG_ALL))
+		o_printf(&O5, 0, TB_BODY_Y, C_ON, "%s %s", (m->flags & MSG_IN) ? "From" : "To", m->peer);
+	else if (m->flags & MSG_IN)
+		o_printf(&O5, 0, TB_BODY_Y, C_ON, "%s to all", m->peer);
+	else
+		o_text(&O5, 0, TB_BODY_Y, "To everyone", C_ON);
+}
+static const char *m_state(const msg_t *m)
+{
+	if (m->flags & MSG_ALL)
+		return !m->next_ms ? "Sent to everyone" : aprs_waits() ? "Waits for the radio" : "Sending...";
+	return (m->flags & MSG_ACKED) ? "Delivered" : (m->flags & (MSG_FAILED | MSG_REJ)) ? "Not delivered" : aprs_waits() ? "Waits for the radio" : "Sending...";
 }
 
 static void mview_draw(tscreen_t *s)
@@ -492,15 +513,19 @@ static void mview_draw(tscreen_t *s)
 	(void)s;
 	char age[16];
 	fmt_age(age, sizeof(age), m_cur.ms);
-	o_printf(&O5, 0, TB_BODY_Y, C_ON, "%s %s", (m_cur.flags & MSG_IN) ? "From" : "To", m_cur.peer);
+	m_who(&m_cur);
 	o_text_r(&O5, OLED_W, TB_BODY_Y, age, C_ON);
 	o_hline(0, TB_BODY_Y + 9, OLED_W, C_ON);
 	mview_lines = o_wrap(&O5, 0, TB_BODY_Y + 11, OLED_W - 3, mview_skip, 4, m_cur.text, C_ON);
-	const char *st = (m_cur.flags & MSG_IN) ? "Hold " BTN_A ": reply"
-			 : (m_cur.flags & MSG_ACKED) ? "Delivered"
-			 : (m_cur.flags & (MSG_FAILED | MSG_REJ)) ? "Not delivered"
-			 : aprs_waits() ? "Waits for the radio" : "Sending...";
-	o_text(&O5, 0, 56, st, C_ON);
+	o_text(&O5, 0, 56, (m_cur.flags & MSG_IN) ? "Hold " BTN_A ": reply" : m_state(&m_cur), C_ON);
+}
+
+// One that came to everyone: the answer goes to them all, or to the one who sent it
+static const char *all_items[2] = { "To everyone", NULL };
+static void all_reply(int i, void *c)
+{
+	(void)c;
+	reply_to(i ? m_cur.peer : MSG_EVERYONE);
 }
 
 static bool mview_key(tscreen_t *s, int k)
@@ -517,7 +542,14 @@ static bool mview_key(tscreen_t *s, int k)
 		return true;
 	}
 	if (k == K_OK) {
-		reply_to(m_cur.peer);
+		if ((m_cur.flags & (MSG_ALL | MSG_IN)) == (MSG_ALL | MSG_IN)) {
+			static char one[TL_CALL_LEN + 4];
+			snprintf(one, sizeof(one), "To %s", m_cur.peer);
+			all_items[1] = one;
+			tb_pick("Reply", all_items, 2, 0, all_reply, NULL);
+		} else {
+			reply_to(m_cur.peer);
+		}
 		return true;
 	}
 	return false;
@@ -543,7 +575,7 @@ static void del_all(void *c)
 	tb_toast("Messages deleted");
 }
 
-enum { MG_CHAT, MG_NEW, MG_MSGS };	// Tropo Chat, with the radio or without; a new message; the messages; delete them all
+enum { MG_CHAT, MG_ALL, MG_NEW, MG_MSGS };	// Tropo Chat, with the radio or without; one to everyone; a new message; the messages; delete them all
 static int mg_count(void *c) { (void)c; return MG_MSGS + msg_count() + 1; }
 static void mg_row(void *c, int i, trow_t *r)
 {
@@ -556,8 +588,8 @@ static void mg_row(void *c, int i, trow_t *r)
 			snprintf(r->value, sizeof(r->value), "%d new", un);
 		return;
 	}
-	if (i == MG_NEW) {
-		snprintf(r->label, sizeof(r->label), "New message");
+	if (i == MG_ALL || i == MG_NEW) {
+		snprintf(r->label, sizeof(r->label), "%s", i == MG_ALL ? "Send to everyone" : "New message");
 		return;
 	}
 	if (i == MG_MSGS + n) {
@@ -568,7 +600,8 @@ static void mg_row(void *c, int i, trow_t *r)
 	if (!msg_copy(i - MG_MSGS, &m))
 		return;
 	bool unread = (m.flags & MSG_IN) && !(m.flags & MSG_READ);
-	snprintf(r->label, sizeof(r->label), "%s%s %s", unread ? "*" : ((m.flags & MSG_IN) ? "" : ">"), m.peer, m.text);
+	snprintf(r->label, sizeof(r->label), "%s%s%s %s", unread ? "*" : ((m.flags & MSG_IN) ? "" : ">"), (m.flags & (MSG_ALL | MSG_IN)) == MSG_ALL ? "all" : m.peer,
+		 (m.flags & (MSG_ALL | MSG_IN)) == (MSG_ALL | MSG_IN) ? ">all" : "", m.text);
 	fmt_age(r->value, sizeof(r->value), m.ms);
 }
 
@@ -578,6 +611,8 @@ static void mg_act(void *c, int i)
 	int n = msg_count();
 	if (i == MG_CHAT)
 		tb_chat_open();
+	else if (i == MG_ALL)
+		reply_to(MSG_EVERYONE);
 	else if (i == MG_NEW)
 		new_message();
 	else if (i == MG_MSGS + n)
@@ -1047,14 +1082,11 @@ static void msgp_draw(tscreen_t *s)
 		mark_read(&m);
 	char age[8];
 	fmt_age(age, sizeof(age), m.ms);
-	o_printf(&O5, 0, TB_BODY_Y, C_ON, "%s %s", (m.flags & MSG_IN) ? "From" : "To", m.peer);
+	m_who(&m);
 	o_text_r(&O5, OLED_W, TB_BODY_Y, age, C_ON);
 	o_hline(0, TB_BODY_Y + 9, OLED_W, C_ON);
 	o_wrap(&O5, 0, TB_BODY_Y + 11, OLED_W, 0, 4, m.text, C_ON);
-	if (m.flags & MSG_IN)
-		hint("Hold " BTN_A ": all, reply");
-	else
-		hint((m.flags & MSG_ACKED) ? "Delivered" : (m.flags & (MSG_FAILED | MSG_REJ)) ? "Not delivered" : aprs_waits() ? "Waits for the radio" : "Sending...");
+	hint((m.flags & MSG_IN) ? "Hold " BTN_A ": all, reply" : m_state(&m));
 }
 
 static bool msgp_key(tscreen_t *s, int k)
@@ -1827,7 +1859,7 @@ void tb_screens_poll(void)
 		for (int i = 0; msg_copy(i, &m); i++)
 			if ((m.flags & MSG_IN) && !(m.flags & MSG_READ)) {
 				tb_wake();
-				tb_toast("Message from %s", m.peer);
+				tb_toast(m.flags & MSG_ALL ? "%s to everyone" : "Message from %s", m.peer);
 				break;
 			}
 	}

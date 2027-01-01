@@ -51,7 +51,8 @@ checking it with a CRC-32, and says so in its messages list.
 
 An APRS message to the station picked, exactly as the radio's own screen sends one (67 characters, numbered,
 acknowledged, three retries). The quotes and dashes a phone types by itself become plain ones. The list shows the
-last 30 messages in and out. On the T-Beam this is the easy way to write one.
+last 30 messages in and out. On the T-Beam this is the easy way to write one. **Send to everyone**, the other button,
+sends what is typed to every station in range, whichever is picked above.
 
 ## Files received
 

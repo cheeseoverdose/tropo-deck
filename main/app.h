@@ -195,11 +195,15 @@ void radio_wspr_cancel(void);		// the one waiting isn't sent; the one going stop
 // ---- APRS over the link: messages, stations, positions, weather ------------------------------------------------
 #define MSG_TEXT 67
 enum { MSG_IN = 1, MSG_ACKED = 2, MSG_FAILED = 4, MSG_READ = 8, MSG_SENT = 16, MSG_REJ = 32,
-       MSG_NOTE = 64 };		// not an APRS message: a line about a text or a file that came over the link
+       MSG_NOTE = 64,		// not an APRS message: a line about a text or a file that came over the link
+       MSG_ALL = 128 };		// to everyone, not to one station
+// Who a message to everyone is to, on the air and in the list. Such a one has no number and nobody answers it: it is sent three
+// times, and whoever has it already passes the others over. QST and CQ are read as the same, and so are APRS's bulletins (BLN1)
+#define MSG_EVERYONE "ALL"
 typedef struct {
 	uint32_t time;			// app_time(), or 0
 	uint32_t ms;			// hw_ms() when stored
-	char peer[TL_CALL_LEN];		// who it's from (in) or to (out)
+	char peer[TL_CALL_LEN];		// who it's from (in) or to (out); to everyone: MSG_EVERYONE (out), and still who it's from (in)
 	char text[MSG_TEXT + 1];
 	char msgno[6];
 	uint8_t flags;
@@ -211,6 +215,8 @@ typedef struct {
 int msg_count(void);
 const msg_t *msg_at(int i);		// 0 the newest
 int msg_unread(void);
+bool msg_to_all(const char *to);	// ALL, QST or CQ: everyone
+bool msg_in_thread(const msg_t *m, const char *peer);	// it is one of those with that station; peer MSG_EVERYONE: of those to everyone
 void msg_mark_read(const char *peer);
 bool msg_send(const char *to, const char *text);
 void msg_delete_all(void);

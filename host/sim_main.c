@@ -350,7 +350,7 @@ static void more_shots(void)
 	shot("70_kestrel_forget");
 	ui_home();
 	scr_messages_open();
-	to("New message", true);
+	to("Send to a callsign", true);
 	shot("71_new_message");
 	ui_home();
 }
@@ -454,7 +454,7 @@ int main(void)
 	ui_home();
 	scr_messages_open();
 	shot("09_messages");
-	keys((int[]){ K_DOWN, K_DOWN, K_OK }, 3);	// (past Tropo Chat and New message)
+	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_OK }, 4);	// (past Tropo Chat, Send to everyone and Send to a callsign)
 	shot("10_thread");
 	keys((int[]){ K_OK, 'B', 'a', 'c', 'k', ' ', 'a', 't', ' ', '6' }, 10);
 	shot("11_compose");

@@ -5,6 +5,7 @@
 // the Wi-Fi around and the other devices on it are played (net_host.c, chat_others.h). With a folder: pictures of the screens go there.
 // With --shake seed steps: any presses and any packets, over and over
 #include "app.h"
+#include "aprs/ax25.h"
 #include "chat_others.h"
 #include "chatting.h"
 #include "letters.h"
@@ -182,6 +183,71 @@ static void test_wifi(void)
 	run(6000);
 	CHECK(net_up());
 	tb_home();
+}
+
+// What another station sends, as the link hands it on
+static void aprs_from(const char *from, const char *info)
+{
+	ax25_frame_t f;
+	memset(&f, 0, sizeof(f));
+	ax25_addr_parse("APZTDK", 6, &f.dst);
+	ax25_addr_parse(from, strlen(from), &f.src);
+	f.control = 3;
+	f.pid = 0xF0;
+	f.info = (const uint8_t *)info;
+	f.info_len = (uint16_t)strlen(info);
+	uint8_t buf[300];
+	const size_t n = ax25_encode(&f, buf, sizeof(buf));
+	aprs_on_deliver(from, TL_CALL_ALL, TL_PT_AX25, buf, (uint32_t)n, TL_L_SHARED, -90);
+}
+
+static void test_everyone(void)		// a message by radio to everyone: a row that says so, and what comes to everyone says so too
+{
+	const settings_t was = S;
+	snprintf(S.call, sizeof(S.call), "ZL0TST");
+	S.ssid = 7;
+	S.radio_on = R.present = true;
+	msg_delete_all();
+	tb_show_page(3);
+	run(100);
+	key(K_OK);
+	CHECK(on("Messages"));
+	key(K_NEXT);			// (from Tropo Chat)
+	shot("p_messages_row");
+	key(K_OK);
+	CHECK(on("To everyone"));	// what to say: the set replies, or typed
+	shot("q_to_everyone");
+	keys(K_NEXT, tb_reply_count());
+	key(K_OK);
+	CHECK(on("Message"));
+	type("Hut full", false);
+	CHECK(msg_count() == 1 && !strcmp(msg_at(0)->peer, "ALL") && msg_at(0)->flags & MSG_ALL && !strcmp(msg_at(0)->text, "Hut full"));
+	shot("r_sending");
+	tb_home();
+	run(3000);
+	aprs_from("ZL2XYZ-9", ":ALL      :River is up, use the bridge");
+	run(100);
+	shot("s_came");
+	tb_show_page(3);
+	run(4000);
+	shot("t_page");
+	key(K_OK);
+	CHECK(on("Messages") && msg_unread() == 0);
+	shot("u_list");
+	key(K_OK);
+	CHECK(on("Message"));
+	shot("v_message");
+	key(K_OK);
+	CHECK(on("Reply"));		// to them all, or to the one who sent it
+	shot("w_reply");
+	key(K_NEXT);
+	key(K_OK);
+	CHECK(on("To ZL2XYZ-9"));
+	tb_home();
+	msg_delete_all();
+	S = was;
+	tb_home();
+	run(3000);
 }
 
 static void test_chat(void)
@@ -389,6 +455,7 @@ int main(int argc, char **argv)
 		test_letters();
 		test_wifi();
 		test_chat();
+		test_everyone();
 		printf("T-Beam's chat and Wi-Fi: %d checks, %d failed\n", checks, fails);
 	}
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);

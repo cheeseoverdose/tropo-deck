@@ -96,13 +96,13 @@ T-Deck reads meanwhile.
 | | | |
 |---|---|---|
 | 01 | PING | what came, back |
-| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD`, `req_max`, `reply_max` |
+| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL`, `req_max`, `reply_max` |
 | 06 | GET_LOG | lines lost u32, more to come u8, text |
 | 09 | GET_VIEW | sections 0 (core), 13 (aprs) and 14 (aprs_set), as the DM-32UV's. `aprs.way=link`: this radio's APRS goes over its link, on the link's channel |
 | 0B | INFO_CHIP | 30 bytes; its own number is the 12 at 7: "TBSUPR" or "T-DECK" and the chip's MAC address |
 | 11 | APRS | 1: send the position now. 5: set a field: 3 the SSID, 27 the weather in the beacon (0 in it, 1 not), 29 the link's channel in Hz |
 | 29 | NAV | the track, waypoints and courses, and forgetting a time span of the track: as the DM-32UV's |
-| 2B | PKT | packet radio: as the DM-32UV's, the frames carried over the link to every station on it (type 1, AX.25). It ends 30 s after it was last asked |
+| 2B | PKT | packet radio: as the DM-32UV's, the frames carried over the link to every station on it (type 1, AX.25). It ends 30 s after it was last asked. In its list of messages (4) the byte after an entry's state is 1 read, 2 to everyone; and with `MSG_ALL` among the features a message (5) goes to everyone when it is for `ALL` |
 | 2F | LINK | below |
 | 70 | BOARD | below |
 

@@ -294,7 +294,7 @@ static void test_stations(void)
 	key(K_OK);
 	CHECK(msg_count() == had + 1 && !strcmp(msg_at(0)->peer, "ZL1DMR-7") && !strcmp(msg_at(0)->text, "hello"));
 	ui_home();
-	CHECK(open_row("Messages") && open_row("New message") && on("To (callsign)"));
+	CHECK(open_row("Messages") && open_row("Send to a callsign") && on("To (callsign)"));
 	for (const char *p = "zl2bbb-7"; *p; p++)
 		key(*p);
 	key(K_OK);
@@ -303,6 +303,31 @@ static void test_stations(void)
 	key('x');
 	key(K_OK);
 	CHECK(msg_count() == had + 2 && !strcmp(msg_at(0)->peer, "ZL2BBB-7") && on("ZL2BBB-7"));
+	msg_delete_all();
+	// To everyone: a row of its own, that says so, and a conversation for what comes to everyone
+	ui_home();
+	CHECK(open_row("Messages") && row_of("Everyone") < 0);
+	shot("c9_messages");
+	CHECK(open_row("Send to everyone") && on("To everyone"));
+	for (const char *p = "tea"; *p; p++)
+		key(*p);
+	shot("c9_to_everyone");
+	key(K_OK);
+	CHECK(on("To everyone") && msg_count() == 1 && !strcmp(msg_at(0)->peer, "ALL") && msg_at(0)->flags & MSG_ALL && !strcmp(msg_at(0)->text, "tea"));
+	ui_home();
+	run(200);
+	heard("ZL1DMR-7", ":ALL      :Hut is full, bring a tent", -98, TL_L_SHARED);
+	run(200);
+	shot("c9_came");
+	CHECK(open_row("Messages"));
+	const int at = row_of("Everyone *");
+	CHECK(at > 0 && row_of("ZL1DMR-7") < 0);
+	shot("c9_messages_two");
+	CHECK(open_row("Everyone *") && on("To everyone") && msg_unread() == 0);
+	run(65000);
+	shot("c9_everyone");
+	key(K_OK);
+	CHECK(on("To everyone"));			// (write to them all)
 	msg_delete_all();
 	S = was;
 	ui_home();

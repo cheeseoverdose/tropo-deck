@@ -802,6 +802,11 @@ static void test_fingers(void)
 	tap(100, UI_BAR + 2 + UI_ROW + 8);
 	CHECK(on("Messages") && ui_top()->sel == 1);
 	tap(100, UI_BAR + 2 + UI_ROW + 8);
+	CHECK(on("To everyone"));				// (it says so, all the time that one is written)
+	CHECK(tap_key(K_BKSP) && on("To everyone") && tap_key(K_BKSP) && on("Messages"));
+	tap(100, UI_BAR + 2 + 2 * UI_ROW + 8);
+	CHECK(on("Messages") && ui_top()->sel == 2);
+	tap(100, UI_BAR + 2 + 2 * UI_ROW + 8);
 	CHECK(on("To (callsign)"));
 	CHECK(tap_key(K_BKSP) && on("Messages"));
 	CHECK(tap_key(K_OK) && on("To (callsign)"));

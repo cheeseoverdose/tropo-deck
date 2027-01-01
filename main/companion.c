@@ -260,8 +260,8 @@ static int msg_text(const char *in, char *out, int max)
 
 int companion_send_msg(const char *to, const char *text)
 {
-	char call[TL_CALL_LEN], t[MSG_TEXT + 1];
-	int e = companion_ready(to, call);
+	char call[TL_CALL_LEN] = MSG_EVERYONE, t[MSG_TEXT + 1];
+	int e = companion_ready(msg_to_all(to) ? NULL : to, call);
 	if (e)
 		return e;
 	int n = msg_text(text, t, MSG_TEXT);
@@ -579,8 +579,8 @@ size_t companion_json(char *buf, size_t max)
 		s[0] = 0;
 		if (m->time)
 			app_fmt_time(m->time, s, sizeof(s));
-		jb_fmt(&j, "%s{\"in\":%s,\"state\":\"%s\",\"tries\":%u,\"t\":\"%s\",\"peer\":", i ? "," : "",
-		       (m->flags & MSG_IN) ? "true" : "false", st, (unsigned)m->tries, s);
+		jb_fmt(&j, "%s{\"in\":%s,\"all\":%s,\"state\":\"%s\",\"tries\":%u,\"t\":\"%s\",\"peer\":", i ? "," : "",
+		       (m->flags & MSG_IN) ? "true" : "false", (m->flags & MSG_ALL) ? "true" : "false", st, (unsigned)m->tries, s);
 		jb_str(&j, m->peer);
 		jb_raw(&j, ",\"text\":");
 		jb_str(&j, m->text);

@@ -932,16 +932,18 @@ static void ml_enter(screen_t *s)
 	app_lock();
 	for (int i = 0; i < msg_count() && npeers < 40; i++) {
 		const msg_t *m = msg_at(i);
+		const char *who = m->flags & MSG_ALL ? MSG_EVERYONE : m->peer;
 		bool seen = false;
 		for (int j = 0; j < npeers; j++)
-			if (tl_call_equal(peers[j], m->peer))
+			if (tl_call_equal(peers[j], who))
 				seen = true;
 		if (!seen)
-			snprintf(peers[npeers++], TL_CALL_LEN, "%s", m->peer);
+			snprintf(peers[npeers++], TL_CALL_LEN, "%s", who);
 	}
 	app_unlock();
 }
-enum { ML_CHAT, ML_NEW, ML_PEERS };	// Tropo Chat, with the radio or without; a new message; then those there are, by station
+// Tropo Chat, with the radio or without; a message to everyone in range; a new one to somebody; then those there are, by station
+enum { ML_CHAT, ML_ALL, ML_NEW, ML_PEERS };
 static int ml_count(void *c) { (void)c; return npeers + ML_PEERS; }
 static void ml_row(void *c, int i, row_t *r)
 {
@@ -957,8 +959,9 @@ static void ml_row(void *c, int i, row_t *r)
 		}
 		return;
 	}
-	if (i == ML_NEW) {
-		snprintf(r->label, sizeof(r->label), "New message");
+	if (i == ML_ALL || i == ML_NEW) {
+		snprintf(r->label, sizeof(r->label), i == ML_ALL ? "Send to everyone" : "Send to a callsign");
+		snprintf(r->value, sizeof(r->value), "%s", i == ML_ALL ? "all in range by radio" : "");
 		return;
 	}
 	const char *p = peers[i - ML_PEERS];
@@ -966,13 +969,13 @@ static void ml_row(void *c, int i, row_t *r)
 	const msg_t *last = NULL;
 	for (int k = 0; k < msg_count(); k++) {
 		const msg_t *m = msg_at(k);
-		if (!tl_call_equal(m->peer, p))
+		if (!msg_in_thread(m, p))
 			continue;
 		if (!last)
 			last = m;
 		unread += (m->flags & MSG_IN) && !(m->flags & MSG_READ);
 	}
-	snprintf(r->label, sizeof(r->label), "%s%s", p, unread ? " *" : "");
+	snprintf(r->label, sizeof(r->label), "%s%s", msg_to_all(p) ? "Everyone" : p, unread ? " *" : "");
 	if (last)
 		snprintf(r->value, sizeof(r->value), strlen(last->text) > 18 ? "%.16s.." : "%s", last->text);
 	if (unread)
@@ -989,15 +992,17 @@ static void thread_draw(screen_t *s)
 	app_lock();
 	for (int k = 0; k < msg_count(); k++) {
 		const msg_t *m = msg_at(k);
-		if (!tl_call_equal(m->peer, peer_sel) || skip-- > 0)
+		if (!msg_in_thread(m, peer_sel) || skip-- > 0)
 			continue;
 		if (y <= UI_BAR + 10) {
 			th_older = true;
 			break;
 		}
-		bool in = m->flags & MSG_IN;
+		bool in = m->flags & MSG_IN, all = m->flags & MSG_ALL;
 		char st[24] = "";
-		if (!in)
+		if (all)
+			snprintf(st, sizeof(st), "%s", in ? m->peer : !m->next_ms ? "sent to everyone" : aprs_waits() ? "waits" : "sending");
+		else if (!in)
 			snprintf(st, sizeof(st), "%s", m->flags & MSG_ACKED ? "delivered" : m->flags & MSG_FAILED ? "not delivered" : aprs_waits() ? "waits" : "sending");
 		int lines = (int)strlen(m->text) / 34 + 1;
 		int h = lines * 12 + 16;
@@ -1017,12 +1022,14 @@ static void reply_done(const char *t, void *c)
 	if (t[0] && !msg_send(peer_sel, t))
 		ui_toast("Set your callsign under Radio");
 }
+static bool th_all(void) { return msg_to_all(peer_sel); }
+static const char *th_title(void) { return th_all() ? "To everyone" : peer_sel; }
 static void write_to_peer(void)
 {
 	th_back = 0;
-	ui_edit_hint("Type the message");
-	ui_edit_verb("Send");
-	ui_edit_text(peer_sel, "", MSG_TEXT, ED_TEXT, reply_done, NULL);	// (its title stays: to can be what was just typed, and is gone by then)
+	ui_edit_hint(th_all() ? "Everyone in range on the link gets it" : "Type the message");
+	ui_edit_verb(th_all() ? "Send to all" : "Send");
+	ui_edit_text(th_title(), "", MSG_TEXT, ED_TEXT, reply_done, NULL);	// (its title stays: to can be what was just typed, and is gone by then)
 }
 static bool thread_key(screen_t *s, int k)
 {
@@ -1041,7 +1048,7 @@ static bool thread_key(screen_t *s, int k)
 static int thread_acts(screen_t *s, ui_act_t *a)
 {
 	(void)s;
-	a[0] = (ui_act_t){ K_OK, "Write", "Write to them" };
+	a[0] = th_all() ? (ui_act_t){ K_OK, "Write to all", "Write to everyone" } : (ui_act_t){ K_OK, "Write", "Write to them" };
 	a[1] = (ui_act_t){ UI_UD, "Older", "Older and newer ones" };
 	return th_older || th_back ? 2 : 1;
 }
@@ -1059,10 +1066,10 @@ static bool thread_touch(screen_t *s, int how, int x, int y)
 }
 static void thread_open(const char *peer)
 {
-	snprintf(peer_sel, sizeof(peer_sel), "%s", peer);
-	msg_mark_read(peer);
+	snprintf(peer_sel, sizeof(peer_sel), "%s", msg_to_all(peer) ? MSG_EVERYONE : peer);
+	msg_mark_read(peer_sel);
 	memset(&thread, 0, sizeof(thread));
-	thread.title = peer_sel;
+	thread.title = th_title();
 	thread.draw = thread_draw;
 	thread.key = thread_key;
 	thread.acts = thread_acts;
@@ -1082,6 +1089,8 @@ static void ml_act(void *c, int i)
 	(void)c;
 	if (i == ML_CHAT) {
 		scr_chat_open();
+	} else if (i == ML_ALL) {
+		scr_compose(MSG_EVERYONE);
 	} else if (i == ML_NEW) {
 		ui_edit_hint("Their callsign, like ZL1ABC-7");
 		ui_edit_verb("Next");
@@ -1090,7 +1099,7 @@ static void ml_act(void *c, int i)
 		thread_open(peers[i - ML_PEERS]);
 	}
 }
-static const char *ml_verb(void *c, int i) { (void)c; return i == ML_NEW ? "Write" : UI_OPEN; }
+static const char *ml_verb(void *c, int i) { (void)c; return i == ML_NEW || i == ML_ALL ? "Write" : UI_OPEN; }
 void scr_messages_open(void)
 {
 	list_init(&mlist, "Messages", ml_count, ml_row, ml_act, NULL);
@@ -1111,15 +1120,18 @@ void scr_messages_poll(void)
 	static int was = -1;
 	const int now = msg_unread();
 	char from[TL_CALL_LEN] = "";
+	bool all = false;
 	if (was >= 0 && now > was) {
 		app_lock();
 		for (int i = 0; i < msg_count() && !from[0]; i++)
-			if ((msg_at(i)->flags & (MSG_IN | MSG_READ)) == MSG_IN)
+			if ((msg_at(i)->flags & (MSG_IN | MSG_READ)) == MSG_IN) {
 				snprintf(from, sizeof(from), "%s", msg_at(i)->peer);
+				all = msg_at(i)->flags & MSG_ALL;
+			}
 		app_unlock();
 		ui_wake();
-		if (from[0] && (ui_top() != &thread || !tl_call_equal(from, peer_sel)))
-			ui_toast("Message from %s", from);
+		if (from[0] && (ui_top() != &thread || !tl_call_equal(all ? MSG_EVERYONE : from, peer_sel)))
+			ui_toast(all ? "%s to everyone" : "Message from %s", from);
 	}
 	was = now;
 }

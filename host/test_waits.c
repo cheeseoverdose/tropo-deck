@@ -109,6 +109,76 @@ static void waits(bool cw)		// the radio off, or in CW mode, for twenty minutes
 	CHECK(msg_at(0)->tries >= 2 && tl_link_queued(&LINK) >= 1);	// nobody answers: its next try, at its own time
 }
 
+static bool is_all(int i, const char *peer, const char *text)
+{
+	const msg_t *m = msg_at(i);
+	return m && (m->flags & (MSG_IN | MSG_ALL)) == (MSG_IN | MSG_ALL) && !strcmp(m->peer, peer) && !strcmp(m->text, text);
+}
+
+static void everyone(void)		// a message to everyone: ours three times and nobody answers it; theirs once in the list
+{
+	link_anew();
+	msg_delete_all();
+	S.beacon_min = 0;
+	CHECK(msg_to_all("all") && msg_to_all("QST") && msg_to_all("CQ") && !msg_to_all("ZL1ALL") && !msg_to_all(""));
+	CHECK(msg_send("qst", "Tea at four"));
+	const msg_t *m = msg_at(0);
+	CHECK(msg_count() == 1 && !strcmp(m->peer, "ALL") && m->flags & MSG_ALL && !m->msgno[0] && m->tries == 1 && m->next_ms);
+	run(19);
+	CHECK(m->tries == 1);
+	run(2);
+	CHECK(m->tries == 2);
+	run(38);
+	CHECK(m->tries == 2 && m->next_ms);
+	run(3);
+	CHECK(m->tries == 3 && !m->next_ms && !(m->flags & (MSG_ACKED | MSG_FAILED)));
+	run(600);
+	CHECK(m->tries == 3 && tl_link_queued(&LINK) == 3);
+	// with a number between two others: those go on with theirs
+	const bool gone = msg_send("ZL1TST-5", "one") && msg_send("CQ", "all of you") && msg_send("ZL1TST-5", "two");
+	CHECK(gone && msg_count() == 4 && atoi(msg_at(0)->msgno) == atoi(msg_at(2)->msgno) + 1 && !msg_at(1)->msgno[0]);
+	// it was still to go when the radio was switched off: it isn't sent any more, as any other
+	link_anew();
+	msg_delete_all();
+	// what comes: from the same station the same words are the same message, for ten minutes
+	heard("ZL2XYZ-9", ":ALL      :The gate is open");
+	CHECK(msg_count() == 1 && is_all(0, "ZL2XYZ-9", "The gate is open") && msg_unread() == 1);
+	run(20);
+	heard("ZL2XYZ-9", ":ALL      :The gate is open");
+	run(40);
+	heard("ZL2XYZ-9", ":ALL      :The gate is open{7");	// (somebody's radio numbers it: that isn't answered)
+	CHECK(msg_count() == 1 && tl_link_queued(&LINK) == 0);
+	heard("ZL3BOB-7", ":ALL      :The gate is open");
+	heard("ZL2XYZ-9", ":QST      :And shut again");
+	heard("ZL2XYZ-9", ":CQ       :Anyone at the hut?");
+	heard("ZL2XYZ-9", ":BLN1     :Net at eight tonight");
+	CHECK(msg_count() == 5 && is_all(3, "ZL3BOB-7", "The gate is open") && is_all(2, "ZL2XYZ-9", "And shut again") && is_all(1, "ZL2XYZ-9", "Anyone at the hut?") &&
+	      is_all(0, "ZL2XYZ-9", "Net at eight tonight"));
+	heard("ZL2XYZ-9", ":ZL3BOB-7 :Not for us");
+	heard("ZL2XYZ-9", ":ALL      :ack5");
+	CHECK(msg_count() == 5);
+	run(700);
+	heard("ZL2XYZ-9", ":ALL      :The gate is open");
+	CHECK(msg_count() == 6);
+	// a text over the link to everyone, from a computer behind a radio
+	aprs_on_deliver("ZL2XYZ-7", TL_CALL_ALL, TL_PT_TEXT, (const uint8_t *)"Hello all", 9, TL_L_SHARED, -90);
+	aprs_on_deliver("ZL2XYZ-7", "ZL0TST-7", TL_PT_TEXT, (const uint8_t *)"Hello you", 9, TL_L_SHARED, -90);
+	CHECK(msg_count() == 8 && is_all(1, "ZL2XYZ-7", "Hello all") && msg_at(1)->flags & MSG_NOTE && !(msg_at(0)->flags & MSG_ALL));
+	// they are a conversation of their own
+	heard("ZL2XYZ-9", ":ZL0TST-7 :Only for you{3");
+	CHECK(msg_count() == 9 && msg_in_thread(msg_at(0), "ZL2XYZ-9") && !msg_in_thread(msg_at(0), MSG_EVERYONE) && msg_in_thread(msg_at(2), MSG_EVERYONE) &&
+	      !msg_in_thread(msg_at(2), "ZL2XYZ-7") && msg_unread() == 9);
+	msg_mark_read("ZL2XYZ-9");
+	CHECK(msg_unread() == 8);
+	msg_mark_read(MSG_EVERYONE);
+	CHECK(msg_unread() == 1 && !(msg_at(1)->flags & MSG_READ));
+	// all of it is there again after a restart
+	run(1);
+	aprs_start();
+	CHECK(msg_count() == 9 && is_all(2, "ZL2XYZ-7", "Hello all"));
+	msg_delete_all();
+}
+
 int main(void)
 {
 	tnb_glue_init();		// (once, as in a radio)
@@ -133,6 +203,8 @@ int main(void)
 		nav_view_t v;
 		navigate_view(&v);
 		CHECK(v.fix);
+		everyone();
+		S.beacon_min = 2;
 		waits(false);
 		waits(true);
 		// one that was still on its way when the radio was switched off: not delivered, and not tried again
