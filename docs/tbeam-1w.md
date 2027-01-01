@@ -30,7 +30,7 @@ It has no keyboard, so the T-Deck's typing-heavy parts stay on the T-Deck:
 | **BOOT** | back: the page or row before, less | back out; from any page, Home |
 
 On a page, holding IO17 does the page's own thing: **Home** the menu, **Map** the next zoom (auto, then 100 m to
-50 km across, then auto again), **Pointer** go to, **Messages** and **Stations** the whole list. When the screen has
+50 km across, then auto again), **Pointer** go to, **Messages** and **Stations** the whole list, **GPS** its next face. When the screen has
 gone dark, the first press only wakes it.
 
 The slide switch on the left edge, just below the USB-C socket, turns the T-Beam on (towards the antenna) and off.
@@ -45,6 +45,7 @@ It disconnects the battery, so with a USB cable plugged in the T-Beam stays on e
 | Pointer | the arrow, distance and bearing to where you're going, the speed and time to it; with nowhere to go, the trip so far and the sunset |
 | Messages | the newest message; hold IO17 for all of them, **Send to everyone**, new ones to one callsign, replies and deleting |
 | Stations | the station heard last, its distance and bearing; hold IO17 for the list: go to it, message it, details |
+| GPS | whether it has a fix, how far off that may be, and the satellites where they are in the sky: filled, the fix goes by it; a ring, it is heard; a dot, it is only known to be there. Hold IO17 for how strong each of them is (G GPS, R GLONASS, E Galileo, C BeiDou, S SouthPAN), and again for the rest in lines. From Home it is one press of BOOT |
 
 The menu (from Home): Mark waypoint, Go to, Send position, New message, **Tropo Chat** (`docs/chat.md`), Record track,
 **Wi-Fi: phone app**, Radio, Screen, Replies, Track and waypoints, Trip computer, About, **WSPR beacon** (`docs/wspr.md`),

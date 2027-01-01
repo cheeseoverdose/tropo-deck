@@ -479,8 +479,14 @@ static void gps_task(void *arg)
 			if (!gps_ask_version(900, NULL)) {
 				memcpy(gps_name, keep, sizeof(gps_name));
 				uart_set_baudrate(GPS_UART, at);
+			} else {
+				at = 38400u;
 			}
 		}
+		// Its satellites, a thousand bytes of them: each second, or now and then where it talks slowly
+		const ubx_kv_t stars[] = { { UBX_KEY_GSA, at >= 38400u ? 1 : 4 }, { UBX_KEY_GSV, at >= 38400u ? 1 : 4 } };
+		if (!gps_set(stars, 2))
+			ESP_LOGW(TAG, "GPS: it won't say which satellites it hears");
 		ESP_LOGI(TAG, "GPS: %s (sentences %s, how sure it is %s, SouthPAN %s, orbits %s)", gps_name, said ? "set" : "as they were",
 			 sure ? "on" : "refused", gps_southpan ? "on" : "refused", orbits ? "on" : "refused");
 	} else {

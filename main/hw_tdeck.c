@@ -90,6 +90,7 @@ static volatile bool sd_late;		// a card was put in since the start
 static const char *volatile sd_why = "none in it";
 static sdmmc_card_t *sd_card;
 static bool gps_ok;
+static const char *gps_name = "";
 static SemaphoreHandle_t app_mutex;
 static QueueHandle_t keyq;
 static nvs_handle_t nvs;
@@ -620,6 +621,7 @@ bool hw_kv_set(const char *key, const void *buf, size_t len)
 // ---- GPS ----------------------------------------------------------------------------------------------------------
 #define GPS_UART (CONFIG_KD_EMULATOR ? UART_NUM_2 : UART_NUM_1)	// (the emulator has its cable on the first of them: cable_usb.c)
 bool hw_gps_present(void) { return gps_ok; }
+const char *hw_gps_name(void) { return gps_name; }
 
 int hw_gps_read(char *buf, int max)
 {
@@ -656,8 +658,11 @@ static void gps_init(void)
 	uart_set_pin(GPS_UART, PIN_GPS_TX, PIN_GPS_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
 	// The Plus has shipped with a u-blox M10 (38400) and a Quectel L76K (9600)
 	static const int bauds[] = { 38400, 9600, 115200 };
-	for (unsigned i = 0; i < 3 && !gps_ok; i++)
+	static const char *const names[] = { "u-blox M10, 38400 baud", "L76K, 9600 baud", "115200 baud" };
+	for (unsigned i = 0; i < 3 && !gps_ok; i++) {
 		gps_ok = gps_sees_nmea(bauds[i]);
+		gps_name = gps_ok ? names[i] : "";
+	}
 	ESP_LOGI(TAG, "GPS: %s", gps_ok ? "found" : "none");
 }
 

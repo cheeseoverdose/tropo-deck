@@ -15,5 +15,6 @@ void deck_on_ui(void (*fn)(void *arg), void *arg);
 void tablet_poll(void);				// from the main loop
 void tablet_line(char *b, size_t n);		// how things stand with it, for a row: "on USB", "by Bluetooth", "3 wait for it"
 void scr_tablet_open(void);
+void scr_gps_open(void);				// scr_gps.c: where there is a GPS (G.present)
 
 #endif

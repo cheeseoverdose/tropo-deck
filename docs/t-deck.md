@@ -45,6 +45,16 @@ there is. Everything else goes on: the GPS and your track, the radio, a tablet.
 - With the screen out the ball held down is no talk key and no Morse key, so nothing goes out from inside a pocket.
 - **Settings > Screen off after** has 15 and 30 seconds, 1, 2 and 5 minutes, and Never. The tablet has the same on the T-Deck's page.
 
+## The GPS page
+
+**G** on Home, on a T-Deck that has a GPS (the Plus has one; without one the tile isn't there): whether it has a fix, how far off that may be, and
+the satellites it has it from. They are where they are in the sky, north up and the horizon on the rim: filled, the fix goes by it; hollow, it is
+heard; a dot, it is known to be up there and isn't heard. The bars are how strong each of them is. With no fix yet it says what it is waiting for.
+
+Press the ball for **Details**, all of it in lines: the position, also in NZTM as on a Topo50 map, height, speed, the dilution (HDOP; up to 2 is good), the
+best signal, whether SouthPAN's corrections are in use, and how long the first fix took. A tablet has the same page for the radio that it is
+connected to.
+
 ## On the cable of a tablet
 
 A T-Deck on the USB-C cable of a tablet with [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab), or of a Tropo Pi, is that one's

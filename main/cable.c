@@ -129,7 +129,7 @@ static size_t c_version(uint8_t *o, size_t cap)
 	txt(&t, "proto=1\nview=6\ngit=%s\nboard=%s\nradio=%s\n", board_build(), board_name(), board_radio());
 	renew_t p;
 	renew_view(&p);
-	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF%s\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", p.room ? ",PROGRAM" : "",
+	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,SKY%s\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", p.room ? ",PROGRAM" : "",
 	    (unsigned long)hw_ms(), CABLE_REQ_MAX, CABLE_REPLY_MAX);
 	return 1u + t.n;
 }
@@ -1064,13 +1064,13 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 	if (n < 1)
 		return status(o, ST_BAD_ARG);
 	switch (q[0]) {
-	case OP_GET: {		// which u8 (0 the settings, 1 the state), offset u32: the whole length u32, bytes from there
-		if (n != 6 || q[1] > 1)
+	case OP_GET: {		// which u8 (0 the settings, 1 the state, 2 the GPS and its satellites), offset u32: the whole length u32, bytes from there
+		if (n != 6 || q[1] > 2)
 			return status(o, ST_BAD_ARG);
 		uint32_t at = get32(q + 2);
 		if (at == 0) {
 			free(*js);
-			*js = q[1] ? board_status() : board_settings();
+			*js = q[1] == 2 ? gps_json() : q[1] ? board_status() : board_settings();
 		}
 		uint32_t len = *js ? (uint32_t)strlen(*js) : 0;
 		if (!*js || at >= len)

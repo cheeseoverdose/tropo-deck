@@ -25,7 +25,8 @@
 #define ZB_Y (MAP_Y + 58)
 #define ZB_W 34
 #define ZMIN 5
-#define ZMAX_DIGITAL 17
+#define ZMAX_DIGITAL 16		// (a hundred meters in the scale: closer in there is nothing more to see on this screen)
+#define ZALL 15			// so far in a pack has all there is; past that photos can be of some places only
 #define ZMAX_WORLD 13		// (with nothing but the world on the card)
 #define WORLD_UP 3		// so many zooms past its last one the world is magnified; closer in it has nothing to say
 
@@ -318,6 +319,18 @@ static bool from_world(int layer, int zt, uint32_t tx, uint32_t ty, int sx, int 
 	return true;
 }
 
+// The square of that map, or, where it has none so close in, the same place from *up zooms further out
+static const uint16_t *nearest(int layer, int zt, uint32_t tx, uint32_t ty, int far, int *how, int *up)
+{
+	*up = zt > tiles_layer_zmax(layer) ? zt - tiles_layer_zmax(layer) : 0;
+	for (;; ++*up) {
+		const int z = zt - *up;
+		const uint16_t *t = tiles_look(layer, (uint8_t)z, tx >> *up, ty >> *up, far, how);
+		if (t || *how != TILE_NONE || z <= ZALL || z <= tiles_layer_zmin(layer))
+			return t;
+	}
+}
+
 static void draw_tiles(void)
 {
 	const int w = world();
@@ -340,7 +353,7 @@ static void draw_tiles(void)
 	}
 	const int64_t ntile = (int64_t)1 << zt;
 	const bool aerial = tiles_layer() == TILES_AERIAL;
-	const bool under = aerial && zt >= tiles_layer_zmin(TILES_TOPO) && zt <= tiles_layer_zmax(TILES_TOPO);
+	const bool under = aerial && tiles_has(TILES_TOPO) && zt >= tiles_layer_zmin(TILES_TOPO) && zt - tiles_layer_zmax(TILES_TOPO) <= 2;
 	const double more = AHEAD * scale;
 	const int size = 256 * f;
 	tiles_begin();
@@ -357,20 +370,21 @@ static void draw_tiles(void)
 			const uint32_t tx_ = (uint32_t)(((tx % ntile) + ntile) % ntile);	// (round the world: east of 180 degrees is west)
 			// (what is in the middle comes first, and what isn't in the picture yet last)
 			const int far = abs(sx + size / 2 - LCD_W / 2) + abs(sy + size / 2 - (MAP_Y + MAP_H / 2)) + (seen ? 0 : TILE_NEAR);
-			int layer = tiles_layer(), how;
+			int layer = tiles_layer(), how, up = 0;
 			const uint16_t *t = NULL;
 			if (!mine) {
 				if (!from_world(w, zt, tx_, (uint32_t)ty, sx, sy, f, far, seen) && seen)
 					g_fill(sx, sy, size, size, aerial ? AERIAL_SEA : SEA);
 				continue;
 			}
-			t = tiles_look(layer, (uint8_t)zt, tx_, (uint32_t)ty, far, &how);
+			t = nearest(layer, zt, tx_, (uint32_t)ty, far, &how, &up);
 			if (how == TILE_NONE && under) {	// no photo here: the topo map, where there is one
-				int also;
-				t = tiles_look(TILES_TOPO, (uint8_t)zt, tx_, (uint32_t)ty, far, &also);
+				int also, more_up;
+				t = nearest(TILES_TOPO, zt, tx_, (uint32_t)ty, far, &also, &more_up);
 				if (also != TILE_NONE) {
 					layer = TILES_TOPO;
 					how = also;
+					up = more_up;
 				}
 			}
 			if (!t && how == TILE_NONE && w >= 0 && from_world(w, zt, tx_, (uint32_t)ty, sx, sy, f, far, seen))
@@ -381,10 +395,11 @@ static void draw_tiles(void)
 				g_fill(sx, sy, size, size, aerial ? AERIAL_SEA : SEA);
 			else if (!t)
 				meanwhile(layer, zt, tx_, (uint32_t)ty, sx, sy, f);
-			else if (f == 1)
+			else if (f << up == 1)
 				g_blit(sx, sy, 256, 256, t, 256);
 			else
-				blow_up(t, sx, sy, f, 0, 0, 256, 256);
+				blow_up(t, sx, sy, f << up, (int)(tx_ & ((1u << up) - 1u)) * (256 >> up), (int)((uint32_t)ty & ((1u << up) - 1u)) * (256 >> up),
+					256 >> up, 256 >> up);
 		}
 	}
 	g_noclip();
@@ -850,14 +865,18 @@ static int map_acts(screen_t *s, ui_act_t *a)
 		snprintf(stop, sizeof(stop), "Stop going to %s", v.target.name);
 		a[n++] = (ui_act_t){ 's', NULL, stop };
 	}
-	a[n++] = (ui_act_t){ 'c', heard_mode ? "Me" : "Find me", "Back to where I am" };
+	a[n++] = (ui_act_t){ 'c', "Me", "Back to where I am" };
+	const ui_act_t other = { 'a', aerial ? "Topo" : "Aerial", aerial ? "Show the topo map" : "Show the aerial photos" };	// (what it will be)
+	if (!heard_mode)
+		a[n++] = other;
 	if (heard_mode) {
 		a[n++] = (ui_act_t){ 'n', "Next", "The next station heard" };
 		a[n++] = (ui_act_t){ 'p', NULL, "The station before" };
 	}
-	a[n++] = (ui_act_t){ 'i', heard_mode ? "In" : "Zoom in", "Zoom in" };
-	a[n++] = (ui_act_t){ 'o', heard_mode ? "Out" : "Zoom out", "Zoom out" };
-	a[n++] = (ui_act_t){ 'a', NULL, aerial ? "Show the topo map" : "Show the aerial photos" };
+	a[n++] = (ui_act_t){ 'i', "In", "Zoom in" };
+	a[n++] = (ui_act_t){ 'o', "Out", "Zoom out" };
+	if (heard_mode)
+		a[n++] = other;
 	a[n++] = (ui_act_t){ 'h', NULL, heard_mode ? "Show my track and waypoints" : "Show the stations heard" };
 	a[n++] = (ui_act_t){ 'l', NULL, "List of waypoints" };
 	a[n++] = (ui_act_t){ 't', NULL, "Tracks, trip and courses" };

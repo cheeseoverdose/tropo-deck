@@ -35,6 +35,7 @@ void sim_key(int k);
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
 
+#include "sky_sim.h"
 static void nmea(const char *body)
 {
 	unsigned cs = 0;
@@ -257,6 +258,26 @@ int main(void)
 	tb_ui_run_once();
 	tb_home();
 	shot("home");
+	// The GPS page, one back from Home: its three faces; and with no fix
+	KEYS(K_PREV);
+	for (int i = 0; i < 4; i++) {
+		static const char *const names[] = { "gps", "gps_bars", "gps_lines", "gps_looking" };
+		sim_ms += 1000;
+		if (i < 3)
+			fix(lat, lon, 240, 1340, 29.0, 48.0);
+		else
+			for (int k = 0; k < 2; k++) {
+				nmea("GNGGA,020000.00,,,,,0,02,99.99,,,,,,");
+				nmea("GNRMC,020000.00,V,,,,,,,211226,,,N");
+			}
+		sim_sky(nmea, i < 3 ? 0 : 43);
+		gps_poll();
+		shot(names[i]);
+		KEYS(K_OK);
+	}
+	KEYS(K_OK);
+	shot("gps_looking_lines");
+	KEYS(K_OK, K_BACK);
 
 	KEYS(K_NEXT);			// Map
 	shot("map_auto");

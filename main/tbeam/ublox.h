@@ -48,7 +48,7 @@ typedef struct {
 bool ubx_pvt(const ubx_rx_t *r, ubx_pvt_t *out);
 
 // What it is told, a group at a time, as one setting it doesn't know refuses all those sent with it:
-extern const ubx_kv_t ubx_say[];	// RMC and GGA once a second and no other sentence: what gps.c reads
+extern const ubx_kv_t ubx_say[];	// RMC and GGA once a second and no other sentence yet: what gps.c goes by
 extern const size_t ubx_say_n;
 extern const ubx_kv_t ubx_sure[];	// UBX-NAV-PVT with them, for still.c
 extern const size_t ubx_sure_n;
@@ -59,5 +59,7 @@ extern const size_t ubx_southpan_n;
 extern const ubx_kv_t ubx_orbits[];	// it works the satellites' orbits out ahead by itself: a quicker fix next time
 extern const size_t ubx_orbits_n;
 #define UBX_KEY_BAUD 0x40520001u	// its UART's speed
+#define UBX_KEY_GSA 0x209100C0u		// which satellites it has the fix from, and
+#define UBX_KEY_GSV 0x209100C5u		// .. which it hears, for the GPS page: with every so many fixes
 
 #endif

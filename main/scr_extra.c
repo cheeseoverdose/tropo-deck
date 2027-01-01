@@ -1039,7 +1039,7 @@ void scr_extra_poll(void)
 		net_lend(false);
 		w_lent = false;
 	}
-	if (cw_by_screen && ui_top() != &cwl.s) {
+	if (cw_by_screen && !ui_is_open(&cwl.s)) {	// (not for the menu over it)
 		cw_by_screen = false;
 		cw_mode(false, hw_ms());
 	}

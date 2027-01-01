@@ -68,17 +68,33 @@ void app_status_bar(const char *title)
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
 LIST(home);
-enum { H_MAP, H_APRS, H_NAV, H_MSG, H_VOICE, H_STA, H_WX, H_KES, H_PHONE, H_WSPR, H_CW, H_RADIO, H_SET, H_ABOUT, H_N };
+enum { H_MAP, H_APRS, H_NAV, H_MSG, H_VOICE, H_STA, H_WX, H_KES, H_PHONE, H_WSPR, H_CW, H_RADIO, H_GPS, H_SET, H_ABOUT, H_N };
 
 // (with the 868/915 MHz radio there is no WSPR: it is on 70 cm)
-static int home_at(int i) { return i >= H_WSPR && !BAND_HAS_WSPR ? i + 1 : i; }
-static int home_count(void *c) { (void)c; return BAND_HAS_WSPR ? H_N : H_N - 1; }
+// (and with no GPS in it there is no page of one)
+static bool home_has(int h) { return h == H_WSPR ? BAND_HAS_WSPR : h != H_GPS || G.present; }
+static int home_at(int i)		// the i-th of those that there are
+{
+	int h = 0;
+	for (; h < H_N - 1; h++)
+		if (home_has(h) && i-- == 0)
+			break;
+	return h;
+}
+static int home_count(void *c)
+{
+	int n = 0;
+	(void)c;
+	for (int h = 0; h < H_N; h++)
+		n += home_has(h);
+	return n;
+}
 static void home_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	i = home_at(i);
 	static const char *const names[H_N] = { "Map", "APRS map", "Navigate", "Messages", "Voice", "Stations heard",
-						 "Weather", "Kestrel", "Phone app", "WSPR beacon", "CW", "Radio", "Settings",
+						 "Weather", "Kestrel", "Phone app", "WSPR beacon", "CW", "Radio", "GPS", "Settings",
 						 "About" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
 	if (i == H_APRS) {	// how many of the stations heard the APRS map can show
@@ -135,6 +151,7 @@ static void home_act(void *c, int i)
 	case H_WSPR: scr_wspr_open(); break;
 	case H_CW: scr_cw_open(); break;
 	case H_RADIO: scr_radio_open(); break;
+	case H_GPS: scr_gps_open(); break;
 	case H_SET: scr_settings_open(); break;
 	default: scr_about_open(); break;
 	}
@@ -189,6 +206,7 @@ static const struct { char letter; const char *name; } tile[H_N] = {
 	[H_MAP] = { 'm', "Map" }, [H_APRS] = { 'a', "APRS map" }, [H_NAV] = { 'n', "Navigate" }, [H_MSG] = { 't', "Messages" },
 	[H_VOICE] = { 'v', "Voice" }, [H_STA] = { 'h', "Stations" }, [H_WX] = { 'w', "Weather" }, [H_KES] = { 'k', "Kestrel" },
 	[H_PHONE] = { 'p', "Phone app" }, [H_WSPR] = { 'b', "WSPR" }, [H_CW] = { 'c', "CW" }, [H_RADIO] = { 'r', "Radio" },
+	[H_GPS] = { 'g', "GPS" },
 	[H_SET] = { 's', "Settings" }, [H_ABOUT] = { 'i', "About" },
 };
 static int home_y, home_h;		// where the first ones are, and how far one is under another
@@ -228,6 +246,9 @@ static const char *home_tag(int h, char *b, size_t n, bool *loud)
 	case H_RADIO:
 		snprintf(b, n, "%s", !R.present ? "none" : !S.call[0] ? "set up" : "");
 		*loud = b[0] != 0;
+		break;
+	case H_GPS:
+		snprintf(b, n, G.fix ? "fix" : "looking");
 		break;
 	case H_SET: snprintf(b, n, "%s", cable_there() ? "tablet" : ""); break;		// (it, or a Pi, is connected: Settings > Tablet or Pi)
 	default: break;

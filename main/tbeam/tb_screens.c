@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The T-Beams' screens. Five pages in a row (Home, Map, Pointer, Messages, Stations): the first button (BTN_A: the 1W's
+// The T-Beams' screens. Six pages in a row (Home, Map, Pointer, Messages, Stations, GPS): the first button (BTN_A: the 1W's
 // IO17, the Supreme's BOOT) goes to the next, the other (BTN_B: BOOT, PWR) to
 // the one before; holding the first does the page's own thing (Home: the menu; Map: the zoom; Pointer: go to; Messages
 // and Stations: the whole list); holding the other goes back, and from a page to Home. Everything the T-Deck types is a
@@ -26,7 +26,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-enum { PG_HOME, PG_MAP, PG_POINTER, PG_MSGS, PG_STATIONS, PG_N };
+enum { PG_HOME, PG_MAP, PG_POINTER, PG_MSGS, PG_STATIONS, PG_GPS, PG_N };
+extern tscreen_t pg_gps;		// tb_gps.c
 
 // ---- Small helpers ------------------------------------------------------------------------------------------------
 static bool msg_copy(int i, msg_t *out)
@@ -1850,7 +1851,7 @@ static void menu_open(void)
 }
 
 // ---- Start, and what the main loop looks at -----------------------------------------------------------------------
-static tscreen_t *const pages[PG_N] = { &pg_home, &pg_map, &pg_ptr, &pg_msgs, &pg_sta };
+static tscreen_t *const pages[PG_N] = { &pg_home, &pg_map, &pg_ptr, &pg_msgs, &pg_sta, &pg_gps };
 
 void tb_screens_start(void) { tb_ui_init(pages, PG_N); }
 

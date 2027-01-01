@@ -303,6 +303,7 @@ bool hw_kv_set(const char *key, const void *buf, size_t len)
 
 // ---- GPS ----------------------------------------------------------------------------------------------------------
 bool hw_gps_present(void) { return gps_ok; }
+const char *hw_gps_name(void) { return "L76K"; }
 
 int hw_gps_read(char *buf, int max)
 {

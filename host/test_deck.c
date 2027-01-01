@@ -220,7 +220,7 @@ static void test_home(void)
 		app_set_deck(which);
 		ui_home();
 		const bool has = which != DECK_900;
-		CHECK(rows() == (has ? 14 : 13) && (row_of("WSPR beacon") >= 0) == has && BAND_HAS_WSPR == has);
+		CHECK(rows() == (has ? 15 : 14) && (row_of("WSPR beacon") >= 0) == has && BAND_HAS_WSPR == has);
 		for (int i = 0; i < 14; i++) {
 			ui_home();
 			if (!open_row(row[i])) {

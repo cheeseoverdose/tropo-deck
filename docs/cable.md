@@ -96,7 +96,7 @@ T-Deck reads meanwhile.
 | | | |
 |---|---|---|
 | 01 | PING | what came, back |
-| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,PROGRAM`, `req_max`, `reply_max` |
+| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,SKY,PROGRAM`, `req_max`, `reply_max` |
 | 06 | GET_LOG | lines lost u32, more to come u8, text |
 | 09 | GET_VIEW | sections 0 (core), 13 (aprs) and 14 (aprs_set), as the DM-32UV's. `aprs.way=link`: this radio's APRS goes over its link, on the link's channel |
 | 0B | INFO_CHIP | 30 bytes; its own number is the 12 at 7: "TBSUPR" or "T-DECK" and the chip's MAC address |
@@ -143,7 +143,7 @@ radio does it itself, so a message is handed over whole and fetched whole:
 
 | Op | | Asked with | Answered with |
 |---|---|---|---|
-| 0 | GET | which u8 (0 the settings, 1 the state), offset u32 | the whole length u32, bytes from there: JSON |
+| 0 | GET | which u8 (0 the settings, 1 the state, 2 the GPS), offset u32 | the whole length u32, bytes from there: JSON |
 | 1 | PUT | JSON: only the settings to change | JSON: `{"refused": [{"field": ..., "why": ...}]}` |
 | 2 | HOST | flags u8. 1: the computer runs on a battery | |
 | 3 | TIME | Unix time u64, ms | (refused while the GPS has the time) |
@@ -167,6 +167,18 @@ it. In the settings:
 
 `PUT` takes them by their `id` beside the others: `{"night": true, "call": "ZL0TST"}`. In the state, `own` is lines to show as
 they are: `[["Its map", "None on its card"]]`.
+
+**The GPS** (GET 2, with `SKY` in the features) is what the radio's own GPS page shows, made in `main/gps.c`:
+
+```
+{"has": true, "fix": true, "word": "3D fix", "why": "", "mode": 3, "used": 19, "heard": 26, "off_m": 3.1, "off_own": true, "hdop": 0.7,
+ "vdop": 1.0, "pdop": 1.2, "corrected": false, "still": false, "ran_s": 754, "first_s": 34, "held_s": 720, "name": "u-blox M10 SPG 5.10",
+ "sky": [["G", 2, 62, 48, 44, 1], ["R", 9, 12, 190, 24, 0], ["S", 122, 36, 312, 37, 0]]}
+```
+
+`off_m` is how far off the place may be; `off_own` says that the GPS gives it itself (else it is 4 m for each of the HDOP). `corrected`: with SouthPAN's
+corrections. `first_s`: how long the first fix took. What isn't known is left out. `sky` has each satellite's system (G GPS, R GLONASS, E Galileo, C BeiDou, J QZSS,
+S the corrections'), its number there, degrees over the horizon and from north (-1: not known yet), dB-Hz (0: it isn't heard), and 1 when the fix goes by it.
 
 **`first`** is for what has to be answered before the rest is worth anything: the page puts that group at its top, with nothing chosen,
 until the radio leaves the word out. A T-Deck asks so which radio is inside it (`deck`), for as long as nobody has said it, on

@@ -32,7 +32,6 @@ bool sim_spare;		// what the tablet's end of the cable asked for
 bool hw_usb_power(void) { return true; }
 bool hw_charging(void) { return !sim_spare; }
 void hw_spare_usb(bool on) { sim_spare = on; }
-const char *hw_gps_name(void) { return "u-blox M10 SPG 5.10"; }
 bool hw_gps_southpan(void) { return true; }
 bool sim_sure;			// it says how sure it is
 hw_gps_sure_t sim_sure_of;
@@ -170,7 +169,9 @@ const char *hw_sd_why(void) { return sim_sd_out ? sim_sd_why : ""; }
 const char *hw_sd_root(void) { return sim_sd; }
 const char *hw_flash_root(void) { return sim_flash; }
 uint64_t hw_sd_free(void) { return 28000000000ull; }
-bool hw_gps_present(void) { return true; }
+bool sim_no_gps;		// there is none in it
+bool hw_gps_present(void) { return !sim_no_gps; }
+const char *hw_gps_name(void) { return sim_no_gps ? "" : "u-blox M10 SPG 5.10"; }
 void sim_gps(const char *line)
 {
 	int n = (int)strlen(line);
@@ -187,7 +188,8 @@ int hw_gps_read(char *buf, int max)
 	gpslen -= n;
 	return n;
 }
-void hw_gps_write(const char *s) { (void)s; }
+char sim_gps_told[100];		// what was last said to it
+void hw_gps_write(const char *s) { snprintf(sim_gps_told, sizeof(sim_gps_told), "%s", s); }
 void hw_beep(int hz, int ms) { (void)hz; (void)ms; sim_beeps++; }
 bool sim_cw_key;
 #if KD_TBEAM1W

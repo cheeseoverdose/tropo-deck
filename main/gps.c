@@ -6,9 +6,13 @@
 #include "position/nmea.h"
 #include "still.h"
 #include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 gps_state_t G;
+static sky_t sky;			// (under the app's lock)
 static char line[NMEA_LINE_MAX + 2];
 static int len;
 static nmea_fix_t rmc, gga;
@@ -30,7 +34,13 @@ static void push_fix(void)
 	nav_fix_t f;
 	memset(&f, 0, sizeof(f));
 	bool fix = (have_rmc && rmc.fix) || (have_gga && gga.fix);
+	if (fix && !G.fix)
+		G.held_ms = hw_ms();
 	G.fix = fix;
+	if (fix && !G.first_ms) {
+		G.first_ms = hw_ms() - G.began_ms;
+		G.first_ms += !G.first_ms;
+	}
 	if (have_gga) {
 		G.sats = gga.sats;
 		G.hdop10 = gga.hdop10 == 0xFFFF ? 0 : gga.hdop10;
@@ -83,11 +93,120 @@ static void push_fix(void)
 	app_unlock();
 }
 
+// ---- For a tablet -------------------------------------------------------------------------------------------------
+typedef struct {
+	char *b;
+	size_t n, most;
+} out_t;
+static void put(out_t *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void put(out_t *o, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	const int n = o->n < o->most ? vsnprintf(o->b + o->n, o->most - o->n, fmt, ap) : 0;
+	va_end(ap);
+	o->n += n > 0 ? (size_t)n : 0;
+}
+
+char *gps_json(void)
+{
+	static sky_t k;			// (the cable and Bluetooth take turns)
+	gps_words_t w;
+	gps_sky(&k);
+	gps_words(&k, &w);
+	out_t o = { .most = 560u + 32u * k.n };
+	o.b = malloc(o.most);
+	if (!o.b)
+		return NULL;
+	const uint32_t now = hw_ms();
+	const uint16_t h = k.hdop10 ? k.hdop10 : G.hdop10;
+	put(&o, "{\"has\":%s,\"fix\":%s,\"word\":\"%s\",\"why\":\"%s\",\"mode\":%u,\"used\":%d,\"heard\":%d", G.present ? "true" : "false", G.fix ? "true" : "false",
+	    w.word, w.why, k.mode, w.used, w.heard > w.used ? w.heard : w.used);
+	if (w.off_dm)
+		put(&o, ",\"off_m\":%u.%u,\"off_own\":%s", w.off_dm / 10u, w.off_dm % 10u, w.off_own ? "true" : "false");
+	if (G.fix && h)
+		put(&o, ",\"hdop\":%u.%u", h / 10u, h % 10u);
+	if (G.fix && k.vdop10)
+		put(&o, ",\"vdop\":%u.%u,\"pdop\":%u.%u", k.vdop10 / 10u, k.vdop10 % 10u, k.pdop10 / 10u, k.pdop10 % 10u);
+	put(&o, ",\"corrected\":%s,\"still\":%s,\"ran_s\":%lu", G.fix && k.quality == 2 ? "true" : "false", G.fix && G.still ? "true" : "false",
+	    (unsigned long)((now - G.began_ms) / 1000u));
+	if (G.first_ms)
+		put(&o, ",\"first_s\":%lu", (unsigned long)((G.first_ms + 500u) / 1000u));
+	if (G.fix)
+		put(&o, ",\"held_s\":%lu", (unsigned long)((now - G.held_ms) / 1000u));
+	put(&o, ",\"name\":\"%s\",\"sky\":[", hw_gps_name());
+	for (int i = 0; i < k.n; i++) {		// what it is, its number, its height over the horizon and its bearing (-1: not known yet), how strong, in the fix
+		const sky_sat_t *s = &k.sat[i];
+		put(&o, "%s[\"%c\",%u,%d,%d,%u,%d]", i ? "," : "", sky_letters[s->kind], s->num, s->elev == SKY_NO_ELEV ? -1 : s->elev, s->az == SKY_NO_AZ ? -1 : s->az, s->snr, s->used);
+	}
+	put(&o, "]}");
+	if (o.n >= o.most) {
+		free(o.b);
+		return NULL;
+	}
+	return o.b;
+}
+
 void gps_start(void)
 {
 	memset(&G, 0, sizeof(G));
 	still_reset();
+	sky_init(&sky);
 	G.present = hw_gps_present();
+	G.began_ms = hw_ms();
+}
+
+// It talks, and doesn't say which satellites it hears: an L76K that somebody else's firmware has told to leave that out (it remembers it for
+// as long as it has power). It is asked for, now and then: GGA, GSA, GSV and RMC once a second. What isn't an L76K doesn't know the word
+#define ASK_MS 12000u
+static void ask_for_them(void)
+{
+	static uint32_t asked;
+	const uint32_t now = hw_ms();
+	if (!G.last_ms || now - G.began_ms < ASK_MS || now - G.last_ms > 3000u || (sky.sats_ms && now - sky.sats_ms < ASK_MS) || (asked && now - asked < 5u * ASK_MS))
+		return;
+	asked = now;
+	hw_gps_write("$PCAS03,1,0,1,1,1,0,0,0,0,0,,,0,0*02\r\n");
+}
+
+void gps_sky(sky_t *out)
+{
+	app_lock();
+	sky_now(&sky, hw_ms(), out);
+	app_unlock();
+}
+
+void gps_words(const sky_t *k, gps_words_t *w)
+{
+	hw_gps_sure_t sure;
+	const uint32_t now = hw_ms();
+	const bool talks = (G.last_ms && now - G.last_ms <= 5000u) || (k->sats_ms && now - k->sats_ms <= 5000u);
+	memset(w, 0, sizeof(*w));
+	w->heard = sky_count(k, -1, &w->used);
+	w->why = w->good = "";
+	if (G.fix) {
+		const uint16_t h = k->hdop10 ? k->hdop10 : G.hdop10;
+		w->word = k->mode == 3 ? "3D fix" : k->mode == 2 ? "2D fix" : "Fix";
+		w->off_own = true;
+		if (hw_gps_sure(&sure) && sure.acc_dm)
+			w->off_dm = sure.acc_dm;
+		else if (k->off_dm)
+			w->off_dm = k->off_dm;
+		else {
+			w->off_dm = (uint16_t)(h * 4u > 9999u ? 9999u : h * 4u);	// (some 4 m for each of the dilution: still.c goes by the same)
+			w->off_own = false;
+		}
+		w->good = !h ? "" : h <= 20u ? "good" : h <= 50u ? "fair" : "poor";
+		if (!w->used)
+			w->used = G.sats;		// (one that doesn't say which)
+		return;
+	}
+	w->word = !G.present ? "No GPS" : talks || now - G.began_ms < 15000u ? "Looking" : "Not heard";
+	w->why = !G.present ? "None was found when it started." :
+		 !talks ? now - G.began_ms < 15000u ? "It has only just started." : "The GPS says nothing. Switch off and on again." :
+		 !w->heard ? "It hears no satellites. It needs open sky above it." :
+		 w->heard < 4 ? "It takes 4 satellites or more. Give it more of the sky." :
+		 "It hears enough. Hold it still in the open: the first fix takes a minute or two.";
 }
 
 void gps_poll(void)
@@ -103,6 +222,9 @@ void gps_poll(void)
 				if (len > 6) {
 					line[len] = 0;
 					nmea_fix_t f;
+					app_lock();
+					sky_sentence(&sky, line, (size_t)len, hw_ms());
+					app_unlock();
 					if (nmea_parse(line, (size_t)len, &f)) {
 						G.last_ms = hw_ms();
 						G.present = true;
@@ -124,6 +246,7 @@ void gps_poll(void)
 	}
 	if (G.fix && hw_ms() - G.last_ms > 5000)
 		G.fix = false;
+	ask_for_them();
 	// Without one the navigation has to be told so: the last position counts for five seconds more, and isn't sent or
 	// marked as where this is after that
 	static uint32_t told;

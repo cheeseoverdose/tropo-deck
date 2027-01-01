@@ -139,6 +139,7 @@ uint64_t hw_sd_free(void);
 bool hw_gps_present(void);
 int hw_gps_read(char *buf, int max);
 void hw_gps_write(const char *s);
+const char *hw_gps_name(void);		// which one it is: "u-blox M10 SPG 5.10", "L76K"; "" while it is being looked for, or there is none
 // What it says of its fix beside its sentences, where it does (the Supreme's u-blox): how far off its place may be, decimeters;
 // its speed north and east, and how far off that may be, cm/s. Of this second or the one before. False: it says none of it
 typedef struct {
@@ -200,7 +201,6 @@ bool hw_charging(void);			// ... and its 18650 taking charge
 // The USB socket's other end is a tablet or a computer that runs on a battery of its own: the 18650 isn't charged from
 // it, until the plug comes out or this is taken back
 void hw_spare_usb(bool on);
-const char *hw_gps_name(void);		// "u-blox MAX-M10S", "L76K", or "" while it is being looked for
 bool hw_gps_southpan(void);		// it took the settings for SouthPAN's corrections
 bool hw_motion_there(void);		// its motion sensor answers (what it says is still.h's still_body)
 #endif

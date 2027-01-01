@@ -8,8 +8,8 @@ const ubx_kv_t ubx_say[] = {
 	{ 0x209100BBu, 1 },	// GGA on UART1, every fix
 	{ 0x209100ACu, 1 },	// RMC
 	{ 0x209100CAu, 0 },	// GLL
-	{ 0x209100C0u, 0 },	// GSA
-	{ 0x209100C5u, 0 },	// GSV
+	{ UBX_KEY_GSA, 0 },	// (these two once its speed is set: hw_supreme.c)
+	{ UBX_KEY_GSV, 0 },
 	{ 0x209100B1u, 0 },	// VTG
 	{ 0x30210001u, 1000 },	// a fix every 1000 ms
 };

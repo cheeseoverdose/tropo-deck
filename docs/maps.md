@@ -4,8 +4,9 @@
 
 The map draws LINZ's Topo50 maps (zoom 13 to 15, about 3.8 m a pixel at the closest) and Topo250 (zoom 8 to 12) for the
 North and South Islands (Stewart Island included) from the microSD card. Zooming in past 15 magnifies the Topo50 tiles
-twice more. With the aerial pack on the card too, `a` on the map (or Settings > Map shows) switches between the topo
-map and LINZ's aerial photos; where a photo is missing the topo map shows instead. The T-Deck remembers which. Round New Zealand, and
+once more. With the aerial pack on the card too, **A** on the map switches between the topo map and LINZ's aerial photos (the
+bar along the bottom says so, and Settings > Map shows does the same); where a photo is missing the topo map shows instead. The T-Deck
+remembers which. Round New Zealand, and
 further out than those go, it has the whole world, if that is on the card: [below](#the-whole-world).
 
 ## Build the map pack (once, and again when LINZ updates the maps)
@@ -132,8 +133,10 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
 - Zoom 16 (about 1.9 m a pixel) is roughly four times zoom 15's tiles and space: `--max-zoom 16`. The North
   Island's zoom 16 alone is somewhere between 500,000 and 800,000 tiles (12 to 19 hours, 10 GB or so), depending on
   how much sea the topo map's tiles take in; both islands take two months on a standard key. Each zoom's first
-  line says how many tiles it is before any are fetched. Past the closest zoom it has, the T-Deck magnifies the
-  photos, as it does the topo maps.
+  line says how many tiles it is before any are fetched. It is as close as the T-Deck's map goes. Where the card has no
+  photo at that zoom the T-Deck magnifies the one from the zoom before, so zoom 16 can be of a part of the country: of the cities
+  and 5 km round them (33,000 photos, three quarters of an hour) with `--tab --max-zoom 16` in place of `--aerial`, or of a
+  box of your own with `--aerial --min-zoom 16 --max-zoom 16 --bbox 175.4,-37.3,176.0,-36.4`.
 - A zoom is made in a folder named `<zoom>.part`, which the T-Deck doesn't look in, and gets its name when it's
   all there (the topo maps' too). So a run that stops partway, as a photo run does at the month's allowance,
   leaves a card that works: the T-Deck finds whole zooms only and enlarges the closest one it has. If a folder
@@ -164,7 +167,7 @@ Cambridge, Huntly and Ngaruawahia. And one closer still in Hamilton and within 5
 All of it is some 670,000, and fits in one month's allowance. Zoom 19 would be two million more, and doesn't. The last
 row can be added later, with the same command and `--max-zoom 18`: what is on the card stays as it is.
 
-(Don't put a card like that in the T-Deck: past zoom 15 it would have photos of the cities only.)
+The folder `maps/aerial` of a card like that can be copied to a T-Deck's card as it is: it shows zoom 16 where there is one.
 
 ## How it is stored
 

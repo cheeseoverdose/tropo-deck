@@ -27,6 +27,7 @@ void sim_key(int k);
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
 
+#include "sky_sim.h"
 static void nmea(const char *body)
 {
 	unsigned cs = 0;
@@ -479,6 +480,29 @@ int main(void)
 	scr_nav_menu();
 	to("Trip computer", true);
 	shot("19_trip");
+	// The GPS page: its satellites, all of it in lines, what it says with no fix, and at night
+	ui_home();
+	sim_sky(nmea, 0);
+	gps_poll();
+	keys((int[]){ 'g' }, 1);
+	shot("19b_gps");
+	keys((int[]){ K_OK }, 1);
+	shot("19c_gps_lines");
+	gfx_theme(true);
+	keys((int[]){ K_OK }, 1);
+	shot("19d_gps_night");
+	gfx_theme(false);
+	for (int i = 0; i < 2; i++) {
+		nmea("GNGGA,010203.00,,,,,0,00,99.99,,,,,,");
+		nmea("GNRMC,010203.00,V,,,,,,,201226,,,N");
+	}
+	sim_sky(nmea, 41);
+	gps_poll();
+	ui_dirty();
+	shot("19e_gps_looking");
+	keys((int[]){ K_OK }, 1);
+	shot("19f_gps_looking_lines");
+	keys((int[]){ K_BKSP }, 1);
 	ui_home();
 	scr_radio_open();
 	to("Frequency", true);

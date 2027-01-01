@@ -126,6 +126,7 @@ static bool open_row(const char *label)
 	return false;
 }
 
+#include "sky_sim.h"
 static void nmea(const char *body)
 {
 	unsigned cs = 0;
@@ -237,7 +238,28 @@ static void look_at(double lat, double lon, int z)
 	run(300);
 }
 static uint16_t dot(int x, int y) { return hw_fb()[y * LCD_W + x]; }
+static int home_tiles(void) { return ((list_t *)ui_top())->count(NULL); }
 static bool is_land(uint16_t c) { return abs((c >> 11 << 3) - 70) < 20 && abs((c >> 5 & 63) * 4 - 100) < 20 && abs((c & 31) * 8 - 50) < 24; }
+// A real card, to be looked at: MAP_CARD is where it is, and MAP_AT what of it ("name,latitude,longitude,zoom[,aerial] ...")
+static int look_over(void)
+{
+	char at[2000], name[40], *save = NULL;
+	double lat, lon;
+	int z, photos;
+	snprintf(at, sizeof(at), "%s", getenv("MAP_AT") ? getenv("MAP_AT") : "");
+	tiles_open(getenv("MAP_CARD"));
+	ui_home();
+	press('m');
+	for (char *s = strtok_r(at, " ", &save); s; s = strtok_r(NULL, " ", &save)) {
+		if (sscanf(s, "%39[^,],%lf,%lf,%d,%d", name, &lat, &lon, &z, &photos) < 5)
+			photos = 0;
+		tiles_use(photos ? TILES_AERIAL : TILES_TOPO);
+		look_at(lat, lon, z);
+		run(3000);
+		shot(name);
+	}
+	return 0;
+}
 static void test_world(void)
 {
 	const int my = MAP_Y + MAP_H / 2;
@@ -330,6 +352,154 @@ static void test_world(void)
 	ui_home();
 }
 
+// ---- Photos closer in than the rest of the pack, of some places only (the tablet's card has such) --------------------------
+static void test_closer(void)
+{
+	const int my = MAP_Y + MAP_H / 2;
+	double wx, wy;
+	// a tile is sea to the left and land to the right: so the picture says by how far apart they are from which zoom it is
+	ll_to_world(-370000000, 1750000000, 16, &wx, &wy);
+	const int tx = (int)wx / 256, ty = (int)wy / 256;
+	block("aerial", 15, tx / 2 - 3, ty / 2 - 3, tx / 2 + 3, ty / 2 + 3);
+	block("aerial", 16, tx - tx % 2, ty - ty % 2, tx - tx % 2, ty - ty % 2 + 1);	// (two of the four there)
+	tiles_open(sim_sd);
+	CHECK(tiles_use(TILES_AERIAL) && tiles_zmax() == 16);
+	ui_home();
+	press('m');
+	look_at(-37, 175, 16);
+	// the middle of the first of them, and then of its neighbor to the right, which isn't there
+	cx = (tx - tx % 2) * 256 + 128;
+	cy = (ty - ty % 2) * 256 + 128;
+	ui_dirty();
+	run(300);
+	CHECK(!is_land(dot(LCD_W / 2 - 60, my)) && is_land(dot(LCD_W / 2 + 60, my)));
+	cx += 256;
+	ui_dirty();
+	run(300);
+	CHECK(is_land(dot(LCD_W / 2 - 60, my)) && is_land(dot(LCD_W / 2 + 60, my)));	// (the right half of the one further out, twice the size)
+	shot("closer");
+	// further off there is neither
+	cx += 256 * 40;
+	ui_dirty();
+	run(300);
+	CHECK(dot(LCD_W / 2, my) == AERIAL_SEA);
+	press('i');
+	CHECK(zv == 16 && strstr(toast, "As close"));
+	char p[200];
+	snprintf(p, sizeof(p), "rm -rf %s/maps", sim_sd);
+	(void)!system(p);
+	tiles_open(sim_sd);
+	tiles_use(TILES_TOPO);
+	look_at(-39, 175, 14);
+	press('c');
+	ui_home();
+}
+
+// ---- The GPS page ------------------------------------------------------------------------------------------------------
+extern bool sim_no_gps;
+extern char sim_gps_told[100];
+static void second(bool is, int least)
+{
+	static int t = 5000;
+	sim_ms += 1000;
+	if (is) {
+		fix(++t);
+	} else {
+		nmea("GNGGA,020000.00,,,,,0,00,99.99,,,,,,");
+		nmea("GNRMC,020000.00,V,,,,,,,311226,,,N");
+	}
+	if (least >= 0)
+		sim_sky(nmea, least);
+	gps_poll();
+	run(50);
+}
+static void test_gps(void)
+{
+	gps_words_t w;
+	sky_t k;
+	const int had = fixes;
+	fixes = 0;				// (those that come by themselves)
+	ui_home();
+	for (int i = 0; i < 3; i++)
+		second(true, 0);
+	gps_sky(&k);
+	gps_words(&k, &w);
+	CHECK(!strcmp(w.word, "3D fix") && !w.why[0] && w.used == 19 && w.heard == 26 && w.off_dm == 28 && !w.off_own && !strcmp(w.good, "good"));
+	press('g');
+	CHECK(on("GPS"));
+	shot("gps");
+	press(K_OK);
+	shot("gps_lines");
+	press('m');
+	CHECK(on("Map"));
+	press(K_BKSP);
+	CHECK(on("GPS"));
+	press(K_RIGHT);
+	press(K_BKSP);
+	CHECK(on("Tropo Deck"));
+	// for the tablet: the same, and every satellite
+	char *j = gps_json();
+	CHECK(j && strstr(j, "{\"has\":true,\"fix\":true,\"word\":\"3D fix\",\"why\":\"\",\"mode\":3,\"used\":19,\"heard\":26,\"off_m\":2.8,\"off_own\":false,\"hdop\":0.7,\"vdop\":1.0,\"pdop\":1.2"));
+	CHECK(j && strstr(j, "[\"G\",2,62,48,44,1]") && strstr(j, "[\"R\",8,66,140,41,1]") && strstr(j, "[\"S\",122,36,312,37,0]]}") && strstr(j, "\"first_s\":"));
+	free(j);
+	// lost: why, by what it hears
+	for (int i = 0; i < 8; i++)
+		second(false, 43);
+	gps_sky(&k);
+	gps_words(&k, &w);
+	CHECK(!G.fix && !strcmp(w.word, "Looking") && w.heard == 3 && !w.used && strstr(w.why, "takes 4"));
+	second(false, 35);
+	gps_sky(&k);
+	gps_words(&k, &w);
+	CHECK(w.heard > 4 && strstr(w.why, "hears enough"));
+	press('g');
+	shot("gps_looking");
+	press(K_OK);
+	shot("gps_looking_lines");
+	second(false, 99);
+	gps_sky(&k);
+	gps_words(&k, &w);
+	CHECK(!w.heard && strstr(w.why, "open sky"));
+	j = gps_json();
+	CHECK(j && strstr(j, "\"fix\":false,\"word\":\"Looking\"") && !strstr(j, "held_s") && !strstr(j, "off_m"));
+	free(j);
+	// it doesn't say which it hears: it is asked to, and not every second; one that says nothing at all
+	sim_gps_told[0] = 0;
+	for (int i = 0; i < 11; i++)
+		second(true, -1);
+	CHECK(!sim_gps_told[0]);
+	for (int i = 0; i < 5; i++)
+		second(true, -1);
+	CHECK(!strcmp(sim_gps_told, "$PCAS03,1,0,1,1,1,0,0,0,0,0,,,0,0*02\r\n"));
+	shot("gps_mute");
+	sim_gps_told[0] = 0;
+	for (int i = 0; i < 20; i++)
+		second(true, -1);
+	CHECK(!sim_gps_told[0] && G.fix);
+	gps_sky(&k);
+	gps_words(&k, &w);
+	CHECK(!k.n && !strcmp(w.word, "Fix") && w.used == 9);
+	sim_ms += 20000;
+	gps_poll();
+	run(1000);
+	gps_sky(&k);
+	gps_words(&k, &w);
+	CHECK(!G.fix && !strcmp(w.word, "Not heard"));
+	// with none in it there is no page of one
+	ui_home();
+	sim_no_gps = true;
+	gps_start();
+	CHECK(home_tiles() == 14);
+	press('g');
+	CHECK(on("Tropo Deck"));
+	sim_no_gps = false;
+	gps_start();
+	CHECK(home_tiles() == 15);
+	for (int i = 0; i < 70; i++)		// (and so that the navigation has its place again)
+		second(true, 0);
+	fixes = had;
+}
+
 // ---- The bar says what the keys do, on every page -------------------------------------------------------------------
 static uint16_t before[LCD_W * LCD_H];
 static screen_t *was_top;
@@ -395,7 +565,7 @@ static void nothing(void) { }
 enum { TYPED = 1 };			// (what is typed there is a text, so any key does something)
 static const struct { const char *name; void (*open)(void); int how; } page[] = {
 	{ "Home", nothing, 0 }, { "Map", map0, 0 }, { "APRS map", map1, 0 }, { "Navigate", scr_nav_menu, 0 }, { "Pointer", scr_pointer_open, 0 },
-	{ "Waypoints", scr_waypoints_open, 0 }, { "A waypoint", wpt1, 0 }, { "Trip", trip1, 0 }, { "Courses", courses1, 0 },
+	{ "Waypoints", scr_waypoints_open, 0 }, { "A waypoint", wpt1, 0 }, { "Trip", trip1, 0 }, { "Courses", courses1, 0 }, { "GPS", scr_gps_open, 0 },
 	{ "Messages", scr_messages_open, 0 }, { "A conversation", thread1, TYPED }, { "A text", text1, TYPED }, { "A number", num1, TYPED },
 	{ "A list to choose from", pick1, 0 }, { "Are you sure?", sure1, 0 }, { "Tropo Chat", scr_chat_open, TYPED }, { "Wi-Fi", scr_wifi_open, 0 },
 	{ "Voice", scr_voice_open, 0 }, { "Microphone test", mic1, 0 }, { "Stations", scr_stations_open, 0 }, { "A station", sta1, 0 },
@@ -508,6 +678,7 @@ static void test_bar(void)
 		SAY(ui_top() == menu_scr(), "%s: $ has no menu", page[p].name);
 		bar_ok("a menu");
 		press(K_BKSP);
+		run(300);			// (whatever it does four times a second, too)
 		SAY(ui_top() == was_top && ui_top()->sel == was_sel, "%s: not as it was after its menu", page[p].name);
 		go(p, -1);
 		press(K_BKSP);
@@ -795,7 +966,7 @@ static void test_home(void)
 {
 	static const struct { char k; const char *page; } is[] = {
 		{ 'm', "Map" }, { 'a', "APRS map" }, { 'n', "Navigate" }, { 't', "Messages" }, { 'v', "Voice" }, { 'h', "Stations heard" }, { 'w', "Weather" },
-		{ 'k', "Kestrel" }, { 'p', "Phone app" }, { 'b', "WSPR beacon" }, { 'c', "CW" }, { 'r', "Radio" }, { 's', "Settings" }, { 'i', "About" },
+		{ 'k', "Kestrel" }, { 'p', "Phone app" }, { 'b', "WSPR beacon" }, { 'c', "CW" }, { 'r', "Radio" }, { 'g', "GPS" }, { 's', "Settings" }, { 'i', "About" },
 	};
 	for (unsigned i = 0; i < sizeof(is) / sizeof(is[0]); i++)
 		for (int big = 0; big < 2; big++) {
@@ -811,23 +982,23 @@ static void test_home(void)
 	// four beside each other: right and left go through them all, up and down stay in their column
 	ui_home();
 	ui_top()->sel = 0;
-	for (int i = 0; i < 14; i++) {
+	for (int i = 0; i < 15; i++) {
 		CHECK(ui_top()->sel == i);
 		press(K_RIGHT);
 	}
 	CHECK(ui_top()->sel == 0);
 	press(K_LEFT);
-	CHECK(ui_top()->sel == 13);
+	CHECK(ui_top()->sel == 14);
 	press(K_UP);
-	CHECK(ui_top()->sel == 9);
-	press(K_DOWN);
-	press(K_DOWN);
-	CHECK(ui_top()->sel == 1);
-	press(K_RIGHT);
-	press(K_UP);				// (its last row is a short one)
 	CHECK(ui_top()->sel == 10);
 	press(K_DOWN);
+	press(K_DOWN);
 	CHECK(ui_top()->sel == 2);
+	press(K_RIGHT);
+	press(K_UP);				// (its last row is a short one)
+	CHECK(ui_top()->sel == 11);
+	press(K_DOWN);
+	CHECK(ui_top()->sel == 3);
 	press(K_BKSP);
 	CHECK(on("Tropo Deck"));
 	press('?');
@@ -1218,9 +1389,13 @@ int main(int argc, char **argv)
 	ui_set_off(UI_OFF_N - 1);		// never: until its own test
 	test_first();
 	furnish();
+	if (getenv("MAP_CARD"))
+		return look_over();
 	test_home();
 	test_map();
 	test_world();
+	test_closer();
+	test_gps();
 	test_menu();
 	test_editors();
 	test_fingers();

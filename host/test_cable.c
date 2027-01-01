@@ -243,7 +243,7 @@ int main(void)
 	memcpy(v, ans, n);
 	v[n] = 0;
 	CHECK(has(v, "board", "T-BEAM-SUPREME") && has(v, "radio", "SX1262, 865 MHz") && has(v, "req_max", "1024"));
-	CHECK(strstr(v, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,PROGRAM\n") != NULL);
+	CHECK(strstr(v, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,SKY,PROGRAM\n") != NULL);
 	CHECK(ask(0x0B, NULL, 0, &n) == 0 && n == 29 && memcmp(ans + 6, "TBSUPR\1\2\3\4\5\6", 12) == 0);
 	CHECK(ask(0x2A, "\0", 1, &n) == 1 && ask(0x26, "\0", 1, &n) == 1);	// SSTV, satellites: not here
 
@@ -596,7 +596,8 @@ int main(void)
 	CHECK(all == sizeof(lots) - 1 && memcmp(js, lots, all) == 0);
 	free(js);
 	CHECK(ASK(0x70, &n, 0, 1, 0, 0, 0, 0) == 0 && memcmp(ans + 4, "{\"battery_pct\":67}", 18) == 0);
-	CHECK(ASK(0x70, &n, 0, 2, 0, 0, 0, 0) == 2);
+	CHECK(ASK(0x70, &n, 0, 2, 0, 0, 0, 0) == 0 && memcmp(ans + 4, "{\"has\":true,\"fix\":", 18) == 0 && u32(ans) == (uint32_t)n - 4 && ans[n - 1] == '}');
+	CHECK(ASK(0x70, &n, 0, 3, 0, 0, 0, 0) == 2);
 	static const char chg[] = "\1{\"power_dbm\":14}";
 	CHECK(ask(0x70, chg, sizeof(chg) - 1, &n) == 0 && memcmp(ans, "{\"refused\":[]}", 14) == 0 && strcmp(sim_put, chg + 1) == 0);
 	CHECK(ask(0x70, "\1nonsense", 9, &n) == 2);

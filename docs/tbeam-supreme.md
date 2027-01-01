@@ -51,6 +51,10 @@ is told to give a fix a second, to work out the satellites' orbits ahead (a quic
 **SouthPAN**, New Zealand's and Australia's own corrections, with the settings LINZ publishes for its generation. An
 L76K is left as it is.
 
+**The GPS page** is the one before Home (press PWR there): whether it has a fix, how far off that may be, and the satellites where they are in
+the sky: filled, the fix goes by it; a ring, it is heard; a dot, it is only known to be there. Hold BOOT for how strong each of them is (G GPS,
+R GLONASS, E Galileo, C BeiDou, S SouthPAN), and again for the rest in lines. The tablet has the same page.
+
 The GPS remembers where the satellites were from the 18650: without a battery in, every start is a cold one, half a
 minute or more under open sky.
 
