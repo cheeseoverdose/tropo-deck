@@ -154,7 +154,7 @@ int main(void)
 	memcpy(v, ans, n);
 	v[n] = 0;
 	CHECK(has(v, "board", "T-BEAM-SUPREME") && has(v, "radio", "SX1262, 865 MHz") && has(v, "req_max", "1024"));
-	CHECK(strstr(v, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD\n") != NULL);
+	CHECK(strstr(v, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL\n") != NULL);
 	CHECK(ask(0x0B, NULL, 0, &n) == 0 && n == 29 && memcmp(ans + 6, "TBSUPR\1\2\3\4\5\6", 12) == 0);
 	CHECK(ask(0x2A, "\0", 1, &n) == 1 && ask(0x26, "\0", 1, &n) == 1);	// SSTV, satellites: not here
 
@@ -342,6 +342,22 @@ int main(void)
 	aprs_start();
 	CHECK(msg_count() == 1 && msg_at(0)->ms == 0);
 	CHECK(ASK(0x2B, &n, 4) == 0 && ans[0] == 1 && u32(ans + 3) == msg_at(0)->time && u32(ans + 7) < 100);
+	// to everyone: one that came, and the list says so; and one of the tablet's, that has no number
+	aprs_from("ZL2XYZ-7", ":ALL      :Low tide at four");
+	CHECK(ASK(0x2B, &n, 4) == 0 && ans[0] == 2 && ans[1] == 0 && ans[2] == 2 && memcmp(ans + 12, "ZL2XYZ-7", 8) == 0 && ans[20] == 0);
+	mark[0] = 6;
+	mark[1] = 0;
+	memcpy(mark + 2, ans + 3, 4);
+	CHECK(ask(0x2B, mark, 6, &n) == 0 && ASK(0x2B, &n, 4) == 0 && ans[2] == 3 && msg_unread() == 0);
+	static const char to_all[] = "ALL Going in at three";
+	put[0] = 2;
+	put[1] = put[2] = 0;
+	memcpy(put + 3, to_all, sizeof(to_all) - 1);
+	CHECK(ask(0x2B, put, sizeof(to_all) + 2, &n) == 0 && ASK(0x2B, &n, 5, 0, (uint8_t)(sizeof(to_all) - 1), 0) == 0);
+	CHECK(ASK(0x2B, &n, 4) == 0 && ans[0] == 3 && ans[1] == 1 && ans[2] == 3 && ans[11] == 3 && memcmp(ans + 12, "ALL", 3) == 0 && ans[15] == 0 &&
+	      memcmp(ans + 17, "Going in at three", 17) == 0);
+	msg_delete_one(0);
+	msg_delete_one(0);
 
 	// ---- the link: always on, unless the radio is off
 	while (send_one())

@@ -43,7 +43,7 @@ It disconnects the battery, so with a USB cable plugged in the T-Beam stays on e
 | Home | callsign, time, frequency and power, GPS, who was heard last, new messages |
 | Map | north up: the track, waypoints (squares), the target (a diamond, with a dotted line to it), stations heard (x), you (an arrow when moving, a ring standing still); auto fits it all on |
 | Pointer | the arrow, distance and bearing to where you're going, the speed and time to it; with nowhere to go, the trip so far and the sunset |
-| Messages | the newest message; hold IO17 for all of them, new ones, replies and deleting |
+| Messages | the newest message; hold IO17 for all of them, **Send to everyone**, new ones to one callsign, replies and deleting |
 | Stations | the station heard last, its distance and bearing; hold IO17 for the list: go to it, message it, details |
 
 The menu (from Home): Mark waypoint, Go to, Send position, New message, Record track, **Wi-Fi: phone app**, Radio,

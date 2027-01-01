@@ -24,6 +24,7 @@ static void slow_tick(scr_t *s)
 #define CHOICES 12
 static char choice[CHOICES][TL_CALL_LEN], choose_title[32];
 static int nchoice;
+static bool choose_all;			// a message may go to everyone: that is the first of them
 static void (*choose_cb)(const char *call);
 
 static void choose_typed(const char *t, void *c)
@@ -41,7 +42,9 @@ static void choose_typed(const char *t, void *c)
 static void chosen(int i, void *c)
 {
 	(void)c;
-	if (i < nchoice)
+	if (choose_all && i-- == 0)
+		choose_cb(MSG_EVERYONE);
+	else if (i < nchoice)
 		choose_cb(choice[i]);
 	else
 		ui_edit_text(choose_title, "Their callsign, like ZL1ABC-7", "", 9, ED_CALL, "OK", choose_typed, NULL);
@@ -49,10 +52,13 @@ static void chosen(int i, void *c)
 
 void scr_choose_station(const char *title, const char *now, void (*cb)(const char *call))
 {
-	mitem_t it[CHOICES + 1];
+	mitem_t all[CHOICES + 2], *it = all;
 	snprintf(choose_title, sizeof(choose_title), "%s", title);
 	choose_cb = cb;
+	choose_all = cb == scr_compose;		// (a photo or a memo is a file, and that goes to one station)
 	nchoice = 0;
+	if (choose_all)
+		*it++ = (mitem_t){ IC_SEND, "Everyone", "Every Tropo radio in range", 0 };
 	app_lock();
 	for (int i = 0; i < sta_count() && nchoice < CHOICES; i++, nchoice++) {
 		snprintf(choice[nchoice], TL_CALL_LEN, "%s", sta_at(i)->call);
@@ -60,12 +66,12 @@ void scr_choose_station(const char *title, const char *now, void (*cb)(const cha
 					 now && tl_call_equal(now, choice[nchoice]) ? MI_ON : 0 };
 	}
 	app_unlock();
-	if (!nchoice) {
+	if (!nchoice && !choose_all) {
 		chosen(0, NULL);
 		return;
 	}
 	it[nchoice] = (mitem_t){ IC_EDIT, "Type a callsign", NULL, 0 };
-	ui_menu(title, NULL, it, nchoice + 1, chosen, NULL);
+	ui_menu(title, NULL, all, (int)(it - all) + nchoice + 1, chosen, NULL);
 }
 
 // ---- The list -----------------------------------------------------------------------------------------------------

@@ -8621,6 +8621,59 @@ static void tap_net(const char *ssid)
 	run(200);
 }
 
+// A message by radio to everyone (p4/msgs.c): a row under Messages that says so, one conversation for what goes and comes that way, and everyone first among those
+// a message can be to
+static void test_everyone(void)
+{
+	int x, y;
+	ui_app(ui_app_complete());
+	home();
+	const int had = msg_count();
+	press(O_TAB, TAB_MSG);
+	run(100);
+	CHECK(ui_find(4, 0, &x, &y));
+	shot("ev0_messages");
+	press(4, 0);				// Send to everyone: what to say at once
+	run(100);
+	CHECK(ui_depth() == 3);
+	shot("ev1_writing");
+	type("Tea at four");
+	press_key_done();
+	run(200);
+	CHECK(ui_depth() == 2 && !strcmp(ui_top()->title, "To everyone") && msg_count() == had + 1);
+	const msg_t *m = msg_at(0);
+	CHECK(!strcmp(m->peer, MSG_EVERYONE) && m->flags & MSG_ALL && !(m->flags & MSG_IN) && !strcmp(m->text, "Tea at four"));
+	home();
+	heard("ZL3KEA-7", ":ALL      :Bring the big pot", -88, TL_L_SHARED);
+	run(100);
+	CHECK(msg_count() == had + 2 && ui_find(O_BANNER, -1, &x, &y));
+	shot("ev2_banner");
+	heard("ZL3KEA-7", ":ALL      :Bring the big pot", -88, TL_L_SHARED);	// (it is sent three times)
+	run(100);
+	CHECK(msg_count() == had + 2);
+	press(O_BANNER, -1);
+	run(200);
+	CHECK(!strcmp(ui_top()->title, "To everyone") && ui_depth() == 2 && msg_at(0)->flags & MSG_READ);
+	run(70000);
+	CHECK(msg_at(1)->tries == 3 && !msg_at(1)->next_ms);
+	shot("ev3_everyone");
+	home();
+	press(O_TAB, TAB_MSG);
+	run(100);
+	CHECK(ui_top() == &scr_msgs && ui_find(1, 0, &x, &y));
+	shot("ev4_list");
+	press(1, 0);				// (the newest of the conversations: everyone's)
+	run(100);
+	CHECK(!strcmp(ui_top()->title, "To everyone"));
+	press(O_BACK, -1);
+	run(100);
+	// a new message: whom it is to begins with everyone
+	scr_choose_station("Who is it to?", NULL, scr_compose);
+	run(100);
+	shot("ev5_who");
+	home();
+}
+
 // Tropo Chat (p4/chatscr.c): the board under Messages, on a Wi-Fi with a tablet and a Pi. What they say is made here, as host/test_chat.c has it
 static uint8_t *le(uint8_t *o, uint64_t v, int n) { while (n--) { *o++ = (uint8_t)v; v >>= 8; } return o; }
 static uint8_t *named_(uint8_t *o, const char *s) { *o++ = (uint8_t)strlen(s); memcpy(o, s, strlen(s)); return o + strlen(s); }
@@ -10069,7 +10122,9 @@ static void test_keys(void)
 
 	// ---- a message: the letters open an answer, Enter sends it ----
 	hit(KB_F1 + 3);
-	CHECK(marked(3, 0));				// (Tropo Chat, and under it the stations)
+	CHECK(marked(3, 0));				// (Tropo Chat, a message to everyone, and under them the stations)
+	hit(K_DOWN);
+	CHECK(marked(4, 0));
 	hit(K_DOWN);
 	CHECK(marked(1, 0));
 	hit(K_ENTER);
@@ -10621,7 +10676,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_tablet, test_wifi, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_deep, test_keys, test_rest, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_tablet, test_wifi, test_everyone, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_deep, test_keys, test_rest, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (getenv("ONLY") && atoi(getenv("ONLY")) != (int)i)	// (while something is being made)

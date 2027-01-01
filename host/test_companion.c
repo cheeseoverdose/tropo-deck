@@ -369,6 +369,7 @@ int main(int argc, char **argv)
 	check(companion_send_msg("ZL2BBB-7", v) == COMP_E_TEXT, "68 characters are one too many");
 	v[67] = 0;
 	check(companion_send_msg("ZL2BBB-7", v) == COMP_OK, "67 go");
+	check(companion_send_msg("all", "Hut is full") == COMP_OK && strcmp(msg_at(0)->peer, "ALL") == 0 && (msg_at(0)->flags & MSG_ALL), "to everyone");
 	check(companion_send_msg("ZL2BBB-7", "  \n ") == COMP_E_EMPTY && companion_send_msg("x", "hi") == COMP_E_CALL, "nothing, or to no one");
 	check(strstr(state(), "\"text\":\"a(b/c-d caf? line\"") && strstr(J, "\"text\":\"\\\"Tea\\\" - it's on...\""),
 	      "the page lists them, quotes escaped");

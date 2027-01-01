@@ -4,7 +4,8 @@
 //
 // APRS over the link, the way the DM-32UV's firmware does it on its T-Deck channel: AX.25 UI frames (no FCS: the
 // link's CRC and Reed-Solomon cover them) carried as TL_PT_AX25 on the calling level. Messages with numbers, acks and
-// three retries; positions into the heard list and the heard map; weather reports into the Weather screen.
+// three retries, or to everyone, with none of these; positions into the heard list and the heard map; weather reports into the
+// Weather screen.
 #include "app.h"
 #include "aprs/ax25.h"
 #include "aprs/aprs_fmt.h"
@@ -22,6 +23,8 @@
 #include <stdlib.h>
 
 #define TOCALL "APZTDK"		// APZ: experimental software
+#define ALL_TIMES 3		// so often a message to everyone is sent
+#define ALL_SAME_MS 600000u	// ... and one with the same words from the same station within so long is the same one
 static EXT_BSS msg_t msgs[MSG_MAX];	// newest first
 static int nmsg;
 static station_t sta[STA_MAX];	// most recent first
@@ -36,6 +39,17 @@ const msg_t *msg_at(int i) { return i >= 0 && i < nmsg ? &msgs[i] : NULL; }
 int sta_count(void) { return nsta; }
 const station_t *sta_at(int i) { return i >= 0 && i < nsta ? &sta[i] : NULL; }
 
+// Everyone: the three names that the APRS specification has every station read messages to
+bool msg_to_all(const char *to)
+{
+	return tl_call_equal(to, MSG_EVERYONE) || tl_call_equal(to, TL_CALL_ALL) || tl_call_equal(to, "CQ");
+}
+
+bool msg_in_thread(const msg_t *m, const char *peer)
+{
+	return m->flags & MSG_ALL ? tl_call_equal(peer, MSG_EVERYONE) : tl_call_equal(m->peer, peer);
+}
+
 int msg_unread(void)
 {
 	int n = 0;
@@ -48,7 +62,7 @@ void msg_mark_read(const char *peer)
 {
 	app_lock();
 	for (int i = 0; i < nmsg; i++)
-		if ((msgs[i].flags & MSG_IN) && tl_call_equal(msgs[i].peer, peer) && !(msgs[i].flags & MSG_READ)) {
+		if ((msgs[i].flags & MSG_IN) && msg_in_thread(&msgs[i], peer) && !(msgs[i].flags & MSG_READ)) {
 			msgs[i].flags |= MSG_READ;
 			dirty_msgs = true;
 		}
@@ -169,12 +183,19 @@ static bool link_up(void) { return app_radio_on() && R.present && !cw_on(); }
 static void tx_message(msg_t *m)
 {
 	char info[120];
-	size_t n = aprs_build_message(m->peer, m->text, m->msgno, info, sizeof(info));
+	size_t n = aprs_build_message(m->peer, m->text, m->msgno[0] ? m->msgno : NULL, info, sizeof(info));
 	if (n)
 		send_info(info, n);
 	m->tries++;
 	m->flags |= MSG_SENT;
-	m->next_ms = hw_ms() + (30000u << (m->tries - 1));	// again after 30, 60, 120 s
+	if (!(m->flags & MSG_ALL)) {
+		m->next_ms = hw_ms() + (30000u << (m->tries - 1));	// again after 30, 60, 120 s
+	} else if (m->tries < ALL_TIMES) {
+		m->next_ms = (hw_ms() + 20000u * m->tries) | 1u;	// again after 20 and 40 s: nobody says whether it came
+	} else {
+		m->next_ms = 0;		// that was all of it
+		dirty_msgs = true;
+	}
 }
 
 bool msg_send(const char *to, const char *text)
@@ -188,9 +209,14 @@ bool msg_send(const char *to, const char *text)
 		if (*p >= 'a' && *p <= 'z')
 			*p = (char)(*p - 32);
 	snprintf(m->text, sizeof(m->text), "%s", text);
-	snprintf(m->msgno, sizeof(m->msgno), "%u", msgno_next);
-	msgno_next = (uint16_t)(msgno_next % 99999 + 1);
 	m->flags = MSG_READ;
+	if (msg_to_all(m->peer)) {
+		snprintf(m->peer, sizeof(m->peer), "%s", MSG_EVERYONE);
+		m->flags |= MSG_ALL;
+	} else {
+		snprintf(m->msgno, sizeof(m->msgno), "%u", msgno_next);
+		msgno_next = (uint16_t)(msgno_next % 99999 + 1);
+	}
 	if (link_up())
 		tx_message(m);
 	else
@@ -259,12 +285,31 @@ static station_t *sta_get(const char *call)
 }
 
 // ---- From the link ------------------------------------------------------------------------------------------------
+// A message to everyone: into the list, but not a second time (each is sent more than once). Called with the app's lock held
+static bool all_in(const char *from, const char *text, uint8_t flags)
+{
+	for (int i = 0; i < nmsg && i < 40; i++)
+		if ((msgs[i].flags & (MSG_IN | MSG_ALL)) == (MSG_IN | MSG_ALL) && msgs[i].ms && hw_ms() - msgs[i].ms < ALL_SAME_MS &&
+		    tl_call_equal(msgs[i].peer, from) && strcmp(msgs[i].text, text) == 0)
+			return false;
+	msg_t *m = msg_new();
+	snprintf(m->peer, sizeof(m->peer), "%s", from);
+	snprintf(m->text, sizeof(m->text), "%s", text);
+	m->flags = MSG_IN | MSG_ALL | flags;
+	return true;
+}
+
 // A line in the messages list from a station: a text that came over the link, or what became of a file (inbox.c)
 _Static_assert(INBOX_LINE == MSG_TEXT, "a line of the inbox is a line of the messages list");
 static void note_in(void *ctx, const char *src, const char *line)
 {
-	(void)ctx;
+	const char *dst = ctx;		// who it was to
 	app_lock();
+	if (dst && msg_to_all(dst)) {
+		(void)all_in(src, line, MSG_NOTE);
+		app_unlock();
+		return;
+	}
 	msg_t *m = msg_new();
 	snprintf(m->peer, sizeof(m->peer), "%s", src);
 	snprintf(m->text, sizeof(m->text), "%s", line);
@@ -276,10 +321,10 @@ static void note_in(void *ctx, const char *src, const char *line)
 // computer): the link has put it together and acknowledged its blocks. The text goes in the messages list; the file
 // is checked and kept on the card, or in the radio's own flash without one, and a line says where. The card is
 // written outside the app's lock
-static void link_message(const char *src, uint8_t ptype, const uint8_t *data, uint32_t len)
+static void link_message(const char *src, const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len)
 {
 	if (ptype == TL_PT_TEXT) {
-		inbox_text(src, data, len, note_in, NULL);
+		inbox_text(src, data, len, note_in, (void *)(uintptr_t)dst);
 #if !KD_TBEAM1W
 	} else if (voice_on_file(src, data, len, note_in, NULL)) {
 		// a voice memo, on the radio with a speaker: voice.c has kept it, and plays it if that is set. The tone is
@@ -303,13 +348,12 @@ static void link_message(const char *src, uint8_t ptype, const uint8_t *data, ui
 void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len,
 		     uint8_t level, int rssi)
 {
-	(void)dst;
 	(void)level;
 #if HAS_CABLE
 	cable_on_deliver(src, dst, ptype, data, len, level, rssi);	// a tablet on the cable has it too
 #endif
 	if (ptype == TL_PT_TEXT || ptype == TL_PT_FILE) {
-		link_message(src, ptype, data, len);
+		link_message(src, dst, ptype, data, len);
 		return;
 	}
 	app_lock();
@@ -373,6 +417,14 @@ void aprs_on_deliver(const char *src, const char *dst, uint8_t ptype, const uint
 			r.wind_dms = w.wind_mph == APRS_SPEED_NONE ? WEATHER_U16_NONE : (uint16_t)(w.wind_mph * 4470u / 1000u);
 			weather_aprs(&r, hw_ms());
 		}
+	}
+	if (p.type == APRS_T_MESSAGE && !p.ack && !p.rej && (msg_to_all(p.addressee) || strncmp(p.addressee, "BLN", 3) == 0)) {
+		char text[MSG_TEXT + 1];
+		const size_t n = p.text_len < MSG_TEXT ? p.text_len : MSG_TEXT;
+		memcpy(text, p.text, n);
+		text[n] = 0;
+		if (all_in(from, text, 0) && S.beep_msg)
+			hw_beep(1200, 120);
 	}
 	if (p.type == APRS_T_MESSAGE && me[0] && tl_call_equal(p.addressee, me)) {
 		if (p.ack || p.rej) {

@@ -117,7 +117,7 @@ static size_t c_version(uint8_t *o, size_t cap)
 	txt_t t = { (char *)o + 1, 0, cap - 1u };
 	o[0] = ST_OK;
 	txt(&t, "proto=1\nview=6\ngit=%s\nboard=%s\nradio=%s\n", board_build(), board_name(), board_radio());
-	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", (unsigned long)hw_ms(),
+	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", (unsigned long)hw_ms(),
 	    CABLE_REQ_MAX, CABLE_REPLY_MAX);
 	if (board_baud())
 		txt(&t, "baud_max=%lu\n", (unsigned long)board_baud());
@@ -496,7 +496,7 @@ static size_t pkt_msgs(uint8_t *o, size_t cap)
 		if (n + 13u + c + no + t > cap)
 			break;
 		o[n] = msg_state(m);
-		o[n + 1] = m->flags & MSG_READ ? 1 : 0;
+		o[n + 1] = (uint8_t)((m->flags & MSG_READ ? 1u : 0u) | (m->flags & MSG_ALL ? 2u : 0u));	// 2: to everyone
 		put32(o + n + 2, msg_id(m));
 		put32(o + n + 6, age);
 		n += 10;

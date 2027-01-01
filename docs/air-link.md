@@ -181,6 +181,12 @@ An APRS frame is an AX.25 UI frame without its FCS (the block's CRC and parity c
 T-Deck (the DM-32UV keeps its own), the source, no digipeaters, control 0x03, PID 0xF0, then the information field.
 Positions, messages and weather are the formats the DM-32UV already sends and parses.
 
+A message is to one station, by its callsign, with a number: that station's radio acknowledges it, and until it does the message
+goes again after 30, 60 and 120 s. **A message to everyone** is for `ALL` in the callsign's place, without a number, and nobody
+answers it, so it is sent three times, 20 and 40 s apart. A station shows the same words from the same sender once in ten minutes.
+Those for `QST` and `CQ` are read as well, as the APRS specification has it, and its bulletins (`BLN` and a digit or a letter).
+The DM-32UV's firmware shows only what is for its own callsign so far.
+
 ### 7.1 Text and files
 
 A computer behind a station's radio sends these as DATA bursts to one station (acknowledged), or text as UI bursts

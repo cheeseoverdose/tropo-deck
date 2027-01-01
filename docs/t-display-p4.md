@@ -485,6 +485,14 @@ network with no password asks first. The chip is 2.4 GHz only, so a network that
 **Messages > Tropo Chat** is a message board for every Tropo device on the same Wi-Fi, the Pi and the tablet among them: words
 and photos, with your name, and nothing of it on the air. It is there with the radio off too. [chat.md](chat.md) has all of it.
 
+### A message to everyone
+
+**Messages > Send to everyone** writes one message, by the radio inside, for every T-Deck, T-Beam and P4 in range on the same
+channel. It is sent three times, 20 and 40 seconds apart, for nobody's radio answers such a message: you don't see who got
+it. What is said that way is one conversation in the list, **Everyone**, and each message in it says who it is from. Asked who
+a new message is to, **Everyone** is the first choice. Photos, files and voice memos go to one station. A DM-32UV neither
+sends nor shows these yet.
+
 ## With a tablet, or a Pi
 
 Plug the P4 into a tablet with [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab), or into a Raspberry Pi with

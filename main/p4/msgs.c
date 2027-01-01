@@ -10,7 +10,7 @@
 
 // ---- The list -----------------------------------------------------------------------------------------------------
 #define PEERS 60
-static struct { char call[TL_CALL_LEN], text[MSG_TEXT + 1]; uint32_t time, ms; int unread; bool out; } peers[PEERS];
+static struct { char call[TL_CALL_LEN], text[MSG_TEXT + 1], from[TL_CALL_LEN]; uint32_t time, ms; int unread; bool out; } peers[PEERS];
 static int npeers;
 
 static void list_peers(void)
@@ -19,14 +19,16 @@ static void list_peers(void)
 	app_lock();
 	for (int i = 0; i < msg_count(); i++) {		// the newest first
 		const msg_t *m = msg_at(i);
+		const char *who = m->flags & MSG_ALL ? MSG_EVERYONE : m->peer;	// (those to everyone are a conversation of their own)
 		int k = 0;
-		while (k < npeers && !tl_call_equal(peers[k].call, m->peer))
+		while (k < npeers && !tl_call_equal(peers[k].call, who))
 			k++;
 		if (k == npeers) {
 			if (npeers >= PEERS)
 				continue;
 			npeers++;
-			snprintf(peers[k].call, sizeof(peers[k].call), "%s", m->peer);
+			snprintf(peers[k].call, sizeof(peers[k].call), "%s", who);
+			snprintf(peers[k].from, sizeof(peers[k].from), "%s", m->flags & MSG_ALL ? m->peer : "");
 			snprintf(peers[k].text, sizeof(peers[k].text), "%s", m->text);
 			peers[k].time = m->time;
 			peers[k].ms = m->ms;
@@ -50,7 +52,7 @@ static void fmt_msg_time(char *b, int n, uint32_t t)	// "14:05", or how many day
 		app_fmt_time(t, b, n);
 }
 
-enum { ML_ROW = 1, ML_NEW, ML_CHAT };
+enum { ML_ROW = 1, ML_NEW, ML_CHAT, ML_ALL };
 
 static void ml_draw(scr_t *s)
 {
@@ -63,6 +65,7 @@ static void ml_draw(scr_t *s)
 	ui_card();
 	ui_row(ML_CHAT, 0, &(row_t){ .icon = IC_WIFI, .label = "Tropo Chat", .sub = line, .value = unread ? count : NULL,
 				     .flags = (uint16_t)(unread ? R_BADGE | R_STRONG : R_NEXT) });
+	ui_row(ML_ALL, 0, &(row_t){ .icon = IC_SEND, .label = "Send to everyone", .sub = "Every Tropo radio in range", .flags = R_NEXT });
 	ui_card_end();
 	ui_space(14);
 	if (!npeers) {
@@ -75,15 +78,16 @@ static void ml_draw(scr_t *s)
 	}
 	ui_card();
 	for (int i = 0; i < npeers; i++) {
-		char t[24], sub[MSG_TEXT + 8];
+		char t[24], sub[MSG_TEXT + TL_CALL_LEN + 8];
+		const bool all = msg_to_all(peers[i].call);
 		if (peers[i].unread)
 			snprintf(t, sizeof(t), "%d new", peers[i].unread);
 		else
 			fmt_msg_time(t, sizeof(t), peers[i].time);
 		photo_id_t id;
-		snprintf(sub, sizeof(sub), "%s%s", peers[i].out ? "You: " : "", photo_of_line(peers[i].text, &id) ? "A photo" :
-			 peers[i].text);
-		ui_row(ML_ROW, i, &(row_t){ .icon = IC_MESSAGE, .label = peers[i].call, .sub = sub, .value = t,
+		snprintf(sub, sizeof(sub), "%s%s%s", peers[i].out ? "You: " : all ? peers[i].from : "", !peers[i].out && all ? ": " : "",
+			 photo_of_line(peers[i].text, &id) ? "A photo" : peers[i].text);
+		ui_row(ML_ROW, i, &(row_t){ .icon = IC_MESSAGE, .label = all ? "Everyone" : peers[i].call, .sub = sub, .value = t,
 					    .flags = (uint16_t)(peers[i].unread ? R_BADGE | R_STRONG : 0) });
 	}
 	ui_card_end();
@@ -96,6 +100,8 @@ static void ml_tap(scr_t *s, int id, int arg)
 		scr_thread_open(peers[arg].call);
 	else if (id == ML_CHAT)
 		scr_chat_open();
+	else if (id == ML_ALL)
+		scr_compose(MSG_EVERYONE);
 	else if (id == ML_NEW || id == UI_ACT0)
 		scr_choose_station("Who is it to?", NULL, scr_compose);
 }
@@ -121,6 +127,8 @@ static int newest_n;
 enum { TH_WRITE = 1, TH_VOICE, TH_QUICK, TH_BUBBLE, TH_PHOTO, TH_PIC };
 #define FOOT 96
 
+static bool to_all(void) { return msg_to_all(peer); }
+
 static void sent(const char *t, void *c)
 {
 	(void)c;
@@ -137,8 +145,8 @@ static void sent(const char *t, void *c)
 static void write_one(const char *begun)
 {
 	char title[32];
-	snprintf(title, sizeof(title), "To %s", peer);
-	ui_edit_text(title, NULL, begun, MSG_TEXT, ED_TEXT, "Send", sent, NULL);
+	snprintf(title, sizeof(title), "To %s", to_all() ? "everyone" : peer);
+	ui_edit_text(title, NULL, begun, MSG_TEXT, ED_TEXT, to_all() ? "To all" : "Send", sent, NULL);
 }
 static bool th_key(scr_t *s, const hw_key_t *k)	// typing begins an answer; the key with the microphone is for one that is said
 {
@@ -146,7 +154,7 @@ static bool th_key(scr_t *s, const hw_key_t *k)	// typing begins an answer; the 
 	const char *t = ui_types(k);
 	if (t)
 		write_one(t);
-	else if (k->key == KB_REC && k->down)
+	else if (k->key == KB_REC && k->down && !to_all())	// (a memo is a file, and a file goes to one station)
 		scr_voice_to(peer);
 	return t || k->key == KB_REC;
 }
@@ -172,6 +180,10 @@ static void put_photo(void *ctx, const uint16_t *px, int w, int h)
 // How a message of ours stands
 static void state_text(const msg_t *m, char *b, size_t n)
 {
+	if (m->flags & MSG_ALL) {		// three times on the air, and nobody answers
+		snprintf(b, n, "%s", !m->next_ms ? "sent to everyone" : p4_radio_on() ? "sending" : "waits for the radio");
+		return;
+	}
 	int job = msg_job(m), pct;
 	bool going, bad;
 	if (job && fmt_send(b, n, job, m->peer, &pct, &going, &bad)) {
@@ -232,7 +244,9 @@ static void bubble(const msg_t *m)
 	fmt_msg_time(t, sizeof(t), m->time);
 	if (!in)
 		state_text(m, how, sizeof(how));
-	snprintf(st, sizeof(st), "%s%s%s", t, in || !t[0] ? "" : "  " T_DOT "  ", how);
+	else if (m->flags & MSG_ALL)
+		snprintf(how, sizeof(how), "%s", m->peer);	// (who of them all it is from)
+	snprintf(st, sizeof(st), "%s%s%s", t, !how[0] || !t[0] ? "" : "  " T_DOT "  ", how);
 	int sw = d_textw(&f24, st), bw = (w > sw ? w : sw) + 40, h = th_ + f24.line + 26;
 	int x = in ? UI_SIDE : UI_SIDE + UI_W - bw, y = ui_y();
 	if (ui_visible(y, h)) {
@@ -260,13 +274,13 @@ static void th_draw(scr_t *s)
 		nundelivered = nshown = 0;
 	app_lock();
 	for (int i = msg_count() - 1; i >= 0; i--)
-		if (tl_call_equal(msg_at(i)->peer, peer))
+		if (msg_in_thread(msg_at(i), peer))
 			ours[n++] = (int16_t)i;
 	app_unlock();
 	for (int k = 0; k < n; k++) {	// a copy of each: the radio's task isn't kept waiting while they are drawn
 		msg_t m;
 		app_lock();
-		bool there = ours[k] < msg_count() && tl_call_equal(msg_at(ours[k])->peer, peer);
+		bool there = ours[k] < msg_count() && msg_in_thread(msg_at(ours[k]), peer);
 		if (there)
 			m = *msg_at(ours[k]);
 		app_unlock();
@@ -275,21 +289,23 @@ static void th_draw(scr_t *s)
 	}
 	if (!n) {
 		ui_space(30);
-		ui_para("Nothing said yet.");
+		ui_para(to_all() ? "Every Tropo radio in range gets what you write here, and shows who it is from. None of them answers it, so it is sent three times." :
+			"Nothing said yet.");
 	}
 }
 
 static void th_foot(scr_t *s, int y)
 {
 	(void)s;
-	int x = UI_SIDE, w = UI_W - 3 * 82;
+	const int others = to_all() ? 1 : 3;	// (a photo and a memo go to one station)
+	int x = UI_SIDE, w = UI_W - others * 82;
 	d_round(x, y + 14, w, 68, 34, ui_down(TH_WRITE, 0) ? th.press : th.card);
 	d_frame(x, y + 14, w, 68, 34, 2, th.line);
-	d_text(&f28, x + 28, y + 30, "Write", th.dim);
+	d_text(&f28, x + 28, y + 30, to_all() ? "Write to everyone" : "Write", th.dim);
 	ui_zone(TH_WRITE, 0, x, y, w, FOOT, 0);
 	static const uint8_t ic[3] = { IC_BOLT, IC_CAMERA, IC_MIC };
 	static const int ids[3] = { TH_QUICK, TH_PHOTO, TH_VOICE };
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < others; i++) {
 		int bx = x + w + 12 + i * 82;
 		d_disc((float)bx + 36, (float)y + 48, 34, ui_down(ids[i], 0) ? th.press : th.card);
 		d_icon(ic[i], 48, bx + 12, y + 24, th_night ? th.fg : th.acc);
@@ -333,14 +349,17 @@ static void th_tap(scr_t *s, int id, int arg)
 		if (arg < nshown)
 			scr_photo_open(&shown[arg]);
 		break;
-	case UI_ACT0: scr_station_open(peer); break;
+	case UI_ACT0:
+		if (!to_all())
+			scr_station_open(peer);
+		break;
 	case TH_QUICK: {
 		mitem_t it[QUICK + 1];
 		it[0] = (mitem_t){ IC_LOCATE, "Where I am", "The grid reference, from the GPS", 0 };
 		for (int i = 0; i < QUICK; i++)
 			it[i + 1] = (mitem_t){ IC_SEND, quick[i], NULL, 0 };
 		char b[40];
-		snprintf(b, sizeof(b), "Send to %s", peer);
+		snprintf(b, sizeof(b), "Send to %s", to_all() ? "everyone" : peer);
 		ui_menu(b, NULL, it, QUICK + 1, quick_done, NULL);
 		break;
 	}
@@ -363,7 +382,7 @@ static void th_tick(scr_t *s)
 	int n = 0;
 	app_lock();
 	for (int i = 0; i < msg_count(); i++)
-		if (tl_call_equal(msg_at(i)->peer, peer)) {
+		if (msg_in_thread(msg_at(i), peer)) {
 			if (!n)
 				ms = msg_at(i)->ms;
 			n++;
@@ -395,11 +414,11 @@ static void th_show(scr_t *s)
 void scr_thread_open(const char *p)
 {
 	char call[TL_CALL_LEN];
-	snprintf(call, sizeof(call), "%s", p);	// p may be this screen's own
+	snprintf(call, sizeof(call), "%s", msg_to_all(p) ? MSG_EVERYONE : p);	// p may be this screen's own
 	snprintf(peer, sizeof(peer), "%s", call);
 	msg_mark_read(peer);
-	thread = (scr_t){ .title = peer, .draw = th_draw, .tap = th_tap, .tick = th_tick, .show = th_show, .foot_h = FOOT,
-			  .foot = th_foot, .key = th_key, .act = { IC_INFO } };
+	thread = (scr_t){ .title = to_all() ? "To everyone" : peer, .draw = th_draw, .tap = th_tap, .tick = th_tick, .show = th_show, .foot_h = FOOT,
+			  .foot = th_foot, .key = th_key, .act = { to_all() ? 0 : IC_INFO } };
 	ui_push(&thread);
 	ui_mark(TH_WRITE, 0);
 	thread.scroll = 1e6f;
@@ -413,7 +432,8 @@ void scr_compose(const char *to)
 
 // ---- When one comes -----------------------------------------------------------------------------------------------
 static char from[TL_CALL_LEN];
-static void open_from(void) { scr_thread_open(from); }
+static bool from_all;			// it is to everyone
+static void open_from(void) { scr_thread_open(from_all ? MSG_EVERYONE : from); }
 
 void msgs_poll(void)
 {
@@ -429,6 +449,7 @@ void msgs_poll(void)
 		fresh = (m->flags & MSG_IN) && !(m->flags & MSG_READ);
 		if (fresh && ms != seen) {
 			snprintf(from, sizeof(from), "%s", m->peer);
+			from_all = m->flags & MSG_ALL;
 			snprintf(text, sizeof(text), "%s", m->text);
 		}
 	}
@@ -444,6 +465,9 @@ void msgs_poll(void)
 	bool photo = photo_of_line(text, &id);
 	if (photo)
 		photo_look();
-	if (!(ui_shown(&thread) && tl_call_equal(peer, from)))
-		ui_banner(photo ? IC_PHOTO : IC_MESSAGE, from, photo ? "A photo" : text, open_from);
+	if (!(ui_shown(&thread) && tl_call_equal(peer, from_all ? MSG_EVERYONE : from))) {
+		char who[TL_CALL_LEN + 16];
+		snprintf(who, sizeof(who), from_all ? "%s to everyone" : "%s", from);
+		ui_banner(photo ? IC_PHOTO : IC_MESSAGE, who, photo ? "A photo" : text, open_from);
+	}
 }
