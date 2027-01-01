@@ -96,7 +96,7 @@ T-Deck reads meanwhile.
 | | | |
 |---|---|---|
 | 01 | PING | what came, back |
-| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF`, `req_max`, `reply_max` |
+| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,PROGRAM`, `req_max`, `reply_max` |
 | 06 | GET_LOG | lines lost u32, more to come u8, text |
 | 09 | GET_VIEW | sections 0 (core), 13 (aprs) and 14 (aprs_set), as the DM-32UV's. `aprs.way=link`: this radio's APRS goes over its link, on the link's channel |
 | 0B | INFO_CHIP | 30 bytes; its own number is the 12 at 7: "TBSUPR" or "T-DECK" and the chip's MAC address |
@@ -105,6 +105,7 @@ T-Deck reads meanwhile.
 | 2B | PKT | packet radio: as the DM-32UV's, the frames carried over the link to every station on it (type 1, AX.25). It ends 30 s after it was last asked. In its list of messages (4) the byte after an entry's state is 1 read, 2 to everyone; and with `MSG_ALL` among the features a message (5) goes to everyone when it is for `ALL` |
 | 2F | LINK | below |
 | 70 | BOARD | below |
+| 71 | PROGRAM | new firmware for this radio: below |
 
 ## LINK: messages and files, whole
 
@@ -171,3 +172,29 @@ they are: `[["Its map", "None on its card"]]`.
 until the radio leaves the word out. A T-Deck asks so which radio is inside it (`deck`), for as long as nobody has said it, on
 its own screen or from here. Its frequency, their ranges and the calling levels go with the answer, and so does what it says of
 itself: `radio` is in its settings too, as VERSION has it, and they are read again after every PUT.
+
+## PROGRAM: new firmware for the radio
+
+On a radio with `PROGRAM` among its features, by Bluetooth or the cable alike (`main/renew.h`). Its flash has room for two programs (`partitions.csv`,
+`partitions-supreme.csv`): the one that runs, and beside it the one that comes, while the radio goes on with what it does.
+
+| Op | | Asked with |
+|---|---|---|
+| 0 | STATE | |
+| 1 | BEGIN | 8 bytes that tell this firmware from any other (the first of its SHA-256), its size u32, the CRC-32 of the table of the flash that it was built for u32, the board's name as VERSION has it |
+| 2 | DATA | where in it u32, the bytes |
+| 3 | END | |
+| 4 | DROP | |
+
+Each is answered with how it stands: how large one may be u32, the CRC-32 of the radio's own table u32, the size of what is coming u32 (0: nothing is), how much of it is here
+u32, its 8 bytes, and a byte that is 1 while the firmware that runs is on trial. What can't be is refused (status 7), and the reason follows as text for a person.
+
+- **The firmware** is the program alone: what the image of the whole flash has from 0x10000 on, up to the end of its SHA-256.
+- **DATA goes in order.** A piece from anywhere else is left, and the answer says where to go on. 976 bytes of it are two of Bluetooth's packets, with what is round them.
+- **After a break** (the radio went out of reach, the tablet was off), BEGIN with the same 8 bytes goes on from where it was. With others it begins at the beginning.
+- **END** has the chip look at all of it, by the sums that are in it. If it is whole, it is what starts next, a second and a half later. If not, nothing has changed.
+- **On trial** is what starts for the first time. It is good once a computer talks to it, or after ten minutes. If it crashes before that, or the radio is switched off, the
+  one before it starts again.
+- **The table of the flash** and what starts the program don't go this way: firmware with another table is refused, and goes on by the chip's own loader
+  (`docs/tbeam-supreme.md`, Flash it). Radios with a Tropo up to 1.89 have a table with room for one program, and need that once. Settings, pairing, tracks and messages are
+  in the same place in both.

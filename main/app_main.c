@@ -9,6 +9,7 @@
 #include "cw.h"
 #include "deck.h"
 #include "kestrel.h"
+#include "renew.h"
 #include "voice.h"
 #include "chatting.h"
 #include "net.h"
@@ -98,6 +99,7 @@ void app_main(void)
 	tnb_glue_init();
 	navigate_set_lock(app_lock, app_unlock);
 	app_navigate_init();
+	renew_init();
 	weather_set_lock(app_lock, app_unlock);
 	weather_init();
 	app_wx_sources();
@@ -148,6 +150,7 @@ void app_main(void)
 		cable_usb_poll();	// (what a tablet asks for comes from a task of its own, which this starts, and is done here: do_jobs)
 		tablet_poll();
 		app_off_poll();
+		renew_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

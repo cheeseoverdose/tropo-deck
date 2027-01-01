@@ -7,6 +7,7 @@
 #include "cable.h"
 #include "companion.h"
 #include "cw.h"
+#include "renew.h"
 #include "aprs/ax25.h"
 #include "aprs/aprs_fmt.h"
 #include "position/nmea.h"
@@ -25,7 +26,7 @@
 
 enum {	// commands: those a DM-32UV has too, by its numbers; and this radio's own
 	C_PING = 0x01, C_VERSION = 0x02, C_LOG = 0x06, C_VIEW = 0x09, C_CHIP = 0x0B, C_APRS = 0x11, C_NAV = 0x29, C_PKT = 0x2B,
-	C_LINK = 0x2F, C_BOARD = 0x70, C_ERROR = 0xFF
+	C_LINK = 0x2F, C_BOARD = 0x70, C_PROG = 0x71, C_ERROR = 0xFF
 };
 #define REPLY 0x80u
 enum { ST_OK, ST_UNKNOWN, ST_BAD_ARG, ST_BUSY, ST_UNAVAILABLE, ST_BAD_CRC, ST_TOO_LONG, ST_REFUSED };
@@ -126,8 +127,10 @@ static size_t c_version(uint8_t *o, size_t cap)
 	txt_t t = { (char *)o + 1, 0, cap - 1u };
 	o[0] = ST_OK;
 	txt(&t, "proto=1\nview=6\ngit=%s\nboard=%s\nradio=%s\n", board_build(), board_name(), board_radio());
-	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", (unsigned long)hw_ms(),
-	    CABLE_REQ_MAX, CABLE_REPLY_MAX);
+	renew_t p;
+	renew_view(&p);
+	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF%s\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", p.room ? ",PROGRAM" : "",
+	    (unsigned long)hw_ms(), CABLE_REQ_MAX, CABLE_REPLY_MAX);
 	return 1u + t.n;
 }
 
@@ -1126,6 +1129,53 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 	}
 }
 
+// ---- PROGRAM: new firmware for this radio (renew.h) --------------------------------------------------------------------------
+// Each is answered with how it stands. What can't be is refused, and after that status comes why, as text for a person
+static size_t c_prog(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
+{
+	enum { OP_STATE, OP_BEGIN, OP_DATA, OP_END, OP_DROP };
+	const char *no = NULL;
+	char board[24];
+	renew_t v;
+	if (n < 1 || (n != 1 && q[0] != OP_BEGIN && q[0] != OP_DATA))
+		return status(o, ST_BAD_ARG);
+	switch (q[0]) {
+	case OP_STATE: break;
+	case OP_BEGIN:		// which one it is, 8 bytes; its size u32; the CRC-32 of the table that it wants u32; the board's name
+		if (n < 18 || n - 17u >= sizeof(board))
+			return status(o, ST_BAD_ARG);
+		memcpy(board, q + 17, n - 17u);
+		board[n - 17u] = 0;
+		no = renew_begin(q + 1, get32(q + 9), get32(q + 13), board);
+		break;
+	case OP_DATA:		// where u32, and the bytes
+		if (n < 6)
+			return status(o, ST_BAD_ARG);
+		no = renew_data(get32(q + 1), q + 5, n - 5u);
+		break;
+	case OP_END: no = renew_end(); break;
+	case OP_DROP: renew_drop(); break;
+	default: return status(o, ST_BAD_ARG);
+	}
+	if (no) {
+		size_t k = strlen(no);
+		if (k > cap - 1u)
+			k = cap - 1u;
+		o[0] = ST_REFUSED;
+		memcpy(o + 1, no, k);
+		return 1u + k;
+	}
+	renew_view(&v);
+	o[0] = ST_OK;
+	put32(o + 1, v.room);
+	put32(o + 5, v.layout);
+	put32(o + 9, v.size);
+	put32(o + 13, v.got);
+	memcpy(o + 17, v.id, RENEW_ID);
+	o[17 + RENEW_ID] = v.trial;
+	return 18u + RENEW_ID;
+}
+
 // ---- Frames ---------------------------------------------------------------------------------------------------------
 enum { S_1, S_2, S_HEAD, S_BODY, S_CRC };
 typedef struct {
@@ -1188,6 +1238,7 @@ static size_t handle(uint8_t cmd, const uint8_t *q, uint16_t n, uint8_t *o, size
 	case C_PKT: return c_pkt(q, n, o, cap);
 	case C_LINK: return c_link(q, n, o, cap);
 	case C_BOARD: return c_board(q, n, o, cap);
+	case C_PROG: return c_prog(q, n, o, cap);
 	default: return status(o, ST_UNKNOWN);
 	}
 }

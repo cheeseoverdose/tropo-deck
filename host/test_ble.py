@@ -11,6 +11,7 @@
 #   pip install bumble==0.0.236
 #   python3 host/test_ble.py host/build/cable-ble-sim host/build/cable-ble-sim-tdeck
 import asyncio
+import hashlib
 import json
 import os
 import struct
@@ -33,7 +34,7 @@ from bumble.transport.common import AsyncPipeSink
 BASE = "-7CA6-4489-9EFD-34E225A795D0"
 SERVICE, TO, FROM = "383D0001" + BASE, "383D0002" + BASE, "383D0003" + BASE
 KES = "1263%04X-CC25-497D-9854-9B6C02C77054"
-PING, VERSION, BOARD, NAV = 1, 2, 0x70, 0x29
+PING, VERSION, BOARD, PROGRAM, NAV = 1, 2, 0x70, 0x71, 0x29
 checks = 0
 
 
@@ -179,13 +180,13 @@ class Radio:
         """The same one, switched off and on"""
         return Radio(self.sim, self.link, self.port + 100, self.files, self.address)
 
-    async def start(self, crashed=False):
+    async def start(self, crashed=False, build=None):
         self.t = await open_transport("tcp-server:127.0.0.1:%d" % self.port)
         self.chip = Chip("t-beam", host_source=self.t.source, host_sink=self.t.sink, link=self.link, public_address=self.address)
         self.chip.le_features &= ~hci.LeFeatureMask.LE_EXTENDED_ADVERTISING     # (asked the older way, as the radio does, a chip tells what it hears the older way)
         self.p = await asyncio.create_subprocess_exec(
             self.sim, "--port", os.path.join(self.files, "tty"), "--dir", os.path.join(self.files, "sd"), "--call", "ZL0TST-7", "--air", "0", "--hci", str(self.port),
-            "--chip", "0x7CDFA1121A2B", *(["--deck", "1"] if self.deck else []), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=dict(os.environ, NVS_FILES=self.files, **({"CRASHED": "1"} if crashed else {})))
+            "--chip", "0x7CDFA1121A2B", *(["--deck", "1"] if self.deck else []), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=dict(os.environ, NVS_FILES=self.files, **({"CRASHED": "1"} if crashed else {}), **({"SIM_BUILD": build} if build else {})))
         while not (await self.p.stdout.readline()).startswith(b"ready"):
             pass
 
@@ -200,6 +201,13 @@ class Radio:
             if line.startswith(what):
                 return dict(x.split("=", 1) for x in __import__("re").split(r" (?=\w+=)", line[len(what):].rstrip("\n")))
 
+    async def ends(self):
+        """Its last word, once it has ended by itself"""
+        last = ""
+        while line := (await self.p.stdout.readline()).decode():
+            last = line.strip()
+        return last
+
     async def until(self, s=5.0, word="view", **want):
         end = time.monotonic() + s
         while True:
@@ -211,7 +219,8 @@ class Radio:
             await asyncio.sleep(0.1)
 
     async def stop(self):
-        self.p.kill()
+        if self.p.returncode is None:
+            self.p.kill()
         await self.p.wait()
         self.chip.le_legacy_advertiser.stop()       # (it goes on by itself)
         self.link.remove_controller(self.chip)
@@ -469,6 +478,42 @@ async def main(sim):
     check(await tab.ask(PING, b"paired again") == b"paired again")
     await tb.until(there=1, paired=1)
     print("a tablet that forgot it pairs again")
+
+    # New firmware by Bluetooth (main/renew.h): the tablet goes away in the middle and goes on from there; the radio starts again with it, and the tablet finds it with no code
+    asked, prog = tab.asks.asked, bytearray(os.urandom(150000))
+    prog[0x30:0x50] = b"the next one".ljust(32, b"\0")
+    how = lambda b: dict(zip(("room", "layout", "size", "got"), struct.unpack_from("<4I", b)))                                   # noqa: E731
+    check("PROGRAM" in (await tab.ask(VERSION)).decode().split("features=")[1].split("\n")[0].split(","), "no room for new firmware")
+    s = how(await tab.ask(PROGRAM, b"\0"))
+    begin = b"\1" + hashlib.sha256(prog).digest()[:8] + struct.pack("<II", len(prog), s["layout"]) + (b"T-DECK" if tb.deck else b"T-BEAM-SUPREME")
+    s, t0, left = how(await tab.ask(PROGRAM, begin)), time.monotonic(), False
+    check((s["size"], s["got"]) == (len(prog), 0), s)
+    while s["got"] < len(prog):
+        s = how(await tab.ask(PROGRAM, b"\2" + struct.pack("<I", s["got"]) + prog[s["got"]:s["got"] + 976]))
+        if s["got"] > 70000 and not left:
+            left, at = True, s["got"]
+            await tab.c.disconnect()
+            await tb.until(there=0)
+            await tab.connect(tb.address)
+            await asyncio.wait_for(tab.c.encrypt(), 5)
+            await tab.listen()
+            s = how(await tab.ask(PROGRAM, begin))
+            check(s["got"] == at, "it doesn't go on from where it was", s, at)
+    took = time.monotonic() - t0
+    await tab.ask(PROGRAM, b"\3")
+    await tab.c.disconnect()            # (before it goes: over this air a tablet isn't told that it has)
+    check(await asyncio.wait_for(tb.ends(), 10) == "restarting as the next one, 150000 bytes", "it didn't restart")
+    with open(os.path.join(tmp, "sd", "program.bin"), "rb") as f:
+        check(f.read() == bytes(prog), "what came isn't what was sent")
+    await tb.stop()
+    tb = tb.again()
+    await tb.start(build="the next one")
+    await tb.until(up=1, paired=1)
+    await tab.connect(tb.address)
+    await asyncio.wait_for(tab.c.encrypt(), 5)
+    await tab.listen()
+    check("git=the next one\n" in (await tab.ask(VERSION)).decode() and tab.asks.asked == asked, "another firmware, or a code asked for")
+    print("new firmware by Bluetooth, 150 KB in %.1f s, and the same tablet on it again with no code" % took)
 
     if tb.deck:
         await tab.c.disconnect()

@@ -5,10 +5,10 @@
 #   idf.py -B build-supreme -D SDKCONFIG=build-supreme/sdkconfig \
 #          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.supreme" build
 CONFIG_KD_BOARD_SUPREME=y
-# An ESP32-S3FN8: 8 MB of flash, laid out as the T-Beam 1W's. Its 8 MB of PSRAM is on four wires, not eight (the pins the
-# other four would take are the microSD's)
+# An ESP32-S3FN8: 8 MB of flash. Its 8 MB of PSRAM is on four wires, not eight (the pins the other four would take are the
+# microSD's)
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-tbeam1w.csv"
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-supreme.csv"
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_80M=y
 # Bluetooth for a tablet that has no cable in (main/cable_ble.c) and nothing else: NimBLE as a peripheral, one connection

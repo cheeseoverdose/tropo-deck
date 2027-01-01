@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 // What the cable asks of the board (../main/cable.h), for the tests: settings that are a text, and what was asked kept
 #include "cable.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,6 +34,8 @@ char *board_settings_put(const char *json)
 }
 void board_host(bool on_battery) { sim_host = on_battery; }
 int sim_off;			// so many times it was to be switched off
+char sim_said[64];		// the last word on its screen
+void board_say(const char *s) { snprintf(sim_said, sizeof(sim_said), "%s", s); }
 const char *board_off(void)
 {
 	sim_off++;

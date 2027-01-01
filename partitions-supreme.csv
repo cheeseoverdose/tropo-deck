@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Tropo Deck Authors
+# The T-Beam Supreme, 8 MB: as the T-Beam 1W's, but with room for two programs, the one that runs and the one that comes from a tablet
+# by Bluetooth (main/renew.h), and between them the chip's note of which one starts. What a radio keeps is where it was when there was
+# room for one (factory, 3 MB), so it stays. Tropo Tab knows both tables (boards.py)
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+ota_0,    app,  ota_0,   0x10000,  0x17E000
+otadata,  data, ota,     0x18E000, 0x2000
+ota_1,    app,  ota_1,   0x190000, 0x180000
+nav,      data, 0x40,    0x310000, 0x200000
+store,    data, fat,     0x510000, 0x2F0000

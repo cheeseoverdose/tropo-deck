@@ -3,6 +3,7 @@
 // The USB cable to a tablet or a computer (main/cable.c, docs/cable.md): every request a tablet's programs make, the
 // answers read as they read them, with the real link and services under it; and wrong bytes by the hundred thousand
 #include "app.h"
+#include "renew.h"
 #include "cable.h"
 #include "companion.h"
 #include "cw.h"
@@ -14,8 +15,11 @@
 #include <string.h>
 
 extern uint32_t sim_ms;
-extern char sim_put[];
-extern int sim_host, sim_off;
+extern char sim_put[], sim_said[];
+extern int sim_host, sim_off, sim_erases, sim_restarts;
+extern uint32_t sim_room, sim_layout;
+extern uint8_t *sim_prog;
+extern bool sim_prog_fails, sim_prog_whole, sim_trial;
 extern const char *sim_settings, *sim_sd;
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
@@ -218,6 +222,7 @@ int main(void)
 	remove("/tmp/tdeck_msgs.bin");
 	settings_load();
 	tnb_glue_init();
+	renew_init();
 	navigate_init(hw_ms());
 	weather_init();
 	gps_start();
@@ -238,7 +243,7 @@ int main(void)
 	memcpy(v, ans, n);
 	v[n] = 0;
 	CHECK(has(v, "board", "T-BEAM-SUPREME") && has(v, "radio", "SX1262, 865 MHz") && has(v, "req_max", "1024"));
-	CHECK(strstr(v, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF\n") != NULL);
+	CHECK(strstr(v, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,PROGRAM\n") != NULL);
 	CHECK(ask(0x0B, NULL, 0, &n) == 0 && n == 29 && memcmp(ans + 6, "TBSUPR\1\2\3\4\5\6", 12) == 0);
 	CHECK(ask(0x2A, "\0", 1, &n) == 1 && ask(0x26, "\0", 1, &n) == 1);	// SSTV, satellites: not here
 
@@ -671,9 +676,92 @@ int main(void)
 	CHECK(!cable_there() && !cable_spoke(CABLE_USB) && sim_host == 0);
 	CHECK(ASK(0x2F, &n, 18) == 2);
 
+	// ---- new firmware by the cable or Bluetooth (main/renew.h)
+	{
+		enum { SIZE = 200003, PIECE = 976 };
+		static uint8_t prog[SIZE], q[5 + PIECE];
+		srand(5);
+		for (int i = 0; i < SIZE; i++)
+			prog[i] = (uint8_t)rand();
+		#define ROOM_IS(got_, size_) (n == 26 - 1 && u32(ans) == sim_room && u32(ans + 4) == sim_layout && u32(ans + 8) == (size_) && u32(ans + 12) == (got_))
+		#define WHY(t) (n == sizeof(t) - 1 && !memcmp(ans, t, n))
+		uint8_t b[17 + 30] = { 1, 1, 2, 3, 4, 5, 6, 7, 8 };
+		#define BEGIN(size_, lay, board) (w32(b + 9, size_), w32(b + 13, lay), memcpy(b + 17, board, sizeof(board)), ask(0x71, b, 16 + sizeof(board), &n))
+		by = CABLE_BLE;
+		CHECK(ASK(0x71, &n, 0) == 0 && ROOM_IS(0, 0) && ans[24] == 0);
+		// what it doesn't take: and says why
+		CHECK(BEGIN(SIZE, sim_layout, "T-DECK") == 7 && WHY("That is firmware for another radio"));
+		CHECK(BEGIN(SIZE, sim_layout + 1, "T-BEAM-SUPREME") == 7 && WHY("This firmware arranges the radio's memory in another way. Install it once by the cable"));
+		CHECK(BEGIN(sim_room + 1, sim_layout, "T-BEAM-SUPREME") == 7 && WHY("This firmware is too large for the radio") && BEGIN(1000, sim_layout, "T-BEAM-SUPREME") == 7);
+		CHECK(ASK(0x71, &n, 2, 0, 0, 0, 0, 1) == 7 && WHY("No firmware is on its way") && ASK(0x71, &n, 3) == 7 && WHY("Not all of the firmware has come"));
+		CHECK(ASK(0x71, &n, 1, 1) == 2 && ASK(0x71, &n, 9) == 2 && ask(0x71, "", 0, &n) == 2 && ASK(0x71, &n, 0, 1) == 2);
+		// it comes: a piece that got lost, one that comes twice, and a tablet that goes away in the middle and is back
+		CHECK(BEGIN(SIZE, sim_layout, "T-BEAM-SUPREME") == 0 && ROOM_IS(0, SIZE) && !memcmp(ans + 16, b + 1, 8));
+		uint32_t at = 0;
+		int lost = 0;
+		while (at < SIZE) {
+			const uint32_t k = SIZE - at < PIECE ? SIZE - at : PIECE;
+			q[0] = 2;
+			w32(q + 1, at);
+			memcpy(q + 5, prog + at, k);
+			CHECK(ask(0x71, q, 5 + k, &n) == 0 && ROOM_IS(at + k, SIZE));
+			if (at == 97 * PIECE) {		// (the answer to that one never came: it is sent again, and left)
+				CHECK(ask(0x71, q, 5 + k, &n) == 0 && ROOM_IS(at + k, SIZE));
+				w32(q + 1, at + 2 * k);
+				CHECK(ask(0x71, q, 5 + k, &n) == 0 && ROOM_IS(at + k, SIZE));
+				cable_unplugged(CABLE_BLE);
+				CHECK(BEGIN(SIZE, sim_layout, "T-BEAM-SUPREME") == 0 && ROOM_IS(at + k, SIZE));
+				lost++;
+			}
+			at += k;
+			renew_poll();
+		}
+		CHECK(lost == 1 && !memcmp(sim_prog, prog, SIZE) && sim_prog[SIZE] == 0xFF && sim_erases == 4);	// (four blocks of 64 KB)
+		CHECK(!strcmp(sim_said, "New firmware: 100 %") && !sim_restarts);
+		q[0] = 2;
+		w32(q + 1, SIZE);
+		CHECK(ask(0x71, q, 6, &n) == 0 && ROOM_IS(SIZE, SIZE));		// (more than there is to come)
+		// not whole: nothing has changed, and it may be sent once more. Another one in its place begins at the beginning
+		sim_prog_whole = false;
+		CHECK(ASK(0x71, &n, 3) == 7 && WHY("The firmware came damaged. Nothing was changed. Try again"));
+		CHECK(ASK(0x71, &n, 0) == 0 && ROOM_IS(0, 0));
+		sim_prog_whole = true;
+		b[1] = 77;
+		CHECK(BEGIN(5000, sim_layout, "T-BEAM-SUPREME") == 0 && ROOM_IS(0, 5000));
+		w32(q + 1, 0);
+		memcpy(q + 5, prog, PIECE);
+		sim_prog_fails = true;
+		CHECK(ask(0x71, q, 5 + PIECE, &n) == 7 && WHY("The radio's memory couldn't be written"));
+		sim_prog_fails = false;
+		for (at = 0; at < 5000; at += PIECE) {
+			w32(q + 1, at);
+			memcpy(q + 5, prog + 7 + at, PIECE);
+			CHECK(ask(0x71, q, 5 + (5000 - at < PIECE ? 5000 - at : PIECE), &n) == 0);
+		}
+		CHECK(!memcmp(sim_prog, prog + 7, 5000));
+		CHECK(ASK(0x71, &n, 4) == 0 && ROOM_IS(0, 0));		// dropped
+		b[1] = 78;
+		CHECK(BEGIN(5000, sim_layout, "T-BEAM-SUPREME") == 0);
+		for (at = 0; at < 5000; at += PIECE) {
+			w32(q + 1, at);
+			memcpy(q + 5, prog + 9 + at, PIECE);
+			CHECK(ask(0x71, q, 5 + (5000 - at < PIECE ? 5000 - at : PIECE), &n) == 0);
+		}
+		// the answer first, then the restart; asked again meanwhile it says the same
+		CHECK(ASK(0x71, &n, 3) == 0 && ROOM_IS(5000, 5000) && ASK(0x71, &n, 3) == 0);
+		CHECK(BEGIN(6000, sim_layout, "T-BEAM-SUPREME") == 7 && WHY("The radio is restarting") && ASK(0x71, &n, 4) == 0 && ROOM_IS(5000, 5000));
+		sim_ms += 1000;
+		renew_poll();
+		CHECK(!sim_restarts && !strcmp(sim_said, "New firmware: restarting"));
+		sim_ms += 600;
+		renew_poll();
+		CHECK(sim_restarts == 1 && !memcmp(sim_prog, prog + 9, 5000));
+		by = CABLE_USB;
+	}
+
 	// ---- anything at all: requests of every kind with anything in them, and bytes that are no requests
 	srand(11);
-	static const uint8_t cmds[] = { 1, 2, 6, 9, 0x0B, 0x11, 0x29, 0x2B, 0x2F, 0x70 };
+	static const uint8_t cmds[] = { 1, 2, 6, 9, 0x0B, 0x11, 0x29, 0x2B, 0x2F, 0x70, 0x71 };
 	for (int i = 0; i < 150000; i++) {
 		uint8_t q[1024];
 		size_t m = rand() % 4 ? (size_t)(rand() % 40) : (size_t)(rand() % 1025);

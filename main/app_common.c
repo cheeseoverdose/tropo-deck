@@ -222,14 +222,16 @@ void app_off_poll(void)
 	if (off_soon && hw_ms() - off_ms > 1000u)
 		app_off();
 }
-void app_off(void)
+static void leave(void (*how)(void))
 {
 	off_soon = false;
 	navigate_flush(hw_ms());
 	app_lock();			// (and nobody is in the middle of writing something)
-	hw_power_off();
+	how();
 	app_unlock();
 }
+void app_off(void) { leave(hw_power_off); }
+void app_restart(void) { leave(hw_restart); }
 
 void app_navigate_init(void)
 {

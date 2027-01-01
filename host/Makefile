@@ -80,7 +80,7 @@ CHATSRC = ../main/chat.c ../main/chatnet.c ../main/chatting.c ../main/letters.c 
 APPSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/scr_map.c \
 	../main/scr_main.c ../main/scr_extra.c ../main/scr_chat.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c \
-	../main/pics.c ../main/picture.c ../main/jpgdec.c ../main/jpgenc.c ../main/cable.c ../main/scr_tablet.c ../main/json.c deck_host.c ble_host.c $(CHATSRC)
+	../main/pics.c ../main/picture.c ../main/jpgdec.c ../main/jpgenc.c ../main/cable.c ../main/renew.c ../main/scr_tablet.c ../main/json.c deck_host.c ble_host.c $(CHATSRC)
 TNBSRC = $(wildcard $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
 SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include -I../components/tjpgd -I$(C2)/include
 
@@ -117,7 +117,7 @@ $(BIN)/test_chat: test_chat.c ../main/chat.c ../main/chat.h ../main/chatnet.c ..
 # The companion app's side of the radio, with the real link and the real services under it; voice memos likewise
 # (the T-Deck's, so they come with everything that is built for it)
 COMPSRC = ../main/app_common.c ../main/gps.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
-	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tnb_glue.c ../main/cable.c cable_host.c
+	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tnb_glue.c ../main/cable.c ../main/renew.c cable_host.c
 $(BIN)/test_companion $(BIN)/test_waits $(BIN)/test_wspr $(BIN)/test_kestrel $(BIN)/test_voice: $(BIN)/%: %.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $^ -lm -o $@
@@ -166,17 +166,17 @@ tbeam-shots: $(BIN)/tbeam-sim
 
 # The T-Beam Supreme's: the same screens on its own band, its talk with the u-blox, and the USB cable (../main/cable.c)
 SUPFLAGS = $(TBFLAGS) -DKD_SUPREME=1
-$(BIN)/supreme-sim: tb_sim_main.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/supreme-sim: tb_sim_main.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c ../main/renew.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SUPFLAGS) -Werror $^ -lm -o $@
-$(BIN)/test_cable: test_cable.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/test_cable: test_cable.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c ../main/renew.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SUPFLAGS) -Werror $^ -lm -o $@
 # A T-Beam Supreme that a tablet's or a Pi's own programs can plug into: its firmware's cable, link and settings on this
 # computer, a serial port for them to open, and a network for the air between two of them (cable_sim.c). It takes cJSON,
 # which is ESP-IDF's: IDF_PATH, or CJSON, says where that is
 CJSON ?= $(IDF_PATH)/components/json/cJSON
-$(BIN)/cable-sim: cable_sim.c radio_air.c hw_host.c tb_web_host.c ble_host.c ../main/cable.c ../main/tbeam/tb_json.c $(CJSON)/cJSON.c $(TBSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/cable-sim: cable_sim.c radio_air.c hw_host.c tb_web_host.c ble_host.c ../main/cable.c ../main/renew.c ../main/tbeam/tb_json.c $(CJSON)/cJSON.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SUPFLAGS) -I$(CJSON) -DSIM_CLOCK=1 $^ -lm -o $@
 # ... and a T-Deck, the same way: its screens run too
@@ -187,7 +187,7 @@ supreme-shots: $(BIN)/supreme-sim
 	cd $(BIN)/.. && ./build/supreme-sim
 	python3 ppm2png.py $(BIN)/supreme-shots
 # A radio that sits still goes nowhere (../main/still.c): a pretend GPS and motion sensor, the navigation's own odometer and track
-$(BIN)/test_still: test_still.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c $(TBSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/test_still: test_still.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c ../main/renew.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SUPFLAGS) -O2 -Werror $^ -lm -o $@
 $(BIN)/test_ublox: test_ublox.c ../main/tbeam/ublox.c ../main/tbeam/ublox.h

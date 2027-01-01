@@ -4,6 +4,7 @@
 // computer: there is one task, so what is to be done on the screens' is done at once
 #include "cable.h"
 #include "deck.h"
+#include <stdlib.h>
 
-const char *board_build(void) { return "test"; }
+const char *board_build(void) { const char *b = getenv("SIM_BUILD"); return b ? b : "test"; }
 void deck_on_ui(void (*fn)(void *arg), void *arg) { fn(arg); }

@@ -141,6 +141,7 @@ uint32_t app_time(void);		// seconds since 2000-01-01 UTC, 0 until the GPS has g
 void app_off_soon(void);			// switched off a second from now, from any task: what a tablet asked it by is answered first
 void app_off_poll(void);			// from the main loop
 void app_off(void);				// ... and at once, from there: what isn't in flash yet goes there first. It doesn't come back from this
+void app_restart(void);				// the same, but that it starts again
 void app_set_time(uint32_t t);
 bool app_time_ms(uint32_t *t, uint32_t *ms);	// ... and the milliseconds into that second; false until it is known
 // The time from a phone's clock (milliseconds of Unix time), for a radio whose GPS has no fix. True: taken

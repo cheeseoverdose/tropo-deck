@@ -113,6 +113,15 @@ bool hw_roll(hw_roll_t *r);
 int hw_battery_mv(void);
 int hw_battery_pct(void);		// -1 unknown
 void hw_power_off(void);
+// ---- Room in the flash for a second program beside the one that runs (hw_prog.c; renew.h) --------------------------------
+uint32_t hw_prog_room(void);			// how large it may be. 0: the flash was laid out for one alone
+bool hw_prog_erase(uint32_t at, uint32_t n);	// of that room: whole sectors of 4 KB
+bool hw_prog_write(uint32_t at, const void *p, uint32_t n);
+bool hw_prog_next(void);			// it is what starts next, on trial. False: it isn't whole, and nothing has changed
+bool hw_prog_trial(void);			// the one that runs is on trial: after a crash the one before it starts again
+void hw_prog_good(void);			// ... and isn't any more
+uint32_t hw_prog_layout(void);			// the CRC-32 of the flash's table of its parts
+void hw_restart(void);
 
 // Storage: the microSD card mounted at hw_sd_root(), and a FAT partition in flash at hw_flash_root()
 bool hw_sd_ok(void);

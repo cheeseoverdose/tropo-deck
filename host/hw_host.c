@@ -131,6 +131,36 @@ bool hw_touch(hw_touch_t *t)
 #endif
 int sim_gone;			// so many times it was switched off
 void hw_power_off(void) { sim_gone++; }
+// The flash's room for a second program (main/renew.h): as flash is, emptied in whole sectors, and written once
+uint32_t sim_room = 0x17E000, sim_layout = 0xC0FFEE01;
+uint8_t *sim_prog;
+bool sim_prog_fails, sim_prog_whole = true, sim_trial;
+int sim_erases, sim_restarts;
+#define ROOM ((sim_room + 4095u) & ~4095u)
+uint32_t hw_prog_room(void) { return sim_room; }
+bool hw_prog_erase(uint32_t at, uint32_t n)
+{
+	if (!sim_prog && (sim_prog = malloc(0x200000)))
+		memset(sim_prog, 0, 0x200000);
+	if (at % 4096 || n % 4096 || !n || at + n > ROOM || sim_prog_fails)
+		return false;
+	memset(sim_prog + at, 0xFF, n);
+	sim_erases++;
+	return true;
+}
+bool hw_prog_write(uint32_t at, const void *p, uint32_t n)
+{
+	if (!sim_prog || at + n > sim_room || sim_prog_fails)
+		return false;
+	for (uint32_t i = 0; i < n; i++)
+		sim_prog[at + i] &= ((const uint8_t *)p)[i];
+	return true;
+}
+bool hw_prog_next(void) { return sim_prog_whole; }
+bool hw_prog_trial(void) { return sim_trial; }
+void hw_prog_good(void) { sim_trial = false; }
+uint32_t hw_prog_layout(void) { const char *l = getenv("SIM_LAYOUT"); return l ? (uint32_t)strtoul(l, NULL, 16) : sim_layout; }	// (a real image's, for a tablet that sends one)
+void hw_restart(void) { sim_restarts++; }
 bool hw_sd_ok(void) { return !sim_sd_out; }
 #if !KD_TBEAM1W
 const char *sim_sd_why = "none in it";

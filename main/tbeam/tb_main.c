@@ -15,6 +15,7 @@
 #if HAS_CABLE
 #include "cable.h"
 #include "cable_ble.h"
+#include "renew.h"
 #endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -67,6 +68,7 @@ void app_main(void)
 #endif
 	cw_start();
 #if HAS_CABLE
+	renew_init();
 	cable_usb_start();
 	cable_ble_start();
 #endif
@@ -81,6 +83,9 @@ void app_main(void)
 		tb_ui_run_once();
 		tb_screens_poll();
 		app_off_poll();
+#if HAS_CABLE
+		renew_poll();
+#endif
 #if HAS_WSPR
 		wspr_poll();
 #endif

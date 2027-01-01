@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Kerchunk Deck Authors
-# 16 MB: the app, the navigation engine's 2 MB (waypoints, courses, tracks), the rest a FAT area for messages
+# Copyright (c) 2026 The Tropo Deck Authors
+# The T-Deck, 16 MB: room for two programs, the one that runs and the one that comes from a tablet (main/renew.h), and between them
+# the chip's note of which one starts; the navigation engine's 2 MB (waypoints, courses, tracks); the rest a FAT area for messages.
+# What a radio keeps is where it was when there was room for one (factory, 4 MB), so it stays. Tropo Tab knows both tables (boards.py)
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000
 phy_init, data, phy,     0xf000,   0x1000
-factory,  app,  factory, 0x10000,  0x400000
+ota_0,    app,  ota_0,   0x10000,  0x1FE000
+otadata,  data, ota,     0x20E000, 0x2000
+ota_1,    app,  ota_1,   0x210000, 0x200000
 nav,      data, 0x40,    0x410000, 0x200000
 store,    data, fat,     0x610000, 0x9F0000

@@ -16,6 +16,7 @@
 // --speed: its clock, and with it the air, runs this many times as fast. It prints a line for each thing worth knowing
 #define _GNU_SOURCE
 #include "app.h"
+#include "renew.h"
 #include "cable.h"
 #include "cw.h"
 #include "radio_air.h"
@@ -46,12 +47,13 @@
 extern uint32_t sim_ms;
 extern const char *sim_sd;
 extern uint64_t sim_chip;
-extern int sim_gone;
+extern int sim_gone, sim_restarts;
+extern uint8_t *sim_prog;
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
 #if KD_TBEAM1W
 extern bool sim_spare;
-const char *board_build(void) { return "sim"; }
+const char *board_build(void) { const char *b = getenv("SIM_BUILD"); return b ? b : "sim"; }
 #else
 static bool sim_spare;		// (nothing stops its charger)
 void sim_key(int k);
@@ -251,6 +253,7 @@ int main(int argc, char **argv)
 		S.calling = (uint8_t)calling;
 	tnb_glue_init();
 	navigate_init(hw_ms());
+	renew_init();
 	weather_init();
 	app_wx_sources();
 	gps_start();
@@ -329,6 +332,20 @@ int main(int argc, char **argv)
 		app_off_poll();
 		if (sim_gone) {		// switched off by what is on its cable or its Bluetooth: its port goes, as a radio's does
 			printf("switched off\n");
+			break;
+		}
+		renew_poll();
+		if (sim_restarts) {	// new firmware came by its cable or its Bluetooth: kept as program.bin in its folder. Whoever started this starts it again, called so
+			char name[300];
+			renew_t v;
+			renew_view(&v);
+			snprintf(name, sizeof(name), "%s/program.bin", dir);
+			FILE *f = fopen(name, "wb");
+			if (f) {
+				fwrite(sim_prog, 1, v.size, f);
+				fclose(f);
+			}
+			printf("restarting as %.31s, %u bytes\n", (const char *)sim_prog + 0x30, (unsigned)v.size);
 			break;
 		}
 		if (sim_spare != spare)

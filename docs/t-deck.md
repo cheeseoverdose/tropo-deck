@@ -71,9 +71,13 @@ comes for it** turns that off. It is in the T-Deck's own Messages all the same.
 **Without the cable, by Bluetooth.** The two are paired once. On the T-Deck, Settings > Tablet or Pi > **Pair a tablet** turns Bluetooth on and
 shows six digits, for two minutes at a time. On the tablet, More > **Radio by Bluetooth** > Search, and type them there. (With the T-Deck on
 the tablet's cable that page pairs the two with one press, and nobody types anything.) From then on the tablet connects by itself when the
-T-Deck is near, up to about ten metres. All of it works as on the cable; the cable is needed to charge from the tablet and to put new
-firmware on. Up to four tablets are remembered, and one at a time is connected.
+T-Deck is near, up to about ten metres. All of it works as on the cable; the cable is needed to charge from the tablet. Up to four
+tablets are remembered, and one at a time is connected.
 
+- **New firmware comes by Bluetooth too**, from the tablet's More > **LilyGO firmware**, once the T-Deck has a Tropo newer than 1.89 on it: that
+  has room for a second copy. The T-Deck goes on working while it comes, a minute or two, and then starts again with it; the tablet is back on
+  it by itself. The firmware before stays until the new one has come whole and has run. If the new one doesn't start, it goes back to the one
+  before; if it starts and the tablet can't find it any more, switch it off and on within ten minutes and it does, too.
 - It is off until you turn it on, and it is remembered. **Bluetooth** on that page turns it off again, and **Forget the tablets** has each pair
   again.
 - A Kestrel that the T-Deck reads by Bluetooth (`docs/bluetooth.md`) goes on beside it. A Kestrel takes one connection at a time, though: let

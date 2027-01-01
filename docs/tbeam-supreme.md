@@ -88,7 +88,7 @@ itself without the tablet, and hands over what came meanwhile (up to 40 messages
 **Without the cable, by Bluetooth.** The two are paired once, on the tablet's page More > **Radio by Bluetooth**: with the
 T-Beam on the cable by one press, else with the six digits that Menu > **Bluetooth** shows, for two minutes at a time. From
 then on the tablet finds it whenever it is near, on, and has no cable in, and does all that it does over the cable but charge
-it and put new firmware on it. Up to four tablets are remembered, and one at a time is connected. Menu > Bluetooth, BOOT
+it. Up to four tablets are remembered, and one at a time is connected. Menu > Bluetooth, BOOT
 held, turns Bluetooth off, or has it forget them. (If the T-Beam ever crashes twice in a row with it on, it leaves it off by itself, and that page says
 so.) How it works is in `docs/cable.md`.
 
@@ -96,6 +96,12 @@ so.) How it works is in `docs/cable.md`.
 
 **From the tablet:** put the aerial on, plug the T-Beam into it by USB-C, and go to More > **LilyGO firmware**. It fetches the
 newest image and writes it. With Tropo on the T-Beam already its settings, tracks and messages stay; other firmware is wiped.
+
+**From the tablet by Bluetooth,** on the same page, once the T-Beam has a Tropo newer than 1.89 on it: that has room for a second
+copy. The T-Beam goes on working while it comes, a minute or two, and says on its screen how far it is. Then it starts again, and
+the tablet is back on it by itself. The firmware before stays on it until the new one has come whole and has run. If the new one
+doesn't start, it goes back to the one before; if it starts and the tablet can't find it any more, switch it off and on within ten
+minutes and it does, too.
 
 **From a computer**, in Chrome or Edge:
 

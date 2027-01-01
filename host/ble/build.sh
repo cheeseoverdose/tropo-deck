@@ -31,7 +31,7 @@ host=$(ls "$ni"/nimble/host/src/*.c | grep -v 'ble_dtm.c\|ble_hs_iso.c')
 ours="-Wall -Wextra -Werror -Wno-unused-parameter"
 T=../main/tbeam N=../components/tnb C2=../components/codec2
 app="-I../main -I../main/ui -I$N -I$N/shim -I../components/tlink/include -I../components/tjpgd -I$C2/include -DSIM_CLOCK=1 -DSIM_BLE=1"
-services=$(ls ../main/{app_common,gps,still,aprs_svc,inbox,companion,wspr,wspr_svc,cw,tnb_glue,chat,chatnet,chatting,letters,net,cable}.c $N/{navigate,aprs,position,weather}/*.c \
+services=$(ls ../main/{app_common,gps,still,aprs_svc,inbox,companion,wspr,wspr_svc,cw,tnb_glue,chat,chatnet,chatting,letters,net,cable,renew}.c $N/{navigate,aprs,position,weather}/*.c \
 	../components/tlink/src/*.c)
 for b in $which; do
 	export out=build/ble-$b

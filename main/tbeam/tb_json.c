@@ -3,6 +3,7 @@
 // The T-Beam's settings as the Wi-Fi page sees them (tb_web.c): every setting as JSON, and the changes the page sends
 // through the same checks the buttons use (tb_set_*). Plain C on cJSON, so it runs on a computer too.
 #include "tb_json.h"
+#include "tb_ui.h"
 #include "tb_settings.h"
 #include "app.h"
 #include "cable.h"
@@ -356,6 +357,7 @@ void board_host(bool on_battery)
 	host_battery = on_battery;
 	spare();
 }
+void board_say(const char *s) { tb_toast("%s", s); }
 const char *board_off(void)
 {
 	app_off_soon();
