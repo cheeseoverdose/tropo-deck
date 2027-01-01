@@ -7,7 +7,8 @@ North and South Islands (Stewart Island included) from the microSD card. Zooming
 twice more. With the aerial pack on the card too, `a` on the map (or Settings > Map shows) switches between the topo
 map and LINZ's aerial photos; where a photo is missing the topo map shows instead. A third pack, the sea floor, has
 depth contours, spot depths and names for one stretch of coast (below): `a` goes round the packs that are on the card,
-topo, aerial photos, sea floor. The T-Deck remembers which.
+topo, aerial photos, sea floor. The T-Deck remembers which. Round New Zealand, and further out than those go, it has the
+whole world, if that is on the card: [below](#the-whole-world).
 
 **With the sea floor picked there is no topo on the map**, at any zoom, on its own tiles or anywhere round them: the
 land is a bare map, the coast, rivers, roads, tracks, buildings and names, with no contour lines, bush or shading. It is
@@ -20,6 +21,18 @@ On the T-Display P4 the button with the layers on it, at the top right of the ma
 with the waves on it, there when the sea floor is on the card, goes to the sea floor and back to the map before. With
 none of it in view, it takes the map to the nearest. The radio remembers which map it was. It has a fourth, **the sea
 floor in 3D**, in its GPS and maps app: how that gets onto the card is below, and `docs/t-display-p4.md` has the rest.
+
+## The whole world
+
+Every country, with its land in the colours satellites see it in, its coast, its lakes and its borders, from the whole globe down to where a
+dot is a kilometre, and New Zealand to where it is 120 m. No names and no roads.
+
+1. Download [tropo-world-map.zip](https://github.com/cheeseoverdose/tropo-deck/releases/latest/download/tropo-world-map.zip) (38 MB).
+2. Unzip it, and copy the folder `world` into the folder `maps` on the card, beside `topo` and `aerial`. With none of those on it, make the
+   folder `maps`: the world works by itself as well.
+
+The map then zooms out until all of it is in sight, and goes round it. On the T-Display P4, **Settings > The world** says whether it has found it.
+The same folder is for the T-Deck's card and for the P4's. Where it comes from, and how to make it: `tools/world` on this repository's main branch.
 
 ## Build the map pack (once, and again when LINZ updates the maps)
 

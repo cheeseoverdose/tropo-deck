@@ -23,13 +23,13 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-#define ZMIN 5.0f
+#define ZMIN 5.0f		// (without the world on the card: with it, until that is as wide as the map)
 #define ZMAX 18.0f
 #define ZSTART 15.0f		// one map pixel to one of the screen's: close to the paper map's 1:50,000 at this pitch
 #define SLOP 14
 #define TAP_R 44		// a tap this near a mark is on it
 
-static const uint16_t PALE_SEA = RGB(206, 228, 242), PALE_LAND = RGB(238, 236, 226), AERIAL_SEA = RGB(36, 60, 84);
+static const uint16_t PALE_SEA = TILES_PALE_SEA, PALE_LAND = RGB(238, 236, 226), AERIAL_SEA = TILES_AERIAL_SEA;
 
 static const uint16_t C_TRACK = RGB(200, 30, 140), C_WPT = RGB(20, 40, 160), C_STA = RGB(214, 104, 0),
 	C_ME = RGB(224, 26, 26), C_PHOTO = RGB(112, 48, 160);
@@ -111,8 +111,12 @@ static void from_screen(float x, float y, int32_t *lat, int32_t *lon)
 
 static float m_per_px(void) { return (float)(156543.03 * cos(clat / 1e7 * M_PI / 180.0) / pow(2.0, zoom)); }
 
+static float zleast(void) { return tiles_has(TILES_WORLD) ? log2f((float)area.w / 256.0f) : ZMIN; }
+
 static void clamp_view(void)
 {
+	if (tiles_has(TILES_WORLD))	// round the world as often as one likes
+		cx -= floor(cx);
 	if (cx < 0)
 		cx = 0;
 	if (cx > 1)
@@ -335,6 +339,35 @@ static int square(const sheet_t *dst, int layer, int z, uint32_t tx, uint32_t ty
 
 #define SEA_DETAIL_Z 17	// a metre a pixel (tools/mappack/sea.py)
 
+// The same from the world, which has something everywhere on land: from its closest zoom there, magnified up to three times over. Closer in it has
+// nothing to say
+#define WORLD_UP 3
+static int from_world(const sheet_t *dst, int world, int z, uint32_t tx, uint32_t ty, int x0, int y0, int x1, int y1, uint32_t far, bool fine)
+{
+	int zw = z < TILES_WORLD_HOME ? z : TILES_WORLD_HOME;
+	const int s = TILES_WORLD_HOME - zw;
+	const uint32_t hx = tx >> (z - zw), hy = ty >> (z - zw);
+	if (zw > TILES_WORLD_ALL && (((hx + 1) << s) <= TILES_HOME_X0 || hx << s > TILES_HOME_X1 || ((hy + 1) << s) <= TILES_HOME_Y0 || hy << s > TILES_HOME_Y1))
+		zw = TILES_WORLD_ALL;
+	if (zw == TILES_WORLD_ALL && (ty >> (z - zw) < TILES_WORLD_Y0 || ty >> (z - zw) > TILES_WORLD_Y1))
+		zw--;
+	return z - zw > WORLD_UP ? TC_EMPTY : square(dst, world, z, tx, ty, x0, y0, x1, y1, far, fine, true, z - zw);
+}
+
+// The night colors will take it for paper, and turn it: turned before, it comes out as it was. But for its sea, which is paper's
+static void turned(const sheet_t *dst, int x0, int y0, int x1, int y1, uint16_t sea)
+{
+	lay(&x0, &y0, &x1, &y1);
+	x0 = x0 < 0 ? 0 : x0;
+	y0 = y0 < 0 ? 0 : y0;
+	x1 = x1 > dst->along ? dst->along : x1;
+	y1 = y1 > dst->down ? dst->down : y1;
+	for (int y = y0; y < y1; y++)
+		for (int x = x0; x < x1; x++)
+			if (dst->px[y * dst->row + x] != sea)
+				dst->px[y * dst->row + x] = (uint16_t)~dst->px[y * dst->row + x];
+}
+
 static void draw_tiles(const sheet_t *dst, bool fine)
 {
 	tc_frame();
@@ -343,12 +376,13 @@ static void draw_tiles(const sheet_t *dst, bool fine)
 	// or every tile on its way was a pale square first
 	const uint16_t *other = layer == TILES_SEA ? tiles_dark_names() : NULL;
 	const uint16_t sea = other ? other[DARK_SEA] : PALE_SEA, land = other ? other[DARK_PAPER] : PALE_LAND;
-	if (!tiles_has(layer)) {
+	bool aerial = layer == TILES_AERIAL && tiles_has(layer), mine = tiles_has(layer);
+	const int world = !tiles_has(TILES_WORLD) ? -1 : aerial ? TILES_WORLD_DEEP : TILES_WORLD;
+	if (!mine && world < 0) {
 		fill(dst, 0, 0, area.w, area.h, land);
 		return;
 	}
-	// The topo map is under the photos, and the bare one under the sea floor: where those have no tile, it shows
-	bool aerial = layer == TILES_AERIAL;
+	// The topo map is under the photos, and the bare one under the sea floor: where those have no tile, it shows. And under all of them the world
 	int under = aerial ? TILES_TOPO : TILES_BARE, zlo = tiles_layer_zmin(layer), zhi = tiles_layer_zmax(layer);
 	bool two = layer != TILES_TOPO && tiles_has(under);
 	if (two && tiles_layer_zmin(under) < zlo)
@@ -356,6 +390,11 @@ static void draw_tiles(const sheet_t *dst, bool fine)
 	if (two && tiles_layer_zmax(under) > zhi)
 		zhi = tiles_layer_zmax(under);
 	int z = (int)floorf(zoom + 0.5f);	// the nearest whole zoom: tiles from 0.71 to 1.41 times their size
+	if (world >= 0 && (!mine || z < zlo)) {	// further out than the packs go, or there are none: the world by itself
+		mine = two = false;
+		zlo = 0;
+		zhi = TILES_WORLD_HOME + WORLD_UP;	// (closer in than that what is there stays, however coarse)
+	}
 	if (z > zhi)
 		z = zhi;
 	if (z < zlo)
@@ -371,16 +410,17 @@ static void draw_tiles(const sheet_t *dst, bool fine)
 		int y0 = (int)lround((ty - wy) * size), y1 = (int)lround((ty + 1 - wy) * size);
 		for (int64_t tx = tx0; (tx - wx) * size < area.w; tx++) {
 			int x0 = (int)lround((tx - wx) * size), x1 = (int)lround((tx + 1 - wx) * size);
-			if (tx < 0 || ty < 0 || tx >= (int64_t)n || ty >= (int64_t)n) {
+			if (ty < 0 || ty >= (int64_t)n || (world < 0 && (tx < 0 || tx >= (int64_t)n))) {
 				fill(dst, x0, y0, x1, y1, sea);
 				continue;
 			}
 			int dx = (x0 + x1) / 2 - area.w / 2, dy = (y0 + y1) / 2 - area.h / 2;
-			uint32_t far = (uint32_t)(dx * dx + dy * dy), x = (uint32_t)tx, y = (uint32_t)ty;
-			int st = square(dst, layer, z, x, y, x0, y0, x1, y1, far, fine, true, 0);
+			const int64_t n_ = (int64_t)n;
+			uint32_t far = (uint32_t)(dx * dx + dy * dy), x = (uint32_t)(((tx % n_) + n_) % n_), y = (uint32_t)ty;	// (round the world)
+			int st = mine ? square(dst, layer, z, x, y, x0, y0, x1, y1, far, fine, true, 0) : TC_EMPTY;
 			// The sea floor has tiles from SEA_DETAIL_Z in only where a survey is that fine: elsewhere the zoom
 			// before it, magnified
-			for (int back = 1; st == TC_EMPTY && layer == TILES_SEA && back <= z - SEA_DETAIL_Z + 1; back++)
+			for (int back = 1; st == TC_EMPTY && mine && layer == TILES_SEA && back <= z - SEA_DETAIL_Z + 1; back++)
 				st = square(dst, layer, z, x, y, x0, y0, x1, y1, far, fine, true, back);
 			if (st == TC_READY)
 				continue;
@@ -394,6 +434,14 @@ static void draw_tiles(const sheet_t *dst, bool fine)
 				if (st == TC_READY)
 					continue;
 				st = ask ? st : TC_LOADING;
+			}
+			if (st == TC_EMPTY && world >= 0) {
+				st = from_world(dst, world, z, x, y, x0, y0, x1, y1, far, fine);
+				if (st == TC_READY && th_night && !aerial)
+					turned(dst, x0, y0, x1, y1, sea);
+				if (st == TC_READY)
+					continue;
+				st = TC_EMPTY;		// (the sea, until it is known)
 			}
 			fill(dst, x0, y0, x1, y1, st == TC_LOADING ? (aerial ? RGB(92, 104, 92) : land) : aerial ? AERIAL_SEA : sea);
 		}
@@ -924,7 +972,8 @@ static void draw_scale(int x, int y)
 {
 	const bool dark = on_dark();
 	const uint16_t c = dark ? RGB(255, 255, 255) : 0, plate = dark ? 0 : RGB(255, 255, 255);
-	static const uint32_t steps[] = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000 };
+	static const uint32_t steps[] = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000,
+					  500000, 1000000, 2000000, 5000000 };
 	float mpp = m_per_px();
 	uint32_t m = steps[0];
 	for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++)
@@ -947,6 +996,10 @@ static void draw_credit(int x, int y)
 	const bool dark = on_dark();
 	const uint16_t c = dark ? RGB(215, 215, 215) : RGB(40, 40, 40), plate = dark ? 0 : RGB(255, 255, 255);
 	int layer = layer_now();
+	if (tiles_has(TILES_WORLD) && (!tiles_has(layer) || zoom < (float)tiles_layer_zmin(layer) - 0.5f)) {
+		d_plate(&f24, x, y - 10, "Natural Earth, LINZ, NASA", c, plate);
+		return;
+	}
 	if (!tiles_has(layer))
 		return;
 	if (layer == TILES_AERIAL)
@@ -1189,7 +1242,7 @@ static bool moving(void)
 
 static void set_zoom(float z)
 {
-	zoom = z < ZMIN ? ZMIN : z > ZMAX ? ZMAX : z;
+	zoom = z < zleast() ? zleast() : z > ZMAX ? ZMAX : z;
 }
 
 static void world_at(float x, float y, double *wx, double *wy)
@@ -1212,7 +1265,7 @@ static void zoom_by(float dz, float x, float y)
 	if (!zooming)
 		zoom_to = zoom;
 	zoom_to = floorf((zoom_to + dz) * 2.0f + 0.5f) / 2.0f;
-	zoom_to = zoom_to < ZMIN ? ZMIN : zoom_to > ZMAX ? ZMAX : zoom_to;
+	zoom_to = zoom_to < zleast() ? zleast() : zoom_to > ZMAX ? ZMAX : zoom_to;
 	if (follow) {			// about you, wherever the finger was
 		x = (float)MID_X;
 		y = (float)MID_Y;
@@ -1777,7 +1830,7 @@ static void map_draw(scr_t *s)
 	ui_icon_button(M_ME, r, bottom - 82, 82, IC_LOCATE, follow && fix);
 	ui_icon_button(M_OUT, r, bottom - 82 * 2 - 14, 82, IC_MINUS, false);
 	ui_icon_button(M_IN, r, bottom - 82 * 3 - 28, 82, IC_PLUS, false);
-	if (!tiles_any())
+	if (!map_ready())
 		d_plate(&f24, note_x, note_y + (guided ? 128 : 34), hw_sd_ok() ? "No map pack on the card" : "No microSD card: no map",
 			th.fg, th.card);
 	else if (!fix && !guided)
@@ -2576,10 +2629,11 @@ const char *map_layer_name(void)
 	return l == TILES_SEA && tiles_dark() ? "Sea floor, dark" : names[l];
 }
 
-bool map_ready(void) { return tiles_any(); }
+bool map_ready(void) { return tiles_any() || tiles_has(TILES_WORLD); }
 const char *map_info(void) { return tiles_layer_info(TILES_TOPO); }
 const char *map_aerial_info(void) { return tiles_layer_info(TILES_AERIAL); }
 const char *map_sea_info(void) { return tiles_layer_info(TILES_SEA); }
+const char *map_world_info(void) { return tiles_layer_info(TILES_WORLD); }
 #ifndef ESP_PLATFORM
 int map_middle(int32_t *lat, int32_t *lon)	// for the tests: where the middle of the flat map is, and how close it is (hundredths of a zoom)
 {

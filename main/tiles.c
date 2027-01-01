@@ -72,10 +72,13 @@ typedef struct {
 	char info[96];
 } layer_t;
 
-static layer_t L[TILES_LAYERS] = {
+#define PACK_WORLD TILES_LAYERS	// after those that are picked from
+#define PACKS (TILES_LAYERS + 1)
+static layer_t L[PACKS] = {
 	[TILES_TOPO] = { .dir = "topo", .none = "No map pack on the card" },
 	[TILES_AERIAL] = { .dir = "aerial", .none = "None on the card" },
 	[TILES_SEA] = { .dir = "sea", .none = "None on the card" },
+	[PACK_WORLD] = { .dir = "world", .none = "None on the card" },
 };
 static int cur = TILES_TOPO;
 static ctile_t cache[CACHE];
@@ -87,8 +90,8 @@ bool tiles_ready(void) { return L[cur].ready; }
 uint8_t tiles_zmin(void) { return L[cur].zmin; }
 uint8_t tiles_zmax(void) { return L[cur].zmax; }
 const char *tiles_info(void) { return L[cur].info; }
-static int pack_of(int layer) { return layer == TILES_BARE ? TILES_TOPO : layer; }
-bool tiles_has(int layer) { return layer >= 0 && layer <= TILES_BARE && L[pack_of(layer)].ready; }
+static int pack_of(int layer) { return layer == TILES_BARE ? TILES_TOPO : layer >= TILES_WORLD ? PACK_WORLD : layer; }
+bool tiles_has(int layer) { return layer >= 0 && layer <= TILES_WORLD_DEEP && L[pack_of(layer)].ready; }
 bool tiles_any(void)
 {
 	for (int i = 0; i < TILES_LAYERS; i++)
@@ -133,7 +136,7 @@ bool tiles_set_dark(bool on)
 	if (on && !tiles_dark_has())
 		return false;
 	for (int i = 0; i < CACHE && on != dark_on; i++)
-		if (cache[i].layer == TILES_SEA || cache[i].layer == TILES_BARE)
+		if (cache[i].layer == TILES_SEA || cache[i].layer == TILES_BARE || cache[i].layer == TILES_WORLD)
 			cache[i].valid = false;
 	dark_on = on;
 	return true;
@@ -280,7 +283,7 @@ static void open_layer(layer_t *l, const char *sd_root)
 
 bool tiles_open(const char *sd_root)
 {
-	for (int i = 0; i < TILES_LAYERS; i++)
+	for (int i = 0; i < PACKS; i++)
 		open_layer(&L[i], sd_root);
 	names_open(sd_root);
 	dark_open(L[TILES_SEA].root);
@@ -496,6 +499,17 @@ static void bare(const uint8_t *t, const uint16_t *pal, bool sea, uint16_t *px)
 		}
 }
 
+// The world's sea is one colour in its pack (16, 48, 74), lighter or darker beside a coast as a JPEG makes it: here it gets that of
+// the map it lies under. Nothing else there is as dark and bluer than it is green
+static void sea_to(uint16_t *px, uint16_t sea)
+{
+	for (int i = 0; i < 256 * 256; i++) {
+		const unsigned r = px[i] >> 11, g = px[i] >> 5 & 63u, b = px[i] & 31u;
+		if (r <= 6 && g <= 19 && 2 * b >= g)
+			px[i] = sea;
+	}
+}
+
 static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *px, bool *empty)
 {
 	*empty = false;
@@ -531,8 +545,13 @@ static bool decode(uint8_t layer, uint8_t z, uint32_t x, uint32_t y, uint16_t *p
 		}
 		return false;
 	}
-	if (fmt == FMT_JPEG)
-		return jpeg_to(idx, len, px);
+	if (fmt == FMT_JPEG) {
+		if (!jpeg_to(idx, len, px))
+			return false;
+		if (layer >= TILES_WORLD)
+			sea_to(px, layer == TILES_WORLD_DEEP ? TILES_AERIAL_SEA : tiles_dark() ? dk_names[DARK_SEA] : TILES_PALE_SEA);
+		return true;
+	}
 	unsigned ncol = idx[0] ? idx[0] : 256;
 	size_t hdr = 1 + 2 * ncol;
 	if (len <= hdr)

@@ -37,6 +37,7 @@
 #include "p4/sea3d.h"
 #include "p4/squares.h"
 #include "p4_pack.h"
+#include "world_jpeg.h"
 #include "names.h"
 #include "tiles.h"
 #include "chat.h"
@@ -2119,6 +2120,117 @@ static void coast(int which)		// a card with these packs on it, and no others
 		printf("couldn't clear /tmp/p4-coast\n");
 	pack_coast("/tmp/p4-coast", -39.2, 175.57, -38.85, 175.9, which);
 	tc_open("/tmp/p4-coast");
+}
+
+// ---- The world under the map (maps/world on the card) -----------------------------------------------------------------
+int map_middle(int32_t *lat, int32_t *lon);	// (map.c: where the middle of it is, and how close it is in hundredths of a zoom)
+static void world_block(const char *dir, int z, int x0, int y0, int x1, int y1)	// those of a zoom, all the same picture: sea to the left, land to the right
+{
+	char p[200];
+	snprintf(p, sizeof(p), "mkdir -p /tmp/p4-world/maps/%s/%d", dir, z);
+	CHECK(system(p) == 0);
+	static uint8_t head[32 + 4096 * 8];
+	memset(head, 0, sizeof(head));
+	memcpy(head, "TDPK\1\0", 6);
+	head[6] = (uint8_t)z;
+	head[7] = 1;
+	for (int y = y0; y <= y1; y++)
+		for (int x = x0; x <= x1; x++) {
+			const uint32_t v[2] = { sizeof(head), sizeof(world_jpeg) };
+			memcpy(head + 32 + ((y & 63) * 64 + (x & 63)) * 8, v, 8);
+		}
+	snprintf(p, sizeof(p), "/tmp/p4-world/maps/%s/%d/%d_%d.tdp", dir, z, x0 / 64, y0 / 64);
+	FILE *f = fopen(p, "wb");
+	fwrite(head, 1, sizeof(head), f);
+	fwrite(world_jpeg, 1, sizeof(world_jpeg), f);
+	fclose(f);
+}
+static void world_at_(double lat, double lon, int zoom100)
+{
+	scr_map_spot((int32_t)(lat * 1e7), (int32_t)(lon * 1e7), "There");
+	run(200);
+	int32_t a, o;
+	for (int i = 0; i < 40 && map_middle(&a, &o) > zoom100 + 20; i++) {
+		press(3, -1);
+		run(300);
+	}
+	for (int i = 0; i < 40 && map_middle(&a, &o) < zoom100 - 20; i++) {
+		press(2, -1);
+		run(300);
+	}
+	run(900);
+	whole();
+}
+static uint16_t world_dot(int dx, int dy)	// so far from the middle of the map, as it is held
+{
+	const int mid = (UI_STATUS + LCD_H - UI_TABS) / 2;
+	return sim_glass()[(mid + dy) * LCD_W + LCD_W / 2 + dx];
+}
+static bool world_land(uint16_t c) { return abs((c >> 11 << 3) - 70) < 24 && abs((c >> 5 & 63) * 4 - 100) < 24 && abs((c & 31) * 8 - 50) < 28; }
+static void test_world(void)
+{
+	int32_t a, o;
+	home();
+	press(10001, TAB_MAP);
+	if (getenv("WORLD_CARD")) {		// a real one, to be looked at
+		static const struct { const char *name; double lat, lon; int z; } at[] = { { "w1", 0, 160, 100 }, { "w3", -25, 150, 300 }, { "w5", 47, 8, 500 }, { "w6", -41, 174, 600 },
+			{ "w8", -43.5, 171, 800 }, { "w10", -41.2, 174, 1000 }, { "w12", -45.5, 167.5, 1200 }, { "wfiji", -17, 179.9, 600 } };
+		tc_open(getenv("WORLD_CARD"));
+		CHECK(tiles_has(TILES_WORLD));
+		for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+			world_at_(at[i].lat, at[i].lon, at[i].z);
+			shot(at[i].name);
+		}
+		th_night = true;
+		world_at_(-41, 174, 600);
+		shot("w6_night");
+		th_night = false;
+	}
+	if (system("rm -rf /tmp/p4-world && mkdir -p /tmp/p4-world/maps"))
+		printf("couldn't clear /tmp/p4-world\n");
+	// Without it the map goes out to where a card could have some, and no further; with it until the world is as wide as the map
+	tc_open("/tmp/p4-world");
+	CHECK(!map_ready() && !tiles_has(TILES_WORLD));
+	world_at_(-39, 175, 100);
+	CHECK(map_middle(&a, &o) == 500);
+	for (int z = 0; z <= 7; z++)
+		world_block("world", z, 0, z == 7 ? 64 : 0, z < 6 ? (1 << z) - 1 : 63, z < 6 ? (1 << z) - 1 : z == 7 ? 90 : 63);
+	world_block("world", 7, 64, 64, 127, 90);
+	world_block("world", 8, 245, 153, 255, 166);
+	tc_open("/tmp/p4-world");
+	CHECK(map_ready() && !tiles_any() && tiles_has(TILES_WORLD) && tiles_has(TILES_WORLD_DEEP) && !tiles_has(TILES_WORLD_DEEP + 1));
+	if (!getenv("SIDE")) {
+		world_at_(0, 0, 90);
+		CHECK(abs(map_middle(&a, &o) - (int)(100 * log2(540 / 256.0))) <= 1);
+		// either side of Greenwich: land, and sea
+		CHECK(world_land(world_dot(-60, 100)) && world_dot(60, 100) == TILES_PALE_SEA);
+		world_at_(0, 179.9, 300);		// and on past 180 degrees
+		CHECK(world_land(world_dot(-60, 100)) && world_dot(60, 100) == TILES_PALE_SEA);
+		drag_at(400, 700, 100, 700, 300);
+		run(1500);
+		map_middle(&a, &o);
+		CHECK(o < 0);				// (round the other side)
+		// New Zealand has a zoom more here; elsewhere the last one is magnified, three times over and no more
+		world_at_(-10, 2.2, 1000);
+		CHECK(world_land(world_dot(0, 100)));
+		world_at_(-10, 2.2, 1100);
+		CHECK(world_dot(0, 100) == TILES_PALE_SEA);
+		world_at_(-10, 0.5, 900);
+		CHECK(world_dot(0, 100) == TILES_PALE_SEA);
+		world_at_(-70, 20, 700);		// (the ice is there to zoom 6)
+		const double w = (20 + 180) / 360.0 * 64;
+		CHECK(w - floor(w) < 0.47 ? world_dot(0, 100) == TILES_PALE_SEA : w - floor(w) < 0.53 || world_land(world_dot(0, 100)));
+		// Round the photos it has their sea
+		world_block("aerial", 8, 252, 156, 252, 156);
+		tc_open("/tmp/p4-world");
+		CHECK(tiles_any() && !strcmp(map_layer_name(), "Aerial photos"));
+		world_at_(0, 0, 300);
+		CHECK(world_land(world_dot(-60, 100)) && world_dot(60, 100) == TILES_AERIAL_SEA);
+	}
+	shot("25_map_world");
+	tc_open(hw_sd_root());
+	press(4, -1);
+	home();
 }
 
 // ---- Shaken -------------------------------------------------------------------------------------------------------
@@ -10676,7 +10788,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_apps, test_tides, test_tablet, test_wifi, test_everyone, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_deep, test_keys, test_rest, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_world, test_apps, test_tides, test_tablet, test_wifi, test_everyone, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_deep, test_keys, test_rest, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (getenv("ONLY") && atoi(getenv("ONLY")) != (int)i)	// (while something is being made)

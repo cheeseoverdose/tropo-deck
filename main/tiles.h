@@ -7,10 +7,23 @@
 
 // The packs on the card: the topo maps, the aerial photos and the sea floor (tiles.c). TILES_BARE is the topo maps'
 // pack once more, as the bare map that the sea floor lies in: no contour lines, no bush, no shading. It goes wherever
-// a layer is asked for but tiles_use()
-enum { TILES_TOPO, TILES_AERIAL, TILES_SEA, TILES_LAYERS, TILES_BARE = TILES_LAYERS };
+// a layer is asked for but tiles_use(). TILES_WORLD is the whole world from far off, which lies under all of them, its sea in the color
+// that the sea has round the topo maps or the sea floor; TILES_WORLD_DEEP the same with the sea of the photos
+enum { TILES_TOPO, TILES_AERIAL, TILES_SEA, TILES_LAYERS, TILES_BARE = TILES_LAYERS, TILES_WORLD, TILES_WORLD_DEEP };
+#define TILES_PALE_SEA 0xCF3Eu		// RGB565: round the topo maps ..
+#define TILES_AERIAL_SEA 0x21EAu	// .. and round the photos
+// The world's pack (tools/world/world_pack.py on the main branch): all of it down to one zoom, that one without the ice at either end
+// (these rows); New Zealand further, in this box at that zoom
+#define TILES_WORLD_ALL 7
+#define TILES_WORLD_Y0 22
+#define TILES_WORLD_Y1 90
+#define TILES_WORLD_HOME 10
+#define TILES_HOME_X0 982
+#define TILES_HOME_X1 1022
+#define TILES_HOME_Y0 614
+#define TILES_HOME_Y1 667
 
-bool tiles_open(const char *sd_root);	// every pack; true if any is there
+bool tiles_open(const char *sd_root);	// every pack; true if any but the world is there
 bool tiles_any(void);
 bool tiles_has(int layer);
 bool tiles_use(int layer);		// the pack the map draws from (false, and no change, if it isn't there)

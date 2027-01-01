@@ -60,7 +60,13 @@ $(BIN)/test_inbox: test_inbox.c ../main/inbox.c ../main/inbox.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main test_inbox.c ../main/inbox.c -o $@
 
-test: all
+# In parts, because the T-Display P4's screens take the longest of it, most of all under `san`: the CI gives each part a computer of its own
+# (PART=screens make san). Not two at once on one computer: they have the same folders in /tmp
+PART ?= rest screens turned shaken apps keys
+test: $(if $(filter rest,$(PART)),all,$(BIN)/p4-sim)
+	$(foreach p,$(PART),$(MAKE) test-$(p) &&) true
+
+test-rest:
 	$(BIN)/test_rs
 	$(BIN)/test_link
 	$(BIN)/test_smodem
@@ -102,23 +108,28 @@ test: all
 	$(BIN)/test_deep
 	rm -rf $(BIN)/chat && mkdir -p $(BIN)/chat && $(BIN)/test_chat $(BIN)/chat
 	if [ -n "$(CHATPY)" ]; then python3 test_chat.py $(BIN)/test_chat $(CHATPY); fi
-	$(BIN)/p4-sim
-	$(BIN)/p4-sim --again
-	SIDE=left $(BIN)/p4-sim
-	SIDE=right $(BIN)/p4-sim
-	$(BIN)/p4-sim --shake 1 3000
-	$(BIN)/p4-sim --shake 2 3000
-	$(BIN)/p4-sim --shake-apps 1 3000
-	$(BIN)/p4-sim --shake-apps 2 3000
-	$(BIN)/p4-sim --shake-apps 3 3000
-	$(BIN)/p4-sim --shake-keys 1 3000
-	$(BIN)/p4-sim --shake-keys 2 3000
-	$(BIN)/p4-sim --stars 1 $(NIGHTS)
 	@if [ -n "$(CARD)" ]; then $(BIN)/test_card $(BIN)/cards; \
 	else echo "card: not run (it takes cmake, and ESP-IDF's FatFs: IDF_PATH or FATFS says where that is)"; fi
 	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json \
 	  $(BIN)/photo-state.json; \
 	else echo "page: not run (no node here)"; fi
+test-screens:
+	$(BIN)/p4-sim
+	$(BIN)/p4-sim --again
+	$(BIN)/p4-sim --stars 1 $(NIGHTS)
+test-turned:
+	SIDE=left $(BIN)/p4-sim
+	SIDE=right $(BIN)/p4-sim
+test-shaken:
+	$(BIN)/p4-sim --shake 1 3000
+	$(BIN)/p4-sim --shake 2 3000
+test-apps:
+	$(BIN)/p4-sim --shake-apps 1 3000
+	$(BIN)/p4-sim --shake-apps 2 3000
+	$(BIN)/p4-sim --shake-apps 3 3000
+test-keys:
+	$(BIN)/p4-sim --shake-keys 1 3000
+	$(BIN)/p4-sim --shake-keys 2 3000
 
 # Codec2 (../components/codec2), built once as the firmware builds it: the same sources and the same switches.
 # Somebody else's code: a compiler's remarks on it are shown and don't stop the build
@@ -383,9 +394,9 @@ $(BIN)/test_ublox: test_ublox.c ../main/tbeam/ublox.c ../main/tbeam/ublox.h
 # free, leaks) and undefined behavior, in a folder of its own. Anything they find stops the run
 san:
 	$(MAKE) BIN=build-san NIGHTS=2 CC="$(CC) -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
-		test build-san/tbeam-sim
-	./build-san/tbeam-sim > /dev/null
+		test $(if $(filter rest,$(PART)),build-san/tbeam-sim)
+	$(if $(filter rest,$(PART)),./build-san/tbeam-sim > /dev/null)
 
 clean:
 	rm -rf $(BIN) build-san
-.PHONY: all test san clean shots tbeam-shots supreme-shots p4-shots sdtest
+.PHONY: all test test-rest test-screens test-turned test-shaken test-apps test-keys san clean shots tbeam-shots supreme-shots p4-shots sdtest

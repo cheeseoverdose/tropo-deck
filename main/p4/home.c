@@ -96,8 +96,9 @@ void fmt_away(char *b, int n, const nav_view_t *v, int32_t lat, int32_t lon)
 	if (!v->fix)
 		return;
 	char d[16], br[16];
-	fmt_dist(d, sizeof(d), nav_distance_m(v->pos.lat, v->pos.lon, lat, lon));
-	fmt_bearing(br, sizeof(br), nav_bearing(v->pos.lat, v->pos.lon, lat, lon));
+	uint16_t deg;
+	fmt_dist(d, sizeof(d), app_way(v->pos.lat, v->pos.lon, lat, lon, &deg));
+	fmt_bearing(br, sizeof(br), deg);
 	snprintf(b, (size_t)n, "%s %s", d, br);
 }
 

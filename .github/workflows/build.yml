@@ -62,8 +62,28 @@ jobs:
         run: |
           make -C host build/tbeam-sim build/supreme-sim build/cable-sim-p4
           cd host && ./build/tbeam-sim > /dev/null && ./build/supreme-sim > /dev/null
-      - name: All of that again under the checks for misused memory and undefined behavior
-        run: make -C host -j"$(nproc)" san
+
+  # All of the tests again under the checks for misused memory and undefined behavior, which takes three times as long: a computer for each part
+  san:
+    name: Host tests under memory checks (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rest, screens, turned, shaken, apps, keys]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: For the card test and the browser's, as above
+        if: matrix.part == 'rest'
+        run: |
+          git clone --depth 1 --branch v5.5.7 --filter=blob:none --sparse https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/esp-idf"
+          git -C "$RUNNER_TEMP/esp-idf" sparse-checkout set components/fatfs components/mbedtls
+          git -C "$RUNNER_TEMP/esp-idf" submodule update --init --depth 1 components/mbedtls/mbedtls
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends exfatprogs exfat-fuse dosfstools mtools gdisk e2fsprogs
+          echo "FATFS=$RUNNER_TEMP/esp-idf/components/fatfs" >> "$GITHUB_ENV"
+          echo "MBED=$RUNNER_TEMP/esp-idf/components/mbedtls/mbedtls" >> "$GITHUB_ENV"
+      - run: make -C host -j"$(nproc)" PART=${{ matrix.part }} san
 
   browser:
     name: The web browser's engine
@@ -102,7 +122,6 @@ jobs:
 
   firmware:
     name: Firmware (${{ matrix.name }})
-    needs: [host, browser]
     runs-on: ubuntu-24.04
     # The ESP-IDF release the firmware is built and tested with (README.md, Build it)
     container: espressif/idf:v5.5.7
@@ -178,7 +197,7 @@ jobs:
 
   release:
     name: The T-Display P4's release
-    needs: [host, browser, mapbuilder, firmware]
+    needs: [host, san, browser, mapbuilder, firmware]
     if: github.event_name == 'push' && github.ref == 'refs/heads/t-display-p4'
     runs-on: ubuntu-24.04
     permissions:

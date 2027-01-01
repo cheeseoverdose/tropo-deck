@@ -112,6 +112,7 @@ opens from Home. A swipe in from the left edge goes back, like the arrow at the 
 | Hold a finger on a spot | its grid reference, and: mark it, go there |
 | Tap a waypoint or a station | what it is, how far, go there, message it. The small dots are where the stations were heard in the last day |
 | The round button | back to where you are, and follow |
+| Zoomed right out | the whole world, with every country's borders, if it is on the card: `docs/maps.md`, **The whole world** |
 | Tap a photo | see it, send it, go there |
 | The layers button | the topo map, the aerial photos or the sea floor, in its light colors or its dark ones; and stations, waypoints, the track and photos on or off. In the GPS and maps app, the sea floor in 3D too: see **The sea floor in 3D**, below |
 | The waves button | the sea floor, on a map with no contour lines (`docs/maps.md`), and back again. It is there when the sea floor is on the card; with none of it in view, the map goes to it. It comes in the colors it had last |

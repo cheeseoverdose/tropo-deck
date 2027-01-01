@@ -497,6 +497,7 @@ static void set_draw(scr_t *s)
 	ui_row(0, 0, &(row_t){ .icon = IC_MOUNTAIN, .label = "Topo maps", .sub = map_info(), .flags = R_STILL });
 	ui_row(0, 0, &(row_t){ .icon = IC_SATELLITE, .label = "Aerial photos", .sub = map_aerial_info(), .flags = R_STILL });
 	ui_row(0, 0, &(row_t){ .icon = IC_WAVES, .label = "Sea floor", .sub = map_sea_info(), .flags = R_STILL });
+	ui_row(0, 0, &(row_t){ .icon = IC_WORLD, .label = "The world", .sub = map_world_info(), .flags = R_STILL });
 	ui_card_end();
 
 	ui_head("The rest");

@@ -14,7 +14,9 @@
 #else
 #define DEG "\xB0"
 #endif
+#include "navigate/nav_geo.h"
 #include "navigate/nav_nz.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -330,6 +332,23 @@ void fmt_dist(char *b, int n, uint32_t m)
 		snprintf(b, (size_t)n, "%lu.%lu km", (unsigned long)(m / 1000), (unsigned long)(m % 1000 / 100));
 	else
 		snprintf(b, (size_t)n, "%lu km", (unsigned long)(m / 1000));
+}
+
+// How far it is as the crow flies, in meters, and which way one sets off. Nearby the navigation's own way of reckoning, which has the ground
+// flat; further off than a few degrees over the globe
+uint32_t app_way(int32_t lat0, int32_t lon0, int32_t lat, int32_t lon, uint16_t *deg)
+{
+	int64_t dx = (int64_t)lon - lon0;
+	dx += dx > 1800000000 ? -3600000000LL : dx < -1800000000 ? 3600000000LL : 0;
+	if (llabs((int64_t)lat - lat0) < 30000000 && llabs(dx) < 30000000 && llabs((int64_t)lon - lon0) < 30000000) {
+		*deg = nav_bearing(lat0, lon0, lat, lon);
+		return nav_distance_m(lat0, lon0, lat, lon);
+	}
+	const float r = (float)(M_PI / 180.0 / 1e7), a = (float)lat0 * r, b = (float)lat * r, d = (float)dx * r;
+	const float u = sinf((b - a) / 2), w = sinf(d / 2), h = u * u + cosf(a) * cosf(b) * w * w;
+	const float t = atan2f(sinf(d) * cosf(b), cosf(a) * sinf(b) - sinf(a) * cosf(b) * cosf(d)) * (float)(180.0 / M_PI);
+	*deg = (uint16_t)lroundf(t < 0 ? t + 360.0f : t) % 360u;
+	return (uint32_t)(2.0f * 6371000.0f * asinf(sqrtf(h < 1 ? h : 1)));
 }
 
 void fmt_bearing(char *b, int n, uint16_t deg)

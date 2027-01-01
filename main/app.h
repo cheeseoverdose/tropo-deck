@@ -290,6 +290,7 @@ bool map_ready(void);			// a tile pack is on the card (topo, aerial, sea floor o
 const char *map_info(void);		// the topo pack's info line
 const char *map_aerial_info(void);	// the aerial pack's
 const char *map_sea_info(void);		// the sea-floor pack's
+const char *map_world_info(void);	// and the world's
 bool map_toggle_layer(void);		// topo -> aerial photos -> sea floor -> topo, those on the card (a toast says which)
 const char *map_layer_name(void);
 
@@ -319,6 +320,7 @@ void scr_extra_poll(void);		// from the main loop
 
 // Formatting
 void fmt_dist(char *b, int n, uint32_t m);	// "850 m", "12.4 km"
+uint32_t app_way(int32_t lat0, int32_t lon0, int32_t lat, int32_t lon, uint16_t *deg);	// how far it is in meters, and which way one sets off: anywhere
 void fmt_bearing(char *b, int n, uint16_t deg);	// "291°" or "291°M"
 void fmt_latlon(char *b, int n, int32_t lat, int32_t lon);
 
