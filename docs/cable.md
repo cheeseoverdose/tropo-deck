@@ -123,7 +123,7 @@ radio does it itself, so a message is handed over whole and fetched whole:
 | 21 | NEXT | the last one that is safe on the computer u32 (0: none) | how many wait u8, then the oldest: number u32, type u8, level u8, RSSI i16, its age u32 (s), length u32, from (10 bytes), to (10 bytes) |
 | 22 | TAKE | number u32, offset u32 | bytes from there |
 | 23 | COMING | | how many u8; 19 bytes each: type u8, bytes there u32, of u32, from (10 bytes) |
-| 24 | PEERS | | how many u8, the biggest file for a station not heard yet u32; 22 bytes each: callsign (10 bytes), its fastest level u8, the level in use u8, RSSI i16, heard so long ago u32 (s), the biggest file for it now u32 |
+| 24 | PEERS | | how many u8, the biggest file for a station not heard yet u32; 22 bytes each: callsign (10 bytes), its fastest level u8, the one that most of a big file would go at u8, RSSI i16, heard so long ago u32 (s), the biggest file for it now u32 |
 | 25 | SEEN | | (what came over the link has been read on the computer: read on the radio too) |
 
 - **Codes** are the companion app's (`main/companion.h`): 0 it will go; 9 the radio has enough to do, ask again in half

@@ -473,7 +473,7 @@ size_t companion_json(char *buf, size_t max)
 	// that would be sent the same way share one reckoning
 	jb_raw(&j, ",\"stations\":[");
 	{
-		struct { uint8_t level, top; bool asked; uint32_t most; } memo[6];
+		struct { uint8_t level, to; bool asked; uint32_t most; } memo[6];
 		int nmemo = 0;
 		bool used[TL_MAX_PEERS] = { false };
 		bool first = true;
@@ -492,11 +492,11 @@ size_t companion_json(char *buf, size_t max)
 			const tl_peer_t *p = &LINK.peers[pick];
 			if (tl_call_equal(p->call, me) || tl_call_equal(p->call, TL_CALL_ALL))
 				continue;
-			uint8_t lv = tl_link_level_for(&LINK, p->call);
+			const uint8_t lv = tl_link_level_for(&LINK, p->call), to = tl_link_leads_to(&LINK, p->call);
 			uint32_t most = 0;
 			int m;
 			for (m = 0; m < nmemo; m++)
-				if (memo[m].level == lv && memo[m].top == p->top && memo[m].asked == p->asked)
+				if (memo[m].level == lv && memo[m].to == to && memo[m].asked == p->asked)
 					break;
 			if (m < nmemo) {
 				most = memo[m].most;
@@ -504,7 +504,7 @@ size_t companion_json(char *buf, size_t max)
 				most = most_msg(p->call);
 				if (nmemo < 6) {
 					memo[nmemo].level = lv;
-					memo[nmemo].top = p->top;
+					memo[nmemo].to = to;
 					memo[nmemo].asked = p->asked;
 					memo[nmemo++].most = most;
 				}
@@ -520,7 +520,7 @@ size_t companion_json(char *buf, size_t max)
 			       (unsigned long)((now - p->heard_ms) / 1000u), (int)p->rssi, p->top == TL_L_SHARED ? "true" : "false",
 			       p->asked ? "true" : "false", pos ? "true" : "false",
 			       (unsigned long)(most > INBOX_HEAD_MAX ? most - INBOX_HEAD_MAX : 0));
-			jb_str(&j, tl_levels[lv < TL_L_COUNT ? lv : 0].name);
+			jb_str(&j, tl_levels[to < TL_L_COUNT ? to : 0].name);	// (the one that what fits is reckoned at)
 			jb_raw(&j, "}");
 		}
 	}

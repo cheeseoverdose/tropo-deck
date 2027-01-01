@@ -380,6 +380,9 @@ static bool lora_arriving(void)
 	return true;
 }
 
+// Something is on its way in: a LoRa packet, or on another calling level a signal
+static bool arriving(void) { return tl_levels[S.calling].mod == TL_MOD_LORA ? lora_arriving() : channel_busy(); }
+
 static void do_tx(const tl_tx_t *tx)
 {
 	uint32_t t0 = hw_ms();
@@ -793,7 +796,10 @@ static void radio_task(void *arg)
 			noise_t = hw_ms();
 		}
 		tl_tx_t *tx = NULL;
+		const bool in = (LINK.wait.active || LINK.relay) && arriving();	// (only this task changes either)
 		app_lock();
+		if (in)
+			tl_link_arriving(&LINK, hw_ms());
 		bool go = tl_link_poll(&LINK, hw_ms(), &tx);
 		app_unlock();
 		if (go) {
@@ -811,8 +817,8 @@ static void radio_task(void *arg)
 				app_lock();
 				tl_link_tx_done(&LINK, hw_ms());
 				app_unlock();
+				listen_calling();	// (only then: what it was put off for is still coming in)
 			}
-			listen_calling();
 		}
 	}
 }

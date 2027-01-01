@@ -1032,7 +1032,7 @@ static size_t c_link(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 				continue;
 			memcpy(o + k, p->call, TL_CALL_LEN);
 			o[k + 10] = p->top;
-			o[k + 11] = tl_link_level_for(&LINK, p->call);
+			o[k + 11] = tl_link_leads_to(&LINK, p->call);
 			put16(o + k + 12, (uint16_t)p->rssi);
 			put32(o + k + 14, (hw_ms() - p->heard_ms) / 1000u);
 			put32(o + k + 18, companion_fits(p->call));

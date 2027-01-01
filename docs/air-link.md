@@ -99,10 +99,10 @@ erased ones.
 | 1-5 | source callsign | the acknowledging station |
 | 6-10 | destination callsign (`QST`: everyone) | the station acknowledged |
 | 11 | low nibble: the blocks' level; high nibble: the sender's top level | low: the **next level** it asks for; high: its top level |
-| 12 | blocks that follow (0-16), and 3 flag bits (bit 5: sent before) | bitmap of blocks received, low byte |
+| 12 | blocks that follow (0-16), and 3 flag bits (bit 5: sent before; 6: a relay's copy; 7: its sender is a relay) | bitmap of blocks received, low byte |
 | 13 | each block's length, bytes before Manchester | bitmap, high byte |
 | 14 | burst number | the burst it answers |
-| 15 | 0 | the signal it heard, -dBm (0: unknown) |
+| 15 | DATA: 1 and how many KB of its message are still to come after this burst (0: it doesn't say, as an older firmware and a DM-32UV); UI: 0 | the signal it heard, -dBm (0: unknown; 255: a relay hands this back) |
 
 A callsign is 5 bytes: six characters in 6 bits each (ASCII minus 0x20, spaces after short calls), then the SSID in 4
 bits. Callsigns are in plain text on every transmission, which covers station identification.
@@ -135,16 +135,22 @@ the same length; the header gives it.
    9 seconds. Nothing stays keyed past 2 min 30 s: the radio stops any transmission that reaches it, whatever happens.
 5. **ACK** (DATA only): 25 ms after the burst, on the calling level, the receiver sends an ACK header: the bitmap of
    blocks that arrived, the signal it heard, and the **next level**, which it chooses (to and from an FM radio the
-   times are longer: 5.1):
+   times are longer: 5.1; with a relay about, everybody waits for that too: 9):
    - down one rung after two or more lost blocks (or none arriving);
    - up one rung only when the signal is 8 dB over the next rung's need and nothing was lost;
    - down to the fastest rung the signal holds with 3 dB to spare, when it has faded;
    - never above the lower of the two top levels: a DM-32UV is always answered and sent the shared level;
    - for a first contact (the burst came on the shared level) straight to the fastest rung with 8 dB to spare.
    The measured noise, above the thermal floor, raises every rung's need by as much.
-6. **No ACK**: the sender tries again a rung lower. After 6 bursts in a row with nothing new acknowledged, the
-   message has failed.
+6. **No ACK**: the sender tries again a rung lower, with one short block at first (64 bytes at most): it finds out whether
+   anybody is there before it sends the rest again. After 6 bursts in a row with nothing new acknowledged, the message
+   has failed.
 7. The next burst carries what was not acknowledged, cut to the new level's block size.
+8. **What doesn't fit.** One message's bursts may add up to 2 min 30 s. Before it is taken, and after each of its bursts, the sender
+   reckons what the rest still needs: at the level that its station stays at, where a burst came whole and nothing faster was asked for;
+   and while the level is still on its way up, or was taken down by what was lost lately, at the one that this leads to by how well the
+   station is heard. So a photo right after a text is taken, although the text has got the level up by one rung only. When even that
+   doesn't fit any more the message ends, and also after five bursts that didn't get it to a level where the rest does.
 
 A station's top level rides in every header, so nobody has to say "I'm slow". A station heard for the first time
 is sent a short burst (2 blocks) on the calling level, and its ACK sets the level from there.
@@ -225,3 +231,52 @@ computer on its cable uses, `docs/spec/link-data.md`), with the same `tl_frame`,
   (a beacon out, a T-Deck's message and position in, the ack back). Still for the bench: the deviation, the transmit
   polarity (`invert`), whether its transmitter wants the de-emphasis, the receive path's hum on 70 cm, and the
   carrier against the IC-9700 with its GPS lock (the T-Deck has a frequency trim).
+
+## 9. Relays
+
+A relay is a radio that passes on what the others send, so that two that can't hear each other reach each other: a LilyGO T3-S3
+with the firmware in [t3-s3-relay.md](t3-s3-relay.md). `components/tlink/src/tl_relay.c` is what it does, and
+`host/test_relay.c` tries it on a pretend channel, with up to six radios of which each hears some of the others.
+
+It keeps **one burst at a time, and no messages**. So "delivered" means what it always did, that the station a message is for has
+it, and nothing of anybody's stays on the relay.
+
+- **For everybody** (UI bursts: positions, messages, weather, packets). It sends the burst once more, as it was but for a bit in the
+  header, 10 to 40 ms after its end. The others leave it that time.
+- **For one station** (DATA bursts: files, photos, voice memos, mail, texts). It waits for that station's own ACK. When none comes
+  it sends the burst on, hears the ACK, and hands that back to the sender. The next level in it is the lower one of what the two
+  halves of the way can do. When the station has only part of a burst, the relay fills in what it has of the rest before it
+  hands the ACK back.
+- **Two that hear each other are left to it.** A sender that goes on with its next burst before the relay has done anything had
+  its ACK by itself: those two are left alone from then on, for five minutes at a time, or until the sender marks a burst as sent
+  before. The same goes for a station that the relay hasn't heard in the last two hours.
+
+| After a DATA burst's end | |
+|---|---|
+| 25 ms | the station's own ACK |
+| that, and 61 ms (five LoRa SF7 symbols and 30 ms; 40 ms on a level without LoRa) | nobody has answered: the relay's copy goes |
+| 25 ms after the copy | the station's ACK of it |
+| 61 ms after that | the relay hands it back. When the sender doesn't go on although there is more, once again |
+
+**What the other radios do about it.** One that has heard a relay in the last 45 minutes knows that one is there (bits 6 and 7 of
+the header's byte 12, or an ACK that is handed back). It waits for an ACK as long as the relay may take, and longer when it hears
+its own burst go out again; an answer that comes later still counts, until its next burst has gone. It leaves the relay its time
+after everybody's bursts. And as a sender that it can't hear may be in the middle of a message (byte 15 says so), it keeps off after
+each ACK for as long as one more burst can take, with the relay's turn after that: the station that the message is for does so too.
+After no answer it waits longer, and a time that is different for each, as two that don't hear each other may have sent at once.
+
+**What two at once cost isn't the signal's doing.** Two that don't hear each other do send at the same time now and then, and the relay
+loses some blocks by it. While half of a burst gets there its next level goes by its strength alone, up or down, so nobody gets slower
+for that.
+
+**With radios that have older firmware.** What is for everybody goes through a relay for them too, and so does a file *to* one. A file
+*from* one doesn't: it gives up waiting before the relay's answer is there. Two that hear each other notice nothing of the relay.
+
+**Two relays about.** Each sends what is for everybody on once, as there may be somebody who hears only the one of them. A DATA
+burst goes through the one that hears its station best; the other one's turn is only when nobody answers that. Nothing goes through
+two relays in a row.
+
+**How much it takes.** Everything that goes through a relay is on the air twice, so it takes twice as long, on a channel that all of
+them share. In the model, with both halves strong: a text in 3 to 6 s, 6 KB in 45 s, 30 KB in 95 s.
+
+Not yet tried on the air.

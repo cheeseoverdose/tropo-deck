@@ -409,7 +409,7 @@ static void test_fm_timing(void)
 	check(F.wait.active && F.wait.ack_by == now + 900 + TL_ACK_DELAY_MS + hdr_ms + 450 + TL_FM_ACK_WAIT_MS,
 	      "half a second more than for a LilyGO radio");
 	// its ACK, 700 ms after the burst: in time now (it would have been late before)
-	tl_hdr_t ack = { .kind = TL_K_ACK, .level = TL_L_SHARED, .top = TL_L_SHARED, .burst = F.wait.burst, .bitmap = 0xFFFF };
+	tl_hdr_t ack = { .kind = TL_K_ACK, .level = TL_L_SHARED, .top = TL_L_SHARED, .burst = F.wait.b.burst, .bitmap = 0xFFFF };
 	snprintf(ack.src, sizeof(ack.src), "%s", "ZL1FM-7");
 	snprintf(ack.dst, sizeof(ack.dst), "%s", "ZL2DEK");
 	tl_hdr_encode(&ack, hb);

@@ -8,12 +8,12 @@ TL = ../components/tlink
 TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
-all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion $(BIN)/test_waits \
+all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_relay $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion $(BIN)/test_waits \
 	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random \
 	$(BIN)/test_ublox $(BIN)/test_sky $(BIN)/test_still $(BIN)/test_cable $(BIN)/test_deck $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat \
 	$(BIN)/test_ui $(BIN)/test_print $(BIN)/test_labels
 
-$(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
+$(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h $(TL)/src/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I$(TL)/include $< $(TLSRC) -lm -o $@
 
@@ -36,6 +36,7 @@ $(BIN)/test_inbox: test_inbox.c ../main/inbox.c ../main/inbox.h
 test: all
 	$(BIN)/test_rs
 	$(BIN)/test_link
+	$(BIN)/test_relay
 	$(BIN)/test_smodem
 	$(BIN)/test_tiles
 	$(BIN)/test_print
