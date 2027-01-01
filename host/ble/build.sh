@@ -31,7 +31,7 @@ host=$(ls "$ni"/nimble/host/src/*.c | grep -v 'ble_dtm.c\|ble_hs_iso.c')
 ours="-Wall -Wextra -Werror -Wno-unused-parameter"
 T=../main/tbeam N=../components/tnb C2=../components/codec2
 app="-I../main -I../main/ui -I$N -I$N/shim -I../components/tlink/include -I../components/tjpgd -I$C2/include -DSIM_CLOCK=1 -DSIM_BLE=1"
-services=$(ls ../main/{app_common,gps,still,aprs_svc,inbox,companion,wspr,wspr_svc,cw,tnb_glue,chat,chatnet,chatting,letters,net,cable,renew}.c $N/{navigate,aprs,position,weather}/*.c \
+services=$(ls ../main/{app_common,gps,sky,still,aprs_svc,inbox,companion,wspr,wspr_svc,cw,tnb_glue,chat,chatnet,chatting,letters,net,cable,renew}.c $N/{navigate,aprs,position,weather}/*.c \
 	../components/tlink/src/*.c)
 for b in $which; do
 	export out=build/ble-$b
@@ -47,14 +47,14 @@ for b in $which; do
 	if [ $b = supreme ]; then
 		fw="$app -DKD_TBEAM1W=1 -DKD_SUPREME=1 -I$T -I$cjson"
 		printf '%s\n' ../main/{cable_ble,bt}.c | $jobs "one {} $ours $stack $fw"
-		printf '%s\n' cable_sim.c radio_air.c hw_host.c tb_web_host.c net_host.c $T/{tb_json,oled,tb_ui,tb_edit,tb_screens,tb_settings,tb_chat}.c $services "$cjson/cJSON.c" |
+		printf '%s\n' cable_sim.c radio_air.c hw_host.c tb_web_host.c net_host.c $T/{tb_json,oled,tb_ui,tb_edit,tb_screens,tb_gps,tb_settings,tb_chat}.c $services "$cjson/cJSON.c" |
 			$jobs "one {} -w $fw"
 		gcc -m32 $san -o build/cable-ble-sim "$out"/*.o -lpthread -lm
 	else
 		fw="-Ible/nozlib $app"
 		printf '%s\n' ../main/{cable_ble,bt,kestrel_nimble}.c | $jobs "one {} $ours $stack $fw"
 		c2="-D__EMBEDDED__ -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 -DCODEC2_MODE_1300_EN=1 -DCODEC2_MODE_700C_EN=1 -DGIT_HASH='\"\"' -I$C2/include/codec2 -I$C2/src"
-		printf '%s\n' cable_sim.c radio_air.c hw_host.c web_host.c net_host.c deck_host.c ../main/{kestrel,kestrel_parse,voice,tiles,scr_map,scr_main,scr_extra,scr_chat,scr_tablet}.c \
+		printf '%s\n' cable_sim.c radio_air.c hw_host.c web_host.c net_host.c deck_host.c ../main/{kestrel,kestrel_parse,voice,tiles,scr_map,scr_main,scr_extra,scr_gps,scr_chat,scr_tablet}.c \
 			../main/{pics,picture,jpgdec,jpgenc,json}.c ../main/ui/{gfx,ui}.c ../components/tjpgd/tjpgd.c $services | $jobs "one {} -w $fw"
 		printf '%s\n' $C2/src/*.c $C2/port/codec2_port.c | $jobs "one {} -w $fw $c2"
 		gcc -m32 $san -o build/cable-ble-sim-tdeck "$out"/*.o -lpthread -lm
