@@ -335,9 +335,10 @@ class Pretend(http.server.BaseHTTPRequestHandler):
                     self.counts[p[0] + " bytes"] = self.counts.get(p[0] + " bytes", 0) + len(body) - start
                 return self.reply(206 if start else 200, body[start:], "image/tiff") if start < len(body) else self.reply(416)
             if p[0] == "tides":
-                rows = "".join("%d,Mo,%d,2026,04:00,0.5,10:00,2.1,16:00,0.7,22:10,2.0\n" % (d, m) for m in range(1, 13)
+                # (the logs here are of 2026, and --check asks for the table of the year it is)
+                rows = "".join("%d,Mo,%d,%s,04:00,0.5,10:00,2.1,16:00,0.7,22:10,2.0\n" % (d, m, p[1]) for m in range(1, 13)
                                for d in range(1, 29))
-                return self.reply(200, b"Whitianga\n" + rows.encode(), "text/csv") if p[1] == "2026" else self.reply(404)
+                return self.reply(200, b"Whitianga\n" + rows.encode(), "text/csv") if p[1] >= "2026" else self.reply(404)
             if p[0] == "doc":
                 r = [M.lonlat(1200.0, 900.0), M.lonlat(1200.0, 1500.0), M.lonlat(1600.0, 1500.0), M.lonlat(1600.0, 900.0)]
                 return self.reply(200, json.dumps({"features": [{"attributes": {"Name": "Pretend Marine Reserve"},
