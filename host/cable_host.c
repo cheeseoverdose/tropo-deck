@@ -23,10 +23,10 @@ char *board_settings_put(const char *json)
 	return strdup("{\"refused\":[]}");
 }
 void board_host(bool on_battery) { sim_host = on_battery; }
-int sim_off;			// so many times it was to be switched off
+int sim_asked_off;			// so many times it was to be switched off
 const char *board_off(void)
 {
-	sim_off++;
+	sim_asked_off++;
 	return "Press PWR to switch it on again.";
 }
 bool board_set_ssid(int ssid)

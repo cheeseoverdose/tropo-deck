@@ -16,7 +16,7 @@
 
 extern uint32_t sim_ms;
 extern char sim_put[];
-extern int sim_host, sim_off;
+extern int sim_host, sim_asked_off;
 extern uint32_t sim_baud;
 extern bool sim_keeps;
 extern const char *sim_settings, *sim_sd;
@@ -513,8 +513,8 @@ int main(void)
 	CHECK(ask(0x70, "\1nonsense", 9, &n) == 2);
 	CHECK(ASK(0x70, &n, 2, 1) == 0 && sim_host == 1);
 	// switched off: how to switch it on again is the answer
-	CHECK(ASK(0x70, &n, 5, 1) == 2 && !sim_off && ASK(0x70, &n, 4) == 2);
-	CHECK(ASK(0x70, &n, 5) == 0 && sim_off == 1 && n == 32 && !memcmp(ans, "Press PWR to switch it on again.", 32));
+	CHECK(ASK(0x70, &n, 5, 1) == 2 && !sim_asked_off && ASK(0x70, &n, 4) == 2);
+	CHECK(ASK(0x70, &n, 5) == 0 && sim_asked_off == 1 && n == 32 && !memcmp(ans, "Press PWR to switch it on again.", 32));
 	CHECK(ASK(0x70, &n, 2, 0) == 0 && sim_host == 0);
 	CHECK(ASK(0x70, &n, 2, 1) == 0);
 	uint8_t tm[9] = { 3 };
