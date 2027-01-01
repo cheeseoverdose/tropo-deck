@@ -40,7 +40,9 @@ levels. The rules are the ones published in 2022 and 2025; RSM's site has today'
 | **PWR** | the page or row before, less | back out; from any page, Home |
 
 **PWR** turns it on (half a second) and, held 6 seconds, off, whatever the firmware is doing. Menu > **Switch off**
-does it as well. **RST** restarts it. Morse (Menu > CW) is keyed with BOOT.
+does it as well, and so does the tablet that it is connected to, by its cable or Bluetooth: the button is on the radio's own
+page there. With a USB plug in, it would only start again, so it goes to sleep instead, its radio, GPS and screen without power, and
+**BOOT** wakes it. **RST** restarts it. Morse (Menu > CW) is keyed with BOOT.
 
 ## GPS
 

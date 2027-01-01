@@ -56,6 +56,9 @@ position, and its settings (`docs/cable.md`). Everything on the T-Deck itself go
 3. The radio's page is More > **T-Deck** on the tablet. If it says that the T-Deck hasn't been told which radio is inside it, choose it
    there. Then set your callsign, if it has none.
 
+The tablet can switch the T-Deck off: the button is on its page there. Everything but the processor is without power then, and that sleeps until you
+press the ball. To take the battery off it altogether, use the slide switch on its side.
+
 **Settings > Tablet or Pi** on the T-Deck shows whether one is there, and what waits for it. A T-Deck that a tablet has been connected
 to once keeps what comes over the link while it is away (40 messages, 1 MB at most) and hands it over the next time; **Keep what
 comes for it** turns that off. It is in the T-Deck's own Messages all the same.

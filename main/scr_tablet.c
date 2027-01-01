@@ -567,6 +567,11 @@ char *board_settings_put(const char *json)
 	return p.out;
 }
 void board_host(bool on_battery) { tablet = on_battery; }	// (nothing here can stop the charger: it charges from a tablet too)
+const char *board_off(void)
+{
+	app_off_soon();
+	return "Press the trackball to switch it on again.";
+}
 static bool put_one(const char *json)
 {
 	char *t = board_settings_put(json);

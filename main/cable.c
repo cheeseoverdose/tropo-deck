@@ -126,7 +126,7 @@ static size_t c_version(uint8_t *o, size_t cap)
 	txt_t t = { (char *)o + 1, 0, cap - 1u };
 	o[0] = ST_OK;
 	txt(&t, "proto=1\nview=6\ngit=%s\nboard=%s\nradio=%s\n", board_build(), board_name(), board_radio());
-	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", (unsigned long)hw_ms(),
+	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", (unsigned long)hw_ms(),
 	    CABLE_REQ_MAX, CABLE_REPLY_MAX);
 	return 1u + t.n;
 }
@@ -1055,7 +1055,7 @@ static size_t c_link(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 // ---- BOARD: this radio's own settings and state ------------------------------------------------------------------------
 static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 {
-	enum { OP_GET, OP_PUT, OP_HOST, OP_TIME };
+	enum { OP_GET, OP_PUT, OP_HOST, OP_TIME, OP_OFF = 5 };		// (4 is the T-Display P4's: how fast its port goes)
 	static char *each[CABLE_WAYS];
 	char **js = &each[now_way];	// what is being read, from its first piece to its last
 	if (n < 1)
@@ -1111,6 +1111,17 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 		if (n != 9)
 			return status(o, ST_BAD_ARG);
 		return status(o, app_time_from_phone((uint64_t)get32(q + 1) | (uint64_t)get32(q + 5) << 32) ? ST_OK : ST_REFUSED);
+	case OP_OFF: {		// it is off a second later: how to switch it on again, as text
+		if (n != 1)
+			return status(o, ST_BAD_ARG);
+		const char *how = board_off();
+		size_t k = strlen(how);
+		if (k > cap - 1u)
+			k = cap - 1u;
+		o[0] = ST_OK;
+		memcpy(o + 1, how, k);
+		return 1u + k;
+	}
 	default: return status(o, ST_BAD_ARG);
 	}
 }

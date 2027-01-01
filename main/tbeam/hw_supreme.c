@@ -216,9 +216,13 @@ void hw_power_off(void)
 {
 	hw_oled_on(false);
 	hw_led(false);
-	pmu_bits(P_COMMON, 0x01, 0x01);		// everything off, this included. PWR turns it on again
-	hw_delay_ms(1500);
-	// still here: a USB plug that is in can keep it up. The rest off, and asleep until BOOT is pressed
+	power_look();
+	if (!usb_in) {
+		pmu_bits(P_COMMON, 0x01, 0x01);		// everything off, this included. PWR turns it on again
+		hw_delay_ms(1500);
+	}
+	// A USB plug that is in could keep it up, or start it again: then (and when it is still here for another reason) the rest off, and
+	// asleep until BOOT is pressed. (PWR held for six seconds and pressed again does it too)
 	pmu_bits(P_LDO, LDO_ALDO1 | LDO_ALDO2 | LDO_ALDO3 | LDO_ALDO4 | LDO_BLDO1, 0);
 	esp_sleep_enable_ext0_wakeup(PIN_BTN_A, 0);
 	esp_deep_sleep_start();

@@ -129,7 +129,8 @@ bool hw_touch(hw_touch_t *t)
 	return sim_touch_there;
 }
 #endif
-void hw_power_off(void) {}
+int sim_gone;			// so many times it was switched off
+void hw_power_off(void) { sim_gone++; }
 bool hw_sd_ok(void) { return !sim_sd_out; }
 #if !KD_TBEAM1W
 const char *sim_sd_why = "none in it";

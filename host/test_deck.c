@@ -30,6 +30,7 @@ extern const char *sim_sd;
 extern uint8_t sim_light, sim_kb_light;
 extern bool sim_screen_off;
 extern int sim_wspr_jobs;
+extern int sim_gone;
 extern ble_view_t sim_ble;
 void sim_key(int k);
 void sim_gps(const char *line);
@@ -68,6 +69,7 @@ static void run(int ms)			// the main loop, for that long
 		ui_run_once();
 		scr_extra_poll();
 		tablet_poll();
+		app_off_poll();
 		wspr_poll();
 	}
 }
@@ -670,6 +672,17 @@ static void test_tablet(void)
 	CHECK(ask(0x2F, next, 5, &n) == 0 && ans[0] == 1 && ans[5] == TL_PT_FILE);
 	w32(next + 1, seq1 + 1);
 	CHECK(ask(0x2F, next, 5, &n) == 0 && ans[0] == 0 && cable_held() == 0);
+
+	// switched off from there: the answer, which says how it is switched on again, is out before it goes
+	CHECK(ASK(0x70, &n, 5, 1) != 0 && !sim_gone);
+	static const char again[] = "Press the trackball to switch it on again.";
+	CHECK(ASK(0x70, &n, 5) == 0 && n == sizeof(again) - 1 && !memcmp(ans, again, n));
+	run(900);
+	CHECK(!sim_gone);
+	run(300);
+	CHECK(sim_gone == 1);
+	run(3000);
+	CHECK(sim_gone == 1);
 	ui_home();
 }
 

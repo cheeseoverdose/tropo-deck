@@ -53,6 +53,7 @@ char *board_settings(void);			// its settings, and its state, as JSON: the calle
 char *board_status(void);
 char *board_settings_put(const char *json);	// changes some: what was refused, as JSON; NULL when it can't be read
 void board_host(bool on_battery);		// the other end runs on a battery of its own: go easy on it
+const char *board_off(void);			// it switches itself off in a second, once this has gone out: how to switch it on again, for a person
 bool board_set_ssid(int ssid);			// for the APRS page
 bool board_set_freq(uint32_t hz);
 bool board_beacon_wx(void);			// the weather meter's readings go in the position beacons

@@ -96,7 +96,7 @@ T-Deck reads meanwhile.
 | | | |
 |---|---|---|
 | 01 | PING | what came, back |
-| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL`, `req_max`, `reply_max` |
+| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF`, `req_max`, `reply_max` |
 | 06 | GET_LOG | lines lost u32, more to come u8, text |
 | 09 | GET_VIEW | sections 0 (core), 13 (aprs) and 14 (aprs_set), as the DM-32UV's. `aprs.way=link`: this radio's APRS goes over its link, on the link's channel |
 | 0B | INFO_CHIP | 30 bytes; its own number is the 12 at 7: "TBSUPR" or "T-DECK" and the chip's MAC address |
@@ -146,6 +146,7 @@ radio does it itself, so a message is handed over whole and fetched whole:
 | 1 | PUT | JSON: only the settings to change | JSON: `{"refused": [{"field": ..., "why": ...}]}` |
 | 2 | HOST | flags u8. 1: the computer runs on a battery | |
 | 3 | TIME | Unix time u64, ms | (refused while the GPS has the time) |
+| 5 | OFF | | how it is switched on again, as text for a person. A second later the radio is off (`POWER_OFF` is in its features) |
 
 A T-Beam's JSON is the one of its own Wi-Fi settings page (`main/tbeam/tb_json.c`), a T-Deck's is made in
 `main/scr_tablet.c`, and each setting is checked as that page's and the buttons' are. `HOST` keeps a T-Beam from charging its 18650 out of a tablet's battery unless

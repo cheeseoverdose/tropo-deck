@@ -147,6 +147,7 @@ void app_main(void)
 		do_jobs();
 		cable_usb_poll();	// (what a tablet asks for comes from a task of its own, which this starts, and is done here: do_jobs)
 		tablet_poll();
+		app_off_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

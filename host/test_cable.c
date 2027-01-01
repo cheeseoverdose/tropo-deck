@@ -15,7 +15,7 @@
 
 extern uint32_t sim_ms;
 extern char sim_put[];
-extern int sim_host;
+extern int sim_host, sim_off;
 extern const char *sim_settings, *sim_sd;
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
@@ -238,7 +238,7 @@ int main(void)
 	memcpy(v, ans, n);
 	v[n] = 0;
 	CHECK(has(v, "board", "T-BEAM-SUPREME") && has(v, "radio", "SX1262, 865 MHz") && has(v, "req_max", "1024"));
-	CHECK(strstr(v, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL\n") != NULL);
+	CHECK(strstr(v, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF\n") != NULL);
 	CHECK(ask(0x0B, NULL, 0, &n) == 0 && n == 29 && memcmp(ans + 6, "TBSUPR\1\2\3\4\5\6", 12) == 0);
 	CHECK(ask(0x2A, "\0", 1, &n) == 1 && ask(0x26, "\0", 1, &n) == 1);	// SSTV, satellites: not here
 
@@ -596,6 +596,9 @@ int main(void)
 	CHECK(ask(0x70, chg, sizeof(chg) - 1, &n) == 0 && memcmp(ans, "{\"refused\":[]}", 14) == 0 && strcmp(sim_put, chg + 1) == 0);
 	CHECK(ask(0x70, "\1nonsense", 9, &n) == 2);
 	CHECK(ASK(0x70, &n, 2, 1) == 0 && sim_host == 1);
+	// switched off: how to switch it on again is the answer
+	CHECK(ASK(0x70, &n, 5, 1) == 2 && !sim_off && ASK(0x70, &n, 4) == 2);
+	CHECK(ASK(0x70, &n, 5) == 0 && sim_off == 1 && n == 32 && !memcmp(ans, "Press PWR to switch it on again.", 32));
 	CHECK(ASK(0x70, &n, 2, 0) == 0 && sim_host == 0);
 	CHECK(ASK(0x70, &n, 2, 1) == 0);
 	uint8_t tm[9] = { 3 };

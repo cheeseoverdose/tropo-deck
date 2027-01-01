@@ -18,6 +18,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "driver/spi_master.h"
 #include "driver/i2c_master.h"
 #include "driver/uart.h"
@@ -472,10 +473,20 @@ int hw_battery_pct(void)
 	return 100;
 }
 
+// There is no switching its own supply off: everything beside the processor has no power then, and that sleeps, at some hundredths of a milliamp, until the ball is
+// pressed. (The slide switch on the side takes the battery off it.) The two pins stay as they are set meanwhile
 void hw_power_off(void)
 {
 	set_light(0);
+	gpio_set_level(PIN_LCD_BL, 0);
 	gpio_set_level(PIN_POWER, 0);
+	gpio_hold_en(PIN_LCD_BL);
+	gpio_hold_en(PIN_POWER);
+	gpio_deep_sleep_hold_en();
+	rtc_gpio_pullup_en(PIN_TB_PRESS);
+	rtc_gpio_pulldown_dis(PIN_TB_PRESS);
+	while (gpio_get_level(PIN_TB_PRESS) == 0)	// (it is being pressed: that isn't to wake it at once)
+		hw_delay_ms(20);
 	esp_sleep_enable_ext0_wakeup(PIN_TB_PRESS, 0);
 	esp_deep_sleep_start();
 }
@@ -904,6 +915,10 @@ void hw_init(void)
 	keyq = xQueueCreate(32, sizeof(int));
 	rollq = xQueueCreate(32, sizeof(hw_roll_t));
 	gpio_config_t out = { .pin_bit_mask = (1ULL << PIN_POWER) | (1ULL << PIN_LCD_BL), .mode = GPIO_MODE_OUTPUT };
+	gpio_deep_sleep_hold_dis();	// (held since it was switched off: hw_power_off)
+	gpio_hold_dis(PIN_LCD_BL);
+	gpio_hold_dis(PIN_POWER);
+	rtc_gpio_deinit(PIN_TB_PRESS);	// (the ball's press is an ordinary pin again)
 	gpio_config(&out);
 	gpio_set_level(PIN_POWER, 1);	// the display, radio, keyboard and SD card
 	hw_delay_ms(100);
