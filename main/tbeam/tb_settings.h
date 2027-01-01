@@ -46,7 +46,11 @@ bool tb_clean_call(const char *in, char out[8]);
 void tb_clean_text(const char *in, char *out, int max);
 
 // ---- Changing a setting: the same checks from the buttons and from the Wi-Fi page; each saves and applies it ----
-#if KD_SUPREME
+#if KD_RELAY
+#define TB_BOARD "LilyGO T3-S3"
+#define TB_BOARD_SHORT "T3-S3"
+#define TB_RADIO "SX1262, 865 MHz"
+#elif KD_SUPREME
 #define TB_BOARD "LilyGO T-Beam Supreme"
 #define TB_BOARD_SHORT "T-Beam Supreme"
 #define TB_RADIO "SX1262, 865 MHz"

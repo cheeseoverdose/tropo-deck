@@ -14,7 +14,9 @@
 #include "weather/weather.h"
 #include "wspr.h"
 
-#if KD_TBEAM1W
+#if KD_RELAY
+#define APP_NAME "Tropo Relay"	// the T3-S3's (relay/)
+#elif KD_TBEAM1W
 #define APP_NAME "Tropo Beam"	// the T-Beams' builds
 #else
 #define APP_NAME "Tropo Deck"
@@ -55,6 +57,7 @@ void app_mycall(char out[TL_CALL_LEN]);	// "ZL1ABC-7", or "" when not set
 bool app_bench(void);			// an 868/915 MHz T-Deck tried on 70 cm: at next to no power only
 uint8_t app_wx_mode(void);		// S.aprs_wx as weather_set_sources takes it
 void app_navigate_init(void);		// where you've been, waypoints and courses, and where the stations heard have been
+void app_where(nav_view_t *v);		// navigate_view, and on a relay, which has no GPS, where it was said to stand
 void app_wx_sources(void);		// the weather module's sources: the Kestrel DROP when it is on, APRS as set
 bool app_send_wx(void);			// the instrument's weather goes in this radio's position beacons (kestrel.h)
 
@@ -62,7 +65,7 @@ bool app_send_wx(void);			// the instrument's weather goes in this radio's posit
 // 864 to 928 MHz, or 70 cm. A T-Beam's firmware is for the one radio that is on its board; the T-Deck's is for either kind of T-Deck,
 // and goes by what somebody said that it is, as nothing on the board tells
 #if KD_TBEAM1W
-#define BAND_900 KD_SUPREME
+#define BAND_900 (KD_SUPREME || KD_RELAY)
 #else
 #define BAND_900 (S.band != BAND_433 && S.freq_hz >= 600000000u)
 #endif
@@ -70,9 +73,9 @@ bool app_send_wx(void);			// the instrument's weather goes in this radio's posit
 #define BAND_HAS_DM32 (!BAND_900)
 // WSPR's frequency is one of the 70 cm band's (wspr.h). HAS_WSPR: this firmware has it at all
 #define BAND_HAS_WSPR (!BAND_900)
-#define HAS_WSPR (!KD_SUPREME)
+#define HAS_WSPR (!KD_SUPREME && !KD_RELAY)
 // Its USB socket answers a tablet or a computer (cable.h)
-#define HAS_CABLE (KD_SUPREME || !KD_TBEAM1W)
+#define HAS_CABLE (KD_SUPREME || KD_RELAY || !KD_TBEAM1W)
 
 #if !KD_TBEAM1W
 // Which T-Deck it is: LilyGO sells it with a radio for 433 MHz or with one for 868 and 915 MHz. It is asked at the first start (scr_deck_ask).
@@ -101,15 +104,18 @@ void deck_save(void);
 // and 915 to 928 MHz, the amateurs' 33 cm band (shared with short range devices at 1 W). What comes with a T-Beam Supreme
 // is an 868 aerial, so that is where it starts. Each end is 250 kHz inside the band: the widest level is 450 kHz.
 // 868 to 870 MHz is left out: 2 mW is all that is allowed there
+//
+// A relay stays where nobody needs a licence: in an amateur band a repeater has to have one of its own (RSM's general licence for radio
+// amateurs leaves repeaters out)
 #define FREQ_900_HZ 865000000u
 #define FREQ_70CM_HZ 432650000u
 #define FREQ_DEFAULT_HZ (BAND_900 ? FREQ_900_HZ : FREQ_70CM_HZ)
 #define FREQ_MIN (BAND_900 ? 864250000u : 430000000u)
-#define FREQ_MAX (BAND_900 ? 927750000u : 440000000u)
+#define FREQ_MAX (KD_RELAY ? 867750000u : BAND_900 ? 927750000u : 440000000u)
 #define FREQ_GAP_FROM (BAND_900 ? 867750000u : FREQ_MAX)	// nothing between these two
-#define FREQ_GAP_TO (BAND_900 ? 915250000u : FREQ_MAX)
-#define FREQ_RANGE_TEXT (BAND_900 ? "864.25 to 867.75 or 915.25 to 927.75 MHz" : "430 to 440 MHz")
-#define FREQ_RANGE_TAG (BAND_900 ? "864.25-867.75, 915.25-927.75" : "430 to 440 MHz")
+#define FREQ_GAP_TO (BAND_900 && !KD_RELAY ? 915250000u : FREQ_MAX)
+#define FREQ_RANGE_TEXT (KD_RELAY ? "864.25 to 867.75 MHz" : BAND_900 ? "864.25 to 867.75 or 915.25 to 927.75 MHz" : "430 to 440 MHz")
+#define FREQ_RANGE_TAG (KD_RELAY ? "864.25-867.75" : BAND_900 ? "864.25-867.75, 915.25-927.75" : "430 to 440 MHz")
 static inline bool freq_ok(uint32_t hz)
 {
 	return hz >= FREQ_MIN && hz <= FREQ_MAX && (hz <= FREQ_GAP_FROM || hz >= FREQ_GAP_TO);
@@ -193,6 +199,10 @@ typedef struct {
 	uint8_t wspr_sym;		// a WSPR transmission going: the symbol being sent, 1..162 (0: none)
 	uint32_t wspr_count;		// WSPR transmissions sent whole since start-up
 	char err[32];
+#if KD_RELAY
+	uint32_t beat;			// its task runs: this goes on
+	uint32_t again;			// so often the chip had to be set up once more
+#endif
 } radio_state_t;
 extern radio_state_t R;
 extern tl_link_t LINK;			// lock before use

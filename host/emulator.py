@@ -9,8 +9,8 @@ port (main/cable_usb.c).
 
     python3 host/emulator.py <build folder> [seconds]
 
-The folder is one of idf.py's, built with emulator.defaults on top of the T-Beam Supreme's own, or with emulator.tdeck.defaults on top of
-the T-Deck's, and merge-bin. .github/workflows/build.yml does all of that."""
+The folder is one of idf.py's, built with emulator.defaults on top of the T-Beam Supreme's own or of the relay's, or with
+emulator.tdeck.defaults on top of the T-Deck's, and merge-bin. .github/workflows/build.yml does all of that."""
 import binascii
 import hashlib
 import json
@@ -104,16 +104,22 @@ def talk(path, n):
 
     v, s = who(), c.settings()
     print("on its cable: %s, %s, firmware %s" % (v["board"], v["radio"], v["git"]))
-    assert (v["board"], s["board"]) in (("T-DECK", "LilyGO T-Deck"), ("T-BEAM-SUPREME", "LilyGO T-Beam Supreme")), (v, s["board"])
+    relay = v["board"] == "T3-S3"
+    assert (v["board"], s["board"]) in (("T-DECK", "LilyGO T-Deck"), ("T-BEAM-SUPREME", "LilyGO T-Beam Supreme"), ("T3-S3", "LilyGO T3-S3")), (v, s["board"])
     if n == 1:
-        assert s["call"] == "", s
+        assert s["call"] == ("RELAY1" if relay else ""), s      # (a relay has a name as it comes)
         c.put(call="ZL0TST", ssid=7, power_dbm=14)
         if v["board"] == "T-DECK":      # (which of LilyGO's two it is, the program can't see: it is told, once)
             assert v["radio"] == "SX1262, 433 MHz", v
             c.put(deck=1)
+        if relay:
+            c.put(place="37.78701 S, 175.27930 E", ap_pw="a longer one")
         v, s = who(), c.settings()
     assert (s["call"], s["ssid"], s["power_dbm"]) == ("ZL0TST", 7, 14), s
     assert (v["radio"], float(s["freq_mhz"])) == ("SX1262, 865 MHz", 865.0), (v, s)
+    if relay:
+        own = {r["id"]: r["value"] for g in s["own"] for r in g["rows"]}
+        assert (own["passes"], own["place"], own["ap_on"], own["ap_pw"]) == (True, "-37.78701, 175.27930", True, "a longer one"), own
     for _ in range(20):                 # all of it, again and again: nothing is left behind of any (its log says what is free)
         assert c.settings() == s
     c.s.close()
@@ -159,11 +165,11 @@ def runs_as(path, name):
     c.s.close()
 
 
-def run(flash, elf, octal, seconds, d, n, does=(), crashes=False, again=20):
+def run(flash, elf, octal, ram, seconds, d, n, does=(), crashes=False, again=20):
     """One start of it. does: what is done on its cable once it runs. crashes: it has to"""
     log, monitor, cable = (os.path.join(d, "%s%d-%d" % (what, n, again)) for what in ("log", "monitor", "cable"))
     shutil.copyfile(flash, flash + ".before")
-    q = subprocess.Popen(["qemu-system-xtensa", "-M", "esp32s3", "-m", "8M", "-display", "none", "-serial", "file:" + log,
+    q = subprocess.Popen(["qemu-system-xtensa", "-M", "esp32s3", "-m", ram, "-display", "none", "-serial", "file:" + log,
                           "-serial", "unix:%s,server=on,wait=off" % cable, "-monitor", "unix:%s,server,nowait" % monitor,
                           "-drive", "file=%s,if=mtd,format=raw" % flash, "-global", "driver=ssi_psram,property=is_octal,value=" + octal,
                           "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true"],
@@ -194,7 +200,7 @@ def run(flash, elf, octal, seconds, d, n, does=(), crashes=False, again=20):
         if q.returncode == -signal.SIGSEGV and again:
             print("(the emulator itself fell over. Once more, with the flash as it was)")
             os.replace(flash + ".before", flash)
-            return run(flash, elf, octal, seconds, d, n, does, crashes, again - 1)
+            return run(flash, elf, octal, ram, seconds, d, n, does, crashes, again - 1)
         text = open(log, "rb").read()
         if crashes:
             ok = bool(CRASH.search(text))
@@ -217,16 +223,19 @@ def main():
     with open(os.path.join(folder, "config", "sdkconfig.json")) as f:
         built = json.load(f)            # (the two boards' flash and their memory beside the chip aren't the same)
     size, octal = int(built["ESPTOOLPY_FLASHSIZE"].replace("MB", "")) << 20, "true" if built.get("SPIRAM_MODE_OCT") else "false"
+    ram = "2M" if built.get("KD_BOARD_RELAY") else "8M"
     with tempfile.TemporaryDirectory() as d:
         flash = os.path.join(d, "flash.bin")
         with open(os.path.join(folder, "merged-binary.bin"), "rb") as f:
             image = f.read()
         with open(flash, "wb") as f:
             f.write(image + b"\xff" * (size - len(image)))
-        start = lambda n, s, *does, **kw: run(flash, os.path.join(folder, "tropo_deck.elf"), octal, s, d, n, does, **kw)           # noqa: E731
+        start = lambda n, s, *does, **kw: run(flash, os.path.join(folder, "tropo_deck.elf"), octal, ram, s, d, n, does, **kw)           # noqa: E731
         # (the first firmware that comes to it doesn't run: the one from the cable is there again. Then one after another, into either half of its flash)
         first = image[0x10030:0x10050].split(b"\0")[0].decode()
         good = [start(1, seconds, lambda c: talk(c, 1)),
+                start(2, seconds, lambda c: talk(c, 2))] if built.get("KD_BOARD_RELAY") else [     # (that has room for one alone)
+                start(1, seconds, lambda c: talk(c, 1)),
                 start(2, seconds, lambda c: talk(c, 2), lambda c: renew(c, image, "it crashes")),
                 start(3, 0, crashes=True),
                 start(4, 3, lambda c: runs_as(c, first), lambda c: renew(c, image, "the second")),

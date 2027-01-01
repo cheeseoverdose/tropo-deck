@@ -11,6 +11,9 @@
 #if HAS_CABLE
 #include "cable.h"
 #endif
+#if KD_RELAY
+#include "relay.h"
+#endif
 #if !KD_TBEAM1W
 #include "ui/gfx.h"
 #else
@@ -34,9 +37,9 @@ static void settings_defaults(void)
 {
 	memset(&S, 0, sizeof(S));
 	S.version = SETTINGS_VERSION;
-	S.band = KD_SUPREME ? BAND_868 : BAND_433;
+	S.band = KD_SUPREME || KD_RELAY ? BAND_868 : BAND_433;
 	S.freq_hz = FREQ_DEFAULT_HZ;	// 70 cm: the data channel from the data radio design
-#if KD_TBEAM1W && !KD_SUPREME
+#if KD_TBEAM1W && !KD_SUPREME && !KD_RELAY
 	S.power_dbm = 30;		// 1 W out of the amplifier (it goes to 32 dBm)
 #else
 	S.power_dbm = 22;
@@ -45,7 +48,11 @@ static void settings_defaults(void)
 	S.top = TL_L_FSK15K;
 	S.radio_on = true;
 	S.beacon_min = 0;
-#if KD_TBEAM1W
+#if KD_RELAY				// it works as it comes: a name instead of a callsign, and it says that it is there
+	snprintf(S.call, sizeof(S.call), "%s", RELAY_NAME);
+	snprintf(S.beacon_text, sizeof(S.beacon_text), "Relay");
+	S.beacon_min = RELAY_BEACON_MIN;
+#elif KD_TBEAM1W
 	snprintf(S.beacon_text, sizeof(S.beacon_text), "T-Beam");
 #else
 	snprintf(S.beacon_text, sizeof(S.beacon_text), "T-Deck");
@@ -235,6 +242,19 @@ static void leave(void (*how)(void))
 void app_off(void) { leave(hw_power_off); }
 void app_restart(void) { leave(hw_restart); }
 
+void app_where(nav_view_t *v)
+{
+	navigate_view(v);
+#if KD_RELAY
+	app_lock();
+	if (P.placed) {
+		v->fix = true;
+		v->pos = (nav_fix_t){ .lat = P.lat, .lon = P.lon, .alt_m = NAV_ALT_NONE, .speed_kmh = NAV_SPEED_NONE, .course = NAV_COURSE_NONE };
+	}
+	app_unlock();
+#endif
+}
+
 void app_navigate_init(void)
 {
 	nav_view_t v;
@@ -265,7 +285,9 @@ void app_wx_sources(void)
 
 bool app_send_wx(void)
 {
-#if KD_SUPREME
+#if KD_RELAY
+	return false;
+#elif KD_SUPREME
 	return board_beacon_wx();
 #elif KD_TBEAM1W
 	return false;

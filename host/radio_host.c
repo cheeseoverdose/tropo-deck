@@ -2,6 +2,9 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // The radio on a computer: the real link (tl_link) with nothing on the air; tests hand it frames directly
 #include "app.h"
+#if KD_RELAY
+#include "relay.h"
+#endif
 #include <string.h>
 #include <stdio.h>
 
@@ -27,6 +30,9 @@ void radio_start(void)
 	tl_cfg_t c = { .top = S.top, .calling = S.calling, .deliver = deliver_cb, .status = status_cb, .rand32 = rand_cb };
 	app_mycall(c.mycall);
 	tl_link_init(&LINK, &c);
+#if KD_RELAY
+	relay_link();
+#endif
 	R.present = true;
 	R.noise = -121;
 	R.last_level = S.calling;

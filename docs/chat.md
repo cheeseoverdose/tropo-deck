@@ -12,6 +12,7 @@ on the air. Anybody with a Tropo device on that Wi-Fi can read it, and post on i
 | T-Display P4 | **Messages > Tropo Chat** |
 | T-Deck | **Messages > Tropo Chat**, the first in the list |
 | T-Beam 1W, T-Beam Supreme | **Menu > Tropo Chat**, or the first in the list of messages |
+| The [relay](t3-s3-relay.md) on a T3-S3 | nowhere: it brings a Wi-Fi for it along, and keeps a copy for whoever comes by |
 
 The DM-32UV, which has no Wi-Fi, is left out of it.
 

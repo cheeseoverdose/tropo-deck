@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // The radio's hardware on a computer (the T-Deck's, or the T-Beam's with KD_TBEAM1W=1, or the T-Beam Supreme's with
-// KD_SUPREME=1 as well): a frame in RAM, keys from a script, a fake GPS, settings in RAM
+// KD_SUPREME=1 as well, or the relay's with KD_RELAY=1): a frame in RAM, keys from a script, a fake GPS, settings in RAM
 #include "hw.h"
 #include <stdio.h>
 #include <string.h>
@@ -18,10 +18,21 @@ void hw_oled_contrast(uint8_t level) { (void)level; }
 void hw_oled_flip(bool flip) { (void)flip; }
 int sim_pa_c10 = 312;
 bool hw_fan_on(void) { return false; }
-void hw_led(bool on) { (void)on; }
+bool sim_led;
+void hw_led(bool on) { sim_led = on; }
 void hw_rf_mode(int mode) { (void)mode; }
+#if KD_RELAY
+int8_t hw_rf_drive_dbm(int8_t out_dbm) { return out_dbm; }
+int8_t hw_rf_min_dbm(void) { return -9; }
+int8_t hw_rf_max_dbm(void) { return 22; }
+bool hw_rf_tx_ok(void) { return true; }
+int sim_bat_mv = 3910;		// 0: none in it
+int hw_battery_mv(void) { return sim_bat_mv; }
+int hw_battery_pct(void) { return sim_bat_mv ? 67 : -1; }
+uint64_t sim_chip = 0xA1B2C3D4E5F6ull;
+uint64_t hw_chip_id(void) { return sim_chip; }
+#elif KD_SUPREME
 int hw_battery_pct(void) { return 67; }
-#if KD_SUPREME
 int hw_pa_temp_c10(void) { return INT16_MIN; }
 int8_t hw_rf_drive_dbm(int8_t out_dbm) { return out_dbm; }
 int8_t hw_rf_min_dbm(void) { return -9; }
@@ -40,6 +51,7 @@ bool hw_motion_there(void) { return true; }
 uint64_t sim_chip = 0xA1B2C3D4E5F6ull;
 uint64_t hw_chip_id(void) { return sim_chip; }
 #else
+int hw_battery_pct(void) { return 67; }
 int hw_pa_temp_c10(void) { return sim_pa_c10; }
 int8_t hw_rf_drive_dbm(int8_t out_dbm) { return (int8_t)(out_dbm - 10); }
 int8_t hw_rf_min_dbm(void) { return 1; }
@@ -170,8 +182,8 @@ const char *hw_sd_root(void) { return sim_sd; }
 const char *hw_flash_root(void) { return sim_flash; }
 uint64_t hw_sd_free(void) { return 28000000000ull; }
 bool sim_no_gps;		// there is none in it
-bool hw_gps_present(void) { return !sim_no_gps; }
-const char *hw_gps_name(void) { return sim_no_gps ? "" : "u-blox M10 SPG 5.10"; }
+bool hw_gps_present(void) { return !KD_RELAY && !sim_no_gps; }
+const char *hw_gps_name(void) { return hw_gps_present() ? "u-blox M10 SPG 5.10" : ""; }
 void sim_gps(const char *line)
 {
 	int n = (int)strlen(line);

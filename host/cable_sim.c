@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// A T-Beam Supreme (cable-sim) or a T-Deck (cable-sim-tdeck: its screens run too, with nobody looking) for a tablet's or a Pi's own programs
-// to plug into: the firmware's cable, link, APRS, navigation and settings (the same files the radio runs) on this computer, with a serial
-// port of the system's for the USB cable, a fake GPS on a walk, and a network port for the air, so that two or more of them talk
-// (radio_air.c).
+// A T-Beam Supreme (cable-sim), a T-Deck (cable-sim-tdeck) or the relay on a T3-S3 (cable-sim-relay: those two's screens run too, with nobody
+// looking) for a tablet's or a Pi's own programs to plug into: the firmware's cable, link, APRS, navigation and settings (the same files the
+// radio runs) on this computer, with a serial port of the system's for the USB cable, a fake GPS on a walk, and a network port for the air, so
+// that two or more of them talk (radio_air.c).
 //
 //   cable-sim --port /tmp/tbeam1 --air 47001 --to 47002 --call ZL0TST-7 [--speed 10] [--loss 0.1] [--dir D] [--chip N]
-//             [--nofix] [--freq HZ] [--calling LEVEL] [--hci PORT] [--deck 0|1|2] [--keys]
+//             [--nofix] [--freq HZ] [--calling LEVEL] [--hci PORT] [--deck 0|1|2] [--keys] [--trace]
 //
 // --deck: which T-Deck it is (app.h), as if it had been said on it; without, nobody has said yet. --keys: keys at random on it, all the time
 // --hci: its Bluetooth, by the radio's own code (cable-ble-sim, cable-ble-sim-tdeck: ble/build.sh), with a chip that answers at a TCP port.
 // It takes a word a line then: open, close, on, off, forget, view; and a T-Deck, which reads a Kestrel over the same stack: kes-on, kes-off,
 // kes-forget, kes.
-// --speed: its clock, and with it the air, runs this many times as fast. It prints a line for each thing worth knowing
+// --speed: its clock, and with it the air, runs this many times as fast. It prints a line for each thing worth knowing, and with --trace for
+// each burst that it sends
 #define _GNU_SOURCE
 #include "app.h"
 #include "renew.h"
 #include "cable.h"
 #include "cw.h"
 #include "radio_air.h"
+#if KD_RELAY
+#include "net.h"
+#include "relay.h"
+#endif
 #if KD_TBEAM1W
 #include "tb_settings.h"
 #else
@@ -51,7 +56,10 @@ extern int sim_gone, sim_restarts;
 extern uint8_t *sim_prog;
 void sim_gps(const char *line);
 bool tnb_glue_init(void);
-#if KD_TBEAM1W
+#if KD_RELAY
+static bool sim_spare;
+const char *board_build(void) { return "sim"; }
+#elif KD_TBEAM1W
 extern bool sim_spare;
 const char *board_build(void) { const char *b = getenv("SIM_BUILD"); return b ? b : "sim"; }
 #else
@@ -194,6 +202,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--call")) call = v, i++;
 		else if (!strcmp(a, "--speed")) speed = atof(v), i++;
 		else if (!strcmp(a, "--loss")) air_loss = atof(v), i++;
+		else if (!strcmp(a, "--trace")) air_trace = true;
 		else if (!strcmp(a, "--dir")) dir = v, i++;
 		else if (!strcmp(a, "--chip")) sim_chip = strtoull(v, NULL, 0), i++;
 		else if (!strcmp(a, "--freq")) hz = (uint32_t)strtoul(v, NULL, 0), i++;
@@ -235,6 +244,10 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	settings_load();
+#if KD_RELAY
+	relay_load();
+	gps = false;			// (it has none)
+#endif
 #if KD_TBEAM1W
 	tb_settings_load();
 	(void)deck;
@@ -254,7 +267,9 @@ int main(int argc, char **argv)
 		S.calling = (uint8_t)calling;
 	tnb_glue_init();
 	navigate_init(hw_ms());
+#if !KD_RELAY				// (its flash has room for one program)
 	renew_init();
+#endif
 	weather_init();
 	app_wx_sources();
 	gps_start();
@@ -330,6 +345,9 @@ int main(int argc, char **argv)
 		}
 #if !KD_TBEAM1W
 		screens(keys);
+#elif KD_RELAY
+		rl_screens_poll();
+		net_poll();
 #endif
 		app_off_poll();
 		if (sim_gone) {		// switched off by what is on its cable or its Bluetooth: its port goes, as a radio's does

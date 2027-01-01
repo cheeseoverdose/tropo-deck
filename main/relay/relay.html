@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<title>Tropo Relay</title>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 The Tropo Deck Authors -->
+<!-- The relay's page, served by it on its own Wi-Fi and on yours (main/relay/rl_wifi.c). Tropo Pi's look. -->
+<style>
+:root { --bg:#101418; --card:#1a2026; --line:#2a323a; --fg:#e6eee9; --dim:#9aa6ae; --accent:#66bb6a; --warn:#ffb74d;
+  --bad:#ef5350; --box:#222a31; --radius:14px; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+[hidden] { display:none !important; }
+header { position:sticky; top:0; z-index:5; background:var(--bg); padding:calc(env(safe-area-inset-top) + 10px) 16px 8px;
+  display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid var(--line); min-height:52px; }
+header h1 { font-size:20px; margin:0; }
+#link { font-size:13px; color:var(--dim); text-align:right; }
+main { padding:14px 14px calc(env(safe-area-inset-bottom) + 108px); max-width:1080px; margin:0 auto; display:grid; gap:14px;
+  grid-template-columns:minmax(0, 1fr); align-items:start; }
+main > div { display:grid; gap:14px; min-width:0; }
+@media (min-width:820px) { main { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+.card { background:var(--card); border-radius:var(--radius); padding:14px; min-width:0; }
+.card h2 { font-size:13px; margin:0 0 6px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+.row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 0; border-top:1px solid var(--line); }
+.row.first { border-top:0; }
+.row > span { flex:1; min-width:0; }
+.row small, .picks small { display:block; color:var(--dim); font-size:13px; }
+input[type=text], select { font:inherit; color:var(--fg); background:var(--box); border:1px solid var(--line); border-radius:10px;
+  padding:9px 10px; min-height:44px; width:50%; min-width:0; }
+.row.wide { display:block; }
+.row.wide input { width:100%; margin-top:6px; }
+input[type=checkbox] { width:28px; height:28px; margin:0; accent-color:var(--accent); flex:none; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+dl { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:6px 14px; margin:0; font-size:15px; }
+dt { color:var(--dim); }
+dd { margin:0; text-align:right; overflow-wrap:anywhere; }
+table { width:100%; border-collapse:collapse; font-size:15px; }
+td { padding:7px 0; border-top:1px solid var(--line); }
+tr:first-child td { border-top:0; }
+td + td { text-align:right; color:var(--dim); white-space:nowrap; }
+footer { position:fixed; left:0; right:0; bottom:0; padding:10px 14px calc(env(safe-area-inset-bottom) + 10px);
+  background:linear-gradient(transparent, var(--bg) 30%); }
+button { appearance:none; border:1px solid var(--line); border-radius:10px; background:var(--box); color:var(--fg); font:inherit; padding:9px 12px;
+  min-height:44px; cursor:pointer; }
+#save { border:0; border-radius:12px; background:var(--accent); color:#0b1a0c; font-weight:600; min-height:50px; width:100%; max-width:560px;
+  display:block; margin:0 auto; }
+button:disabled { opacity:.45; cursor:default; }
+#msg { text-align:center; min-height:22px; font-size:14px; margin-bottom:6px; }
+.ok { color:var(--accent); } .err { color:var(--bad); } .warn { color:var(--warn); }
+.picks { display:flex; flex-wrap:wrap; gap:8px; padding:2px 0 10px; }
+.picks:empty { display:none; }
+.picks button { font-size:14px; text-align:left; }
+.picks button.on { border-color:var(--accent); color:var(--accent); }
+p.note { margin:4px 0 6px; color:var(--dim); font-size:13px; }
+</style>
+</head>
+<body>
+<header><h1 id="title">Tropo Relay</h1><span id="link"></span></header>
+<main>
+<div>
+  <section class="card"><h2>Now</h2>
+    <dl id="now"></dl>
+    <p class="note warn" id="clash" hidden></p>
+    <button id="beacon" style="margin-top:10px">Send its beacon now</button>
+  </section>
+  <section class="card"><h2>It hears</h2>
+    <table id="hears"></table>
+    <p class="note" id="nobody">Nobody yet.</p>
+  </section>
+  <section class="card"><h2>Relay</h2>
+    <label class="row first"><span>Pass on what it hears<small>Off: it is a plain radio</small></span><input type="checkbox" id="passes"></label>
+    <label class="row"><span>Its name<small>3 to 6 letters and digits. It needs no callsign</small></span><input type="text" id="call" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+    <label class="row"><span>A number after it</span><select id="ssid"></select></label>
+    <label class="row wide"><span>Where it stands<small>Latitude, longitude. A maps app gives you both when you hold a finger on the spot. The other radios have it on their maps there</small></span><input type="text" id="place" maxlength="40" placeholder="-37.78701, 175.27930" autocomplete="off"></label>
+    <label class="row"><span>Its beacon<small>So that the others know that it is there</small></span><select id="beacon_min">
+      <option value="0">Never</option><option value="2">Every 2 min</option><option value="5">Every 5 min</option>
+      <option value="10">Every 10 min</option><option value="30">Every 30 min</option></select></label>
+    <label class="row"><span>The beacon's text<small>Its battery goes after that</small></span><input type="text" id="beacon_text" maxlength="35" autocomplete="off"></label>
+  </section>
+</div>
+<div>
+  <section class="card"><h2>Radio</h2>
+    <label class="row first"><span>Radio on</span><input type="checkbox" id="radio_on"></label>
+    <label class="row"><span>Frequency<small id="f-range">MHz</small></span><input type="text" id="freq_mhz" inputmode="decimal" autocomplete="off"></label>
+    <div class="picks" id="f-picks"></div>
+    <p class="note">The same as on the radios it is for, and so is the calling level. 864 to 868 MHz needs no licence.</p>
+    <label class="row"><span>Calling level</span><select id="calling"></select></label>
+    <label class="row"><span>Fastest level<small id="t-note"></small></span><select id="top"></select></label>
+    <label class="row"><span>Power</span><select id="power_dbm"></select></label>
+    <label class="row"><span>Frequency trim<small>ppm, + when it runs high</small></span><input type="text" id="trim_ppm" autocomplete="off"></label>
+  </section>
+  <section class="card"><h2>Its own Wi-Fi</h2>
+    <p class="note" id="ap-note"></p>
+    <label class="row first"><span>On</span><input type="checkbox" id="ap_on"></label>
+    <label class="row"><span>Its password<small>8 to 63 letters</small></span><input type="text" id="ap_pw" maxlength="63" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+  </section>
+  <section class="card"><h2>Your Wi-Fi as well</h2>
+    <p class="note">What is on Tropo Chat there is on it here too. This page is then on your Wi-Fi as well.</p>
+    <label class="row first"><span>On<small id="w-note"></small></span><input type="checkbox" id="wifi_on"></label>
+    <label class="row"><span>Another one<small>Its name, or one of these</small></span><input type="text" id="wifi_ssid" maxlength="32" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+    <div class="picks" id="w-picks"></div>
+    <label class="row"><span>Its password</span><input type="text" id="wifi_pw" maxlength="63" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+  </section>
+  <section class="card"><h2>Screen and light</h2>
+    <label class="row first"><span>Screen off after</span><select id="screen_off">
+      <option value="0">15 s</option><option value="1">30 s</option><option value="2">1 min</option>
+      <option value="3">2 min</option><option value="4">5 min</option><option value="5">Never</option></select></label>
+    <label class="row"><span>Contrast</span><select id="contrast"><option value="0">Low</option><option value="1">Medium</option><option value="2">High</option></select></label>
+    <label class="row"><span>Turn it over</span><input type="checkbox" id="flip"></label>
+    <label class="row"><span>Blink the light when it passes something on</span><input type="checkbox" id="blink"></label>
+  </section>
+</div>
+</main>
+<footer><div id="msg" role="status"></div><button id="save" disabled>Save</button></footer>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const IDS = ["passes", "call", "ssid", "place", "beacon_min", "beacon_text", "radio_on", "freq_mhz", "calling", "top", "power_dbm", "trim_ppm",
+  "ap_on", "ap_pw", "wifi_on", "wifi_ssid", "wifi_pw", "screen_off", "contrast", "flip", "blink"];
+const NUM = ["ssid", "beacon_min", "calling", "top", "power_dbm", "screen_off", "contrast"];
+const changed = new Set();
+let cfg = null, own = {}, busy = false;
+
+function opts(id, list) { $(id).replaceChildren(...list.map(([v, t]) => { const o = document.createElement("option"); o.value = v; o.textContent = t; return o; })); }
+function watts(d) { const mw = Math.pow(10, d / 10); return mw < 1 ? "under 1 mW" : Math.round(mw) + " mW"; }
+function say(t, c) { $("msg").textContent = t; $("msg").className = c || ""; }
+function pick(text, small, on) {
+  const b = document.createElement("button"), s = document.createElement("small");
+  b.type = "button"; b.append(text, s); s.textContent = small; b.onclick = on; return b;
+}
+
+function fill(c) {
+  cfg = c;
+  own = {};
+  for (const g of c.own || []) for (const r of g.rows) own[r.id] = r.value;
+  opts("ssid", Array.from({ length: 16 }, (_, i) => [i, i ? "-" + i : "None"]));
+  opts("calling", c.callings.map((l) => [l.id, l.name]));
+  opts("top", c.levels.map((l) => [l.id, l.name]));
+  const pw = [];
+  for (let d = c.power_max; d >= c.power_min; d--) pw.push([d, d + " dBm (" + watts(d) + ")"]);
+  opts("power_dbm", pw);
+  for (const id of IDS) {
+    const v = id in own ? own[id] : id === "trim_ppm" ? (c[id] >= 0 ? "+" : "") + c[id].toFixed(2) : c[id];
+    if ($(id).type === "checkbox") $(id).checked = !!v; else $(id).value = v;
+  }
+  changed.clear();
+  $("title").textContent = c.call + (c.ssid ? "-" + c.ssid : "");
+  document.title = $("title").textContent + ": Tropo Relay";
+  $("f-range").textContent = c.freq_range;
+  $("f-picks").replaceChildren(...c.freq_spots.map((s) => pick(s.mhz + " MHz", s.what, () => { $("freq_mhz").value = s.mhz; touch("freq_mhz"); })));
+  const nets = c.wifi_nets || [], known = nets.filter((n) => n.kept).map((n) => n.ssid);
+  $("w-note").textContent = known.length ? "It knows " + known.join(", ") : "It knows none yet";
+  $("w-picks").replaceChildren(...nets.filter((n) => !n.kept).map((n) => pick(n.ssid, (n.rssi >= -60 ? "strong" : n.rssi >= -72 ? "fair" : "weak") +
+    (n.open ? ", no password" : ""), () => { $("wifi_ssid").value = n.ssid; touch("wifi_ssid"); if (!n.open) $("wifi_pw").focus(); })));
+  const ap = (c.own || []).flatMap((g) => g.rows).find((r) => r.id === "ap_on");
+  $("ap-note").textContent = ap && ap.note ? ap.note + ". With another name or password, those on it have to join again." : "";
+  marks();
+}
+
+function value(id) {
+  const e = $(id);
+  return e.type === "checkbox" ? e.checked : NUM.includes(id) ? Number(e.value) : id === "trim_ppm" ? parseFloat(e.value.replace(",", ".")) || 0 :
+    id === "call" ? e.value.trim().toUpperCase() : id === "freq_mhz" ? e.value.trim().replace(",", ".") : id === "wifi_ssid" || id === "wifi_pw" ? e.value : e.value.trim();
+}
+function marks() {
+  const f = parseFloat($("freq_mhz").value), l = cfg && cfg.levels.find((x) => String(x.id) === $("top").value);
+  for (const b of $("f-picks").children) b.classList.toggle("on", Math.abs(parseFloat(b.textContent) - f) < 5e-5);
+  $("t-note").textContent = l && l.note ? l.note : "";
+  $("t-note").className = l && l.note ? "warn" : "";
+  $("save").disabled = !cfg || busy || !changed.size;
+}
+function touch(id) {
+  changed.add(id);
+  if (id === "wifi_ssid" && $("wifi_ssid").value) { $("wifi_on").checked = true; changed.add("wifi_on"); }
+  say("");
+  marks();
+}
+
+const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Tropo": "1" }, body });
+
+async function load() {
+  try { fill(await (await fetch("/api/settings", { cache: "no-store" })).json()); }
+  catch (e) { say("The relay doesn't answer. Are you still on its Wi-Fi?", "err"); setTimeout(load, 4000); }
+}
+
+async function save() {
+  const out = {};
+  for (const id of changed) out[id] = value(id);
+  busy = true; marks(); say("Saving…");
+  try {
+    const r = await post("/api/settings", JSON.stringify(out));
+    if (!r.ok) throw new Error(await r.text());
+    const c = await r.json(), no = c.refused || [], kept = no.map((x) => [x.field, $(x.field) && $(x.field).value]);
+    fill(c);
+    for (const [id, v] of kept) if ($(id)) { $(id).value = v; changed.add(id); }      // what it refused stays in its box
+    if (no.length) say(no.map((x) => x.why).join(". ") + (Object.keys(out).length > no.length ? ". The rest is saved." : "."), "warn");
+    else say("Saved on the relay" + ("call" in out || "ssid" in out || "ap_pw" in out ? ": join its Wi-Fi again" : ""), "ok");
+  } catch (e) { say("Not saved. Are you still on its Wi-Fi?", "err"); }
+  busy = false; marks();
+}
+
+const ago = (s) => s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + " min" : s < 172800 ? Math.floor(s / 3600) + " h" : Math.floor(s / 86400) + " days";
+async function status() {
+  try {
+    const s = await (await fetch("/api/status", { cache: "no-store" })).json();
+    const rows = [["Radio", s.radio], ["Battery", s.battery_mv > 0 ? s.battery_pct + " %, " + (s.battery_mv / 1000).toFixed(2) + " V" : "none in it"]]
+      .concat((s.own || []).filter((r) => r[0] !== "Its name"));
+    $("now").replaceChildren(...rows.flatMap(([k, v]) => { const a = document.createElement("dt"), b = document.createElement("dd"); a.textContent = k; b.textContent = v; return [a, b]; }));
+    const two = (s.own || []).find((r) => r[0] === "Its name");
+    $("clash").hidden = !two; $("clash").textContent = two ? two[1][0].toUpperCase() + two[1].slice(1) + "." : "";
+    const h = s.hears || [];
+    $("hears").replaceChildren(...h.map((x) => { const t = document.createElement("tr"); for (const v of [x.call, x.rssi + " dBm", ago(x.ago_s) + " ago"]) t.insertCell().textContent = v; return t; }));
+    $("nobody").hidden = h.length > 0;
+    $("link").textContent = "";
+  } catch (e) { $("link").textContent = "Not connected"; }
+}
+
+$("beacon").onclick = async () => {
+  try { const r = await post("/api/beacon"); say(r.ok ? "Beacon sent" : await r.text(), r.ok ? "ok" : "warn"); } catch (e) { say("It doesn't answer", "err"); }
+};
+$("save").onclick = save;
+for (const id of IDS) $(id).addEventListener($(id).matches("input[type=text]") ? "input" : "change", () => touch(id));
+post("/api/time?ms=" + Date.now()).catch(() => {});
+load();
+status();
+setInterval(status, 4000);
+</script>
+</body>
+</html>

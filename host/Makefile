@@ -11,7 +11,7 @@ BIN = build
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_relay $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion $(BIN)/test_waits \
 	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random \
 	$(BIN)/test_ublox $(BIN)/test_sky $(BIN)/test_still $(BIN)/test_cable $(BIN)/test_deck $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat \
-	$(BIN)/test_ui $(BIN)/test_print $(BIN)/test_labels
+	$(BIN)/test_ui $(BIN)/test_print $(BIN)/test_labels $(BIN)/relay-sim
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h $(TL)/src/*.h)
 	@mkdir -p $(BIN)
@@ -65,6 +65,7 @@ test: all
 	$(BIN)/test_tb_chat
 	$(BIN)/test_tb_chat --shake 1 4000
 	cd $(BIN)/.. && $(abspath $(BIN))/supreme-sim > /dev/null
+	cd $(BIN)/.. && $(abspath $(BIN))/relay-sim
 	@if command -v node > /dev/null; then node test_page.js ../main/companion.html $(BIN)/companion-state.json $(BIN)/cw-state.json; \
 	else echo "page: not run (no node here)"; fi
 
@@ -198,6 +199,20 @@ $(BIN)/cable-sim-tdeck: cable_sim.c radio_air.c hw_host.c web_host.c kestrel_hos
 supreme-shots: $(BIN)/supreme-sim
 	cd $(BIN)/.. && ./build/supreme-sim
 	python3 ppm2png.py $(BIN)/supreme-shots
+# The relay on a T3-S3 (../main/relay): its settings, what it passes on, its screen and its one button
+RELSRC = ../main/app_common.c ../main/gps.c ../main/sky.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/cw.c ../main/tnb_glue.c \
+	../main/cable.c ../main/renew.c ../main/letters.c ../main/net.c net_host.c relay_host.c ../main/tbeam/oled.c ../main/tbeam/tb_settings.c ../main/relay/relay.c ../main/relay/rl_screens.c
+RELFLAGS = $(TBFLAGS) -DKD_RELAY=1 -I../main/relay
+$(BIN)/relay-sim: relay_sim_main.c hw_host.c radio_host.c cable_host.c $(RELSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(RELFLAGS) -Werror $^ -lm -o $@
+relay-shots: $(BIN)/relay-sim
+	cd $(BIN)/.. && ./build/relay-sim
+	python3 ppm2png.py $(BIN)/relay-shots
+# ... and with its cable, for a tablet's or a Pi's own programs to plug into, and the air (cable_sim.c)
+$(BIN)/cable-sim-relay: cable_sim.c radio_air.c hw_host.c ../main/tbeam/tb_json.c $(CJSON)/cJSON.c $(RELSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(RELFLAGS) -I$(CJSON) -DSIM_CLOCK=1 $^ -lm -o $@
 # A radio that sits still goes nowhere (../main/still.c): a pretend GPS and motion sensor, the navigation's own odometer and track
 $(BIN)/test_still: test_still.c hw_host.c radio_host.c tb_web_host.c cable_host.c ble_host.c ../main/cable.c ../main/renew.c $(TBSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
@@ -218,4 +233,4 @@ san:
 
 clean:
 	rm -rf $(BIN) build-san
-.PHONY: all test san clean shots chat-shots tbeam-shots supreme-shots
+.PHONY: all test san clean shots chat-shots tbeam-shots supreme-shots relay-shots

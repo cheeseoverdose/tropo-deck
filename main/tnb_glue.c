@@ -30,6 +30,9 @@ static void *buf_alloc(void) { return heap_caps_malloc(STORAGE_SECTOR, MALLOC_CA
 static uint8_t *ram;
 static bool f_init(void)
 {
+#if KD_RELAY
+	return false;		// (a relay's flash has no such partition)
+#endif
 	if (!ram) {
 		ram = malloc(NAV_AREA);
 		memset(ram, 0xFF, NAV_AREA);

@@ -15,6 +15,9 @@
 #if HAS_CABLE
 #include "cable.h"
 #endif
+#if KD_RELAY
+#include "relay.h"
+#endif
 #if !KD_TBEAM1W
 #include "voice.h"
 #endif
@@ -451,12 +454,17 @@ void aprs_on_status(int handle, int state, uint32_t done, uint32_t total, uint8_
 static void beacon(bool timer)
 {
 	nav_view_t v;
-	app_lock();
-	navigate_view(&v);
-	app_unlock();
-	if (!v.fix) {
+	char info[120];
+	size_t n = 0;
+	app_where(&v);
+#if KD_RELAY
+	char says[APRS_COMMENT_MAX + 1];	// what it is, and its battery
+	relay_comment(says, sizeof(says));
+	if (!v.fix)				// (nobody has said where it stands: that it is there all the same)
+		n = (size_t)snprintf(info, sizeof(info), ">%s", says);
+#endif
+	if (!v.fix && !n)
 		return;
-	}
 	aprs_report_t r;
 	memset(&r, 0, sizeof(r));
 	r.pos.lat = v.pos.lat;
@@ -469,6 +477,11 @@ static void beacon(bool timer)
 	r.compressed = true;
 	r.messaging = true;
 	r.comment = S.beacon_text;
+#if KD_RELAY
+	r.pos.sym_code = '#';	// a repeater of packets
+	r.messaging = false;
+	r.comment = says;
+#endif
 	// The Kestrel's weather before the comment, when that is wanted and a reading is fresh: "22.6C 59% 1016hPa", as
 	// a DM-32UV with a Kestrel bridged to it sends it and every Tropo radio reads it
 	char wx[APRS_COMMENT_MAX + 1];
@@ -479,8 +492,8 @@ static void beacon(bool timer)
 				   w.rh10 == WEATHER_U16_NONE ? 0xFFFF : w.rh10, baro, S.beacon_text, wx, sizeof(wx));
 		r.comment = wx;
 	}
-	char info[120];
-	size_t n = aprs_build_position(&r, info, sizeof(info));
+	if (!n)
+		n = aprs_build_position(&r, info, sizeof(info));
 	if (n) {
 		app_lock();
 		int h = send_info(info, n);

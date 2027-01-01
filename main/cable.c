@@ -129,8 +129,9 @@ static size_t c_version(uint8_t *o, size_t cap)
 	txt(&t, "proto=1\nview=6\ngit=%s\nboard=%s\nradio=%s\n", board_build(), board_name(), board_radio());
 	renew_t p;
 	renew_view(&p);
-	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,SKY%s\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", p.room ? ",PROGRAM" : "",
-	    (unsigned long)hw_ms(), CABLE_REQ_MAX, CABLE_REPLY_MAX);
+	// (a relay has no GPS and no room for a track, and nothing on its board can switch it off)
+	txt(&t, "features=%sPACKET,LINK_MSG,BOARD,MSG_ALL%s%s\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", KD_RELAY ? "" : "NAV,NAV_FORGET,",
+	    KD_RELAY ? "" : ",POWER_OFF,SKY", p.room ? ",PROGRAM" : "", (unsigned long)hw_ms(), CABLE_REQ_MAX, CABLE_REPLY_MAX);
 	return 1u + t.n;
 }
 
@@ -153,7 +154,7 @@ static size_t c_view(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 	char me[TL_CALL_LEN];
 	nav_view_t v;
 	app_mycall(me);
-	navigate_view(&v);
+	app_where(&v);
 	o[0] = ST_OK;
 	put32(o + 1, hw_ms());
 	switch (q[0]) {
@@ -168,7 +169,7 @@ static size_t c_view(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 		app_lock();
 		// way=link: its APRS goes over the link, on the link's channel, not on 144.575
 		txt(&t, "section=aprs\naprs.built=1\naprs.way=link\naprs.call=%s\naprs.block=%s\naprs.freq_hz=%lu\n", me,
-		    !me[0] ? "no_call" : !S.radio_on || !R.present ? "radio_off" : !v.fix ? "no_position" : "ok",
+		    !me[0] ? "no_call" : !S.radio_on || !R.present ? "radio_off" : !v.fix && !KD_RELAY ? "no_position" : "ok",
 		    (unsigned long)S.freq_hz);
 		txt(&t, "aprs.pos_valid=%u\naprs.last_ms=%lu\naprs.last_why=%s\naprs.last_info=%s\n", v.fix, (unsigned long)BCN.ms,
 		    BCN.ms ? BCN.timer ? "time" : "manual" : "", BCN.info);
@@ -194,8 +195,8 @@ static size_t c_aprs(const uint8_t *q, uint16_t n, uint8_t *o)
 	enum { F_SSID = 3, F_WX = 27, F_LINK_HZ = 29 };
 	if (n == 1 && q[0] == OP_NOW) {
 		nav_view_t v;
-		navigate_view(&v);
-		if (!S.call[0] || !S.radio_on || !R.present || !v.fix)
+		app_where(&v);
+		if (!S.call[0] || !S.radio_on || !R.present || (!v.fix && !KD_RELAY))	// (a relay says that it is there without one)
 			return status(o, ST_REFUSED);
 		aprs_beacon_now();
 		return status(o, ST_OK);
@@ -1114,6 +1115,7 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 		if (n != 9)
 			return status(o, ST_BAD_ARG);
 		return status(o, app_time_from_phone((uint64_t)get32(q + 1) | (uint64_t)get32(q + 5) << 32) ? ST_OK : ST_REFUSED);
+#if !KD_RELAY
 	case OP_OFF: {		// it is off a second later: how to switch it on again, as text
 		if (n != 1)
 			return status(o, ST_BAD_ARG);
@@ -1125,6 +1127,7 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 		memcpy(o + 1, how, k);
 		return 1u + k;
 	}
+#endif
 	default: return status(o, ST_BAD_ARG);
 	}
 }

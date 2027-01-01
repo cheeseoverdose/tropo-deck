@@ -3,7 +3,8 @@
 //
 // The hardware as the rest of the firmware sees it. hw_tdeck.c is the LilyGO T-Deck and T-Deck Plus,
 // tbeam/hw_tbeam1w.c the LilyGO T-Beam 1W (built with KD_TBEAM1W=1), tbeam/hw_supreme.c the LilyGO T-Beam Supreme
-// (built with KD_SUPREME=1 as well: the 1W's small screen, two buttons and screens on another board and band);
+// (built with KD_SUPREME=1 as well: the 1W's small screen, two buttons and screens on another board and band),
+// relay/hw_t3s3.c the LilyGO T3-S3 as a relay (built with KD_RELAY=1 as well: as small a screen, one button, no GPS);
 // host/hw_host.c stands in for any of them so the screens can be drawn and tested on a computer.
 #ifndef HW_H
 #define HW_H
@@ -24,6 +25,10 @@
 
 #ifndef KD_SUPREME
 #define KD_SUPREME 0			// ... the T-Beam Supreme, which sets KD_TBEAM1W too: a T-Beam's screens
+#endif
+
+#ifndef KD_RELAY
+#define KD_RELAY 0			// ... the T3-S3 as a relay, which sets KD_TBEAM1W too: a screen as small
 #endif
 
 #ifndef CONFIG_KD_EMULATOR
@@ -204,7 +209,7 @@ void hw_spare_usb(bool on);
 bool hw_gps_southpan(void);		// it took the settings for SouthPAN's corrections
 bool hw_motion_there(void);		// its motion sensor answers (what it says is still.h's still_body)
 #endif
-#if KD_SUPREME || !KD_TBEAM1W
+#if KD_SUPREME || KD_RELAY || !KD_TBEAM1W
 uint64_t hw_chip_id(void);		// this ESP32's own number
 #endif
 

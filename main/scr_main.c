@@ -1447,12 +1447,12 @@ static void peers_info(void)
 	int o = 0;
 	o += snprintf(txt + o, sizeof(txt) - (size_t)o, "The level each station last asked for:\n");
 	app_lock();
-	for (unsigned i = 0; i < TL_MAX_PEERS && o < 850; i++) {
+	for (unsigned i = 0; i < TL_MAX_PEERS && o < 825; i++) {
 		const tl_peer_t *p = &LINK.peers[i];
 		if (!p->used || !p->heard_ms)
 			continue;
-		o += snprintf(txt + o, sizeof(txt) - (size_t)o, "%s: %s, top %s, %d dBm\n", p->call, tl_levels[p->level].name,
-			      tl_levels[p->top].name, p->rssi);
+		o += snprintf(txt + o, sizeof(txt) - (size_t)o, "%s: %s, top %s, %d dBm%s\n", p->call, tl_levels[p->level].name,
+			      tl_levels[p->top].name, p->rssi, tl_peer_way(p));
 	}
 	app_unlock();
 	ui_info("Levels", txt);

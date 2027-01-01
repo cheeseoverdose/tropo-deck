@@ -116,7 +116,7 @@ void tb_clean_text(const char *in, char *out, int max)
 // ---- Changing a setting -------------------------------------------------------------------------------------------
 const uint8_t tb_beacon_mins[5] = { 0, 2, 5, 10, 30 };
 const char *const tb_beacon_names[5] = { "Off", "Every 2 min", "Every 5 min", "Every 10 min", "Every 30 min" };
-#if KD_SUPREME
+#if KD_SUPREME || KD_RELAY
 const int8_t tb_powers[7] = { 22, 20, 17, 14, 10, 5, 0 };	// the SX1262 by itself
 const char *const tb_power_names[7] = { "160 mW (22 dBm)", "100 mW (20 dBm)", "50 mW (17 dBm)", "25 mW (14 dBm)",
 					"10 mW (10 dBm)", "3 mW (5 dBm)", "1 mW (0 dBm)" };

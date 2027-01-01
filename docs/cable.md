@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 The Tropo Deck Authors -->
 # The USB cable: a LilyGO radio with a tablet or a computer
 
-A T-Beam Supreme or a T-Deck on the USB cable of a tablet with
+A T-Beam Supreme, a T-Deck or the relay on a T3-S3 on the USB cable of a tablet with
 [Tropo Tab](https://github.com/cheeseoverdose/tropo-tab), or of a Raspberry Pi with
 [Tropo Pi](https://github.com/cheeseoverdose/tropo-pi), takes the DM-32UV's place there: the tablet copies its GPS
 track, shows its APRS, sends and gets messages, files and mail over its link, runs packet radio through it, and reads
@@ -16,12 +16,12 @@ up), and its settings are read and changed (`BOARD`).
 **Not yet tried with a real radio on a real tablet's cable.** `host/test_cable.c` asks every command here, also
 with wrong and random bytes, `host/test_deck.c` does it with the T-Deck's screens running behind it, and `host/cable_sim.c` runs the
 firmware's own code as a radio on a serial port of the computer: two of them, with a pretend air between, pass Tropo Pi's
-end-to-end tests (`tests/test_radio_lily_sim.py` there), two T-Decks, two T-Beam Supremes, and one of each. `host/emulator.py`
-asks both boards' real programs in Espressif's emulator.
+end-to-end tests (`tests/test_radio_lily_sim.py` there), two T-Decks, two T-Beam Supremes, one of each, and two T-Beam Supremes that only the relay
+hears. `host/emulator.py` asks all three boards' real programs in Espressif's emulator.
 
-Which boards: the **T-Beam Supreme** and the **T-Deck**. The code that isn't about its own settings (`cable.c`, `cable_usb.c`,
-`cable_ble.c`) knows no board; the `board_*` functions of `cable.h` are what each brings: the Supreme's are in
-`main/tbeam/tb_json.c`, the T-Deck's in `main/scr_tablet.c`. Two things are not the same on the two:
+Which boards: the **T-Beam Supreme**, the **T-Deck** and the **T3-S3**. The code that isn't about its own settings (`cable.c`, `cable_usb.c`,
+`cable_ble.c`) knows no board; the `board_*` functions of `cable.h` are what each brings: the Supreme's and the T3-S3's are in
+`main/tbeam/tb_json.c`, the T-Deck's in `main/scr_tablet.c`. These things are not the same on all of them:
 
 - **The T-Deck starts it when it is needed.** It has less memory inside the chip to spare, so the driver and the task behind the
   socket begin once a computer has been on it for a second, and stay from then on.
@@ -29,6 +29,8 @@ Which boards: the **T-Beam Supreme** and the **T-Deck**. The code that isn't abo
 - **The T-Deck's Bluetooth is off until somebody turns it on**, on its own page or down the cable. It has other uses for the memory, and a
   Kestrel that it reads over the same stack (`main/bt.c`; `docs/bluetooth.md`): the two can be connected at once. The Supreme's is on from the
   start.
+- **The T3-S3 is a relay** (`docs/t3-s3-relay.md`), and a radio for the tablet only while that is on its cable: what comes for it meanwhile isn't kept. It has no
+  Bluetooth and no GPS (`NAV` isn't among its `features`, and its INFO says that it isn't ready), `HOST` changes nothing on it, and its name needn't be a callsign.
 
 ## The port
 
@@ -96,10 +98,10 @@ T-Deck reads meanwhile.
 | | | |
 |---|---|---|
 | 01 | PING | what came, back |
-| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME` or `board=T-DECK`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,SKY,PROGRAM`, `req_max`, `reply_max` |
+| 02 | VERSION | `key=value` lines: `board=T-BEAM-SUPREME`, `board=T-DECK` or `board=T3-S3`, `radio=SX1262, 865 MHz` (as a person says it), `features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF,SKY,PROGRAM`, `req_max`, `reply_max` |
 | 06 | GET_LOG | lines lost u32, more to come u8, text |
 | 09 | GET_VIEW | sections 0 (core), 13 (aprs) and 14 (aprs_set), as the DM-32UV's. `aprs.way=link`: this radio's APRS goes over its link, on the link's channel |
-| 0B | INFO_CHIP | 30 bytes; its own number is the 12 at 7: "TBSUPR" or "T-DECK" and the chip's MAC address |
+| 0B | INFO_CHIP | 30 bytes; its own number is the 12 at 7: "TBSUPR", "T-DECK" or "T3S3RL" and the chip's MAC address |
 | 11 | APRS | 1: send the position now. 5: set a field: 3 the SSID, 27 the weather in the beacon (0 in it, 1 not), 29 the link's channel in Hz |
 | 29 | NAV | the track, waypoints and courses, and forgetting a time span of the track: as the DM-32UV's |
 | 2B | PKT | packet radio: as the DM-32UV's, the frames carried over the link to every station on it (type 1, AX.25). It ends 30 s after it was last asked. In its list of messages (4) the byte after an entry's state is 1 read, 2 to everyone; and with `MSG_ALL` among the features a message (5) goes to everyone when it is for `ALL` |
@@ -147,7 +149,7 @@ radio does it itself, so a message is handed over whole and fetched whole:
 | 1 | PUT | JSON: only the settings to change | JSON: `{"refused": [{"field": ..., "why": ...}]}` |
 | 2 | HOST | flags u8. 1: the computer runs on a battery | |
 | 3 | TIME | Unix time u64, ms | (refused while the GPS has the time) |
-| 5 | OFF | | how it is switched on again, as text for a person. A second later the radio is off (`POWER_OFF` is in its features) |
+| 5 | OFF | | how it is switched on again, as text for a person. A second later the radio is off (`POWER_OFF` is in its features; a relay can't) |
 
 A T-Beam's JSON is the one of its own Wi-Fi settings page (`main/tbeam/tb_json.c`), a T-Deck's is made in
 `main/scr_tablet.c`, and each setting is checked as that page's and the buttons' are. `HOST` keeps a T-Beam from charging its 18650 out of a tablet's battery unless
@@ -165,8 +167,20 @@ it. In the settings:
   {"id": "night", "name": "Night colors", "note": "Red on black", "kind": "switch", "value": false}]}]
 ```
 
+| Kind | Its value |
+|---|---|
+| `switch` | true or false |
+| `range` | a whole number from `min` to `max` |
+| `choice` | the number of one of `options` |
+| `text` | words, `max` letters at most |
+| `secret` | the same, for a password: the radio takes one and never gives it back, so its value is "" |
+| `place` | latitude and longitude in degrees: `"-37.78701, 175.27930"`, or "" for none. The page can fill in where the tablet is |
+
 `PUT` takes them by their `id` beside the others: `{"night": true, "call": "ZL0TST"}`. In the state, `own` is lines to show as
 they are: `[["Its map", "None on its card"]]`.
+
+**`names`** is for a board where one of the settings that all have is something else: `{"call": "Its name: 3 to 6 letters and digits. It needs no callsign"}`. The
+page then says that in the place of its own words for it. The relay does so. Its state has whom it hears (`hears`: `call`, `rssi`, `ago_s`), and neither `gps` nor `unread`.
 
 **The GPS** (GET 2, with `SKY` in the features) is what the radio's own GPS page shows, made in `main/gps.c`:
 

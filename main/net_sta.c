@@ -5,6 +5,9 @@
 // internet's clocks. The phone app's is web.c's; the two are never on together
 #include "net.h"
 #include "hw.h"
+#if KD_RELAY
+#include "relay.h"
+#endif
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -74,6 +77,32 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 	}
 }
 
+// The chip as a station, on and off. A relay has its own Wi-Fi up beside this one, so there relay/rl_wifi.c has the chip
+static bool chip_on(void)
+{
+#if KD_RELAY
+	return relay_sta(true);
+#else
+	const wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+	if (esp_wifi_init(&cfg) != ESP_OK)
+		return false;
+	if (esp_wifi_set_storage(WIFI_STORAGE_RAM) == ESP_OK && esp_wifi_set_mode(WIFI_MODE_STA) == ESP_OK && esp_wifi_start() == ESP_OK)
+		return true;
+	(void)esp_wifi_deinit();
+	return false;
+#endif
+}
+
+static void chip_off(void)
+{
+#if KD_RELAY
+	(void)relay_sta(false);
+#else
+	(void)esp_wifi_stop();
+	(void)esp_wifi_deinit();
+#endif
+}
+
 bool hw_sta_start(void)
 {
 	if (netif)
@@ -88,20 +117,17 @@ bool hw_sta_start(void)
 	st = WS_OFF;
 	asked = scanning = found = false;
 	netif = esp_netif_create_default_wifi_sta();
-	wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-	const bool init = netif && esp_wifi_init(&cfg) == ESP_OK;
-	if (!init || esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK || esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK || esp_wifi_start() != ESP_OK) {
+	if (!netif || !chip_on()) {
 		ESP_LOGW(TAG, "didn't start");
-		if (init)
-			(void)esp_wifi_deinit();
 		if (netif)
 			esp_netif_destroy_default_wifi(netif);
 		netif = NULL;
 		return false;
 	}
 	(void)esp_wifi_set_country_code("NZ", true);	// channels 1 to 13, and what the network says where it says so
-	(void)esp_wifi_set_ps(WIFI_PS_MIN_MODEM);	// it sleeps between the network's beacons (Bluetooth beside it needs that too)
-	(void)esp_netif_set_hostname(netif, KD_TBEAM1W ? "tropo-beam" : "tropo-deck");
+	// it sleeps between the network's beacons (Bluetooth beside it needs that too), but for a relay, which has stations of its own to hear
+	(void)esp_wifi_set_ps(KD_RELAY ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+	(void)esp_netif_set_hostname(netif, KD_RELAY ? "tropo-relay" : KD_TBEAM1W ? "tropo-beam" : "tropo-deck");
 	return true;
 }
 
@@ -112,8 +138,7 @@ void hw_sta_stop(void)
 	asked = false;
 	st = WS_OFF;
 	(void)esp_wifi_disconnect();
-	(void)esp_wifi_stop();
-	(void)esp_wifi_deinit();
+	chip_off();
 	esp_netif_destroy_default_wifi(netif);
 	netif = NULL;
 	scanning = found = false;

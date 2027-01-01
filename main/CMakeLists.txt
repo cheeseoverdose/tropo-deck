@@ -31,6 +31,16 @@ elseif(CONFIG_KD_BOARD_SUPREME)
               tbeam/tb_edit.c tbeam/tb_settings.c tbeam/tb_json.c tbeam/tb_web.c tbeam/tb_chat.c)
     set(embed tbeam/settings.html companion.html)
     set(board_def KD_TBEAM1W=1 KD_SUPREME=1)
+elseif(CONFIG_KD_BOARD_RELAY)
+    # The T3-S3 with the 868/915 MHz radio, as a relay (docs/t3-s3-relay.md): a T-Beam's small screen and settings, pages of its own for its
+    # one button, and a Wi-Fi of its own that stays on, beside the one it may be on (relay/). It has no phone app, WSPR, GPS or Bluetooth
+    list(REMOVE_ITEM shared web.c wspr_svc.c chatting.c)
+    set(board cable.c cable_usb.c renew.c tbeam/oled.c tbeam/sh1106.c tbeam/tb_settings.c tbeam/tb_json.c relay/hw_t3s3.c relay/relay.c
+              relay/rl_main.c relay/rl_screens.c relay/rl_wifi.c)
+    set(embed relay/relay.html)
+    set(board_def KD_TBEAM1W=1 KD_RELAY=1)
+    # (Tropo Chat's packets for everybody go out on both networks: relay/rl_wifi.c)
+    set_source_files_properties(chatnet.c PROPERTIES COMPILE_DEFINITIONS "lwip_sendto=relay_sendto")
 else()
     # kestrel*.c: a Kestrel DROP over Bluetooth (docs/bluetooth.md). bt.c: the one Bluetooth stack under that and under cable_ble.c
     # scr_chat.c: Tropo Chat's pages; pics.c, picture.c and jpg*.c: the photos on it
@@ -44,7 +54,7 @@ endif()
 
 idf_component_register(
     SRCS ${shared} ${board}
-    INCLUDE_DIRS . ui tbeam
+    INCLUDE_DIRS . ui tbeam relay
     EMBED_TXTFILES ${embed}
     REQUIRES tlink tnb esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_i2s
              esp_driver_sdspi esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition app_update spi_flash esp_rom vfs log wear_levelling

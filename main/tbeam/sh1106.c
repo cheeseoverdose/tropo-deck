@@ -26,10 +26,17 @@ bool sh1106_start(i2c_master_bus_handle_t bus, uint8_t addr)
 	ESP_LOGI(TAG, "%s at 0x%02x", oled_ok ? "found" : "none", addr);
 	if (!oled_ok)
 		return false;
+#if KD_RELAY	// the SSD1306
+	// display off; clock; 64 rows; no offset; start line 0; its charge pump on; a page of the RAM at a time; segments and rows the
+	// panel's way round; the row wiring; contrast; precharge; VCOM; show the RAM; not inverted; no scrolling
+	static const uint8_t init[] = { 0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x02, 0xA1, 0xC8, 0xDA, 0x12,
+					0x81, 0x60, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0x2E };
+#else
 	// display off; clock; 64 rows; no offset; start line 0; its DC-DC on; segments and rows the panel's way round;
 	// the row wiring; contrast; precharge; VCOM; show the RAM; not inverted
 	static const uint8_t init[] = { 0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8, 0xDA, 0x12,
 					0x81, 0x60, 0xD9, 0x22, 0xDB, 0x35, 0xA4, 0xA6 };
+#endif
 	oled_cmd(init, sizeof(init));
 	memset(fb, 0, sizeof(fb));
 	hw_oled_flush();
@@ -47,7 +54,7 @@ void hw_oled_flush(void)
 		return;
 	uint8_t buf[1 + OLED_W];
 	for (int p = 0; p < OLED_H / 8; p++) {
-		const uint8_t c[3] = { (uint8_t)(0xB0 | p), 0x02, 0x10 };	// page p, column 2
+		const uint8_t c[3] = { (uint8_t)(0xB0 | p), KD_RELAY ? 0x00 : 0x02, 0x10 };	// page p, the panel's first column
 		oled_cmd(c, 3);
 		buf[0] = 0x40;	// data follows
 		const uint8_t *row = fb + p * 8 * OLED_W;

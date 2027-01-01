@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Tropo Deck Authors
+# The T3-S3's 4 MB: the app, and a FAT area for Tropo Chat's board and messages. (It goes nowhere: it has no tracks to keep)
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  0x1F0000
+store,    data, fat,     0x200000, 0x200000

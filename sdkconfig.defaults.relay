@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Tropo Deck Authors
+#
+# The build for a LilyGO T3-S3 as a relay (docs/t3-s3-relay.md), on top of sdkconfig.defaults (README.md, Build it):
+#   idf.py -B build-relay -D SDKCONFIG=build-relay/sdkconfig \
+#          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.relay" build
+CONFIG_KD_BOARD_RELAY=y
+# An ESP32-S3FH4R2: 4 MB of flash and 2 MB of PSRAM on four wires, both inside the chip
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-relay.csv"
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+# It stands somewhere on a battery and waits, and nothing it does is in a hurry: as slow as the Wi-Fi lets it be
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_80=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+# ... and nobody is near to press its button: what keeps the processor to itself for 15 s has it started again
+CONFIG_ESP_TASK_WDT_PANIC=y
+# No Bluetooth: nothing in its build uses it
+CONFIG_BT_ENABLED=n
+# The USB socket is the tablet's (docs/cable.md). The console is on the pin header's TX and RX, and on USB only for what
+# comes before the firmware runs or after it has crashed
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y

@@ -7,7 +7,11 @@
 #include "tb_settings.h"
 #include "app.h"
 #include "cable.h"
+#if !KD_RELAY
 #include "cable_ble.h"
+#else
+#include "relay.h"
+#endif
 #include "chat.h"
 #include "net.h"
 #include "still.h"
@@ -17,6 +21,123 @@
 #include <math.h>
 
 
+#if KD_RELAY
+// ---- What only the relay has: rows that say themselves what they are ("own": headings, and rows), so the tablet needs nothing made for them ----
+static cJSON *own_row(cJSON *rows, const char *id, const char *name, const char *note, const char *kind)
+{
+	cJSON *r = cJSON_CreateObject();
+	cJSON_AddItemToArray(rows, r);
+	cJSON_AddStringToObject(r, "id", id);
+	cJSON_AddStringToObject(r, "name", name);
+	if (note)
+		cJSON_AddStringToObject(r, "note", note);
+	cJSON_AddStringToObject(r, "kind", kind);
+	return r;
+}
+
+static cJSON *own_group(cJSON *own, const char *head)
+{
+	cJSON *g = cJSON_CreateObject();
+	cJSON_AddItemToArray(own, g);
+	cJSON_AddStringToObject(g, "head", head);
+	return cJSON_AddArrayToObject(g, "rows");
+}
+
+static void own_text(cJSON *rows, const char *id, const char *name, const char *note, const char *kind, const char *value, int max)
+{
+	cJSON *r = own_row(rows, id, name, note, kind);
+	cJSON_AddStringToObject(r, "value", value);
+	cJSON_AddNumberToObject(r, "max", max);
+}
+
+// A network's name and its password are rows of their own, so they can come one at a time: the name waits here until its password is there
+static char net_waits[33];
+
+static void relay_own(cJSON *j)
+{
+	char b[80];
+	cJSON *own = cJSON_AddArrayToObject(j, "own"), *g = own_group(own, "Relay");
+	cJSON_AddBoolToObject(own_row(g, "passes", "Pass on what it hears", "Off: it is a plain radio", "switch"), "value", P.passes);
+	relay_place_text(b, sizeof(b));
+	own_text(g, "place", "Where it stands", "Latitude and longitude, for the others' maps", "place", b, 40);
+	g = own_group(own, "Its own Wi-Fi");
+	snprintf(b, sizeof(b), "%s, for Tropo Chat near it and its page, http://%s", relay_ssid(), RELAY_IP);
+	cJSON_AddBoolToObject(own_row(g, "ap_on", "On", b, "switch"), "value", P.ap);
+	own_text(g, "ap_pw", "Its password", "8 to 63 letters", "text", P.ap_pw, RELAY_AP_PW);
+	g = own_group(own, "Your Wi-Fi as well");
+	net_view_t v;
+	net_view(&v);
+	cJSON_AddBoolToObject(own_row(g, "wifi_on", "On", "What is on Tropo Chat there is on it here too", "switch"), "value", v.on);
+	own_text(g, "wifi_ssid", "Its name", NULL, "text", net_waits, 32);
+	own_text(g, "wifi_pw", "Its password", NULL, "secret", "", 63);
+}
+
+static void relay_state(cJSON *j)
+{
+	relay_view_t v;
+	char b[96], ago[20];
+	relay_view(&v);
+	cJSON *own = cJSON_AddArrayToObject(j, "own");
+#define ROW(k, t) cJSON_AddItemToArray(own, cJSON_CreateStringArray((const char *const[2]){ k, t }, 2))
+	if (!P.passes) {
+		ROW("Passes on", "nothing: that is off");
+	} else {
+		snprintf(b, sizeof(b), "%lu for everybody, %lu for one station", (unsigned long)v.all, (unsigned long)(v.one + v.back));
+		ROW("Passed on", b);
+	}
+	if (v.last.ms) {
+		app_fmt_ago(v.last.ms, ago, sizeof(ago));
+		snprintf(b, sizeof(b), "%s > %s, %s", v.last.src, tl_call_equal(v.last.dst, TL_CALL_ALL) ? "all" : v.last.dst, ago);
+		ROW("The last", b);
+	}
+	if (v.clash) {
+		char me[TL_CALL_LEN];
+		app_mycall(me);
+		snprintf(b, sizeof(b), "another radio here is called %s too: give one of them another name", me);
+		ROW("Its name", b);
+	}
+	if (R.again) {
+		snprintf(b, sizeof(b), "lost its settings, and was set up again: %lu times", (unsigned long)R.again);
+		ROW("Its radio chip", b);
+	}
+	if (relay_ap_up())
+		snprintf(b, sizeof(b), "%s, %d on it", relay_ssid(), relay_clients());
+	else
+		snprintf(b, sizeof(b), P.ap ? "not started" : "off");
+	ROW("Its own Wi-Fi", b);
+	net_view_t n;
+	char how[40];
+	net_view(&n);
+	net_line(how, sizeof(how));
+	if (n.on) {
+		snprintf(b, sizeof(b), "%s%s%s%s%s", how, n.ip[0] ? ", " : "", n.ip, n.why[0] ? ". " : "", n.why);
+		ROW("Your Wi-Fi", b);
+	}
+#undef ROW
+	cJSON_AddStringToObject(j, "ip", n.ip);
+	cJSON_AddBoolToObject(j, "clash", v.clash);
+	// who it hears by themselves, the last first
+	static EXT_BSS tl_peer_t p[TL_MAX_PEERS];
+	static bool busy;
+	app_lock();			// (the cable's task and the page's both ask)
+	const bool mine = !busy;
+	busy = true;
+	app_unlock();
+	if (!mine)
+		return;
+	const int k = relay_heard(p, TL_MAX_PEERS);
+	cJSON *h = cJSON_AddArrayToObject(j, "hears");
+	for (int i = 0; i < k; i++) {
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddItemToArray(h, o);
+		cJSON_AddStringToObject(o, "call", p[i].call);
+		cJSON_AddNumberToObject(o, "rssi", p[i].rssi);
+		cJSON_AddNumberToObject(o, "ago_s", (hw_ms() - p[i].direct_ms) / 1000u);
+	}
+	busy = false;
+}
+#endif
+
 cJSON *tb_json_settings(void)
 {
 	cJSON *j = cJSON_CreateObject();
@@ -24,6 +145,13 @@ cJSON *tb_json_settings(void)
 	app_lock();
 	cJSON_AddStringToObject(j, "board", TB_BOARD);
 	cJSON_AddStringToObject(j, "version", APP_VERSION);
+#if KD_RELAY			// (what it is called where the pages say what is on a radio, and in what other words they say what a setting is)
+	cJSON_AddStringToObject(j, "app", APP_NAME);
+	cJSON *nm = cJSON_AddObjectToObject(j, "names");
+	cJSON_AddStringToObject(nm, "call", "Its name: 3 to 6 letters and digits. It needs no callsign");
+	cJSON_AddStringToObject(nm, "ssid", "A number after it");
+	cJSON_AddStringToObject(nm, "blink", "Blink the light when it passes something on");
+#endif
 	cJSON_AddStringToObject(j, "call", S.call);
 	cJSON_AddNumberToObject(j, "ssid", S.ssid);
 	snprintf(b, sizeof(b), "%lu.%04lu", (unsigned long)(S.freq_hz / 1000000), (unsigned long)(S.freq_hz % 1000000 / 100));
@@ -54,6 +182,8 @@ cJSON *tb_json_settings(void)
 	}
 	cJSON *sp = cJSON_AddArrayToObject(j, "freq_spots");
 	for (int i = 0; i < FREQ_SPOTS; i++) {
+		if (!freq_ok(freq_spots[i].hz))	// (a relay stays out of the amateurs' band)
+			continue;
 		cJSON *o = cJSON_CreateObject();
 		char f[16];
 		fmt_freq_mhz(f, sizeof(f), freq_spots[i].hz);
@@ -82,18 +212,22 @@ cJSON *tb_json_settings(void)
 	cJSON_AddBoolToObject(j, "usb_charge", T.usb_charge);
 	cJSON_AddBoolToObject(j, "beacon_wx", T.beacon_wx);
 #endif
+#if !KD_RELAY			// (there is nobody at a relay to answer, and it goes nowhere)
 	cJSON *rp = cJSON_AddArrayToObject(j, "replies");
 	for (int i = 0; i < TB_REPLIES; i++)
 		cJSON_AddItemToArray(rp, cJSON_CreateString(T.replies[i]));
 	cJSON_AddNumberToObject(j, "reply_len", TB_REPLY_LEN);
+#endif
 	app_unlock();
+	net_view_t v;
+	net_view(&v);
+#if !KD_RELAY
 	cJSON_AddNumberToObject(j, "track_m", tb_track_m());
 	// Tropo Chat's: the name on it, and the Wi-Fi it needs. Those heard at the last look and those kept; no password goes out
 	char name[CHAT_NAME + 1];
-	net_view_t v;
-	net_view(&v);
 	chat_name(name, sizeof(name));
 	cJSON_AddStringToObject(j, "chat_name", name);
+#endif
 	cJSON_AddBoolToObject(j, "wifi_on", v.on);
 	cJSON *nw = cJSON_AddArrayToObject(j, "wifi_nets");
 	net_seen_t *n = malloc(sizeof(*n) * NET_LIST);
@@ -109,6 +243,9 @@ cJSON *tb_json_settings(void)
 		cJSON_AddItemToArray(nw, o);
 	}
 	free(n);
+#if KD_RELAY
+	relay_own(j);
+#endif
 #if KD_SUPREME
 	// Its Bluetooth (../cable_ble.h): what a tablet needs to pair with it, the code only while one may; and its switch, as a row of its own
 	// that says itself what it is ("own": a heading, and rows), so the tablet needs no page made for it
@@ -175,7 +312,7 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 	const cJSON *v;
 	if ((v = cJSON_GetObjectItem(j, "call")) && cJSON_IsString(v) && strcmp(v->valuestring, S.call) != 0)
 		if (!tb_set_call(v->valuestring))
-			refused(errs, "call", "A callsign is 3 to 6 letters and digits");
+			refused(errs, "call", KD_RELAY ? "A name is 3 to 6 letters and digits" : "A callsign is 3 to 6 letters and digits");
 	if ((v = cJSON_GetObjectItem(j, "ssid")) && cJSON_IsNumber(v) && v->valueint != S.ssid)
 		tb_set_ssid(v->valueint);
 	if ((v = cJSON_GetObjectItem(j, "freq_mhz")) && (cJSON_IsString(v) || cJSON_IsNumber(v))) {
@@ -212,10 +349,47 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 	}
 	if ((v = cJSON_GetObjectItem(j, "track_m")) && cJSON_IsNumber(v) && v->valueint != tb_track_m())
 		tb_set_track_m(v->valueint);
+#if KD_RELAY
+	if ((v = cJSON_GetObjectItem(j, "passes")) && cJSON_IsBool(v))
+		relay_set_passes(cJSON_IsTrue(v));
+	if ((v = cJSON_GetObjectItem(j, "place")) && cJSON_IsString(v) && !relay_set_place(v->valuestring))
+		refused(errs, "place", "A place is its latitude and longitude, as -37.78701, 175.27930");
+	if ((v = cJSON_GetObjectItem(j, "ap_pw")) && cJSON_IsString(v) && !relay_set_ap_pw(v->valuestring))
+		refused(errs, "ap_pw", "A Wi-Fi password has 8 to 63 letters");
+	if ((v = cJSON_GetObjectItem(j, "ap_on")) && cJSON_IsBool(v))
+		relay_set_ap(cJSON_IsTrue(v));
+#else
 	if ((v = cJSON_GetObjectItem(j, "chat_name")) && cJSON_IsString(v))
 		chat_set_name(v->valuestring);
+#endif
 	// a network to be known from now on: its name, and its password ("" where it has none)
 	const cJSON *pw = cJSON_GetObjectItem(j, "wifi_pw");
+#if KD_RELAY
+	if ((v = cJSON_GetObjectItem(j, "wifi_ssid")) && cJSON_IsString(v))
+		snprintf(net_waits, sizeof(net_waits), "%s", v->valuestring);
+	if (net_waits[0] && (v || pw)) {
+		const char *p = cJSON_IsString(pw) ? pw->valuestring : "";
+		net_seen_t *n = malloc(sizeof(*n) * NET_LIST);
+		int k = n ? net_list(n, NET_LIST) : 0;
+		while (k > 0 && strcmp(n[k - 1].ssid, net_waits) != 0)
+			k--;
+		const bool kept = k > 0 && n[k - 1].kept, open = k > 0 && (n[k - 1].auth == WA_OPEN || n[k - 1].auth == WA_OPEN_SAFE);
+		free(n);
+		if (p[0] && !net_pw_ok(p)) {
+			refused(errs, "wifi_pw", "A Wi-Fi password has 8 to 63 letters");
+		} else if (!p[0] && !kept && !open) {
+			char why[64];
+			snprintf(why, sizeof(why), "The password of %s is missing", net_waits);
+			refused(errs, "wifi_pw", why);
+		} else {
+			if (p[0])
+				net_keep(net_waits, p);
+			else
+				net_join(net_waits, kept ? NULL : "");
+			net_waits[0] = 0;
+		}
+	}
+#else
 	if ((v = cJSON_GetObjectItem(j, "wifi_ssid")) && cJSON_IsString(v) && v->valuestring[0] && cJSON_IsString(pw)) {
 		if (strlen(v->valuestring) > 32)
 			refused(errs, "wifi_ssid", "A Wi-Fi's name has 32 letters at most");
@@ -224,6 +398,7 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 		else
 			net_keep(v->valuestring, pw->valuestring);
 	}
+#endif
 	if ((v = cJSON_GetObjectItem(j, "wifi_on")) && cJSON_IsBool(v))
 		net_set(cJSON_IsTrue(v));
 	bool tb_changed = false;
@@ -283,11 +458,14 @@ void tb_json_apply(const cJSON *j, cJSON *errs)
 cJSON *tb_json_status(void)
 {
 	cJSON *j = cJSON_CreateObject();
-	int mv = hw_battery_mv(), pct = hw_battery_pct(), t = hw_pa_temp_c10();
+	int mv = hw_battery_mv(), pct = hw_battery_pct();
 	cJSON_AddNumberToObject(j, "battery_mv", mv);
 	cJSON_AddNumberToObject(j, "battery_pct", pct);
+#if !KD_RELAY
+	const int t = hw_pa_temp_c10();
 	cJSON_AddStringToObject(j, "gps", G.present ? (G.fix ? "fix" : "looking") : "none");
 	cJSON_AddNumberToObject(j, "sats", G.sats);
+#endif
 #if KD_SUPREME
 	cJSON_AddStringToObject(j, "gps_name", hw_gps_name());
 	cJSON_AddBoolToObject(j, "southpan", hw_gps_southpan());
@@ -300,12 +478,19 @@ cJSON *tb_json_status(void)
 	cJSON_AddStringToObject(j, "motion", body[still_body(hw_ms())]);
 	cJSON_AddBoolToObject(j, "charging", hw_charging());
 #endif
+#if !KD_RELAY
 	if (t != INT16_MIN)
 		cJSON_AddNumberToObject(j, "pa_c", t / 10.0);
 	cJSON_AddBoolToObject(j, "fan", hw_fan_on());
+#endif
 	cJSON_AddStringToObject(j, "radio", !R.present ? "no radio" : (!S.radio_on ? "off" : (R.state == RADIO_TX ? "sending" : "listening")));
+#if !KD_RELAY
 	cJSON_AddNumberToObject(j, "unread", msg_unread());
+#endif
 	cJSON_AddNumberToObject(j, "heard", sta_count());
+#if KD_RELAY
+	relay_state(j);
+#endif
 	return j;
 }
 
@@ -329,6 +514,44 @@ char *tb_json_put_text(const char *json)
 	cJSON_AddItemToObject(out, "refused", errs);
 	return text_of(out);
 }
+
+#if KD_RELAY
+char *tb_json_status_text(void) { return text_of(tb_json_status()); }
+
+char *tb_json_put_all(const char *json)
+{
+	cJSON *j = cJSON_Parse(json);
+	if (!j)
+		return NULL;
+	cJSON *errs = cJSON_CreateArray();
+	tb_json_apply(j, errs);
+	cJSON_Delete(j);
+	cJSON *out = tb_json_settings();
+	cJSON_AddItemToObject(out, "refused", errs);
+	return text_of(out);
+}
+
+// ---- What the cable asks of this board (cable.h) -----------------------------------------------------------------------
+const char *board_name(void) { return "T3-S3"; }
+const char *board_radio(void) { return TB_RADIO; }
+void board_id(uint8_t out[BOARD_ID_LEN])
+{
+	const uint64_t id = hw_chip_id();
+	memcpy(out, "T3S3RL", 6);
+	for (int i = 0; i < 6; i++)
+		out[6 + i] = (uint8_t)(id >> (40 - 8 * i));
+}
+char *board_settings(void) { return tb_json_settings_text(); }
+char *board_status(void) { return tb_json_status_text(); }
+char *board_settings_put(const char *json) { return tb_json_put_text(json); }
+void board_host(bool on_battery) { (void)on_battery; }	// (its charger takes what it wants, and nobody can tell it not to)
+void board_say(const char *s) { (void)s; }	// (that is of new firmware by Bluetooth or the cable, renew.h: its flash has room for one program)
+bool board_set_ssid(int ssid) { tb_set_ssid(ssid); return true; }
+bool board_set_freq(uint32_t hz) { return tb_set_freq(hz); }
+bool board_keeps(void) { return false; }	// (a relay first of all: what is for a tablet on its cable waits only while that is there)
+bool board_beacon_wx(void) { return false; }
+void board_set_beacon_wx(bool on) { (void)on; }
+#endif
 
 #if KD_SUPREME
 // ---- What the cable asks of this board (cable.h) -----------------------------------------------------------------------

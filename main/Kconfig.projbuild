@@ -8,8 +8,8 @@ choice KD_BOARD
 	default KD_BOARD_TDECK
 	help
 		The radio this firmware is built for. The T-Deck build is the default (idf.py build); the T-Beam 1W build
-		takes sdkconfig.defaults.tbeam1w on top, and the T-Beam Supreme's sdkconfig.defaults.supreme (README.md,
-		Build it).
+		takes sdkconfig.defaults.tbeam1w on top, the T-Beam Supreme's sdkconfig.defaults.supreme, and the T3-S3's
+		sdkconfig.defaults.relay (README.md, Build it).
 
 config KD_BOARD_TDECK
 	bool "LilyGO T-Deck / T-Deck Plus (433 MHz)"
@@ -20,11 +20,14 @@ config KD_BOARD_TBEAM1W
 config KD_BOARD_SUPREME
 	bool "LilyGO T-Beam Supreme, SX1262 (868/915 MHz)"
 
+config KD_BOARD_RELAY
+	bool "LilyGO T3-S3, SX1262 (868/915 MHz): a relay"
+
 endchoice
 
 config KD_EMULATOR
 	bool "For Espressif's emulator: no radio, no screen, no card and no USB socket"
-	depends on KD_BOARD_SUPREME || KD_BOARD_TDECK
+	depends on KD_BOARD_SUPREME || KD_BOARD_TDECK || KD_BOARD_RELAY
 	default n
 	help
 		The emulator has none of them, and a program that uses them waits for an answer for ever (host/emulator.py).

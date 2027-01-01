@@ -11,6 +11,7 @@
 //   before the switch is over; the board's GPIO 21 runs its LNA, on only to receive (hw_rf_mode). LilyGO's own
 //   firmware drives it with the SX1262 at 22 dBm, the most this driver sets, for its 32 dBm out.
 //   T-Beam Supreme: CS 10, BUSY 4, RESET 5, DIO1 1, on a bus of its own. The chip by itself: 22 dBm at most.
+//   T3-S3: CS 7, BUSY 34, RESET 8, DIO1 33, on a bus of its own. The same: 22 dBm at most. It is a relay (relay/).
 //
 // The task is the link's PHY (docs/air-link.md): it listens on the calling level, hands each header to tl_link,
 // switches to the level a header announces for its blocks, and sends what tl_link_poll gives it after listening
@@ -19,6 +20,9 @@
 #include "app.h"
 #include "cw.h"
 #include "hw_bus.h"
+#if KD_RELAY
+#include "relay.h"
+#endif
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -29,7 +33,13 @@
 #include "rom/ets_sys.h"
 
 static const char *TAG = "radio";
-#if KD_SUPREME
+#if KD_RELAY
+#define PIN_CS 7
+#define PIN_BUSY 34
+#define PIN_RST 8
+#define PIN_DIO1 33
+#define PA_RAMP 0x04	// 200 us
+#elif KD_SUPREME
 #define PIN_CS 10
 #define PIN_BUSY 4
 #define PIN_RST 5
@@ -722,6 +732,34 @@ static uint32_t cfg_now(void)
 	return (((S.freq_hz * 31u + S.calling) * 31u + (uint8_t)S.power_dbm) * 31u + (uint16_t)S.trim_cppm) * 31u + S.band;
 }
 
+#if KD_RELAY
+// Nobody is near a relay to press its button. So its chip is asked now and then whether it still listens and is still set up as it was: one that
+// has lost its power for a moment doesn't and isn't. It is set up once more then, and less and less often if that doesn't help
+static void look_after(void)
+{
+	static uint32_t asked, wait = 10000;
+	static uint8_t bad;
+	if (hw_ms() - asked < wait)
+		return;
+	asked = hw_ms();
+	uint8_t tx[2] = { 0xC0, 0 }, rx[2] = { 0, 0 };
+	if (xfer(tx, rx, 2) && (rx[1] >> 4 & 7) == 5 && reg_read(0x08E7) == 0x38) {	// (it receives, and has the current limit that sx_init gave it)
+		bad = 0;
+		wait = 10000;
+		return;
+	}
+	if (++bad < 2)			// (once more, before anything is done about it)
+		return;
+	ESP_LOGW(TAG, "the chip doesn't listen (status %02x): set up again", rx[1]);
+	R.again++;
+	cur_type = 0xFF;
+	if (!sx_init())
+		ESP_LOGW(TAG, "it doesn't answer");
+	listen_calling();
+	wait = wait < 1800000u ? 2u * wait : 3600000u;
+}
+#endif
+
 static void radio_task(void *arg)
 {
 	(void)arg;
@@ -742,6 +780,9 @@ static void radio_task(void *arg)
 			set_freq();
 			listen_calling();
 		}
+#if KD_RELAY
+		R.beat++;
+#endif
 		if (!S.radio_on) {
 			wjob_pending = false;
 			standby();
@@ -755,6 +796,9 @@ static void radio_task(void *arg)
 			was_off = false;
 			listen_calling();
 		}
+#if KD_RELAY
+		look_after();
+#endif
 		if (got == pdTRUE || gpio_get_level(PIN_DIO1))
 			on_header_irq();
 		if (cw_on()) {	// CW mode: off the link until it ends
@@ -841,6 +885,9 @@ void radio_start(void)
 	app_mycall(call);
 	snprintf(c.mycall, sizeof(c.mycall), "%s", call[0] ? call : "NOCALL");
 	tl_link_init(&LINK, &c);
+#if KD_RELAY
+	relay_link();
+#endif
 #if CONFIG_KD_EMULATOR			// (nothing is on its wires there, and what is sent on them never ends: host/emulator.py)
 	snprintf(R.err, sizeof(R.err), "No radio chip");
 	return;

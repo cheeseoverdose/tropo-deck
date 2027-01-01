@@ -38,8 +38,8 @@ station:
 | a LilyGO radio on a weak signal | less: at LoRa 2.6 kbit/s some 40 KB |
 
 The page shows the figure for the station picked. A station that hasn't been sent anything yet has no speed on
-record: the first short burst finds it out, and a file that then can't fit is stopped there, a second or two of air
-spent. A file the radio knows can't fit is refused before anything is sent.
+record: the first bursts find it out, and a file that can't fit at what they come to is stopped there. A file the radio
+knows can't fit is refused before anything is sent.
 
 Three files may be going or waiting at once. A name is kept as plain ASCII, 60 characters at most, with its ending
 (`.jpg`) kept; other characters become `_`.
