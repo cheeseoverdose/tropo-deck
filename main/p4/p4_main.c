@@ -216,6 +216,7 @@ void app_main(void)
 		bool busy = ui_loop();
 		p4_poll();
 		do_jobs();
+		app_off_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

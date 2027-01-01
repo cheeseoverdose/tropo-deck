@@ -68,6 +68,13 @@ void radio_wspr_cancel(void) {}
 static bool parked;		// held off for a DM-32UV on its other socket
 void radio_park(bool on) { parked = on; }
 bool radio_parked(void) { return parked; }
+static bool sleeping;
+void radio_sleep(void)
+{
+	sleeping = true;
+	radio_park(true);
+}
+bool radio_asleep(void) { return sleeping; }
 bool radio_guarded(void) { return parked || !S.radio_on; }
 bool radio_sstv(const sstv_job_t *job) { (void)job; return false; }
 void radio_sstv_cancel(void) {}

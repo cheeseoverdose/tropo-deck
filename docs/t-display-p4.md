@@ -511,6 +511,9 @@ the tablet's page **More > T-Display P4**. All of it goes on working on the P4 a
   once it is back. That begins once a tablet has been on it; Settings > **Tablet** has the switch, and says what is on the
   cable. The bar at the top has the USB sign in the battery's place while something is.
 - While a DM-32 is on the P4's other socket its own radio is held off, as below, and the tablet says so.
+- **Switch off** on the tablet's page for the P4 turns it off from there. Reset, the lowest of the four buttons on its side, starts it again.
+  The board has nothing that cuts its own supply, so it sleeps as deeply as it can, as LilyGO's own example does, and a little of the
+  battery goes on being used: for weeks in a drawer use its battery switch.
 
 How the two talk is in [cable.md](cable.md). Tested with this firmware's own code run on a computer, against Tropo Pi's
 and Tropo Tab's programs; not yet between a real P4 and a real tablet.

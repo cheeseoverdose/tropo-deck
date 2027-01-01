@@ -1612,7 +1612,9 @@ static const uint8_t m_rows[] = {
 	M_OFF,
 #endif
 };
-static void switch_off(void *c) { (void)c; hw_power_off(); }
+#if KD_SUPREME
+static void switch_off(void *c) { (void)c; app_off(); }
+#endif
 static int menu_count(void *c) { (void)c; return (int)sizeof(m_rows); }
 static void menu_row(void *c, int i, trow_t *r)
 {
@@ -1666,7 +1668,11 @@ static void menu_act(void *c, int i)
 	case M_WSPR: wspr_open(); break;
 #endif
 	case M_CW: cw_open(); break;
-	case M_OFF: tb_confirm("Switch it off? " BTN_B " turns it on again.", "Switch off", switch_off, NULL); break;
+#if KD_SUPREME
+	case M_OFF:
+		tb_confirm(hw_usb_power() ? "Switch it off? " BTN_A " turns it on again." : "Switch it off? " BTN_B " turns it on again.", "Switch off", switch_off, NULL);
+		break;
+#endif
 	}
 }
 static void menu_open(void)

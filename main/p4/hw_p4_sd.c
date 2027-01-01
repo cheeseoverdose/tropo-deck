@@ -259,10 +259,13 @@ static DRESULT d_read(unsigned char pdrv, unsigned char *b, uint32_t sector, uns
 	return (DRESULT)sd_disk_read(b, sector, n);
 }
 
+static uint32_t wrote_at;		// when something was last written to it
 static DRESULT d_write(unsigned char pdrv, const unsigned char *b, uint32_t sector, unsigned n)
 {
 	(void)pdrv;
-	return (DRESULT)sd_disk_write(b, sector, n);
+	DRESULT r = (DRESULT)sd_disk_write(b, sector, n);
+	__atomic_store_n(&wrote_at, hw_ms(), __ATOMIC_RELAXED);
+	return r;
 }
 
 static DRESULT d_ioctl(unsigned char pdrv, unsigned char cmd, void *arg)
@@ -321,6 +324,23 @@ void p4_sd_init(void)
 	sd_begin(&card_hw, NULL, fs, drv);
 	sd_poll(true);			// now, before anything else starts: the map and the photos are on it
 	xTaskCreatePinnedToCore(card_task, "card", 8192, NULL, 2, &task, 1);
+}
+
+// Before the whole radio is switched off: once nothing has been written to it for a moment, so what was being written is
+// there whole, its supply off too, and that of its lines. Nothing reaches it after that
+void p4_sd_stop(void)
+{
+	if (!mx)
+		return;
+	for (int i = 0; i < 200 && hw_ms() - __atomic_load_n(&wrote_at, __ATOMIC_RELAXED) < 300u; i++)
+		vTaskDelay(pdMS_TO_TICKS(10));
+	if (xSemaphoreTake(mx, pdMS_TO_TICKS(2000)) != pdTRUE)
+		return;
+	p4_sdmmc_lock();
+	supply_off();
+	p4_sdmmc_unlock();
+	if (pwr)
+		sd_pwr_ctrl_del_on_chip_ldo(pwr);
 }
 
 // ---- For the rest of the radio -------------------------------------------------------------------------------------

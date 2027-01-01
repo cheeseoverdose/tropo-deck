@@ -42,6 +42,7 @@ void p4_power_init(void);		// once the settings can be read
 // The card's slot (hw_p4_sd.c). p4_sd_off: its lines low while its supply is off, as soon as the expander answers;
 // p4_sd_init: the card started and looked at, and its drive given to the file system
 void p4_sd_off(void);
+void p4_sd_stop(void);		// before the whole radio is switched off
 void p4_sd_init(void);
 // The SDMMC host has the card's slot and the C6's: only one task at a time turns either on or off (hw_p4_c6.c)
 void p4_sdmmc_lock(void);
@@ -53,6 +54,7 @@ void *p4_lcd_calloc(size_t n, size_t size, uint32_t caps);	// asked by the scree
 void p4_lcd_free(void *p);
 bool p4_touch_init(void);
 bool p4_audio_init(void);
+void p4_audio_stop(void);		// likewise
 bool p4_motion_init(void);
 void p4_touch_poll(void);		// from the input task
 void p4_touch_sleep(bool on);		// ... held in reset, or started again

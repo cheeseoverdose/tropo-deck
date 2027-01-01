@@ -518,6 +518,12 @@ static void put(void *arg)
 // ---- What the cable asks (../cable.h), on its own task -----------------------------------------------------------------
 const char *board_name(void) { return "T-DISPLAY-P4"; }
 const char *board_radio(void) { return "SX1262, 433 MHz"; }
+const char *board_off(void)
+{
+	radio_sleep();			// (its own task has a second for it)
+	app_off_soon();
+	return "Press Reset, the lowest of the four buttons on its side, to switch it on again.";	// (hw_power_off)
+}
 void board_id(uint8_t id[BOARD_ID_LEN])
 {
 	const uint64_t n = hw_chip_id();

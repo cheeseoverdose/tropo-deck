@@ -77,7 +77,8 @@ uint32_t hw_rand(void) { return (uint32_t)rand(); }
 void hw_delay_ms(uint32_t ms) { sim_ms += ms; }
 void sim_key(int k) { keys[kh++ & 255] = k; }
 int hw_key(void) { return kt == kh ? K_NONE : keys[kt++ & 255]; }
-void hw_power_off(void) {}
+int sim_gone;				// so many times it was switched off
+void hw_power_off(void) { sim_gone++; }
 bool sim_sd_in = true;
 bool hw_sd_ok(void) { return sim_sd_in; }
 const char *hw_sd_root(void) { return sim_sd; }

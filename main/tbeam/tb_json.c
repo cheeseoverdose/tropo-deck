@@ -275,6 +275,11 @@ void board_host(bool on_battery)
 	host_battery = on_battery;
 	spare();
 }
+const char *board_off(void)
+{
+	app_off_soon();
+	return hw_usb_power() ? "Press BOOT to switch it on again." : "Press PWR to switch it on again.";	// (hw_power_off)
+}
 bool board_set_ssid(int ssid) { tb_set_ssid(ssid); return true; }
 bool board_set_freq(uint32_t hz) { return tb_set_freq(hz); }
 bool board_beacon_wx(void) { return T.beacon_wx; }

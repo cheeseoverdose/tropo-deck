@@ -94,9 +94,7 @@ int hw_key(void);
 // Power
 int hw_battery_mv(void);
 int hw_battery_pct(void);		// -1 unknown
-#if !KD_TDP4				// (the T-Display P4 has a switch for its battery)
-void hw_power_off(void);
-#endif
+void hw_power_off(void);		// (the T-Display P4 has a switch for its battery as well: p4/hw_p4_power.c)
 
 // Storage: the microSD card mounted at hw_sd_root(), and a FAT partition in flash at hw_flash_root()
 bool hw_sd_ok(void);

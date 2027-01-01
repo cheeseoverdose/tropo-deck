@@ -70,6 +70,7 @@ void app_main(void)
 	for (;;) {
 		tb_ui_run_once();
 		tb_screens_poll();
+		app_off_poll();
 #if HAS_WSPR
 		wspr_poll();
 #endif

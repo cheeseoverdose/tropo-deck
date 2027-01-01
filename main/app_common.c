@@ -181,6 +181,28 @@ const char *calling_short(uint8_t level)
 	return n[calling_index(level)];
 }
 
+// ---- Switched off -------------------------------------------------------------------------------------------------
+static volatile uint32_t off_ms;
+static volatile bool off_soon;
+void app_off_soon(void)
+{
+	off_ms = hw_ms();
+	off_soon = true;
+}
+void app_off_poll(void)
+{
+	if (off_soon && hw_ms() - off_ms > 1000u)
+		app_off();
+}
+void app_off(void)
+{
+	off_soon = false;
+	navigate_flush(hw_ms());
+	app_lock();			// (and nobody is in the middle of writing something)
+	hw_power_off();
+	app_unlock();
+}
+
 void app_navigate_init(void)
 {
 	nav_view_t v;

@@ -6,9 +6,11 @@
 // down in flash that it is being tried, and after that in a memory that a crash leaves alone. A radio that starts up and
 // finds that it stopped in the middle of one doesn't do that one again, until it is allowed to on the Battery page.
 #include "hw_p4_priv.h"
+#include "../app.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_pm.h"
+#include "esp_sleep.h"
 #include "esp_system.h"
 #include <string.h>
 
@@ -129,4 +131,30 @@ void hw_busy(bool on)
 		esp_pm_lock_acquire(burst);
 	else
 		esp_pm_lock_release(burst);
+}
+
+// ---- Switched off --------------------------------------------------------------------------------------------------
+// Nothing but the switch at its battery cuts the chip's own supply, so off is the chip's deepest sleep with nothing that
+// wakes it, and all else on the board as quiet as it goes: as LilyGO's own example for this board does it. The supply of
+// all those parts (XL_POWER_N) has to stay on here, so each of them sleeps, or is held in its reset. Its Reset button
+// starts it again, and so does what puts a new program on it by the cable. From the screens' loop (app_off)
+void hw_power_off(void)
+{
+	radio_sleep();			// (on its own task; asked for a second ago already, see board_off)
+	hw_cam(false);
+	hw_motion_on(MOTION_OFF);	// (the input task sees to it)
+	hw_screen_on(false);
+	p4_audio_stop();
+	p4_sd_stop();
+	for (int i = 0; i < 30 && !radio_asleep(); i++)
+		hw_delay_ms(100);
+	static const struct { uint8_t pin; bool high; } quiet[] = {
+		{ XL_TOUCH_RST_N, false }, { XL_LCD_RST_N, false }, { XL_GPS_WAKE, false }, { XL_RADIO_RST_N, false },
+		{ XL_ETH_RST_N, false }, { XL_AUDIO, false }, { XL_SD_N, true }, { XL_C6_EN, false },
+	};
+	for (unsigned i = 0; i < sizeof(quiet) / sizeof(quiet[0]); i++)
+		xl_set(quiet[i].pin, quiet[i].high);
+	ESP_LOGI(TAG, "switched off%s", radio_asleep() ? "" : ", its radio in reset");
+	esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+	esp_deep_sleep_start();
 }

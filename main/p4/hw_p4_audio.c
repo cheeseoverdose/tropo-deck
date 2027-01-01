@@ -156,6 +156,18 @@ static void rest(void)			// now and then, from the beeps' task: off, if nobody h
 	xSemaphoreGive(pw);
 }
 
+void p4_audio_stop(void)		// before the whole radio is switched off: whoever is using it
+{
+	if (pw) {
+		xSemaphoreTake(pw, portMAX_DELAY);
+		users = 0;
+		used_ms = hw_ms() - REST_MS - 1u;
+		xSemaphoreGive(pw);
+		rest();
+	}
+	xl_set(XL_AUDIO, false);
+}
+
 // ---- The speaker --------------------------------------------------------------------------------------------------
 // One channel onto both. What is written always ends on a whole buffer (quiet): the rest of a part-filled one would go
 // out when its turn came round again, out of its place

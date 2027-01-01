@@ -66,6 +66,13 @@ void radio_park(bool on)
 	R.state = on || !S.radio_on ? RADIO_OFF : RADIO_IDLE;
 }
 bool radio_parked(void) { return parked; }
+static bool sleeping;
+void radio_sleep(void)
+{
+	sleeping = true;
+	radio_park(true);
+}
+bool radio_asleep(void) { return sleeping; }
 bool radio_guarded(void) { return parked || !S.radio_on; }
 
 // SSTV: the same

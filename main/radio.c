@@ -265,7 +265,15 @@ static const uint8_t irq_usual[8] = { 0x02, 0x77, 0x02, 0x63, 0, 0, 0, 0 };
 // modules are made, not from a drawing of this one: where it is otherwise, this changes nothing
 static volatile bool parked;		// held off whatever the setting says (the DM-32UV's app)
 static volatile bool guarded;
+static volatile uint8_t sleeps;		// 1: it is to, for good; 2: it does
 void radio_park(bool on) { parked = on; }
+void radio_sleep(void)			// before the whole radio is switched off: the chip too, and nothing wakes it from here
+{
+	if (!sleeps)
+		sleeps = 1;
+	parked = true;
+}
+bool radio_asleep(void) { return sleeps == 2; }
 bool radio_parked(void) { return parked; }
 bool radio_guarded(void) { return guarded; }
 #define RADIO_ON() (S.radio_on && !parked)
@@ -1108,6 +1116,13 @@ static void radio_task(void *arg)
 			} else if (hw_ms() - looked >= 1000u) {
 				looked = hw_ms();
 				guard_check();
+			}
+			if (sleeps) {
+				static const uint8_t cold[1] = { 0x00 };
+				cmd(0x84, cold, 1);
+				sleeps = 2;
+				for (;;)
+					hw_delay_ms(1000);	// (a word to the chip would wake it)
 			}
 #else
 			standby();

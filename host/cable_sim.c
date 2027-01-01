@@ -42,6 +42,7 @@
 extern uint32_t sim_ms;
 extern const char *sim_sd;
 extern uint64_t sim_chip;
+extern int sim_gone;
 #if KD_TDP4
 #define BOARD_SETTINGS_LOAD p4_load
 static bool sim_spare;			// (its charger can't be told)
@@ -251,6 +252,11 @@ int main(int argc, char **argv)
 		if (sim_ms - last_aprs >= 500u) {
 			last_aprs = sim_ms;
 			aprs_poll();
+		}
+		app_off_poll();
+		if (sim_gone) {			// switched off by what is on its cable
+			printf("switched off\n");
+			break;
 		}
 		if (sim_spare != spare)
 			printf("%s\n", (spare = sim_spare) ? "the battery isn't charged from the cable" : "the battery is charged from the cable");
