@@ -18,6 +18,7 @@
 #include "voice.h"
 #include "wspr_svc.h"
 #include "aprs/ax25.h"
+#include "names_sim.h"
 
 extern uint32_t sim_ms;
 extern const char *sim_sd, *sim_flash;
@@ -247,7 +248,7 @@ static int look_over(void)
 	double lat, lon;
 	int z, photos;
 	snprintf(at, sizeof(at), "%s", getenv("MAP_AT") ? getenv("MAP_AT") : "");
-	tiles_open(getenv("MAP_CARD"));
+	map_card(getenv("MAP_CARD"));
 	ui_home();
 	press('m');
 	for (char *s = strtok_r(at, " ", &save); s; s = strtok_r(NULL, " ", &save)) {
@@ -353,6 +354,133 @@ static void test_world(void)
 }
 
 // ---- Photos closer in than the rest of the pack, of some places only (the tablet's card has such) --------------------------
+// Names off the card, over the photos and over the topo map where its own are too small; each beside the others, and a key to hide them
+static bool put(const char *t)
+{
+	for (int i = 0; i < nm.nput; i++)
+		if (nm.put[i].len == strlen(t) && !memcmp(nm.put[i].text, t, nm.put[i].len))
+			return true;
+	return false;
+}
+static bool apart_(void)		// no name on another, nor on what the map has of its own (a mark and its name are close)
+{
+	nav_view_t v;
+	navigate_view(&v);
+	const int first = 3 + ui_fingers() + v.fix;
+	for (int i = first; i < nm.n; i++)
+		for (int k = 0; k < i; k++) {
+			const box_t *a = &nm.box[i], *b = &nm.box[k];
+			if (a->x0 < b->x1 && a->x1 > b->x0 && a->y0 < b->y1 && a->y1 > b->y0 && (k < first || k < i - 1))
+				return false;
+		}
+	return true;
+}
+static int inked(uint16_t c)
+{
+	int n = 0;
+	for (int y = MAP_Y + 16; y < UI_END - 24; y++)
+		for (int x = 0; x < LCD_W; x++)
+			n += dot(x, y) == c;
+	return n;
+}
+static const char *names_row(void)
+{
+	static char t[60];
+	press(K_MENU);
+	t[0] = 0;
+	for (int i = 0; i < mn.n; i++)
+		if (row_at(i).key == 'e')
+			snprintf(t, sizeof(t), "%s", row_at(i).label);
+	press(K_BKSP);
+	return t;
+}
+static void test_names(void)
+{
+	static const sim_name_t is[] = {
+		{ -37.000, 175.010, LB_TOWN, 9, "Town" }, { -37.0045, 174.988, LB_HUT, 11, "\x85rthur Hut" }, { -36.996, 174.99, LB_HILL, 12, "A Hill" },
+		{ -37.003, 175.008, LB_WATER, 13, "A Stm" }, { -37.0031, 175.0081, LB_WATER, 13, "A Stm" }, { -37.000, 175.0101, LB_LAND, 13, "Under it" },
+		{ -37.3, 175.5, LB_TOWN, 9, "Elsewhere" },
+	};
+	static uint8_t b[64 * 1024];
+	char p[200];
+	double wx, wy;
+	for (int z = 11; z <= 14; z++) {
+		ll_to_world(-370000000, 1750000000, z, &wx, &wy);
+		const int tx = (int)wx / 256, ty = (int)wy / 256;
+		block("topo", z, tx - 2, ty - 2, tx + 2, ty + 2);
+		block("aerial", z, tx - 2, ty - 2, tx + 2, ty + 2);
+	}
+	snprintf(p, sizeof(p), "%s/maps/names.tnm", sim_sd);
+	CHECK(map_card(sim_sd) && !labels_there());
+	ui_home();
+	press('m');
+	look_at(-37, 175, 13);
+	CHECK(!names_row()[0]);
+	press('e');
+	CHECK(names_on);
+	ll_to_world(-370000000, 1750000000, 10, &wx, &wy);
+	sim_names_to(p, b, sim_names(b, sizeof(b), is, 7, (unsigned)wx / 256 - 1, (unsigned)wy / 256 - 1, 3, 3));
+	CHECK(map_card(sim_sd) && labels_there());
+	for (int photos = 0; photos < 2; photos++) {
+		tiles_use(photos ? TILES_AERIAL : TILES_TOPO);
+		for (int z = 11; z <= 14; z++) {
+			look_at(-37, 175, z);
+			nm.nput = nm.n = 0;
+			ui_dirty();
+			run(300);
+			const bool own = !photos && (z == 12 || z == 14);	// (the map's own can be read)
+			SAY(put("Town") == !own && apart_(), "Names, %s at %d: %d", photos ? "photos" : "topo", z, nm.nput);
+			SAY(put("\x85rthur Hut") == !own && put("A Hill") == (!own && z >= 12) && !put("Elsewhere"), "Names, %s at %d: %d", photos ? "photos" : "topo", z, nm.nput);
+			int stm = 0;
+			for (int i = 0; i < nm.nput; i++)
+				stm += nm.put[i].len == 5 && !memcmp(nm.put[i].text, "A Stm", 5);
+			SAY(stm == (!own && z >= 13), "Names, %s at %d: the stream %d times", photos ? "photos" : "topo", z, stm);
+			if (z == 13)
+				shot(photos ? "names-photos" : "names-topo");
+		}
+	}
+	// away with them, and back; it is kept
+	look_at(-37, 175, 13);
+	const uint16_t hut = RGB(255, 200, 90);
+	CHECK(!strcmp(names_row(), "Hide the place names") && inked(hut) > 60);
+	press('E');
+	run(300);
+	CHECK(!inked(hut) && !strcmp(names_row(), "Show the place names") && strstr(toast, "No names"));
+	names_on = true;
+	layer_load();
+	CHECK(!names_on);
+	press('e');
+	run(300);
+	CHECK(inked(hut) > 60);
+	ui_home();			// (and so in the settings)
+	press('s');
+	int row = -1;
+	for (int i = 0; i < ((list_t *)ui_top())->count(NULL); i++)
+		if (!strcmp(row_at(i).label, "Place names"))
+			row = i;
+	CHECK(row > 0 && !strcmp(row_at(row).value, "On"));
+	ui_top()->sel = row;
+	press(K_OK);
+	CHECK(!strcmp(row_at(row).value, "Off") && !names_on);
+	press(K_OK);
+	CHECK(!strcmp(row_at(row).value, "On") && names_on);
+	ui_home();
+	press('m');
+	// the ball goes on over them, and where there is no square of names there are none
+	look_at(-36, 175, 13);
+	nm.nput = nm.n = 0;
+	ui_dirty();
+	run(300);
+	CHECK(!nm.nput);
+	snprintf(p, sizeof(p), "rm -rf %s/maps", sim_sd);
+	(void)!system(p);
+	map_card(sim_sd);
+	CHECK(!labels_there() && map_names() == -1);
+	tiles_use(TILES_TOPO);
+	look_at(-39, 175, 14);
+	press('c');
+	ui_home();
+}
 static void test_closer(void)
 {
 	const int my = MAP_Y + MAP_H / 2;
@@ -1395,6 +1523,7 @@ int main(int argc, char **argv)
 	test_map();
 	test_world();
 	test_closer();
+	test_names();
 	test_gps();
 	test_menu();
 	test_editors();

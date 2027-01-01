@@ -31,7 +31,7 @@ warning, which `.github/workflows/build.yml` checks on every push.
 
 | | |
 |---|---|
-| Maps | LINZ Topo50 and Topo250 for the North and South Islands (or one) from the microSD card (`docs/maps.md`), and LINZ's aerial photos to switch to; track, waypoints, the way to go, where you are, crosshair panning, scale bar |
+| Maps | LINZ Topo50 and Topo250 for the North and South Islands (or one) from the microSD card (`docs/maps.md`), and LINZ's aerial photos to switch to; place names in letters that can be read over both; track, waypoints, the way to go, where you are, crosshair panning, scale bar |
 | GPS page | the fix, how far off it may be, the satellites in the sky and how strong each is, height, speed, dilution, SouthPAN: on every radio here that has a GPS |
 | Navigation | the DM-32UV's engine: Record tracks (on at every start, after a reliable lock), track spacing, waypoints (mark, mark at the crosshair, rename, delete, nearest first), courses (make, follow, reverse), Back to start, TracBack, pointer, trip computer with sunrise and sunset, true or magnetic north |
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard. **Send to everyone** in the same list writes one for every T-Deck, T-Beam and P4 in range (`docs/air-link.md`) |

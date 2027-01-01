@@ -70,20 +70,24 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
 except ImportError:
     sys.exit("This needs Pillow: python -m pip install pillow")
 
-VERSION = "9"
+VERSION = "10"
 WIDE = "Topo50 looked for over the whole outline"  # in a topo pack's info.txt: islands and rocks in the ocean too
 RECIPE = "kd2"  # how tiles are packed, in every block's mark: a new one makes every block on every card again
+TOPO_RECIPE = "blue"  # ... and that of the topo maps alone
+WATER_COLORS, PRINT_COLORS = 12, 8  # of a topo tile's colors, those that water has to itself, and words
 LAYER_TOPO50 = 50767
 LAYER_TOPO250 = 50798
 HOSTS = "abcd"  # the LINZ Data Service's tile servers, tiles-a to tiles-d: any of them has any tile
 URL = "https://tiles-{s}.data-cdn.linz.govt.nz/services;key={key}/tiles/v4/layer={layer}/EPSG:3857/{z}/{x}/{y}.png"
 AERIAL = "aerial"
 BASEMAPS_URL = "https://basemaps.linz.govt.nz/v1/tiles/aerial/3857/{z}/{x}/{y}.{fmt}?api={key}"
+NAMES_URL = "https://github.com/cheeseoverdose/tropo-deck/releases/latest/download/names.tnm"  # (tools/names)
 SEA = (206, 228, 242)
+PAPER = (255, 255, 250)
 AERIAL_SEA = (36, 60, 84)  # where a photo tile has no imagery (the T-Deck's aerial sea, scr_map.c)
 FMT_PALETTE, FMT_JPEG = 0, 1  # the tiles' format, in each file's header (main/tiles.c)
 BLOCK = 64
@@ -412,6 +416,60 @@ _MEDIANCUT = getattr(getattr(Image, "Quantize", Image), "MEDIANCUT")  # older Pi
 _NODITHER = getattr(getattr(Image, "Dither", Image), "NONE")
 
 
+def _table(f):
+    return [max(0, min(255, int(f(v)))) for v in range(256)]
+
+
+_BLUE, _BESIDE, _GREEN = (_table(lambda v, n=n: 255 * (v > n)) for n in (14, 18, 5))
+_DARK, _LESS, _MORE = _table(lambda v: 255 * (v < 185)), _table(lambda v: v * 0.45), _table(lambda v: v * 1.35)
+_BLACK, _GREY, _SUNK = _table(lambda v: 255 * (v < 125)), _table(lambda v: 255 * (v < 45)), _table(lambda v: 255 * (v > 35))
+
+
+def water_and_print(rgb):
+    """(the picture, its streams in a blue that can't be taken for anything else; where water is; where print is)
+
+    Topo50 draws a stream over the hill's shade, and there it comes out a dark green: nearly as red as it is blue, but
+    bluer and darker than what is round it, and greener than print. Blue that is light, the sea's and a lake's, stays."""
+    red, green, blue = rgb.split()
+    light = rgb.convert("L")
+    round_it = ImageFilter.BoxBlur(6)
+    sunk = ImageChops.subtract(light.filter(round_it), light)
+    bluer = ImageChops.subtract(blue, red, 1, 128)  # (128: as blue as red)
+    beside = ImageChops.darker(ImageChops.subtract(bluer, bluer.filter(round_it)).point(_BESIDE), sunk.point(_GREEN))
+    wet = ImageChops.lighter(ImageChops.subtract(blue, red).point(_BLUE),
+                             ImageChops.darker(beside, ImageChops.subtract(green, red).point(_GREEN)))
+    most, least = (f(f(red, green), blue) for f in (ImageChops.lighter, ImageChops.darker))
+    inked = ImageChops.darker(ImageChops.darker(light.point(_BLACK), ImageChops.subtract(most, least).point(_GREY)),
+                              ImageChops.darker(sunk.point(_SUNK), ImageChops.invert(wet)))
+    ink = ImageChops.darker(wet, light.point(_DARK))
+    return Image.merge("RGB", (Image.composite(red.point(_LESS), red, ink), green,
+                               Image.composite(ImageChops.lighter(blue, green).point(_MORE), blue, ink))), wet, inked
+
+
+def few_colors(rgb, colors):
+    """The picture in no more than so many colors: [r, g, b, r, ...], how many, and which of them each dot is."""
+    # A list of colors is made for the most dots. Streams and words are so few in a hillside's greens and browns that
+    # neither blue nor black is among them: a stream came out as dark as a contour line, and words on a steep slope as
+    # pale as its shade. So each has a part of the list to itself.
+    rgb, wet, inked = water_and_print(rgb)
+    pal, n, dots = [], 0, None
+    left = Image.new("L", rgb.size, 255)  # what has no color yet
+    for where, most, other in ((wet, WATER_COLORS, SEA), (inked, PRINT_COLORS, (0, 0, 0)), (left, 0, PAPER)):
+        if not most:
+            most = colors - n
+        elif colors < 4 * most or not where.getextrema()[1]:
+            continue
+        where = where.copy()
+        q = Image.composite(rgb, Image.new("RGB", rgb.size, other), where).quantize(colors=most, method=_MEDIANCUT, dither=_NODITHER)
+        used = q.getextrema()[1] + 1  # the highest palette index in use
+        these = Image.frombytes("L", rgb.size, q.tobytes()).point(_table(lambda v: v + n))
+        dots = Image.composite(these, dots, where) if dots else these
+        pal += q.getpalette()[: 3 * used]
+        n += used
+        left.paste(0, (0, 0), where)
+    return pal, n, dots.tobytes()
+
+
 def encode_tile(img, colors):
     """A tile as the T-Deck reads it: palette count, RGB565 palette, zlib of the 256x256 palette indices."""
     rgba = img.convert("RGBA")
@@ -419,14 +477,12 @@ def encode_tile(img, colors):
     rgb = Image.alpha_composite(bg, rgba).convert("RGB")
     if rgb.size != (256, 256):
         rgb = rgb.resize((256, 256))
-    q = rgb.quantize(colors=colors, method=_MEDIANCUT, dither=_NODITHER)
-    pal = q.getpalette()[: 3 * colors]
-    used = q.getextrema()[1] + 1  # the highest palette index in use
+    pal, used, dots = few_colors(rgb, colors)
     out = bytearray([used & 0xFF])
     for i in range(used):
         r, g, b = pal[3 * i: 3 * i + 3]
         out += struct.pack("<H", ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3))
-    out += zlib.compress(q.tobytes(), 9)
+    out += zlib.compress(dots, 9)
     return bytes(out)
 
 
@@ -1449,6 +1505,34 @@ def free_text(path):
         return "free space unknown"
 
 
+def place_names(root):
+    """maps/names.tnm, the names that the T-Deck writes over its maps: out of this project's latest release. One that is
+    there is left alone unless the release has another. The maps work without them, so nothing here stops a run."""
+    path = os.path.join(root, "maps", "names.tnm")
+    there = os.path.exists(path)
+    try:
+        import requests
+        with requests.get(NAMES_URL, timeout=TIMEOUT, stream=True) as r:
+            if r.status_code != 200:
+                raise ValueError("the answer was %d" % r.status_code)
+            if there and r.headers.get("Content-Length") == str(os.path.getsize(path)):
+                return
+            data = r.content
+        if data[:4] != b"TNLB" or len(data) != int(r.headers.get("Content-Length") or len(data)):
+            raise ValueError("what came isn't all of it")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".part", "wb") as f:
+            f.write(data)
+        os.replace(path + ".part", path)
+        say("The place names that the T-Deck writes over its maps are in %s (%.1f MB)." % (path, len(data) / 1e6))
+    except ImportError:
+        pass  # (said when the first tile is asked for)
+    except (OSError, ValueError) as e:  # (requests' own are OSErrors)
+        if not there:
+            say("The place names for the T-Deck's map didn't come (%s). The maps work without them, and the next run "
+                "asks again." % (str(e) if type(e) is ValueError else brief(e)))
+
+
 def build(a, src, pool, outdir, islands, mask=None):
     """The whole pack, zoom by zoom, block by block; mask: only where these tiles are (topo_mask). Returns the tiles
     that wouldn't come, and the card (with the files it wouldn't take)."""
@@ -1463,7 +1547,7 @@ def build(a, src, pool, outdir, islands, mask=None):
             return encode_jpeg(img, a.quality)
     else:
         fmt = FMT_PALETTE
-        recipe = "%s|topo|%s|c%d" % (RECIPE, "made" if a.synthetic else "linz", a.colors)
+        recipe = "%s|topo|%s|c%d|%s" % (RECIPE, "made" if a.synthetic else "linz", a.colors, TOPO_RECIPE)
 
         def pack(img):
             return encode_tile(img, a.colors)
@@ -1733,6 +1817,8 @@ def main(argv=None):
             say("Downloaded tiles are kept in %s (%s). No more than %g are asked of LINZ a second."
                 % (a.cache, free_text(a.cache), net.rate))
             stay_awake()
+            if not a.tab:
+                place_names(a.out)
         pool = ThreadPoolExecutor(max_workers=a.workers)
         lost, card = build(a, src, pool, outdir, islands, mask)
         if card.missed:

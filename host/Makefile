@@ -11,15 +11,23 @@ BIN = build
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_inbox $(BIN)/test_companion $(BIN)/test_waits \
 	$(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui $(BIN)/test_random \
 	$(BIN)/test_ublox $(BIN)/test_sky $(BIN)/test_still $(BIN)/test_cable $(BIN)/test_deck $(BIN)/supreme-sim $(BIN)/test_chat $(BIN)/test_chat_ui $(BIN)/test_tb_chat \
-	$(BIN)/test_ui
+	$(BIN)/test_ui $(BIN)/test_print $(BIN)/test_labels
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I$(TL)/include $< $(TLSRC) -lm -o $@
 
-$(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/tiles.h ../main/cardkind.c ../main/cardkind.h ../components/tjpgd/tjpgd.c
+$(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/print.c ../main/tiles.h ../main/cardkind.c ../main/cardkind.h ../components/tjpgd/tjpgd.c
 	@mkdir -p $(BIN)
-	$(CC) $(CFLAGS) -I../main -I../components/tjpgd test_tiles.c ../main/tiles.c ../main/cardkind.c ../components/tjpgd/tjpgd.c -lz -o $@
+	$(CC) $(CFLAGS) -I../main -I../components/tjpgd test_tiles.c ../main/tiles.c ../main/print.c ../main/cardkind.c ../components/tjpgd/tjpgd.c -lz -o $@
+
+$(BIN)/test_print: test_print.c ../main/print.c ../main/print.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Wshadow -I../main test_print.c ../main/print.c -o $@
+
+$(BIN)/test_labels: test_labels.c names_sim.h ../main/labels.c ../main/labels.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -Wshadow -I../main test_labels.c ../main/labels.c -lm -o $@
 
 $(BIN)/test_inbox: test_inbox.c ../main/inbox.c ../main/inbox.h
 	@mkdir -p $(BIN)
@@ -30,6 +38,8 @@ test: all
 	$(BIN)/test_link
 	$(BIN)/test_smodem
 	$(BIN)/test_tiles
+	$(BIN)/test_print
+	$(BIN)/test_labels ../tools/names/names.tnm
 	$(BIN)/test_inbox
 	$(BIN)/test_companion $(BIN)/companion-state.json
 	$(BIN)/test_waits
@@ -79,7 +89,7 @@ $(BIN)/libcodec2.a: $(C2OBJ)
 TNB = ../components/tnb
 CHATSRC = ../main/chat.c ../main/chatnet.c ../main/chatting.c ../main/letters.c ../main/net.c net_host.c
 APPSRC = ../main/app_common.c ../main/gps.c ../main/sky.c ../main/still.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
-	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/scr_map.c \
+	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/print.c ../main/labels.c ../main/scr_map.c \
 	../main/scr_main.c ../main/scr_extra.c ../main/scr_gps.c ../main/scr_chat.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c ../components/tjpgd/tjpgd.c \
 	../main/pics.c ../main/picture.c ../main/jpgdec.c ../main/jpgenc.c ../main/cable.c ../main/renew.c ../main/scr_tablet.c ../main/json.c deck_host.c ble_host.c $(CHATSRC)
 TNBSRC = $(wildcard $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
@@ -124,7 +134,7 @@ $(BIN)/test_companion $(BIN)/test_waits $(BIN)/test_wspr $(BIN)/test_kestrel $(B
 	$(CC) $(SIMFLAGS) -Werror $^ -lm -o $@
 
 # Everything that takes bytes from outside, given wrong ones by the thousand
-$(BIN)/test_random: test_random.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) ../main/tiles.c ../components/tjpgd/tjpgd.c $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a quad_jpeg.h
+$(BIN)/test_random: test_random.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) ../main/tiles.c ../main/print.c ../components/tjpgd/tjpgd.c $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a quad_jpeg.h
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) -Werror $(filter-out %.h,$^) -lz -lm -o $@
 

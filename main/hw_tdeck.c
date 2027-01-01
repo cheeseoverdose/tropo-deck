@@ -568,7 +568,7 @@ static bool sd_mount(void)
 	for (unsigned i = 0; i < sizeof(sd_khz) / sizeof(sd_khz[0]); i++) {
 		sdspi_device_config_t slot;
 		const sdmmc_host_t host = sd_host(sd_khz[i], &slot);
-		const esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 8, .allocation_unit_size = 16 * 1024 };
+		const esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 9, .allocation_unit_size = 16 * 1024 };
 		e = esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &mc, &sd_card);
 		if (e == ESP_OK && !sd_reads()) {
 			esp_vfs_fat_sdcard_unmount("/sd", sd_card);

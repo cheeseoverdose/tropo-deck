@@ -13,6 +13,7 @@
 #include "app.h"
 #include "ui/ui.h"
 #include "tiles.h"
+#include "labels.h"
 #include "navigate/nav_geo.h"
 #include <math.h>
 #include <stdlib.h>
@@ -551,6 +552,121 @@ static void draw_scale(void)
 	g_text(&F6, x + w + 4, y - 9, b, RGB(0, 0, 0));
 }
 
+// ---- Names --------------------------------------------------------------------------------------------------------
+// Over the photos, which have none, and over the topo maps at the zooms where their own are too small to be read: zoom 13 is Topo50 at half
+// its size, and 11 and further out Topo250 at half of its and less. At 12, and from 14 on, the map's own are large enough
+static bool names_on = true;
+#define NAMES_MOST 18
+typedef struct { int x0, y0, x1, y1; } box_t;
+static struct {
+	box_t box[NAMES_MOST + 8];
+	int n;				// boxes that are taken
+	struct { const char *text; uint8_t len; int x, y; } put[NAMES_MOST];
+	int nput;
+	double ox, oy;			// the world pixel at the map's top left
+	bool dark;			// over photos
+} nm;
+
+static bool taken(const box_t *b)
+{
+	for (int i = 0; i < nm.n; i++)
+		if (b->x0 < nm.box[i].x1 && b->x1 > nm.box[i].x0 && b->y0 < nm.box[i].y1 && b->y1 > nm.box[i].y0)
+			return true;
+	return false;
+}
+
+// What is under it made paper, or dusk, by three parts of four; then the letters, and the macrons over theirs
+static void write_name(const font_t *f, int x, int y, const char *s, int len, uint16_t ink)
+{
+	char t[64];
+	len = len > (int)sizeof(t) - 1 ? (int)sizeof(t) - 1 : len;
+	for (int i = 0; i < len; i++) {
+		const uint8_t c = (uint8_t)s[i];
+		t[i] = c >= 0x80 && c <= 0x89 ? "aeiouAEIOU"[c - 0x80] : (char)c;
+	}
+	t[len] = 0;
+	uint16_t *fb = hw_fb();
+	const uint16_t wash = nm.dark ? RGB(0, 0, 0) : RGB(255, 255, 250);
+	for (int v = y + 1; v < y + f->h - 1; v++)
+		for (int u = x - 2; u < x + len * f->w + 2; u++)
+			if (u >= 0 && u < LCD_W && v >= MAP_Y && v < UI_END)
+				fb[v * LCD_W + u] = g_mix(wash, fb[v * LCD_W + u], nm.dark ? 140 : 176);
+	g_text(f, x, y, t, ink);
+	for (int i = 0; i < len; i++) {
+		const uint8_t c = (uint8_t)s[i];
+		if (c >= 0x80 && c <= 0x89)
+			g_hline(x + i * f->w + 1, y + (c < 0x85 ? f->h * 3 / 16 : f->h / 12), f->w - 3, ink);
+	}
+}
+
+static void mark(const label_t *l, int x, int y)		// a hilltop on a photo; a hut on either
+{
+	const uint16_t edge = nm.dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+	if (l->kind == LB_HUT) {
+		g_fill(x - 4, y - 2, 9, 7, edge);
+		g_ftri(x, y - 7, x - 6, y - 1, x + 6, y - 1, edge);
+		g_fill(x - 3, y - 1, 7, 5, nm.dark ? RGB(255, 190, 60) : RGB(150, 20, 0));
+		g_ftri(x, y - 5, x - 4, y - 1, x + 4, y - 1, nm.dark ? RGB(255, 190, 60) : RGB(150, 20, 0));
+	} else {
+		g_ftri(x, y - 5, x - 5, y + 4, x + 5, y + 4, edge);
+		g_ftri(x, y - 3, x - 3, y + 2, x + 3, y + 2, RGB(255, 255, 255));
+	}
+}
+
+static bool put_name(const label_t *l, void *ctx)
+{
+	(void)ctx;
+	const int px = (int)lround(l->x - nm.ox), py = MAP_Y + (int)lround(l->y - nm.oy);	// (in the picture: it is asked for no others)
+	for (int i = 0; i < nm.nput; i++)	// a stream has its name again and again: once in a picture
+		if (nm.put[i].len == l->len && !memcmp(nm.put[i].text, l->text, l->len) && abs(nm.put[i].x - px) < 220 && abs(nm.put[i].y - py) < 160)
+			return true;
+	const font_t *f = l->from <= 13 ? &F8 : &F6;
+	const int w = l->len * f->w, h = f->h;
+	const bool marked = l->kind == LB_HUT || (l->kind == LB_HILL && nm.dark && l->from >= 12), middle = !marked && l->kind != LB_HILL;
+	const int at[5][2] = { { px - w / 2, py - h / 2 }, { px + 8, py - h / 2 }, { px - w - 8, py - h / 2 }, { px - w / 2, py - h - 6 }, { px - w / 2, py + 6 } };
+	for (int i = middle ? 0 : 1; i < 5; i++) {
+		const box_t b = { at[i][0] - 3, at[i][1] + 1, at[i][0] + w + 3, at[i][1] + h - 1 }, m = { px - 7, py - 7, px + 7, py + 6 };
+		if (b.x0 < 2 || b.x1 > LCD_W - 2 || b.y0 < MAP_Y + 16 || b.y1 > UI_END - 2 || taken(&b) || (marked && taken(&m)))
+			continue;
+		static const uint16_t ink[2][LB_KINDS] = {
+			{ RGB(0, 0, 0), RGB(70, 36, 0), RGB(0, 60, 170), RGB(20, 20, 20), RGB(140, 10, 0), RGB(0, 90, 30) },
+			{ RGB(255, 255, 255), RGB(255, 236, 200), RGB(150, 220, 255), RGB(255, 255, 255), RGB(255, 200, 90), RGB(170, 240, 170) } };
+		if (marked) {
+			mark(l, px, py);
+			nm.box[nm.n++] = m;
+		}
+		write_name(f, at[i][0], at[i][1], l->text, l->len, ink[nm.dark][l->kind]);
+		nm.box[nm.n++] = b;
+		nm.put[nm.nput].text = l->text;
+		nm.put[nm.nput].len = l->len;
+		nm.put[nm.nput].x = px;
+		nm.put[nm.nput++].y = py;
+		break;
+	}
+	return nm.nput < NAMES_MOST && nm.n + 2 < (int)(sizeof(nm.box) / sizeof(nm.box[0]));
+}
+
+static void draw_names(const nav_view_t *v)
+{
+	nm.dark = tiles_layer() == TILES_AERIAL && tiles_ready();
+	if (!names_on || !labels_there() || (!nm.dark && tiles_ready() && zv >= tiles_zmin() && (zv == 12 || zv >= 14)) || zv < 6)
+		return;
+	nm.n = nm.nput = 0;
+	nm.ox = cx - LCD_W / 2;
+	nm.oy = cy - MAP_H / 2;
+	nm.box[nm.n++] = (box_t){ 0, UI_END - 22, 126, UI_END };			// the scale
+	nm.box[nm.n++] = (box_t){ LCD_W - 24, MAP_Y + 15, LCD_W, MAP_Y + 48 };		// north
+	nm.box[nm.n++] = (box_t){ LCD_W - 150, UI_END - 10, LCD_W, UI_END };		// whose map it is
+	if (ui_fingers())
+		nm.box[nm.n++] = (box_t){ ZB_X - 2, ZB_Y - 2, LCD_W, ZB_Y + 2 * ZB_W + 12 };
+	if (v->fix) {
+		int x, y;
+		to_screen(v->pos.lat, v->pos.lon, &x, &y);
+		nm.box[nm.n++] = (box_t){ x - 12, y - 12, x + 12, y + 12 };
+	}
+	labels_each(zv, nm.ox + 4, nm.oy + 4, nm.ox + LCD_W - 4, nm.oy + MAP_H - 4, put_name, NULL);
+}
+
 // Black with white round it: to be seen on a map and on a photo
 static void crosshair(int x, int y)
 {
@@ -665,6 +781,7 @@ static void map_draw(screen_t *s)
 	prep_proj();
 	draw_tiles();
 	g_clip(0, MAP_Y, LCD_W, MAP_H);
+	draw_names(&v);
 	app_lock();
 	if (heard_mode) {
 		navigate_aprs_each(hw_ms(), NAV_APRS_SHOW_S, aprs_pt, NULL);
@@ -737,6 +854,26 @@ static void layer_load(void)
 	layer_loaded = true;
 	if (hw_kv_get("maplayer", &l, 1))
 		tiles_use(l);
+	if (hw_kv_get("mapnames", &l, 1))
+		names_on = l != 0;
+}
+
+int map_names(void)
+{
+	if (!layer_loaded)
+		layer_load();
+	return labels_there() ? names_on : -1;
+}
+
+void map_names_toggle(void)
+{
+	if (map_names() < 0)
+		return;
+	names_on = !names_on;
+	const uint8_t l = names_on;
+	hw_kv_set("mapnames", &l, 1);
+	ui_toast(names_on ? "Names over the map" : "No names over the map");
+	ui_dirty();
 }
 
 bool map_toggle_layer(void)
@@ -833,6 +970,9 @@ static bool map_key(screen_t *s, int k)
 	case 'a':
 		map_toggle_layer();
 		return true;
+	case 'e':
+		map_names_toggle();
+		return map_names() >= 0;
 	case 'l': scr_waypoints_open(); return true;
 	case 't': scr_nav_menu(); return true;
 	default:
@@ -877,6 +1017,8 @@ static int map_acts(screen_t *s, ui_act_t *a)
 	a[n++] = (ui_act_t){ 'o', "Out", "Zoom out" };
 	if (heard_mode)
 		a[n++] = other;
+	if (map_names() >= 0)
+		a[n++] = (ui_act_t){ 'e', NULL, names_on ? "Hide the place names" : "Show the place names" };
 	a[n++] = (ui_act_t){ 'h', NULL, heard_mode ? "Show my track and waypoints" : "Show the stations heard" };
 	a[n++] = (ui_act_t){ 'l', NULL, "List of waypoints" };
 	a[n++] = (ui_act_t){ 't', NULL, "Tracks, trip and courses" };
@@ -1005,6 +1147,11 @@ void scr_map_open(bool heard)
 	ui_push(&scr);
 }
 
+bool map_card(const char *root)		// a card has come
+{
+	labels_open(root);
+	return tiles_open(root);
+}
 bool map_ready(void) { return tiles_any() || tiles_has(TILES_WORLD_PALE); }
 const char *map_missing(void)
 {

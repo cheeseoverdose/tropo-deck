@@ -105,7 +105,7 @@ void app_main(void)
 	app_wx_sources();
 	if (hw_sd_ok()) {
 		splash("Opening the map");
-		tiles_open(hw_sd_root());
+		map_card(hw_sd_root());
 	}
 	if (!tiles_start(ui_dirty_from_task))	// what the map lacks is read by a task of its own
 		ESP_LOGW("app", "no memory to read the map beside the rest: it waits for the card");
@@ -141,7 +141,7 @@ void app_main(void)
 	for (;;) {
 		if (!card && hw_sd_there()) {	// it was put in now
 			card = true;
-			ui_toast(tiles_open(hw_sd_root()) ? "A card with maps: they are on the map now" : "A card, with no maps folder on it");
+			ui_toast(map_card(hw_sd_root()) ? "A card with maps: they are on the map now" : "A card, with no maps folder on it");
 		}
 		ui_run_once();
 		scr_extra_poll();

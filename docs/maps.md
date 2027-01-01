@@ -52,6 +52,23 @@ builds both islands; `--islands north` or `--islands south` builds one.
 - A card that doesn't take the full speed (20 MHz) is run slower, down to 0.8 MHz: the map is slow to draw then. Another card is the
   answer.
 
+## Names large enough to read
+
+Topo50 is drawn for paper. On the T-Deck's screen its words can be read where the scale says 500 m and closer, and Topo250's at 2 km; at 1 km, and
+from 5 km out, they are too small, and the aerial photos have none at all. There the T-Deck writes the names itself, in its own letters: towns,
+hills and ranges (brown), rivers, streams, lakes and bays (blue), points, islands and beaches, huts (red, with a mark where they are) and parks
+(green). The more you zoom in, the more there are.
+
+1. Download [names.tnm](https://github.com/cheeseoverdose/tropo-deck/releases/latest/download/names.tnm) (2 MB).
+2. Copy it into the folder `maps` on the card, beside `topo`. The map builder (version 10 and on) does both by itself.
+
+**E** in the map's menu hides them and shows them again, and so does **Settings > Place names**, which also says whether the file has been found.
+There are 109,000 in it, for the whole country. Where they come from, and how to make it: `tools/names/make_names.py`.
+
+The topo map's own words are made darker as it is drawn, and the shade of the hills lighter: that needs nothing on the card. Streams are blue on
+a topo map from map builder 10 or later; on one from before, most of those in the hills are as dark as a contour line. The same command as for the
+topo maps makes them again from what is kept on the PC: it downloads nothing, and should take an ordinary PC an hour or two.
+
 ## The whole world
 
 Every country, with its land in the colours satellites see it in, its coast, its lakes and its borders, from the whole globe down to where a
@@ -180,13 +197,17 @@ header at 24 and the number of tiles at 28. The mark is a hash of what the block
 packed and every tile looked at for it; all zeros means a tile wouldn't come and the block isn't finished. Then
 4096 entries (offset, length; length 0 for sea), then the tiles, in the entries' order. A topo tile (format 0) is
 up to 64 colours (RGB565) and zlib-packed palette indices, which keeps the lines and lettering of a topo map
-sharp; a photo tile (format 1) is a baseline JPEG, which the T-Deck decodes with ChaN's TJpgDec
+sharp (water and words have a part of the 64 to themselves, or the browns of a hillside would take them all); a photo tile (format 1) is a baseline JPEG, which the T-Deck decodes with ChaN's TJpgDec
 (`components/tjpgd`). `info.txt` in each pack says what it holds and when it was built (its first line is the
 Settings row) and carries LINZ's attribution.
 
+`maps/names.tnm` is one file for the whole country: `tools/names/make_names.py` says what is where in it.
+
 ## Licence
 
-Topo50 and Topo250 are Toitu Te Whenua LINZ's, CC BY 4.0; the map screen shows "LINZ CC BY 4.0". The aerial
+Topo50 and Topo250 are Toitu Te Whenua LINZ's, CC BY 4.0; the map screen shows "LINZ CC BY 4.0". The names over the maps are from LINZ's New Zealand
+Gazetteer and its named rivers, and the huts from the Department of Conservation (Crown Copyright: Department of Conservation Te Papa Atawhai), all
+CC BY 4.0: About on the T-Deck says so. The aerial
 imagery isn't LINZ's own copyright: it is open data LINZ publishes under CC BY 4.0, credited as LINZ asks, "Sourced
 from LINZ. CC BY 4.0", which the map shows over the photos. Topo50 is a 1:50,000 map: carry a printed map and a
 compass in the hills.

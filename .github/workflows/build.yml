@@ -249,6 +249,6 @@ jobs:
           for b in tropo-deck tropo-beam tropo-supreme; do cp "got/$b-firmware/$b.bin" out/; done
           cd out
           sha256sum *.bin > SHA256SUMS
-          cp ../got/world/tropo-world-map.zip .
-          gh release create "v$GITHUB_RUN_NUMBER" *.bin SHA256SUMS tropo-world-map.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          cp ../got/world/tropo-world-map.zip ../tools/names/names.tnm .
+          gh release create "v$GITHUB_RUN_NUMBER" *.bin SHA256SUMS tropo-world-map.zip names.tnm --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Tropo Deck and Tropo Beam 1.$GITHUB_RUN_NUMBER" --notes "$(git -C .. log -1 --format=%B)"

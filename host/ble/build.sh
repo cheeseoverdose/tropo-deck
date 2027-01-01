@@ -54,7 +54,7 @@ for b in $which; do
 		fw="-Ible/nozlib $app"
 		printf '%s\n' ../main/{cable_ble,bt,kestrel_nimble}.c | $jobs "one {} $ours $stack $fw"
 		c2="-D__EMBEDDED__ -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 -DCODEC2_MODE_1300_EN=1 -DCODEC2_MODE_700C_EN=1 -DGIT_HASH='\"\"' -I$C2/include/codec2 -I$C2/src"
-		printf '%s\n' cable_sim.c radio_air.c hw_host.c web_host.c net_host.c deck_host.c ../main/{kestrel,kestrel_parse,voice,tiles,scr_map,scr_main,scr_extra,scr_gps,scr_chat,scr_tablet}.c \
+		printf '%s\n' cable_sim.c radio_air.c hw_host.c web_host.c net_host.c deck_host.c ../main/{kestrel,kestrel_parse,voice,tiles,print,labels,scr_map,scr_main,scr_extra,scr_gps,scr_chat,scr_tablet}.c \
 			../main/{pics,picture,jpgdec,jpgenc,json}.c ../main/ui/{gfx,ui}.c ../components/tjpgd/tjpgd.c $services | $jobs "one {} -w $fw"
 		printf '%s\n' $C2/src/*.c $C2/port/codec2_port.c | $jobs "one {} -w $fw $c2"
 		gcc -m32 $san -o build/cable-ble-sim-tdeck "$out"/*.o -lpthread -lm

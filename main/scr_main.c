@@ -1554,14 +1554,14 @@ void scr_radio_open(void)
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 LIST(setl);
-enum { S_KEYS, S_BRIGHT, S_OFF, S_KB, S_NIGHT, S_BEEP, S_TOUCH, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_WORLD, S_DELMSG, S_ABOUT, S_N };
+enum { S_KEYS, S_BRIGHT, S_OFF, S_KB, S_NIGHT, S_BEEP, S_TOUCH, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_WORLD, S_NAMES, S_DELMSG, S_ABOUT, S_N };
 static int set_count(void *c) { (void)c; return S_N; }
 static void set_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	static const char *const n[S_N] = { "How the controls work", "Brightness", "Screen off after", "Keyboard light", "Night colors", "Beep for messages", "Touch screen", "Wi-Fi",
 					    "Tablet or Pi", "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
-					    "Aerial photos", "World map", "Delete all messages", "About" };
+					    "Aerial photos", "World map", "Place names", "Delete all messages", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	switch (i) {
 	case S_BRIGHT: snprintf(r->value, sizeof(r->value), "%u", S.brightness); break;
@@ -1588,6 +1588,10 @@ static void set_row(void *c, int i, row_t *r)
 	case S_MAP: snprintf(r->value, sizeof(r->value), "%.24s", hw_sd_there() ? map_info() : "no card"); r->flags = ROW_DIM; break;
 	case S_AERIAL: snprintf(r->value, sizeof(r->value), "%.24s", hw_sd_there() ? map_aerial_info() : "no card"); r->flags = ROW_DIM; break;
 	case S_WORLD: snprintf(r->value, sizeof(r->value), "%.24s", hw_sd_there() ? map_world_info() : "no card"); r->flags = ROW_DIM; break;
+	case S_NAMES:
+		snprintf(r->value, sizeof(r->value), "%s", map_names() > 0 ? "On" : !map_names() ? "Off" : hw_sd_there() ? "no maps/names.tnm" : "no card");
+		r->flags = map_names() < 0 ? ROW_DIM : 0;
+		break;
 	default: break;
 	}
 }
@@ -1612,6 +1616,7 @@ static void set_act(void *c, int i)
 	case S_TABLET: scr_tablet_open(); return;
 	case S_WX: S.aprs_wx = (uint8_t)((S.aprs_wx + 1) % 3); app_wx_sources(); break;
 	case S_LAYER: map_toggle_layer(); return;
+	case S_NAMES: map_names_toggle(); return;
 	case S_DELMSG: ui_confirm("Delete every message?", "Delete", del_msgs, NULL); return;
 	case S_ABOUT: scr_about_open(); return;
 	default: return;
@@ -1626,6 +1631,7 @@ static const char *set_verb(void *c, int i)
 	case S_NIGHT: return S.night ? UI_TURN_OFF : UI_TURN_ON;
 	case S_BEEP: return S.beep_msg ? UI_TURN_OFF : UI_TURN_ON;
 	case S_TOUCH: return !hw_touch_there() ? NULL : ui_fingers() ? UI_TURN_OFF : UI_TURN_ON;
+	case S_NAMES: return map_names() < 0 ? NULL : map_names() ? UI_TURN_OFF : UI_TURN_ON;
 	case S_KEYS: case S_WIFI: case S_TABLET: case S_ABOUT: return UI_OPEN;
 	case S_SD: case S_MAP: case S_AERIAL: case S_WORLD: return NULL;
 	case S_DELMSG: return "Delete";
@@ -1646,7 +1652,7 @@ void scr_about_open(void)
 	snprintf(txt, sizeof(txt),
 		 APP_NAME " " APP_VERSION " for the LilyGO T-Deck and T-Deck Plus.\n"
 		 "%s The speed header of each burst and the receiver's choice of level set the speed of the next.\n\n"
-		 "Maps: Topo50 and Topo250, sourced from Toitu Te Whenua LINZ, CC BY 4.0.\n"
+		 "Maps: Topo50 and Topo250, sourced from Toitu Te Whenua LINZ, CC BY 4.0. The names over them: LINZ's, and the huts Department of Conservation's, CC BY 4.0.\n"
 		 "Navigation, APRS formats and weather: Tropo, Tramper Nav Basic and RadioFoundry, MIT.\n"
 		 "Fonts: Spleen by Frederic Cambus (BSD-2-Clause); JetBrains Mono (OFL-1.1).\n"
 		 "This firmware: MIT.\n\n"

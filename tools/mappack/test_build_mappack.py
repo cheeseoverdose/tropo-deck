@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
 import build_mappack as bm  # noqa: E402
-from PIL import Image, features  # noqa: E402
+from PIL import Image, ImageDraw, features  # noqa: E402
 
 # A second copy for the pretend LINZ: what it has doesn't depend on what the builder under test was asked for
 _spec = importlib.util.spec_from_file_location("linz_side", os.path.join(HERE, "build_mappack.py"))
@@ -88,7 +88,7 @@ class Linz:
             self.hits = {}  # (z, x, y) -> times asked
             self.hosts = {}
             self.times = []
-            self.total = 0
+            self.total = self.names = 0
             self.down_until = 0.0
             self.rules = rules
 
@@ -132,7 +132,9 @@ class Linz:
         p = path.strip("/").split("/")
         layer = None
         try:
-            if p[0] == "lds":
+            if p[0] == "names.tnm":  # (not LINZ's: the project's own latest release)
+                kind = "names"
+            elif p[0] == "lds":
                 kind, host, key, layer = "topo", p[1], p[2], int(p[3])
                 z, x, y = int(p[4]), int(p[5]), int(p[6].split(".")[0])
             else:
@@ -141,6 +143,10 @@ class Linz:
         except (IndexError, ValueError):
             return self.send(h, 400)
         r = self.rules
+        if kind == "names":
+            with self.lock:
+                self.names += 1
+            return self.send(h, 200 if r.get("names") else 404, r.get("names") or b"")
         t = (z, x, y)
         now = time.monotonic()
         with self.lock:
@@ -198,6 +204,7 @@ def fast():
     """Point the builder at the pretend LINZ, and shorten every wait"""
     bm.URL = "http://127.0.0.1:%d/lds/{s}/{key}/{layer}/{z}/{x}/{y}.png" % LINZ.port
     bm.BASEMAPS_URL = "http://127.0.0.1:%d/bm/{z}/{x}/{y}.{fmt}?api={key}" % LINZ.port
+    bm.NAMES_URL = "http://127.0.0.1:%d/names.tnm" % LINZ.port
     bm.TIMEOUT = (2, 0.6)
     bm.BACKOFF = (0.02, 0.02, 0.02, 0.02)
     bm.AGAIN = (0.1, 0.1, 0.1)
@@ -314,6 +321,78 @@ def test_plain(tmp):
             check(code == 0 and LINZ.total == 0, "a second run %s asks LINZ for nothing (%d)" % (extra, LINZ.total))
             check(stamps(a[1]) == before, "and writes no block again %s" % (extra,))
             check("already on the card" in out and "finished before" in out, "and says so")
+
+
+def test_names(tmp):
+    """The place names come onto the card with the maps, from the project's release; without them the run is as good"""
+    one, two = b"TNLB" + bytes(5000), b"TNLB" + b"x" * 7000
+    a = args_for(tmp, "names", COAST, zooms=(10, 11))
+    path = os.path.join(a[1], "maps", "names.tnm")
+
+    def there():
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+    LINZ.reset()
+    code, out = run(*a)
+    check(code == 0 and there() is None and "didn't come (the answer was 404)" in out, "no names to be had: said, no more: %s" % out[-400:])
+    LINZ.reset(names=b"<html>")
+    code, out = run(*a)
+    check(code == 0 and there() is None and "didn't come" in out, "what isn't a file of names isn't kept")
+    LINZ.reset(names=one)
+    code, out = run(*a)
+    check(code == 0 and there() == one and "place names" in out and LINZ.names == 1, "the names are on the card")
+    made = os.stat(path).st_mtime_ns
+    LINZ.reset(names=one)
+    code, out = run(*a)
+    check(code == 0 and os.stat(path).st_mtime_ns == made and "place names" not in out, "the same ones aren't written again")
+    for bad in (b"", b"<html>"):
+        LINZ.reset(names=bad)
+        code, out = run(*a)
+        check(code == 0 and there() == one and "didn't come" not in out, "those on the card stay when none come")
+    LINZ.reset(names=two)
+    run(*a)
+    check(there() == two and sorted(os.listdir(os.path.dirname(path))) == ["names.tnm", "topo"], "another release's are taken")
+
+
+def test_colors(tmp):
+    """64 colors for a hillside: the stream in its shade is blue on the T-Deck, and the words on it dark"""
+    import zlib
+    img = Image.new("RGB", (256, 256))
+    px = img.load()
+    for y in range(256):
+        for x in range(256):
+            s = (x * 7 + y * 5) % 97  # shade: browns, lighter and darker; contour lines; a green wood at one side
+            px[x, y] = (112 + s, 100 + s, 52 + s) if x < 200 else (150 + s, 176 + s // 2, 122 + s)
+            if (x + 3 * y) % 23 == 0:
+                px[x, y] = (134, 88, 34)
+    stream = [(40 + y // 8, y) for y in range(256)]
+    words = [(x, y) for x in range(100, 130) for y in range(60, 72) if x % 4 == 0]
+    for x, y in stream:
+        px[x, y] = (62, 96, 58) if y % 3 else (107, 138, 102)  # as LINZ has one there
+    for x, y in words:
+        px[x, y] = (58, 55, 48)
+    b = bm.encode_tile(img, 64)
+    n = b[0]
+    pal = [struct.unpack_from("<H", b, 1 + 2 * i)[0] for i in range(n)]
+    rgb = [((c >> 11) * 255 // 31, (c >> 5 & 63) * 255 // 63, (c & 31) * 255 // 31) for c in pal]
+    dots = zlib.decompress(b[1 + 2 * n:])
+    got = lambda p: rgb[dots[p[1] * 256 + p[0]]]
+    check(n <= 64 and len(dots) == 65536 and max(dots) < n, "no more than 64 colors, and all in the list")
+    check(all(got(p)[2] > got(p)[0] + 40 for p in stream), "the stream is blue: %s" % (got(stream[100]),))
+    check(all(sum(got(p)) < 230 and abs(got(p)[2] - got(p)[0]) < 30 for p in words), "the words are dark: %s" % (got(words[5]),))
+    far = [abs(got((x, y))[c] - img.getpixel((x, y))[c]) for x in range(0, 256, 5) for y in range(0, 256, 7) for c in range(3)
+           if (x, y) not in stream]
+    check(sum(far) / len(far) < 9, "and the rest is as it was (%.1f apart)" % (sum(far) / len(far)))
+    for flat in (bm.SEA, (252, 250, 244)):  # the sea, and paper, with a line of print over each
+        img = Image.new("RGB", (256, 256), flat)
+        ImageDraw.Draw(img).line((10, 10, 200, 90), (30, 30, 30), 2)
+        b = bm.encode_tile(img, 64)
+        dots, pal = zlib.decompress(b[1 + 2 * b[0]:]), struct.unpack_from("<%dH" % b[0], b, 1)
+        want = (flat[0] & 0xF8) << 8 | (flat[1] & 0xFC) << 3 | flat[2] >> 3
+        check(pal[dots[200 * 256 + 30]] == want and max(dots) < b[0], "what is flat keeps its color")
 
 
 def test_fast_and_paced(tmp):
@@ -1307,7 +1386,7 @@ def main():
         print("this Pillow has no WebP: the aerial checks need it")
         return 1
     fast()
-    tests = [test_plain, test_fast_and_paced, test_slow_server, test_bad_tiles, test_busy, test_lost_tile, test_key,
+    tests = [test_plain, test_names, test_colors, test_fast_and_paced, test_slow_server, test_bad_tiles, test_busy, test_lost_tile, test_key,
              test_outage, test_kept_damage, test_keep, test_card, test_damaged_card, test_older_pack, test_more_map,
              test_max_fetch, test_month, test_sea, test_card_with_photos_alone, test_tab_card,
              test_islands_and_rocks,

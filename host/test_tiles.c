@@ -3,6 +3,7 @@
 // The tile reader (main/tiles.c): a topo pack and an aerial pack written here, read back through it; and read by another thread, while
 // one draws with what is here
 #define _DEFAULT_SOURCE
+#include "print.h"
 #include "tiles.h"
 #include "cardkind.h"
 #include <stdio.h>
@@ -25,6 +26,7 @@ uint32_t hw_ms(void) { return now_ms; }
 
 #define TX 64512u	// a zoom 15 tile, the first of its block (block 1008, 640)
 #define TY 40960u
+static bool red(uint16_t c) { return (c >> 11 << 3) > 130 && (c >> 11 << 3) > (c >> 5 & 63) * 4 + 90; }	// (the square in a topo tile, its print's clean-up done)
 #define RGB565(r, g, b) (uint16_t)(((r) & 0xF8) << 8 | ((g) & 0xFC) << 3 | (b) >> 3)
 
 static void put32(unsigned char *p, uint32_t v)
@@ -173,9 +175,15 @@ static void write_many(const char *dir)
 }
 #define MX (TX / 64 * 64)
 #define MY (TY / 64 * 64)
+// (of one color, as the print's clean-up has it: print.h, and test_print.c for what that does)
 static bool right(const uint16_t *px, uint32_t x, uint32_t y)
 {
-	const uint16_t c = RGB565(hue_of(x, y), 255 - hue_of(x, y), 90);
+	static uint8_t flat[256 * 256];
+	static uint16_t as[256 * 256];
+	static uint32_t work[PRINT_WORK / 4];
+	const uint16_t one = RGB565(hue_of(x, y), 255 - hue_of(x, y), 90);
+	print_clear(flat, &one, 1, as, work);
+	const uint16_t c = as[0];
 	return px && px[0] == c && px[256 * 256 - 1] == c && px[256 * 100 + 7] == c;
 }
 
@@ -324,7 +332,7 @@ int main(void)
 	bool empty;
 	const uint16_t *px = tiles_get(15, TX, TY, &empty);
 	CHECK(px && !empty);
-	CHECK(px && px[10 * 256 + 10] == RGB565(200, 40, 40) && px[10 * 256 + 200] == RGB565(206, 228, 242));
+	CHECK(px && red(px[10 * 256 + 10]) && px[10 * 256 + 200] == RGB565(206, 228, 242));
 	CHECK(!tiles_get(15, TX + 1, TY, &empty) && empty);		// the sea
 	CHECK(!tiles_get(15, TX + 64, TY, &empty) && empty);		// no block there
 	CHECK(!tiles_get(14, TX / 2, TY / 2, &empty) && !empty);	// not a zoom in the pack
@@ -344,7 +352,7 @@ int main(void)
 	write_block(p, 0, t, 5 + zn);
 	CHECK(tiles_open(root));
 	px = tiles_get(15, TX, TY, &empty);
-	CHECK(px && !empty && px[10 * 256 + 10] == RGB565(200, 40, 40));
+	CHECK(px && !empty && red(px[10 * 256 + 10]));
 
 	// And the aerial photos
 	snprintf(p, sizeof(p), "%s/maps/aerial", root);
@@ -364,7 +372,7 @@ int main(void)
 	CHECK(!tiles_get(15, TX + 1, TY, &empty) && empty);
 	// The topo tile is still there beside it, each from its own pack
 	const uint16_t *tp = tiles_get_from(TILES_TOPO, 15, TX, TY, &empty);
-	CHECK(tp && tp != px && tp[10 * 256 + 10] == RGB565(200, 40, 40));
+	CHECK(tp && tp != px && red(tp[10 * 256 + 10]));
 	px = tiles_get(15, TX, TY, &empty);
 	CHECK(px && near(px[64 * 256 + 64], 200, 40, 40) && px[64 * 256 + 64] != tp[10 * 256 + 10]);
 
@@ -423,7 +431,7 @@ int main(void)
 		write_block(p, 0, t, 5 + zn);
 		CHECK(tiles_open(root) && tiles_has(TILES_TOPO) && !tiles_has(TILES_AERIAL) && strcmp(tiles_layer_info(TILES_TOPO), "Topo test") == 0);
 		px = tiles_get(15, TX, TY, &empty);
-		CHECK(px && !empty && px[10 * 256 + 10] == RGB565(200, 40, 40));
+		CHECK(px && !empty && red(px[10 * 256 + 10]));
 	}
 	snprintf(p, sizeof(p), "mkdir -p %s/maps/topo", root);
 	CHECK(system(p) == 0);

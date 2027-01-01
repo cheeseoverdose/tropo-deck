@@ -6,6 +6,8 @@
 # its own hardware layer and screens. The requirements are the same for all, as ESP-IDF reads them before it reads
 # the board choice.
 # web.c and companion.c: the radio's own Wi-Fi and the companion app's page on it (docs/companion.md), on both
+# labels.c: the names over the map, off the card (docs/maps.md)
+# print.c: the topo map's words and lines made to be read on a small screen
 # sky.c: the satellites that the GPS hears, for the page of them
 # still.c: whether the radio goes anywhere, as a GPS that sits still says that it does
 # wspr.c and wspr_svc.c: the WSPR beacon (docs/wspr.md); cw.c: CW (docs/cw.md)
@@ -34,7 +36,7 @@ else()
     # scr_chat.c: Tropo Chat's pages; pics.c, picture.c and jpg*.c: the photos on it
     # cable.c, cable_usb.c, cable_ble.c, scr_tablet.c, json.c: what a tablet or a computer on its USB socket asks of it, or a tablet by
     # Bluetooth (docs/cable.md)
-    set(board app_main.c hw_tdeck.c cardkind.c tiles.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
+    set(board app_main.c hw_tdeck.c cardkind.c tiles.c print.c labels.c scr_map.c scr_main.c scr_extra.c kestrel.c kestrel_parse.c kestrel_nimble.c
               scr_gps.c scr_chat.c pics.c picture.c jpgdec.c jpgenc.c voice.c cable.c cable_usb.c cable_ble.c bt.c renew.c scr_tablet.c json.c ui/gfx.c ui/ui.c)
     set(embed companion.html)
     set(board_def KD_TBEAM1W=0)

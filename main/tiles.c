@@ -17,6 +17,7 @@
 // memory that a tile is unpacked with, held for as long as one takes. Whoever wants both takes the card's first.
 #include "tiles.h"
 #include "hw.h"
+#include "print.h"
 #include "tjpgd.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -418,8 +419,7 @@ static bool unpack(uint8_t fmt, uint32_t len, uint16_t *px)
 		pal[i] = (uint16_t)(idx[1 + 2 * i] | idx[2 + 2 * i] << 8);
 	if (!inflate_to(idx + hdr, len - hdr, zbuf, 256 * 256))
 		return false;
-	for (int i = 0; i < 256 * 256; i++)
-		px[i] = pal[zbuf[i] < ncol ? zbuf[i] : 0];
+	print_clear(zbuf, pal, ncol, px, work);
 	return true;
 }
 
