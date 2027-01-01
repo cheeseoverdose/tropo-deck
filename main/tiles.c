@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
 //
-// The map tiles on the microSD card (docs/maps.md, written by tools/mappack/build_mappack.py), two packs:
+// The map tiles on the microSD card (docs/maps.md, written by tools/mappack/build_mappack.py), two packs, and one that lies under both:
 //   /maps/topo/<z>/<cx>_<cy>.tdp     LINZ Topo50 and Topo250
 //   /maps/aerial/<z>/<cx>_<cy>.tdp   LINZ's aerial photos
+//   /maps/world/<z>/<cx>_<cy>.tdp    the whole world from far off (tools/world/world_pack.py)
 // one file per block of 64 x 64 Web Mercator tiles (cx = x / 64, cy = y / 64). A file: "TDPK", version, zoom, the
 // tiles' format, the block, then 4096 index entries (offset, length; length 0: no tile, the sea), then the tiles.
 // Format 0 (topo): its palette (count, then RGB565 little endian) and the zlib-packed 256 x 256 palette indices.
-// Format 1 (aerial): a baseline JPEG, 256 x 256 (components/tjpgd). Decoded tiles stay in PSRAM, the most recently
+// Format 1 (aerial, world): a baseline JPEG, 256 x 256 (components/tjpgd). Decoded tiles stay in PSRAM, the most recently
 // used kept, whichever pack they came from.
 //
 // To read one and unpack it takes a tenth of a second or more, and a map that waited for that would stand still under the ball. So a
@@ -63,7 +64,7 @@ static void poke(void) {}
 #define NONES 64		// tiles that there are none of, kept in mind so that the card isn't asked for each picture
 #define BADS 8			// ... and some that couldn't be read: not again before BAD_MS
 #define BAD_MS 3000
-#define FILES 4
+#define FILES 5
 #define BLOCK 64
 #define WORK (16 * 1024)	// what a tile is unpacked with: TJpgDec's pool (its tables, the stream buffer and an MCU, with room to spare), or
 				// zlib's tables. And before that what comes off the card
@@ -104,6 +105,7 @@ typedef struct {
 static layer_t L[TILES_LAYERS] = {
 	[TILES_TOPO] = { .dir = "topo", .none = "no maps/topo folder" },
 	[TILES_AERIAL] = { .dir = "aerial", .none = "no maps/aerial folder" },
+	[TILES_WORLD_PALE] = { .dir = "world", .none = "no maps/world folder" },
 };
 static int cur = TILES_TOPO;
 // `own`: what is here, and what is asked for
@@ -242,8 +244,9 @@ bool tiles_open(const char *sd_root)
 {
 	locks();
 	take(&card);
-	for (int i = 0; i < TILES_LAYERS; i++)
+	for (int i = 0; i < TILES_WORLD_DEEP; i++)
 		open_layer(&L[i], sd_root);
+	L[TILES_WORLD_DEEP] = L[TILES_WORLD_PALE];	// (the same files)
 	if (!zbuf)
 		zbuf = BIGALLOC(256 * 256);
 	if (!idx)
@@ -420,6 +423,17 @@ static bool unpack(uint8_t fmt, uint32_t len, uint16_t *px)
 	return true;
 }
 
+// The world's sea is one colour in its pack (16, 48, 74), lighter or darker beside a coast as a JPEG makes it: here it gets that of
+// the map it lies under. Nothing else there is as dark and bluer than it is green
+static void sea_to(uint16_t *px, uint16_t sea)
+{
+	for (int i = 0; i < 256 * 256; i++) {
+		const unsigned r = px[i] >> 11, g = px[i] >> 5 & 63u, b = px[i] & 31u;
+		if (r <= 6 && g <= 19 && 2 * b >= g)
+			px[i] = sea;
+	}
+}
+
 // ---- What is here -------------------------------------------------------------------------------------------------
 static bool same(const which_t *a, const which_t *b) { return a->x == b->x && a->y == b->y && a->z == b->z && a->layer == b->layer; }
 
@@ -470,6 +484,8 @@ static int fetch(which_t w)			// (`card`)
 		if (!unpack(fmt, len, c->px)) {
 			how = TILE_LATER;
 		} else {
+			if (w.layer >= TILES_WORLD_PALE)
+				sea_to(c->px, w.layer == TILES_WORLD_PALE ? TILES_SEA : TILES_AERIAL_SEA);
 			take(&own);
 			c->w = w;
 			c->used = ++used_;

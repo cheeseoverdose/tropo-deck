@@ -91,7 +91,7 @@ This replaces whatever firmware is on it, and the settings with it; LilyGO's or 
 - **Home:** every tile has its letter, which opens it from anywhere there: `m` the map, `a` the APRS map, `n` navigate, `t` messages, `v` voice, and so on.
 - **The map:** rolled slowly it goes a little at a time, to put the crosshair on a spot; the faster the ball is rolled the further each step
   of it goes, and a flick is about a screen. It glides, and doesn't wait for the card: a place that hasn't been read yet is coarse at first. A
-  press opens the menu: **Mark a waypoint** is first, and the menu says which place it is about. `c` finds you, `i` and `o` zoom in and out, `w` marks a waypoint, `g`
+  press opens the menu: **Mark a waypoint** is first, and the menu says which place it is about. `c` finds you, `i` and `o` zoom in and out (out to the whole world, where [that is on the card](docs/maps.md#the-whole-world)), `w` marks a waypoint, `g`
   goes to the crosshair, `s` stops, `a` topo or aerial photos, `l` the waypoints, `t` tracks, trip and courses, `h` the stations heard, and among
   those `n` and `p` the next and the one before. With a station picked, a press opens that one.
 - **Voice:** the trackball held down, or Space, is the talk key. **CW:** its press is the Morse key.

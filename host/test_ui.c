@@ -202,6 +202,134 @@ static void furnish(void)
 	run(3000);
 }
 
+// ---- The world under the map (maps/world on the card) -----------------------------------------------------------------
+#include "world_jpeg.h"
+static void block(const char *dir, int z, int x0, int y0, int x1, int y1)	// those of a zoom, all the same picture, in one block of 64 x 64
+{
+	char p[200];
+	snprintf(p, sizeof(p), "mkdir -p %s/maps/%s/%d", sim_sd, dir, z);
+	(void)!system(p);
+	static unsigned char head[32 + 4096 * 8];
+	memset(head, 0, sizeof(head));
+	memcpy(head, "TDPK\1\0", 6);
+	head[6] = (unsigned char)z;
+	head[7] = 1;
+	for (int y = y0; y <= y1; y++)
+		for (int x = x0; x <= x1; x++) {
+			const uint32_t v[2] = { sizeof(head), sizeof(world_jpeg) };
+			memcpy(head + 32 + ((y & 63) * 64 + (x & 63)) * 8, v, 8);
+		}
+	snprintf(p, sizeof(p), "%s/maps/%s/%d/%d_%d.tdp", sim_sd, dir, z, x0 / 64, y0 / 64);
+	FILE *f = fopen(p, "wb");
+	fwrite(head, 1, sizeof(head), f);
+	fwrite(world_jpeg, 1, sizeof(world_jpeg), f);
+	fclose(f);
+}
+static void look_at(double lat, double lon, int z)
+{
+	press('c');
+	while (zv > z)
+		press('o');
+	while (zv < z)
+		press('i');
+	center_on((int32_t)(lat * 1e7), (int32_t)(lon * 1e7));
+	ui_dirty();
+	run(300);
+}
+static uint16_t dot(int x, int y) { return hw_fb()[y * LCD_W + x]; }
+static bool is_land(uint16_t c) { return abs((c >> 11 << 3) - 70) < 20 && abs((c >> 5 & 63) * 4 - 100) < 20 && abs((c & 31) * 8 - 50) < 24; }
+static void test_world(void)
+{
+	const int my = MAP_Y + MAP_H / 2;
+	ui_home();
+	press('m');
+	if (getenv("WORLD_CARD")) {		// a real one, to be looked at
+		const struct { const char *name; double lat, lon; int z; } at[] = { { "w0", 0, 150, 0 }, { "w2", -20, 160, 2 }, { "w4", -35, 160, 4 }, { "w5", 47, 8, 5 }, { "w6", -41, 174, 6 },
+			{ "w7", -41, 174, 7 }, { "w8", -43.5, 171, 8 }, { "w9", -45.5, 167.5, 9 }, { "w10", -41.2, 174, 10 }, { "w12", -41.2, 174, 12 }, { "fiji", -17, 179.9, 6 } };
+		SAY(!tiles_open(getenv("WORLD_CARD")) && tiles_has(TILES_WORLD_PALE), "no maps/world on %s", getenv("WORLD_CARD"));
+		for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]) && map_ready(); i++) {
+			look_at(at[i].lat, at[i].lon, at[i].z);
+			shot(at[i].name);
+		}
+		tiles_open(sim_sd);
+	}
+	// With nothing on the card the map goes out to where a card could have some; with the world on it all the way
+	look_at(-39, 175, ZMIN);
+	press('o');
+	CHECK(zv == ZMIN && strstr(toast, "As far out"));
+	for (int z = 0; z <= 7; z++)
+		block("world", z, 0, z == 7 ? 64 : 0, z < 6 ? (1 << z) - 1 : 63, z < 6 ? (1 << z) - 1 : z == 7 ? 90 : 63);
+	block("world", 7, 64, 64, 127, 90);
+	block("world", 8, 245, 153, 255, 166);
+	tiles_open(sim_sd);
+	CHECK(map_ready() && !tiles_any() && world() == TILES_WORLD_PALE);
+	look_at(0, 0, 0);
+	press('o');
+	CHECK(zv == 0 && strstr(toast, "As far out"));
+	// each tile of it is sea to the left and land to the right: at zoom 0 that is either side of Greenwich, and on past 180 degrees
+	CHECK(dot(LCD_W / 2 - 60, my) == SEA && is_land(dot(LCD_W / 2 + 60, my)) && is_land(dot(4, my)) && dot(LCD_W - 5, my) == SEA);
+	look_at(0, 179.9, 3);
+	CHECK(is_land(dot(LCD_W / 2 - 60, my)) && dot(LCD_W / 2 + 60, my) == SEA);
+	// where a place is on it: as on the map of the world, and the nearer way round
+	int x, y;
+	to_screen(0, -1799000000, &x, &y);
+	CHECK(abs(x - (LCD_W / 2 + (int)lround(0.2 / 360 * 2048))) <= 1 && y == my);
+	look_at(-20, -170, 1);
+	to_screen(-370000000, 1750000000, &x, &y);
+	double ax, ay, bx, by;
+	ll_to_world(-370000000, 1750000000, 1, &ax, &ay);
+	ll_to_world(-200000000, -1700000000, 1, &bx, &by);
+	CHECK(abs(x - (LCD_W / 2 + (int)lround(ax - bx - 512))) <= 1 && abs(y - (my + (int)lround(ay - by))) <= 1);
+	look_at(-37, 175, 8);			// and close in that is still so
+	to_screen(-371000000, 1751000000, &x, &y);
+	const int fx = x, fy = y;
+	look_at(-37, 175, 9);
+	to_screen(-371000000, 1751000000, &x, &y);
+	CHECK(abs(x - LCD_W / 2 - 2 * (fx - LCD_W / 2)) <= 2 && abs(y - my - 2 * (fy - my)) <= 2);
+	// New Zealand has a zoom more here, elsewhere the last one is magnified, three times over and no more; and no further in than there is something
+	look_at(-37, 175, 8);
+	double wx, wy;
+	ll_to_world(-370000000, 1750000000, 8, &wx, &wy);
+	CHECK(fmod(wx, 256) < 124 ? dot(LCD_W / 2, my) == SEA : is_land(dot(LCD_W / 2, my)));
+	look_at(-10, 0.5, 9);			// (just east of Greenwich: the left of a tile)
+	CHECK(dot(LCD_W / 2 + 20, my) == SEA);
+	look_at(-10, 2.2, 10);
+	CHECK(is_land(dot(LCD_W / 2, my)));
+	look_at(-10, 2.2, 11);
+	CHECK(dot(LCD_W / 2, my) == SEA);
+	look_at(-10, 2.2, ZMAX_WORLD);
+	press('i');
+	CHECK(zv == ZMAX_WORLD && strstr(toast, "As close"));
+	look_at(-70, 20, 7);			// (the ice is there to zoom 6: a tile from there, magnified)
+	ll_to_world(-700000000, 200000000, 6, &wx, &wy);
+	CHECK(fmod(wx, 256) < 120 ? dot(LCD_W / 2, my) == SEA : is_land(dot(LCD_W / 2, my)));
+	// How far it is to somewhere on the other side of it, and which way one sets off (London, Fiji's far side, Buenos Aires)
+	uint16_t deg;
+	CHECK(abs((int)(app_way(-390000000, 1750000000, 515000000, -1200000, &deg) / 1000) - 18574) < 20 && abs(deg - 346) <= 1);
+	CHECK(abs((int)(app_way(-390000000, 1750000000, -170000000, -1780000000, &deg) / 1000) - 2539) < 3 && abs(deg - 17) <= 1);
+	CHECK(abs((int)(app_way(-390000000, 1750000000, -346000000, -584000000, &deg) / 1000) - 10161) < 10 && abs(deg - 139) <= 1);
+	CHECK(app_way(-390000000, 1750000000, -391000000, 1751000000, &deg) == nav_distance_m(-390000000, 1750000000, -391000000, 1751000000) && deg == nav_bearing(-390000000, 1750000000, -391000000, 1751000000));
+	// Under the photos it has their sea; and where they have something they are on top
+	block("aerial", 8, 252, 156, 252, 156);
+	tiles_open(sim_sd);
+	CHECK(tiles_use(TILES_AERIAL) && world() == TILES_WORLD_DEEP);
+	look_at(-20, 160, 4);
+	CHECK(dot(LCD_W / 2 - 40, my) == AERIAL_SEA || dot(LCD_W / 2 + 40, my) == AERIAL_SEA);
+	look_at(-37, 175, 8);
+	press('o');
+	CHECK(zv == 7);
+	shot("world_7");
+	// The card as it was, for what comes after
+	char p[200];
+	snprintf(p, sizeof(p), "rm -rf %s/maps", sim_sd);
+	(void)!system(p);
+	tiles_open(sim_sd);
+	tiles_use(TILES_TOPO);
+	look_at(-39, 175, 14);
+	press('c');
+	ui_home();
+}
+
 // ---- The bar says what the keys do, on every page -------------------------------------------------------------------
 static uint16_t before[LCD_W * LCD_H];
 static screen_t *was_top;
@@ -1092,6 +1220,7 @@ int main(int argc, char **argv)
 	furnish();
 	test_home();
 	test_map();
+	test_world();
 	test_menu();
 	test_editors();
 	test_fingers();

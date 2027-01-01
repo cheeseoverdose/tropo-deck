@@ -5,7 +5,8 @@
 The map draws LINZ's Topo50 maps (zoom 13 to 15, about 3.8 m a pixel at the closest) and Topo250 (zoom 8 to 12) for the
 North and South Islands (Stewart Island included) from the microSD card. Zooming in past 15 magnifies the Topo50 tiles
 twice more. With the aerial pack on the card too, `a` on the map (or Settings > Map shows) switches between the topo
-map and LINZ's aerial photos; where a photo is missing the topo map shows instead. The T-Deck remembers which.
+map and LINZ's aerial photos; where a photo is missing the topo map shows instead. The T-Deck remembers which. Round New Zealand, and
+further out than those go, it has the whole world, if that is on the card: [below](#the-whole-world).
 
 ## Build the map pack (once, and again when LINZ updates the maps)
 
@@ -49,6 +50,18 @@ builds both islands; `--islands north` or `--islands south` builds one.
   another folder, is found too.
 - A card that doesn't take the full speed (20 MHz) is run slower, down to 0.8 MHz: the map is slow to draw then. Another card is the
   answer.
+
+## The whole world
+
+Every country, with its land in the colours satellites see it in, its coast, its lakes and its borders, from the whole globe down to where a
+dot is a kilometre, and New Zealand to where it is 120 m. No names and no roads.
+
+1. Download [tropo-world-map.zip](https://github.com/cheeseoverdose/tropo-deck/releases/latest/download/tropo-world-map.zip) (38 MB).
+2. Unzip it, and copy the folder `world` into the folder `maps` on the card, beside `topo` and `aerial`. With none of those on it, make the
+   folder `maps`: the world works by itself as well.
+
+`o` on the map then zooms out until all of it is in sight, and the ball goes round it. Settings > **World map** says whether the T-Deck has
+found it. The same folder is for a T-Display P4's card too. Where it comes from, and how to make it: `tools/world`.
 
 ## Stopping, starting again, and trouble
 

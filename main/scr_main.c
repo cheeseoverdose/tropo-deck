@@ -1533,14 +1533,14 @@ void scr_radio_open(void)
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 LIST(setl);
-enum { S_KEYS, S_BRIGHT, S_OFF, S_KB, S_NIGHT, S_BEEP, S_TOUCH, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
+enum { S_KEYS, S_BRIGHT, S_OFF, S_KB, S_NIGHT, S_BEEP, S_TOUCH, S_WIFI, S_TABLET, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_WORLD, S_DELMSG, S_ABOUT, S_N };
 static int set_count(void *c) { (void)c; return S_N; }
 static void set_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	static const char *const n[S_N] = { "How the controls work", "Brightness", "Screen off after", "Keyboard light", "Night colors", "Beep for messages", "Touch screen", "Wi-Fi",
 					    "Tablet or Pi", "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
-					    "Aerial photos", "Delete all messages", "About" };
+					    "Aerial photos", "World map", "Delete all messages", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	switch (i) {
 	case S_BRIGHT: snprintf(r->value, sizeof(r->value), "%u", S.brightness); break;
@@ -1566,6 +1566,7 @@ static void set_row(void *c, int i, row_t *r)
 	case S_LAYER: snprintf(r->value, sizeof(r->value), "%s", map_layer_name()); break;
 	case S_MAP: snprintf(r->value, sizeof(r->value), "%.24s", hw_sd_there() ? map_info() : "no card"); r->flags = ROW_DIM; break;
 	case S_AERIAL: snprintf(r->value, sizeof(r->value), "%.24s", hw_sd_there() ? map_aerial_info() : "no card"); r->flags = ROW_DIM; break;
+	case S_WORLD: snprintf(r->value, sizeof(r->value), "%.24s", hw_sd_there() ? map_world_info() : "no card"); r->flags = ROW_DIM; break;
 	default: break;
 	}
 }
@@ -1605,7 +1606,7 @@ static const char *set_verb(void *c, int i)
 	case S_BEEP: return S.beep_msg ? UI_TURN_OFF : UI_TURN_ON;
 	case S_TOUCH: return !hw_touch_there() ? NULL : ui_fingers() ? UI_TURN_OFF : UI_TURN_ON;
 	case S_KEYS: case S_WIFI: case S_TABLET: case S_ABOUT: return UI_OPEN;
-	case S_SD: case S_MAP: case S_AERIAL: return NULL;
+	case S_SD: case S_MAP: case S_AERIAL: case S_WORLD: return NULL;
 	case S_DELMSG: return "Delete";
 	default: return "Change";
 	}

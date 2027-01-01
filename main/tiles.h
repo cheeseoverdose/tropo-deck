@@ -5,10 +5,23 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// The packs on the card: the topo maps and the aerial photos (tiles.c)
-enum { TILES_TOPO, TILES_AERIAL, TILES_LAYERS };
+// The packs on the card: the topo maps and the aerial photos (tiles.c); and the world, which lies under both, with the sea of
+// the one or the other
+enum { TILES_TOPO, TILES_AERIAL, TILES_WORLD_PALE, TILES_WORLD_DEEP, TILES_LAYERS };
+#define TILES_SEA 0xCF3Eu		// RGB565: round the topo maps ..
+#define TILES_AERIAL_SEA 0x21EAu	// .. and round the photos
+// The world's pack (tools/world/world_pack.py): all of it down to one zoom, that one without the ice at either end (these rows);
+// New Zealand further, in this box at that zoom
+#define TILES_WORLD_ALL 7
+#define TILES_WORLD_Y0 22
+#define TILES_WORLD_Y1 90
+#define TILES_WORLD_HOME 10
+#define TILES_HOME_X0 982
+#define TILES_HOME_X1 1022
+#define TILES_HOME_Y0 614
+#define TILES_HOME_Y1 667
 
-bool tiles_open(const char *sd_root);	// both packs; true if either is there
+bool tiles_open(const char *sd_root);	// all of them; true if the topo maps or the photos are there
 bool tiles_any(void);
 bool tiles_has(int layer);
 bool tiles_use(int layer);		// the pack the map draws from (false, and no change, if it isn't there)

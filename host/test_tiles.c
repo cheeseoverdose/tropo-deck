@@ -21,6 +21,7 @@ uint32_t hw_ms(void) { return now_ms; }
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 #include "quad_jpeg.h"
+#include "world_jpeg.h"
 
 #define TX 64512u	// a zoom 15 tile, the first of its block (block 1008, 640)
 #define TY 40960u
@@ -382,6 +383,27 @@ int main(void)
 	CHECK(tiles_open(root));
 	CHECK(tiles_use(TILES_AERIAL));
 	CHECK(!tiles_get(15, TX, TY, &empty) && !empty);
+
+	// The world under them: the same pack twice, with the sea of the topo maps and with that of the photos. By itself it is no map to pick
+	snprintf(p, sizeof(p), "%s/maps/world", root);
+	write_block(p, 1, world_jpeg, sizeof(world_jpeg));
+	CHECK(tiles_open(root) && tiles_has(TILES_WORLD_PALE) && tiles_has(TILES_WORLD_DEEP) && !tiles_use(TILES_LAYERS));
+	for (int l = TILES_WORLD_PALE; l <= TILES_WORLD_DEEP; l++) {
+		const uint16_t sea = l == TILES_WORLD_PALE ? TILES_SEA : TILES_AERIAL_SEA;
+		px = tiles_get_from(l, 15, TX, TY, &empty);
+		CHECK(px && !empty);
+		int n = 0;
+		for (int i = 0; px && i < 65536; i++)
+			n += (px[i] == sea) == (i % 256 < 124);
+		CHECK(n > 65536 - 256 * 9);		// (the coast itself is neither)
+		CHECK(px && near(px[100 * 256 + 200], 70, 100, 50));
+		CHECK(!tiles_get_from(l, 15, TX + 1, TY, &empty) && empty);
+	}
+	CHECK(TILES_SEA == RGB565(206, 228, 242) && TILES_AERIAL_SEA == RGB565(36, 60, 84));
+	snprintf(p, sizeof(p), "mkdir -p %s-a && mv %s/maps/aerial %s/maps/topo %s-a", root, root, root, root);	// (out of the card's sight)
+	CHECK(system(p) == 0 && !tiles_open(root) && !tiles_any() && tiles_has(TILES_WORLD_PALE) && !tiles_ready());
+	snprintf(p, sizeof(p), "mv %s-a/aerial %s-a/topo %s/maps && rm -rf %s/maps/world %s-a", root, root, root, root, root);
+	CHECK(system(p) == 0 && tiles_open(root) && !tiles_has(TILES_WORLD_PALE) && strcmp(tiles_layer_info(TILES_WORLD_PALE), "no maps/world folder") == 0);
 
 	// The aerial pack alone: the map starts on it
 	snprintf(p, sizeof(p), "rm -rf %s/maps/topo", root);

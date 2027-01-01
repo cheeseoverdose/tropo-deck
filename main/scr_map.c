@@ -2,7 +2,8 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Copyright (c) 2026 The Tropo Deck Authors
 //
-// The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, with the track, waypoints, the way
+// The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, and round them and from further out the whole world
+// where that is on it too, with the track, waypoints, the way
 // to the target, where you are, and on the APRS map the stations heard. The ball moves the map (a crosshair then marks
 // the middle: a little for a slow step, a screen for a flick, and it glides there); i and o zoom; c or Space comes back to you; its
 // press opens the menu of what can be done there, to mark a waypoint before all. On the APRS map n and p step through
@@ -25,6 +26,8 @@
 #define ZB_W 34
 #define ZMIN 5
 #define ZMAX_DIGITAL 17
+#define ZMAX_WORLD 13		// (with nothing but the world on the card)
+#define WORLD_UP 3		// so many zooms past its last one the world is magnified; closer in it has nothing to say
 
 static screen_t scr;
 static bool heard_mode;
@@ -33,8 +36,8 @@ static bool panned;
 static double cx, cy;		// the middle, world pixels at zoom zv
 static int zv = 14;		// the view's zoom (above the pack's top it magnifies)
 static int32_t clat, clon;	// the middle as lat/lon (1e-7)
-static const uint16_t SEA = RGB(206, 228, 242), LAND = RGB(238, 236, 226);
-static const uint16_t AERIAL_SEA = RGB(36, 60, 84), AERIAL_LAND = RGB(70, 80, 62);	// the sea beside the aerial photos; and where one is to come
+static const uint16_t SEA = TILES_SEA, LAND = RGB(238, 236, 226);
+static const uint16_t AERIAL_SEA = TILES_AERIAL_SEA, AERIAL_LAND = RGB(70, 80, 62);	// the sea beside the aerial photos; and where one is to come
 #define AHEAD 96		// so far outside of the picture the map is read too, so that it is there when it has been rolled there
 
 // ---- The ball -----------------------------------------------------------------------------------------------------
@@ -116,20 +119,35 @@ static void world_to_ll(double x, double y, int z, int32_t *lat, int32_t *lon)
 	*lat = (int32_t)(atan(sinh(t)) * 180.0 / M_PI * 1e7);
 }
 
-// Overlays: lat/lon to the screen, linear about the middle (exact enough across one screen)
-static float kx, ky;
+// Overlays: lat/lon to the screen, linear about the middle (exact enough across one screen, but from far out: there each by itself)
+#define ZFAR 9
+static float kx, ky, kn, kc;
 static void prep_proj(void)
 {
+	const double n = world_n(zv);
+	cx -= floor(cx / n) * n;			// round the world as often as one likes, and up and down to its ends
+	cy = cy < 0 ? 0 : cy > n - 1 ? n - 1 : cy;
 	world_to_ll(cx, cy, zv, &clat, &clon);
-	float n = (float)world_n(zv);
-	kx = n / 360.0f / 1e7f;
+	kx = (float)n / 360.0f / 1e7f;
 	ky = kx / cosf((float)clat / 1e7f * (float)M_PI / 180.0f);
+	kn = (float)(n / 2.0 / M_PI);
+	kc = (float)(n / 2.0 - cy);
+}
+
+static void place(int32_t lat, int32_t lon, float *x, float *y)	// in dots from the middle of the map
+{
+	int64_t d = (int64_t)lon - clon;
+	d += d > 1800000000 ? -3600000000LL : d < -1800000000 ? 3600000000LL : 0;	// (the nearer way round the world)
+	*x = (float)d * kx;
+	*y = zv < ZFAR ? kc - kn * asinhf(tanf((float)lat * (float)(M_PI / 180.0 / 1e7))) : -(float)((int64_t)lat - clat) * ky;
 }
 
 static void to_screen(int32_t lat, int32_t lon, int *x, int *y)
 {
-	*x = LCD_W / 2 + (int)lroundf((float)(lon - clon) * kx);
-	*y = MAP_Y + MAP_H / 2 - (int)lroundf((float)(lat - clat) * ky);
+	float a, b;
+	place(lat, lon, &a, &b);
+	*x = LCD_W / 2 + (int)lroundf(a);
+	*y = MAP_Y + MAP_H / 2 + (int)lroundf(b);
 }
 
 static void center_on_me(void)
@@ -192,12 +210,19 @@ static void step_station(int dir)
 	center_on(lat, lon);
 }
 
+// The world under the map that is picked, with the same sea; -1: it isn't on the card
+static int world(void)
+{
+	return !tiles_has(TILES_WORLD_PALE) ? -1 : tiles_layer() == TILES_AERIAL && tiles_ready() ? TILES_WORLD_DEEP : TILES_WORLD_PALE;
+}
+
 static void set_zoom(int z)
 {
-	const int out = tiles_ready() && tiles_zmin() > ZMIN ? tiles_zmin() : ZMIN;	// (further out the card has nothing)
-	if (z < out || z > ZMAX_DIGITAL) {
+	const int out = world() >= 0 ? 0 : tiles_ready() && tiles_zmin() > ZMIN ? tiles_zmin() : ZMIN;	// (further out the card has nothing)
+	const int in = world() >= 0 && !tiles_ready() ? ZMAX_WORLD : ZMAX_DIGITAL;
+	if (z < out || z > in) {
 		ui_toast(z < out ? "As far out as it goes" : "As close as it goes");
-		z = z < out ? out : ZMAX_DIGITAL;
+		z = z < out ? out : in;
 	}
 	double f = ldexp(1.0, z - zv);
 	cx *= f;
@@ -266,14 +291,44 @@ static void meanwhile(int layer, int zt, uint32_t tx, uint32_t ty, int sx, int s
 	}
 }
 
+// What the world has of the square at (sx, sy), which is tile (tx, ty) of zoom zt, magnified f times. False: nothing, or it is still to come
+static bool from_world(int layer, int zt, uint32_t tx, uint32_t ty, int sx, int sy, int f, int far, bool seen)
+{
+	int z = zt < TILES_WORLD_HOME ? zt : TILES_WORLD_HOME;
+	const int s = TILES_WORLD_HOME - z;
+	const uint32_t hx = tx >> (zt - z), hy = ty >> (zt - z);
+	if (z > TILES_WORLD_ALL && (((hx + 1) << s) <= TILES_HOME_X0 || hx << s > TILES_HOME_X1 || ((hy + 1) << s) <= TILES_HOME_Y0 || hy << s > TILES_HOME_Y1))
+		z = TILES_WORLD_ALL;
+	if (z == TILES_WORLD_ALL && (ty >> (zt - z) < TILES_WORLD_Y0 || ty >> (zt - z) > TILES_WORLD_Y1))
+		z--;
+	if (z > tiles_layer_zmax(layer))
+		z = tiles_layer_zmax(layer);
+	const int up = zt - z, n = 256 >> up;
+	if (zv - z > WORLD_UP)
+		return false;
+	int how;
+	const uint16_t *t = tiles_look(layer, (uint8_t)z, tx >> up, ty >> up, far, &how);
+	const uint32_t m = (1u << up) - 1u;
+	if (!t || !seen)
+		return false;
+	if (f << up == 1)
+		g_blit(sx, sy, 256, 256, t, 256);
+	else
+		blow_up(t, sx, sy, f << up, (int)(tx & m) * n, (int)(ty & m) * n, n, n);
+	return true;
+}
+
 static void draw_tiles(void)
 {
-	if (!tiles_ready()) {
+	const int w = world();
+	const bool mine = tiles_ready() && (zv >= tiles_zmin() || w < 0);	// (else there is only the world)
+	if (!mine && w < 0) {
 		g_fill(0, MAP_Y, LCD_W, MAP_H, LAND);
 		return;
 	}
-	int zt = zv > tiles_zmax() ? tiles_zmax() : zv;
-	if (zt < tiles_zmin())
+	const int most = mine ? tiles_zmax() : TILES_WORLD_HOME;
+	int zt = zv > most ? most : zv;
+	if (mine && zt < tiles_zmin())
 		zt = tiles_zmin();
 	int f = 1 << (zv - zt > 0 ? zv - zt : 0);
 	double scale = ldexp(1.0, zt - zv);		// tile-zoom pixels per view pixel
@@ -294,29 +349,38 @@ static void draw_tiles(void)
 		for (int64_t tx = (int64_t)floor((wx0 - more) / 256); tx <= (int64_t)floor((wx1 + more) / 256); tx++) {
 			const int sx = (int)lround((tx * 256 - wx0) / scale), sy = MAP_Y + (int)lround((ty * 256 - wy0) / scale);
 			const bool seen = sx < LCD_W && sx + size > 0 && sy < UI_END && sy + size > MAP_Y;
-			if (ty < 0 || ty >= ntile || tx < 0 || tx >= ntile) {
+			if (ty < 0 || ty >= ntile) {
 				if (seen)
-					g_fill(sx, sy, size, size, SEA);
+					g_fill(sx, sy, size, size, aerial ? AERIAL_SEA : SEA);
 				continue;
 			}
+			const uint32_t tx_ = (uint32_t)(((tx % ntile) + ntile) % ntile);	// (round the world: east of 180 degrees is west)
 			// (what is in the middle comes first, and what isn't in the picture yet last)
 			const int far = abs(sx + size / 2 - LCD_W / 2) + abs(sy + size / 2 - (MAP_Y + MAP_H / 2)) + (seen ? 0 : TILE_NEAR);
 			int layer = tiles_layer(), how;
-			const uint16_t *t = tiles_look(layer, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, far, &how);
+			const uint16_t *t = NULL;
+			if (!mine) {
+				if (!from_world(w, zt, tx_, (uint32_t)ty, sx, sy, f, far, seen) && seen)
+					g_fill(sx, sy, size, size, aerial ? AERIAL_SEA : SEA);
+				continue;
+			}
+			t = tiles_look(layer, (uint8_t)zt, tx_, (uint32_t)ty, far, &how);
 			if (how == TILE_NONE && under) {	// no photo here: the topo map, where there is one
 				int also;
-				t = tiles_look(TILES_TOPO, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, far, &also);
+				t = tiles_look(TILES_TOPO, (uint8_t)zt, tx_, (uint32_t)ty, far, &also);
 				if (also != TILE_NONE) {
 					layer = TILES_TOPO;
 					how = also;
 				}
 			}
+			if (!t && how == TILE_NONE && w >= 0 && from_world(w, zt, tx_, (uint32_t)ty, sx, sy, f, far, seen))
+				continue;	// (nothing here on the map that is picked: the world)
 			if (!seen)
 				continue;
 			if (!t && how == TILE_NONE)
 				g_fill(sx, sy, size, size, aerial ? AERIAL_SEA : SEA);
 			else if (!t)
-				meanwhile(layer, zt, (uint32_t)tx, (uint32_t)ty, sx, sy, f);
+				meanwhile(layer, zt, tx_, (uint32_t)ty, sx, sy, f);
 			else if (f == 1)
 				g_blit(sx, sy, 256, 256, t, 256);
 			else
@@ -326,7 +390,7 @@ static void draw_tiles(void)
 	g_noclip();
 	// ... and last of all the same places from further out, round about: something to show where the ball has been faster than the card
 	const int up = zt - 2;
-	if (up >= tiles_layer_zmin(tiles_layer())) {
+	if (mine && up >= tiles_layer_zmin(tiles_layer())) {
 		const double wide = LCD_W * scale;
 		for (int64_t ty = (int64_t)floor((wy0 - wide) / 1024); ty <= (int64_t)floor((wy1 + wide) / 1024); ty++)
 			for (int64_t tx = (int64_t)floor((wx0 - wide) / 1024); tx <= (int64_t)floor((wx1 + wide) / 1024); tx++) {
@@ -393,8 +457,9 @@ static void draw_track(void)
 	int px = 0, py = 0;
 	bool have = false;
 	for (int i = 0; i < ntk; i++) {
-		const int x = LCD_W / 2 + (int)((float)((int64_t)tk[i].lon - clon) * kx);
-		const int y = MAP_Y + MAP_H / 2 - (int)((float)((int64_t)tk[i].lat - clat) * ky);
+		float fx, fy;
+		place(tk[i].lat, tk[i].lon, &fx, &fy);
+		const int x = LCD_W / 2 + (int)fx, y = MAP_Y + MAP_H / 2 + (int)fy;
 		if (tk[i].lon & 1)
 			have = false;
 		if (have && abs(x - px) + abs(y - py) < 3 && i + 1 < ntk && !(tk[i + 1].lon & 1))
@@ -454,7 +519,8 @@ static void draw_me(const nav_view_t *v)
 static void draw_scale(void)
 {
 	uint32_t mpp10 = m_per_px10();
-	static const uint32_t steps[] = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000 };
+	static const uint32_t steps[] = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000,
+					  200000, 500000, 1000000, 2000000, 5000000 };
 	uint32_t m = steps[0];
 	for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++)
 		if (steps[i] * 10 / (mpp10 ? mpp10 : 1) <= 110)
@@ -490,8 +556,9 @@ static void from_me(const nav_view_t *v, int32_t lat, int32_t lon, char *b, size
 	b[0] = 0;
 	if (!v->fix)
 		return;
-	fmt_dist(d, sizeof(d), nav_distance_m(v->pos.lat, v->pos.lon, lat, lon));
-	fmt_bearing(br, sizeof(br), nav_bearing(v->pos.lat, v->pos.lon, lat, lon));
+	uint16_t deg;
+	fmt_dist(d, sizeof(d), app_way(v->pos.lat, v->pos.lon, lat, lon, &deg));
+	fmt_bearing(br, sizeof(br), deg);
 	snprintf(b, n, "%s %s", d, br);
 }
 
@@ -553,7 +620,7 @@ static void draw_info(const nav_view_t *v)
 	// north
 	g_ftri(LCD_W - 14, MAP_Y + 20, LCD_W - 19, MAP_Y + 32, LCD_W - 9, MAP_Y + 32, RGB(200, 20, 20));
 	g_text(&F6, LCD_W - 17, MAP_Y + 33, "N", RGB(0, 0, 0));
-	if (!tiles_any()) {
+	if (!map_ready()) {
 		char why[60];
 		snprintf(why, sizeof(why), "%s", map_missing());
 		g_text_plate(&F6, (LCD_W - g_textw(&F6, why)) / 2, MAP_Y + 50, why, RGB(20, 20, 20), RGB(255, 255, 255));
@@ -616,7 +683,10 @@ static void map_draw(screen_t *s)
 	draw_me(&v);
 	draw_info(&v);
 	draw_scale();
-	if (tiles_layer() == TILES_AERIAL)	// LINZ's credit for its imagery, on a plate: grey on the photos is lost
+	if (world() >= 0 && (!tiles_ready() || zv < tiles_zmin()))
+		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "Natural Earth, LINZ, NASA"), UI_END - 9, "Natural Earth, LINZ, NASA",
+			     RGB(240, 240, 240), RGB(40, 40, 40));
+	else if (tiles_layer() == TILES_AERIAL)	// LINZ's credit for its imagery, on a plate: grey on the photos is lost
 		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "Sourced from LINZ. CC BY 4.0"), UI_END - 9,
 			     "Sourced from LINZ. CC BY 4.0", RGB(240, 240, 240), RGB(40, 40, 40));
 	else
@@ -916,7 +986,7 @@ void scr_map_open(bool heard)
 	ui_push(&scr);
 }
 
-bool map_ready(void) { return tiles_any(); }
+bool map_ready(void) { return tiles_any() || tiles_has(TILES_WORLD_PALE); }
 const char *map_missing(void)
 {
 	static char b[60];
@@ -929,3 +999,4 @@ const char *map_missing(void)
 }
 const char *map_info(void) { return tiles_layer_info(TILES_TOPO); }
 const char *map_aerial_info(void) { return tiles_layer_info(TILES_AERIAL); }
+const char *map_world_info(void) { return tiles_layer_info(TILES_WORLD_PALE); }

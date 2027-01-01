@@ -197,11 +197,41 @@ jobs:
       - name: Heard, refused, paired with the code, asked, gone, back again, forgotten
         run: /tmp/bumble/bin/python host/test_ble.py host/build/cable-ble-sim host/build/cable-ble-sim-tdeck
 
+  # The world for the card of a T-Deck or a P4 (tools/world), out of the file that Tropo Pi and Tropo Tab draw theirs from; and the T-Deck's own map with it
+  world:
+    name: The world for the card
+    runs-on: ubuntu-24.04
+    env:
+      WORLD: https://raw.githubusercontent.com/cheeseoverdose/tropo-pi/3559ad2973914a8c31a007135db6f80034c956e0/pi/maps/world.map
+      SHA256: db86ae5fed880064d2bd2996906f17b9130328e4b7a09dbc279871b842ce5424
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q numpy pillow opencv-python-headless
+      - name: Draw it
+        run: |
+          curl -fsSL -o world.map "$WORLD"
+          echo "$SHA256  world.map" | sha256sum -c
+          mkdir -p card
+          python3 tools/world/world_pack.py world.map card/maps
+          (cd card/maps && zip -q -r -0 ../../tropo-world-map.zip world)
+          ls -l tropo-world-map.zip
+      - name: And on the T-Deck's map
+        run: |
+          make -C host build/test_ui > build.log 2>&1 || { tail -20 build.log; exit 1; }
+          mkdir -p shots && WORLD_CARD="$PWD/card" host/build/test_ui shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world
+          path: tropo-world-map.zip
+
   # What is on main, when all of the above is well: each board's image where anybody can fetch it. Tropo Tab does, and puts it on a radio that is on the
   # tablet's cable: it goes by the names of the files, their SHA-256 and the commit
   release:
     name: The release
-    needs: [host, mapbuilder, firmware, starts, bluetooth]
+    needs: [host, mapbuilder, firmware, starts, bluetooth, world]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -219,5 +249,6 @@ jobs:
           for b in tropo-deck tropo-beam tropo-supreme; do cp "got/$b-firmware/$b.bin" out/; done
           cd out
           sha256sum *.bin > SHA256SUMS
-          gh release create "v$GITHUB_RUN_NUMBER" *.bin SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          cp ../got/world/tropo-world-map.zip .
+          gh release create "v$GITHUB_RUN_NUMBER" *.bin SHA256SUMS tropo-world-map.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Tropo Deck and Tropo Beam 1.$GITHUB_RUN_NUMBER" --notes "$(git -C .. log -1 --format=%B)"
