@@ -165,9 +165,13 @@ def runs_as(path, name):
     c.s.close()
 
 
-def run(flash, elf, octal, ram, seconds, d, n, does=(), crashes=False, again=20):
-    """One start of it. does: what is done on its cable once it runs. crashes: it has to"""
-    log, monitor, cable = (os.path.join(d, "%s%d-%d" % (what, n, again)) for what in ("log", "monitor", "cable"))
+def run(flash, elf, octal, ram, seconds, d, n, does=(), crashes=False, again=20, twice=None):
+    """One start of it. does: what is done on its cable once it runs. crashes: it has to. twice: a start that goes wrong is made once more, and only
+    one that goes wrong then too counts. So it is for the T-Deck's, with its octal memory: there the emulator falls over in most of our runs (the others'
+    never have). Each of the chip's processors is a thread of it, and an entry of the one's table of where its memory lies is wiped while that one reads by
+    it (seen with gdb, in the emulator's cputlb.c). Most times that ends the emulator, and now and then the chip in it crashes, on code that is right"""
+    twice = octal == "true" if twice is None else twice
+    log, monitor, cable = (os.path.join(d, "%s%d-%d%s" % (what, n, again, "" if twice else "b")) for what in ("log", "monitor", "cable"))
     shutil.copyfile(flash, flash + ".before")
     q = subprocess.Popen(["qemu-system-xtensa", "-M", "esp32s3", "-m", ram, "-display", "none", "-serial", "file:" + log,
                           "-serial", "unix:%s,server=on,wait=off" % cable, "-monitor", "unix:%s,server,nowait" % monitor,
@@ -197,10 +201,10 @@ def run(flash, elf, octal, ram, seconds, d, n, does=(), crashes=False, again=20)
             q.wait(1 if wrong else 0)
         except subprocess.TimeoutExpired:
             pass
-        if q.returncode == -signal.SIGSEGV and again:
+        if q.returncode in (-signal.SIGSEGV, -signal.SIGABRT) and again:
             print("(the emulator itself fell over. Once more, with the flash as it was)")
             os.replace(flash + ".before", flash)
-            return run(flash, elf, octal, ram, seconds, d, n, does, crashes, again - 1)
+            return run(flash, elf, octal, ram, seconds, d, n, does, crashes, again - 1, twice)
         text = open(log, "rb").read()
         if crashes:
             ok = bool(CRASH.search(text))
@@ -209,9 +213,16 @@ def run(flash, elf, octal, ram, seconds, d, n, does=(), crashes=False, again=20)
         ok = up is not None and wrong is None and not CRASH.search(text) and q.poll() is None
         print("--- start %d: %s" % (n, "it runs, %d s after the power came on, and answers" % (up - t0) if ok else "IT DOESN'T RUN" if up is None
                                    else "IT DOESN'T GO ON"), wrong or "")
-        print("\n".join(line[:200] for line in text.decode("utf-8", "replace").replace("\r", "").splitlines()[-80:]))
+        lines = text.decode("utf-8", "replace").replace("\r", "").splitlines()
+        print("\n".join(line[:200] for line in (lines[-80:] if ok else lines)))        # (all of it where it went wrong: the reason can be far up)
         if not ok and q.poll() is None:
             where(monitor, elf)
+        if not ok and twice:
+            print("(once more, with the flash as it was: it can be the emulator's own fault)")
+            q.kill()
+            q.wait()
+            os.replace(flash + ".before", flash)
+            return run(flash, elf, octal, ram, seconds, d, n, does, crashes, again, False)
         return ok
     finally:
         q.kill()
