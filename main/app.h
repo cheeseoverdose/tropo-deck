@@ -304,6 +304,7 @@ void screens_start(void);		// the Home screen
 bool map_card(const char *root);		// a card has come: its maps, and the names over them. False: no maps on it
 int map_names(void);			// the names over the map: 1 shown, 0 hidden, -1 none on the card
 void map_names_toggle(void);
+void map_night_toggle(void);	// the night colors (S.night), everywhere, or the day's again
 void scr_map_open(bool heard);		// heard: the APRS map, with the stations heard on it
 void scr_map_show_station(const char *call);	// the APRS map on a station heard, picked
 void scr_nav_menu(void);

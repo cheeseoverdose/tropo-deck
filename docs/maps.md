@@ -69,6 +69,15 @@ The topo map's own words are made darker as it is drawn, and the shade of the hi
 a topo map from map builder 10 or later; on one from before, most of those in the hills are as dark as a contour line. The same command as for the
 topo maps makes them again from what is kept on the PC: it downloads nothing, and should take an ordinary PC an hour or two.
 
+## By night
+
+**D** on the map makes it dark, and light again: black paper with light lines and names, the sea and the bush with a little of their blue and green,
+and the photos less than half as light as they are. It is the same switch as **Settings > Night colors**, so all else on the T-Deck is red on black with
+it, and it stays as you leave it.
+
+There is nothing to build or to copy for it: the squares on the card are made dark as they are read. So just after D the map takes as long to
+appear as it does after a jump to another place. How bright the screen's own light is, is another setting (**Settings > Brightness**): turn that down too.
+
 ## The whole world
 
 Every country, with its land in the colours satellites see it in, its coast, its lakes and its borders, from the whole globe down to where a

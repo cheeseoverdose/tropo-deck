@@ -241,7 +241,7 @@ static void look_at(double lat, double lon, int z)
 static uint16_t dot(int x, int y) { return hw_fb()[y * LCD_W + x]; }
 static int home_tiles(void) { return ((list_t *)ui_top())->count(NULL); }
 static bool is_land(uint16_t c) { return abs((c >> 11 << 3) - 70) < 20 && abs((c >> 5 & 63) * 4 - 100) < 20 && abs((c & 31) * 8 - 50) < 24; }
-// A real card, to be looked at: MAP_CARD is where it is, and MAP_AT what of it ("name,latitude,longitude,zoom[,aerial] ...")
+// A real card, to be looked at: MAP_CARD is where it is, and MAP_AT what of it ("name,latitude,longitude,zoom[,aerial] ..."); MAP_NIGHT: by night
 static int look_over(void)
 {
 	char at[2000], name[40], *save = NULL;
@@ -249,6 +249,8 @@ static int look_over(void)
 	int z, photos;
 	snprintf(at, sizeof(at), "%s", getenv("MAP_AT") ? getenv("MAP_AT") : "");
 	map_card(getenv("MAP_CARD"));
+	S.night = getenv("MAP_NIGHT") != NULL;
+	gfx_theme(S.night);
 	ui_home();
 	press('m');
 	for (char *s = strtok_r(at, " ", &save); s; s = strtok_r(NULL, " ", &save)) {
@@ -477,6 +479,98 @@ static void test_names(void)
 	map_card(sim_sd);
 	CHECK(!labels_there() && map_names() == -1);
 	tiles_use(TILES_TOPO);
+	look_at(-39, 175, 14);
+	press('c');
+	ui_home();
+}
+// ---- By night ----------------------------------------------------------------------------------------------------------
+static int lit(void)			// how light the map is, on the average: 0 .. 255
+{
+	long sum = 0;
+	for (int i = LCD_W * (MAP_Y + 16); i < LCD_W * UI_END; i++) {
+		const uint16_t c = hw_fb()[i];
+		sum += 77 * (c >> 11 << 3) + 151 * ((c >> 5 & 63) << 2) + 28 * ((c & 31) << 3);
+	}
+	return (int)(sum / 256 / (LCD_W * (UI_END - MAP_Y - 16)));
+}
+static const char *night_row(void)
+{
+	static char t[60];
+	press(K_MENU);
+	t[0] = 0;
+	for (int i = 0; i < mn.n; i++)
+		if (row_at(i).key == 'd')
+			snprintf(t, sizeof(t), "%s", row_at(i).label);
+	press(K_BKSP);
+	return t;
+}
+static bool marked(uint16_t c, int least) { int n = 0; for (int i = LCD_W * (MAP_Y + 16); i < LCD_W * UI_END; i++) n += hw_fb()[i] == c; return n >= least; }
+static void test_night(void)
+{
+	static uint16_t day[LCD_W * LCD_H];
+	double wx, wy;
+	for (int z = 13; z <= 14; z++) {
+		ll_to_world(-370000000, 1750000000, z, &wx, &wy);
+		block("topo", z, (int)wx / 256 - 2, (int)wy / 256 - 2, (int)wx / 256 + 2, (int)wy / 256 + 2);
+		block("aerial", z, (int)wx / 256 - 2, (int)wy / 256 - 2, (int)wx / 256 + 2, (int)wy / 256 + 2);
+	}
+	CHECK(map_card(sim_sd));
+	char name[NAV_NAME_LEN + 1] = "TENT";
+	navigate_mark_at(-370010000, 1750060000, name);
+	ui_home();
+	press('m');
+	for (int photos = 0; photos < 2; photos++) {
+		tiles_use(photos ? TILES_AERIAL : TILES_TOPO);
+		look_at(-37, 175, 14);
+		run(3000);			// (what was said at the last key is gone)
+		const int by_day = lit();
+		memcpy(day, hw_fb(), sizeof(day));
+		CHECK(!S.night && !strcmp(night_row(), "Dark, for the night") && marked(RGB(20, 40, 160), 30));
+		press('d');
+		CHECK(S.night && th.bg == 0 && strstr(toast, "Night colors") && strstr(toast, "D:") && !strcmp(night_row(), "Day colors again"));
+		run(3000);
+		SAY(lit() * 2 < by_day && lit() > 4, "By night, %s: %d, and %d by day", photos ? "photos" : "topo", lit(), by_day);
+		CHECK(marked(RGB(110, 150, 255), 30) && !marked(RGB(20, 40, 160), 1) && !marked(RGB(255, 255, 255), 1));	// (the waypoint; and nothing is white)
+		shot(photos ? "night-photos" : "night-topo");
+		S.night = false;		// (it is kept)
+		settings_load();
+		CHECK(S.night);
+		press('D');
+		CHECK(!S.night && th.bg != 0 && strstr(toast, "Day colors"));
+		run(3000);
+		CHECK(!memcmp(day, hw_fb(), sizeof(day)));	// (all as it was)
+	}
+	// the same switch is in the settings, and the map goes by it, whoever turns it
+	tiles_use(TILES_TOPO);
+	ui_home();
+	press('s');
+	for (int i = 0; i < ((list_t *)ui_top())->count(NULL); i++)
+		if (!strcmp(row_at(i).label, "Night colors"))
+			ui_top()->sel = i;
+	press(K_OK);
+	CHECK(S.night && !strcmp(row_at(ui_top()->sel).value, "On"));
+	ui_home();
+	press('m');
+	run(3000);
+	CHECK(lit() < 60);
+	press('h');				// (and the map of the stations)
+	run(3000);
+	CHECK(lit() < 60);
+	shot("night-aprs");
+	press(K_OK);
+	shot("night-menu");
+	press(K_BKSP);
+	press('h');
+	S.night = false;			// (a tablet does it so)
+	gfx_theme(false);
+	ui_dirty();
+	run(300);
+	CHECK(lit() > 60);
+	settings_save();
+	char p[200];
+	snprintf(p, sizeof(p), "rm -rf %s/maps", sim_sd);
+	(void)!system(p);
+	map_card(sim_sd);
 	look_at(-39, 175, 14);
 	press('c');
 	ui_home();
@@ -1525,6 +1619,7 @@ int main(int argc, char **argv)
 	test_closer();
 	test_names();
 	test_gps();
+	test_night();
 	test_menu();
 	test_editors();
 	test_fingers();

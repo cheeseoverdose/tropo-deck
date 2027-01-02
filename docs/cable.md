@@ -164,7 +164,7 @@ it. In the settings:
   {"id": "deck", "name": "Radio inside", "kind": "choice", "options": [[0, "433 MHz (70 cm)"], [1, "868 or 915 MHz"]], "value": 0}]},
         {"head": "Its screen", "rows": [
   {"id": "brightness", "name": "Brightness", "kind": "range", "min": 1, "max": 16, "value": 12},
-  {"id": "night", "name": "Night colors", "note": "Red on black", "kind": "switch", "value": false}]}]
+  {"id": "night", "name": "Night colors", "note": "Red on black, and dark maps", "kind": "switch", "value": false}]}]
 ```
 
 | Kind | Its value |

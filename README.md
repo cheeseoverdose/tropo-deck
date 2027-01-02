@@ -49,7 +49,7 @@ warning, which `.github/workflows/build.yml` checks on every push.
 | From the link | a text from another station's computer in the Messages list; a file checked (CRC-32) and kept in `inbox/` on the card, or in the radio's flash without one |
 | Relay | two that don't hear each other reach each other through a LilyGO T3-S3 that hears both: positions, messages, texts, files, photos, voice memos, mail and packets (`docs/t3-s3-relay.md`) |
 | Radio | the speed header and automatic levels from LoRa SF9 (0.3 kbit/s) to 15 kbit/s FSK; the shared 1 kbit/s level for DM-32UVs; listen before talk; nothing keyed over 2 min 30 s; frequency, power, calling level, fastest level, frequency trim, position beacons |
-| Other | night colours, keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus) |
+| Other | night colours, with dark maps (**D** on the map), keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus) |
 
 Not yet: picking a file to send on the radio's own screen (the phone app sends them), mail over the link, the
 elevation page, CW's tone from the T-Deck's own speaker, live voice, voice on the phone page (which is what would

@@ -39,6 +39,9 @@ const char *tiles_info(void);
 const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty);
 const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, bool *empty);
 void tiles_flush(void);
+// Everything off the card as it is by night (print.h): a dark map with light lines, and the photos darker. What is here is read again then
+void tiles_night(bool on);
+uint16_t tiles_sea(bool photos);	// the sea round the topo maps, or round the photos, as it is now
 
 // ---- For a map that moves: nothing waits for the card ----
 // A task of its own reads what the pictures ask for (tiles_start), and came() is called from it when something that is in sight

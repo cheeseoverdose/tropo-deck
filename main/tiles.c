@@ -122,6 +122,7 @@ static bool apart;			// they are read by who calls tiles_step, not as they are a
 static cfile_t files[FILES];
 static uint32_t fclock;
 static uint8_t *zbuf, *idx, *work;
+static bool night;			// (changed with both of them ours)
 
 bool tiles_ready(void) { return L[cur].ready; }
 uint8_t tiles_zmin(void) { return L[cur].zmin; }
@@ -239,6 +240,21 @@ void tiles_flush(void)
 	take(&card);
 	flush();
 	give(&card);
+}
+
+void tiles_night(bool on)
+{
+	if (on == night)
+		return;
+	take(&card);			// (whoever reads one now is done with it first)
+	night = on;
+	flush();
+	give(&card);
+}
+
+uint16_t tiles_sea(bool photos)
+{
+	return photos ? night ? print_dusk(TILES_AERIAL_SEA) : TILES_AERIAL_SEA : night ? print_night(TILES_SEA) : TILES_SEA;
 }
 
 bool tiles_open(const char *sd_root)
@@ -419,7 +435,7 @@ static bool unpack(uint8_t fmt, uint32_t len, uint16_t *px)
 		pal[i] = (uint16_t)(idx[1 + 2 * i] | idx[2 + 2 * i] << 8);
 	if (!inflate_to(idx + hdr, len - hdr, zbuf, 256 * 256))
 		return false;
-	print_clear(zbuf, pal, ncol, px, work);
+	print_clear(zbuf, pal, ncol, px, work, night);
 	return true;
 }
 
@@ -431,6 +447,8 @@ static void sea_to(uint16_t *px, uint16_t sea)
 		const unsigned r = px[i] >> 11, g = px[i] >> 5 & 63u, b = px[i] & 31u;
 		if (r <= 6 && g <= 19 && 2 * b >= g)
 			px[i] = sea;
+		else if (night)
+			px[i] = print_dusk(px[i]);
 	}
 }
 
@@ -485,7 +503,10 @@ static int fetch(which_t w)			// (`card`)
 			how = TILE_LATER;
 		} else {
 			if (w.layer >= TILES_WORLD_PALE)
-				sea_to(c->px, w.layer == TILES_WORLD_PALE ? TILES_SEA : TILES_AERIAL_SEA);
+				sea_to(c->px, tiles_sea(w.layer == TILES_WORLD_DEEP));
+			else if (night && fmt == FMT_JPEG)
+				for (int i = 0; i < 256 * 256; i++)
+					c->px[i] = print_dusk(c->px[i]);
 			take(&own);
 			c->w = w;
 			c->used = ++used_;

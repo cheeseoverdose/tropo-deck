@@ -225,7 +225,7 @@ static void settings(void *arg)
 	w_group(&w, "Its screen", false);
 	w_range(&w, "brightness", "Brightness", 1, 16, S.brightness);
 	w_choice(&w, "screen_off", "Screen off after", "Any key turns it on again, and so does a new message", ui_off_names, UI_OFF_N, ui_off());
-	w_switch(&w, "night", "Night colors", "Red on black", S.night);
+	w_switch(&w, "night", "Night colors", "Red on black, and dark maps", S.night);
 	w_switch(&w, "kb_light", "Keyboard light", NULL, S.kb_light != 0);
 	jw_put(&w, "]}");
 	w_group(&w, "When a message comes", false);

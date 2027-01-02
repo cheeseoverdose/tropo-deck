@@ -176,13 +176,14 @@ static void write_many(const char *dir)
 #define MX (TX / 64 * 64)
 #define MY (TY / 64 * 64)
 // (of one color, as the print's clean-up has it: print.h, and test_print.c for what that does)
+static bool by_night;
 static bool right(const uint16_t *px, uint32_t x, uint32_t y)
 {
 	static uint8_t flat[256 * 256];
 	static uint16_t as[256 * 256];
 	static uint32_t work[PRINT_WORK / 4];
 	const uint16_t one = RGB565(hue_of(x, y), 255 - hue_of(x, y), 90);
-	print_clear(flat, &one, 1, as, work);
+	print_clear(flat, &one, 1, as, work, by_night);
 	const uint16_t c = as[0];
 	return px && px[0] == c && px[256 * 256 - 1] == c && px[256 * 100 + 7] == c;
 }
@@ -265,6 +266,8 @@ static void test_apart(const char *root)
 		y = y < 1 ? 1 : y > 60 ? 60 : y;
 		if (k % 1500 == 1499)
 			CHECK(tiles_open(root));		// (a card put in meanwhile)
+		if (k % 700 == 350)
+			tiles_night(by_night = !by_night);	// (and the night colors: none of the day's squares is left then)
 		tiles_begin();
 		for (int j = 0; j < 6; j++) {
 			const uint32_t tx = (uint32_t)(x + j % 3), ty = (uint32_t)(y + j / 3);
@@ -283,12 +286,36 @@ static void test_apart(const char *root)
 	printf("tiles, apart: %d here, %d still to come, %d wrong, %d read\n", good, later, wrong, stepped);
 	CHECK(wrong == 0 && good > 1000 && stepped > 50);
 	tiles_apart(false);
+	tiles_night(by_night = false);
 	// without a task: as they are asked for, but for what isn't in sight
 	tiles_flush();
 	tiles_begin();
 	CHECK(right(tiles_look(TILES_TOPO, 15, MX + 30, MY + 30, 0, &how), 30, 30) && how == TILE_HERE);
 	CHECK(!tiles_look(TILES_TOPO, 15, MX + 31, MY + 30, TILE_NEAR, &how) && how == TILE_LATER && tiles_step() == 0);
 	CHECK(!tiles_look(TILES_TOPO, 15, MX + 31, MY + SEA_ROW, 0, &how) && how == TILE_NONE);
+}
+
+// By night: the sea of the dark map, or of the photos, which are darker; and a photo is what it was, darker. By day all is as before
+static void night(int l)
+{
+	static uint16_t day[65536];
+	bool empty;
+	const uint16_t *px = tiles_get_from(l, 15, TX, TY, &empty), sea = l == TILES_WORLD_PALE ? TILES_SEA : TILES_AERIAL_SEA;
+	CHECK(px != NULL);
+	if (!px)
+		return;
+	memcpy(day, px, sizeof(day));
+	tiles_night(true);
+	CHECK(!tiles_peek(l, 15, TX, TY));
+	px = tiles_get_from(l, 15, TX, TY, &empty);
+	int n = 0;
+	for (int i = 0; px && i < 65536; i++)
+		n += px[i] == (l != TILES_AERIAL && day[i] == sea ? tiles_sea(l == TILES_WORLD_DEEP) : print_dusk(day[i]));
+	CHECK(n == 65536);
+	CHECK(tiles_sea(false) == print_night(TILES_SEA) && tiles_sea(true) == print_dusk(TILES_AERIAL_SEA));
+	tiles_night(false);
+	px = tiles_get_from(l, 15, TX, TY, &empty);
+	CHECK(px && !memcmp(day, px, sizeof(day)) && tiles_sea(false) == TILES_SEA && tiles_sea(true) == TILES_AERIAL_SEA);
 }
 
 int main(void)
@@ -384,6 +411,8 @@ int main(void)
 	CHECK(tiles_layer_zmin(TILES_AERIAL) == 15 && tiles_layer_zmax(TILES_AERIAL) == 15);
 	snprintf(p, sizeof(p), "%s/maps/aerial", root);
 
+	night(TILES_AERIAL);
+
 	// A broken photo: no tile, and no crash
 	unsigned char bad[64];
 	memcpy(bad, quad_jpeg, sizeof(bad));
@@ -408,6 +437,8 @@ int main(void)
 		CHECK(!tiles_get_from(l, 15, TX + 1, TY, &empty) && empty);
 	}
 	CHECK(TILES_SEA == RGB565(206, 228, 242) && TILES_AERIAL_SEA == RGB565(36, 60, 84));
+	night(TILES_WORLD_PALE);
+	night(TILES_WORLD_DEEP);
 	snprintf(p, sizeof(p), "mkdir -p %s-a && mv %s/maps/aerial %s/maps/topo %s-a", root, root, root, root);	// (out of the card's sight)
 	CHECK(system(p) == 0 && !tiles_open(root) && !tiles_any() && tiles_has(TILES_WORLD_PALE) && !tiles_ready());
 	snprintf(p, sizeof(p), "mv %s-a/aerial %s-a/topo %s/maps && rm -rf %s/maps/world %s-a", root, root, root, root, root);

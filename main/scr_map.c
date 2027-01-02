@@ -3,7 +3,7 @@
 // Copyright (c) 2026 The Tropo Deck Authors
 //
 // The map: LINZ Topo50 (zoomed in) and Topo250 (zoomed out) tiles from the card, and round them and from further out the whole world
-// where that is on it too, with the track, waypoints, the way
+// where that is on it too, by day or in the night's colors (d), with the track, waypoints, the way
 // to the target, where you are, and on the APRS map the stations heard. The ball moves the map (a crosshair then marks
 // the middle: a little for a slow step, a screen for a flick, and it glides there); i and o zoom; c or Space comes back to you; its
 // press opens the menu of what can be done there, to mark a waypoint before all. On the APRS map n and p step through
@@ -38,8 +38,14 @@ static bool panned;
 static double cx, cy;		// the middle, world pixels at zoom zv
 static int zv = 14;		// the view's zoom (above the pack's top it magnifies)
 static int32_t clat, clon;	// the middle as lat/lon (1e-7)
-static const uint16_t SEA = TILES_SEA, LAND = RGB(238, 236, 226);
-static const uint16_t AERIAL_SEA = TILES_AERIAL_SEA, AERIAL_LAND = RGB(70, 80, 62);	// the sea beside the aerial photos; and where one is to come
+// By night (S.night: the same switch as for all else here) the map is dark and what is on it light: dn() is the one or the other
+static uint16_t dn(uint16_t day, uint16_t night) { return S.night ? night : day; }
+#define SEA tiles_sea(false)
+#define LAND dn(RGB(238, 236, 226), RGB(16, 16, 10))
+#define AERIAL_SEA tiles_sea(true)					// the sea beside the aerial photos; ..
+#define AERIAL_LAND dn(RGB(70, 80, 62), RGB(44, 50, 34))		// .. and where one is to come
+#define PAPER dn(RGB(255, 255, 255), RGB(20, 18, 14))			// what is written on, over the map; ..
+#define INK dn(RGB(0, 0, 0), RGB(214, 200, 176))			// .. and with
 #define AHEAD 96		// so far outside of the picture the map is read too, so that it is there when it has been rolled there
 
 // ---- The ball -----------------------------------------------------------------------------------------------------
@@ -469,7 +475,7 @@ static void track_sync(const nav_view_t *v)
 
 static void draw_track(void)
 {
-	const uint16_t c = RGB(200, 30, 140);
+	const uint16_t c = dn(RGB(200, 30, 140), RGB(232, 60, 160));
 	int px = 0, py = 0;
 	bool have = false;
 	for (int i = 0; i < ntk; i++) {
@@ -496,9 +502,9 @@ static bool wpt_pt(const nav_wpt_t *w, void *c)
 	to_screen(w->lat, w->lon, &x, &y);
 	if (x < -40 || x > LCD_W + 40 || y < MAP_Y - 20 || y > UI_END + 20)
 		return true;
-	g_fill(x - 3, y - 3, 7, 7, RGB(20, 40, 160));
-	g_rect(x - 4, y - 4, 9, 9, RGB(255, 255, 255));
-	g_text_plate(&F6, x + 6, y - 6, w->name, RGB(20, 20, 20), RGB(255, 255, 235));
+	g_fill(x - 3, y - 3, 7, 7, dn(RGB(20, 40, 160), RGB(110, 150, 255)));
+	g_rect(x - 4, y - 4, 9, 9, PAPER);
+	g_text_plate(&F6, x + 6, y - 6, w->name, dn(RGB(20, 20, 20), RGB(160, 184, 255)), dn(RGB(255, 255, 235), RGB(20, 18, 14)));
 	return true;
 }
 
@@ -517,7 +523,7 @@ static void draw_me(const nav_view_t *v)
 		return;
 	int x, y;
 	to_screen(v->pos.lat, v->pos.lon, &x, &y);
-	uint16_t c = RGB(230, 30, 30);
+	uint16_t c = dn(RGB(230, 30, 30), RGB(255, 70, 50));
 	if (v->moving && v->pos.course != NAV_COURSE_NONE) {
 		int a = v->pos.course;
 		int s = nav_sin_q14(a), co = nav_cos_q14(a);
@@ -527,7 +533,7 @@ static void draw_me(const nav_view_t *v)
 		g_ftri(tx, ty, lx, ly, rx, ry, c);
 	} else {
 		g_circle(x, y, 7, c);
-		g_circle(x, y, 8, RGB(255, 255, 255));
+		g_circle(x, y, 8, PAPER);
 		g_fcircle(x, y, 3, c);
 	}
 }
@@ -543,13 +549,13 @@ static void draw_scale(void)
 			m = steps[i];
 	int w = (int)(m * 10 / (mpp10 ? mpp10 : 1));
 	int x = 8, y = UI_END - 8;
-	g_fill(x - 2, y - 13, w + 50, 18, RGB(255, 255, 255));
-	g_fill(x, y, w, 3, RGB(0, 0, 0));
-	g_vline(x, y - 4, 7, RGB(0, 0, 0));
-	g_vline(x + w - 1, y - 4, 7, RGB(0, 0, 0));
+	g_fill(x - 2, y - 13, w + 50, 18, PAPER);
+	g_fill(x, y, w, 3, INK);
+	g_vline(x, y - 4, 7, INK);
+	g_vline(x + w - 1, y - 4, 7, INK);
 	char b[16];
 	fmt_dist(b, sizeof(b), m);
-	g_text(&F6, x + w + 4, y - 9, b, RGB(0, 0, 0));
+	g_text(&F6, x + w + 4, y - 9, b, INK);
 }
 
 // ---- Names --------------------------------------------------------------------------------------------------------
@@ -564,7 +570,7 @@ static struct {
 	struct { const char *text; uint8_t len; int x, y; } put[NAMES_MOST];
 	int nput;
 	double ox, oy;			// the world pixel at the map's top left
-	bool dark;			// over photos
+	bool photos, dark;		// over photos; over them, or by night
 } nm;
 
 static bool taken(const box_t *b)
@@ -605,11 +611,12 @@ static void mark(const label_t *l, int x, int y)		// a hilltop on a photo; a hut
 	if (l->kind == LB_HUT) {
 		g_fill(x - 4, y - 2, 9, 7, edge);
 		g_ftri(x, y - 7, x - 6, y - 1, x + 6, y - 1, edge);
-		g_fill(x - 3, y - 1, 7, 5, nm.dark ? RGB(255, 190, 60) : RGB(150, 20, 0));
-		g_ftri(x, y - 5, x - 4, y - 1, x + 4, y - 1, nm.dark ? RGB(255, 190, 60) : RGB(150, 20, 0));
+		const uint16_t c = S.night ? RGB(240, 150, 70) : nm.dark ? RGB(255, 190, 60) : RGB(150, 20, 0);
+		g_fill(x - 3, y - 1, 7, 5, c);
+		g_ftri(x, y - 5, x - 4, y - 1, x + 4, y - 1, c);
 	} else {
 		g_ftri(x, y - 5, x - 5, y + 4, x + 5, y + 4, edge);
-		g_ftri(x, y - 3, x - 3, y + 2, x + 3, y + 2, RGB(255, 255, 255));
+		g_ftri(x, y - 3, x - 3, y + 2, x + 3, y + 2, dn(RGB(255, 255, 255), RGB(226, 214, 190)));
 	}
 }
 
@@ -622,20 +629,21 @@ static bool put_name(const label_t *l, void *ctx)
 			return true;
 	const font_t *f = l->from <= 13 ? &F8 : &F6;
 	const int w = l->len * f->w, h = f->h;
-	const bool marked = l->kind == LB_HUT || (l->kind == LB_HILL && nm.dark && l->from >= 12), middle = !marked && l->kind != LB_HILL;
+	const bool marked = l->kind == LB_HUT || (l->kind == LB_HILL && nm.photos && l->from >= 12), middle = !marked && l->kind != LB_HILL;
 	const int at[5][2] = { { px - w / 2, py - h / 2 }, { px + 8, py - h / 2 }, { px - w - 8, py - h / 2 }, { px - w / 2, py - h - 6 }, { px - w / 2, py + 6 } };
 	for (int i = middle ? 0 : 1; i < 5; i++) {
 		const box_t b = { at[i][0] - 3, at[i][1] + 1, at[i][0] + w + 3, at[i][1] + h - 1 }, m = { px - 7, py - 7, px + 7, py + 6 };
 		if (b.x0 < 2 || b.x1 > LCD_W - 2 || b.y0 < MAP_Y + 16 || b.y1 > UI_END - 2 || taken(&b) || (marked && taken(&m)))
 			continue;
-		static const uint16_t ink[2][LB_KINDS] = {
+		static const uint16_t ink[3][LB_KINDS] = {
 			{ RGB(0, 0, 0), RGB(70, 36, 0), RGB(0, 60, 170), RGB(20, 20, 20), RGB(140, 10, 0), RGB(0, 90, 30) },
-			{ RGB(255, 255, 255), RGB(255, 236, 200), RGB(150, 220, 255), RGB(255, 255, 255), RGB(255, 200, 90), RGB(170, 240, 170) } };
+			{ RGB(255, 255, 255), RGB(255, 236, 200), RGB(150, 220, 255), RGB(255, 255, 255), RGB(255, 200, 90), RGB(170, 240, 170) },
+			{ RGB(226, 214, 190), RGB(222, 184, 132), RGB(116, 176, 236), RGB(226, 214, 190), RGB(240, 150, 70), RGB(128, 190, 124) } };
 		if (marked) {
 			mark(l, px, py);
 			nm.box[nm.n++] = m;
 		}
-		write_name(f, at[i][0], at[i][1], l->text, l->len, ink[nm.dark][l->kind]);
+		write_name(f, at[i][0], at[i][1], l->text, l->len, ink[S.night ? 2 : nm.dark][l->kind]);
 		nm.box[nm.n++] = b;
 		nm.put[nm.nput].text = l->text;
 		nm.put[nm.nput].len = l->len;
@@ -648,8 +656,9 @@ static bool put_name(const label_t *l, void *ctx)
 
 static void draw_names(const nav_view_t *v)
 {
-	nm.dark = tiles_layer() == TILES_AERIAL && tiles_ready();
-	if (!names_on || !labels_there() || (!nm.dark && tiles_ready() && zv >= tiles_zmin() && (zv == 12 || zv >= 14)) || zv < 6)
+	nm.photos = tiles_layer() == TILES_AERIAL && tiles_ready();
+	nm.dark = nm.photos || S.night;
+	if (!names_on || !labels_there() || (!nm.photos && tiles_ready() && zv >= tiles_zmin() && (zv == 12 || zv >= 14)) || zv < 6)
 		return;
 	nm.n = nm.nput = 0;
 	nm.ox = cx - LCD_W / 2;
@@ -667,11 +676,11 @@ static void draw_names(const nav_view_t *v)
 	labels_each(zv, nm.ox + 4, nm.oy + 4, nm.ox + LCD_W - 4, nm.oy + MAP_H - 4, put_name, NULL);
 }
 
-// Black with white round it: to be seen on a map and on a photo
+// Black with white round it, and by night the other way about: to be seen on a map and on a photo
 static void crosshair(int x, int y)
 {
 	for (int t = 0; t < 2; t++) {
-		const uint16_t c = t ? RGB(0, 0, 0) : RGB(255, 255, 255);
+		const uint16_t c = t ? dn(RGB(0, 0, 0), RGB(255, 240, 210)) : dn(RGB(255, 255, 255), RGB(0, 0, 0));
 		const int g = !t;		// (how much wider)
 		g_fill(x - 14 - g, y - g, 10 + 2 * g, 1 + 2 * g, c);
 		g_fill(x + 5 - g, y - g, 10 + 2 * g, 1 + 2 * g, c);
@@ -749,12 +758,12 @@ static void draw_info(const nav_view_t *v)
 	if (panned && !pick.pos)
 		crosshair(LCD_W / 2, MAP_Y + MAP_H / 2);
 	// north
-	g_ftri(LCD_W - 14, MAP_Y + 20, LCD_W - 19, MAP_Y + 32, LCD_W - 9, MAP_Y + 32, RGB(200, 20, 20));
-	g_text(&F6, LCD_W - 17, MAP_Y + 33, "N", RGB(0, 0, 0));
+	g_ftri(LCD_W - 14, MAP_Y + 20, LCD_W - 19, MAP_Y + 32, LCD_W - 9, MAP_Y + 32, dn(RGB(200, 20, 20), RGB(230, 60, 40)));
+	g_text(&F6, LCD_W - 17, MAP_Y + 33, "N", INK);
 	if (!map_ready()) {
 		char why[60];
 		snprintf(why, sizeof(why), "%s", map_missing());
-		g_text_plate(&F6, (LCD_W - g_textw(&F6, why)) / 2, MAP_Y + 50, why, RGB(20, 20, 20), RGB(255, 255, 255));
+		g_text_plate(&F6, (LCD_W - g_textw(&F6, why)) / 2, MAP_Y + 50, why, INK, PAPER);
 	}
 	if (ui_fingers())
 		for (int i = 0; i < 2; i++) {
@@ -779,6 +788,7 @@ static void map_draw(screen_t *s)
 	else
 		glide();
 	prep_proj();
+	tiles_night(S.night);
 	draw_tiles();
 	g_clip(0, MAP_Y, LCD_W, MAP_H);
 	draw_names(&v);
@@ -794,11 +804,11 @@ static void map_draw(screen_t *s)
 			to_screen(st->lat, st->lon, &x, &y);
 			g_fcircle(x, y, 5, RGB(230, 120, 0));
 			if (sel) {	// the one picked: ringed, its name white on orange
-				g_circle(x, y, 8, RGB(0, 0, 0));
-				g_circle(x, y, 9, RGB(0, 0, 0));
+				g_circle(x, y, 8, INK);
+				g_circle(x, y, 9, INK);
 			}
-			g_text_plate(&F6, x + (sel ? 12 : 7), y - 6, st->call, sel ? RGB(255, 255, 255) : RGB(0, 0, 0),
-				     sel ? RGB(200, 100, 0) : RGB(255, 236, 200));
+			g_text_plate(&F6, x + (sel ? 12 : 7), y - 6, st->call, sel ? RGB(255, 255, 255) : dn(RGB(0, 0, 0), RGB(255, 190, 110)),
+				     sel ? dn(RGB(200, 100, 0), RGB(150, 74, 0)) : dn(RGB(255, 236, 200), RGB(30, 20, 8)));
 		}
 	} else {
 		track_sync(&v);
@@ -808,7 +818,7 @@ static void map_draw(screen_t *s)
 			int x0, y0, x1, y1;
 			to_screen(v.pos.lat, v.pos.lon, &x0, &y0);
 			to_screen(v.target.lat, v.target.lon, &x1, &y1);
-			g_dashed(x0, y0, x1, y1, 6, 4, RGB(20, 40, 160));
+			g_dashed(x0, y0, x1, y1, 6, 4, dn(RGB(20, 40, 160), RGB(110, 150, 255)));
 		}
 	}
 	app_unlock();
@@ -817,12 +827,12 @@ static void map_draw(screen_t *s)
 	draw_scale();
 	if (world() >= 0 && (!tiles_ready() || zv < tiles_zmin()))
 		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "Natural Earth, LINZ, NASA"), UI_END - 9, "Natural Earth, LINZ, NASA",
-			     RGB(240, 240, 240), RGB(40, 40, 40));
+			     dn(RGB(240, 240, 240), RGB(150, 140, 124)), dn(RGB(40, 40, 40), RGB(14, 12, 10)));
 	else if (tiles_layer() == TILES_AERIAL)	// LINZ's credit for its imagery, on a plate: grey on the photos is lost
 		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "Sourced from LINZ. CC BY 4.0"), UI_END - 9,
-			     "Sourced from LINZ. CC BY 4.0", RGB(240, 240, 240), RGB(40, 40, 40));
+			     "Sourced from LINZ. CC BY 4.0", dn(RGB(240, 240, 240), RGB(150, 140, 124)), dn(RGB(40, 40, 40), RGB(14, 12, 10)));
 	else
-		g_text_r(&F5, LCD_W - 3, UI_END - 9, "LINZ CC BY 4.0", RGB(60, 60, 60));
+		g_text_r(&F5, LCD_W - 3, UI_END - 9, "LINZ CC BY 4.0", dn(RGB(60, 60, 60), RGB(150, 140, 124)));
 	g_noclip();
 }
 
@@ -899,6 +909,15 @@ const char *map_layer_name(void)
 	return tiles_layer() == TILES_AERIAL ? "Aerial photos" : "Topo";
 }
 
+void map_night_toggle(void)		// all of the T-Deck, not only the map
+{
+	S.night = !S.night;
+	gfx_theme(S.night);
+	settings_save();
+	ui_toast(S.night ? "Night colors. D: day again" : "Day colors");
+	ui_dirty();
+}
+
 static void going_there(int32_t lat, int32_t lon, const char *name)
 {
 	app_lock();
@@ -973,6 +992,9 @@ static bool map_key(screen_t *s, int k)
 	case 'e':
 		map_names_toggle();
 		return map_names() >= 0;
+	case 'd':
+		map_night_toggle();
+		return true;
 	case 'l': scr_waypoints_open(); return true;
 	case 't': scr_nav_menu(); return true;
 	default:
@@ -1007,16 +1029,21 @@ static int map_acts(screen_t *s, ui_act_t *a)
 	}
 	a[n++] = (ui_act_t){ 'c', "Me", "Back to where I am" };
 	const ui_act_t other = { 'a', aerial ? "Topo" : "Aerial", aerial ? "Show the topo map" : "Show the aerial photos" };	// (what it will be)
-	if (!heard_mode)
+	const ui_act_t dark = { 'd', NULL, S.night ? "Day colors again" : "Dark, for the night" };
+	if (!heard_mode) {
 		a[n++] = other;
+		a[n++] = dark;
+	}
 	if (heard_mode) {
 		a[n++] = (ui_act_t){ 'n', "Next", "The next station heard" };
 		a[n++] = (ui_act_t){ 'p', NULL, "The station before" };
 	}
 	a[n++] = (ui_act_t){ 'i', "In", "Zoom in" };
 	a[n++] = (ui_act_t){ 'o', "Out", "Zoom out" };
-	if (heard_mode)
+	if (heard_mode) {
 		a[n++] = other;
+		a[n++] = dark;
+	}
 	if (map_names() >= 0)
 		a[n++] = (ui_act_t){ 'e', NULL, names_on ? "Hide the place names" : "Show the place names" };
 	a[n++] = (ui_act_t){ 'h', NULL, heard_mode ? "Show my track and waypoints" : "Show the stations heard" };
