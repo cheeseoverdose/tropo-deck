@@ -2142,6 +2142,8 @@ static void map_tick(scr_t *s)
 	bool m = moving();
 	if (was && !m)
 		ui_dirty();		// at rest: once more, smoothly
+	else if (!m && canvas && !drawn.ok && !tc_busy())
+		ui_dirty();		// (that picture still waited for squares, and then none of them was needed any more: nothing says so)
 	was = m;
 	if (tc_serial() != seen) {
 		seen = tc_serial();
@@ -2640,6 +2642,7 @@ int map_middle(int32_t *lat, int32_t *lon)	// for the tests: where the middle of
 	world_to_ll(cx, cy, lat, lon);
 	return (int)(zoom * 100.0f);
 }
+bool map_smooth(void) { return drawn.ok; }	// ... whether what the glass has is the picture at rest, not the quick one
 int map_dots(int *legs)			// ... how many of the stations' earlier places are on it, and points of the course that is followed
 {
 	*legs = nroute;

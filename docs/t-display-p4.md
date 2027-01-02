@@ -384,6 +384,14 @@ If north comes out a quarter or a half turn wrong, the sensor sits another way r
 **Turned by** on the Compass page until it agrees with the map. While you walk the GPS gives the direction, as on
 the T-Deck.
 
+## GPS status
+
+**GPS status**, under **Nav** and in **GPS and maps**, says how the GPS is doing, each second: whether it has a fix, how far off that may be, and
+while it has none what it waits for. Under that are its satellites: where each is in the sky, north up and the horizon at the rim. Filled, your
+position comes from it; a ring, it is heard and not used; a dot, it is up there and isn't heard. The bars say how strong each of them is. Further
+down are the position (NZTM as on a Topo50 map, and in degrees), height, speed, the dilution (HDOP; up to 2 is good), whether SouthPAN's corrections are
+in use, and how long the first fix took. A tablet on its cable has the same page for it.
+
 ## Star fix
 
 **Star fix**, in **GPS and maps** or under **Nav**, finds where you are with no GPS at all: the P4 photographs the stars, names them, and

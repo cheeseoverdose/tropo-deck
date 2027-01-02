@@ -166,10 +166,10 @@ bool hw_charging(void);			// ... and its 18650 taking charge
 // The USB socket's other end is a tablet or a computer that runs on a battery of its own: the 18650 isn't charged from
 // it, until the plug comes out or this is taken back
 void hw_spare_usb(bool on);
-const char *hw_gps_name(void);		// "u-blox MAX-M10S", "L76K", or "" while it is being looked for
 bool hw_gps_southpan(void);		// it took the settings for SouthPAN's corrections
 #endif
 #if KD_SUPREME || KD_TDP4
+const char *hw_gps_name(void);		// "u-blox MAX-M10S", "L76K", or "" while it is being looked for
 uint64_t hw_chip_id(void);		// this ESP32's own number
 #endif
 

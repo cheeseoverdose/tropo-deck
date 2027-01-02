@@ -570,6 +570,7 @@ void hw_save_try(int what, int how) { sim_try[what] += how == TRY_ON ? 1 : how =
 void hw_slow(bool on) { sim_slow = on; }
 void hw_gps_rest(bool on) { sim_gps_rests = on; }
 bool hw_gps_resting(void) { return sim_gps_rests; }
+const char *hw_gps_name(void) { return "L76K"; }
 bool hw_sound_on(void) { return false; }
 void hw_sound_ready(void) {}
 bool hw_c6_bt(char *why, size_t n) { return hw_c6_start(why, n); }

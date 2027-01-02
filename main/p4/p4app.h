@@ -113,6 +113,8 @@ void scr_wpt_open(uint16_t number);		// a waypoint's page
 void scr_thread_open(const char *peer);		// the messages with a station
 void scr_station_open(const char *call);	// a station's page
 void scr_trip_open(void);
+void scr_gps_open(void);			// how the GPS does, and its satellites (gpsscr.c)
+void gps_line(char *b, size_t n);		// ... in a line: "3D fix, 14 satellites"
 void scr_courses_open(void);
 void scr_compass_open(void);			// calibrating the compass
 void scr_hardware_open(void);

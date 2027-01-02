@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "hw.h"
+#include "sky.h"
 #include "tl_link.h"
 #include "navigate/navigate.h"
 #include "weather/weather.h"
@@ -139,10 +140,25 @@ typedef struct {
 	uint8_t sats;
 	uint16_t hdop10;
 	uint32_t last_ms;		// the last sentence
+	uint32_t began_ms;		// since when it has been listened to
+	uint32_t first_ms;		// how long the first fix took from there, 0: there has been none yet
+	uint32_t held_ms;		// since when it has had the one that it has
 } gps_state_t;
 extern gps_state_t G;
 void gps_start(void);
 void gps_poll(void);			// reads what came in (its own task on the T-Deck)
+// For the GPS page: the satellites that it hears now, and how it stands in words
+void gps_sky(sky_t *out);
+typedef struct {
+	const char *word;		// "3D fix", "Looking", "Not heard"
+	const char *why;		// while there is no fix: what it takes, in a sentence or two; "" with one
+	uint16_t off_dm;		// how far off the place may be, 0: it can't be told
+	bool off_own;			// ... the GPS says so itself; else it is worked out from how the satellites stand
+	int heard, used;		// satellites
+	const char *good;		// how good the dilution is: "good", "fair", "poor"; "" unknown
+} gps_words_t;
+void gps_words(const sky_t *k, gps_words_t *w);
+char *gps_json(void);			// all of that for a tablet's page (docs/cable.md, BOARD): the caller frees it
 
 // ---- Radio --------------------------------------------------------------------------------------------------------
 enum { RADIO_OFF, RADIO_IDLE, RADIO_RX, RADIO_TX };

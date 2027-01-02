@@ -25,7 +25,7 @@ static void every_second(scr_t *s)
 // ---- The tab ------------------------------------------------------------------------------------------------------
 enum { N_GOING = 1, N_STOP, N_WPTS, N_COURSES, N_MARK, N_START, N_TRAC, N_REC, N_TRIP, N_CLEAR, N_SPACING, N_NORTH,
       N_VAR,
-       N_COMPASS, N_POINTER, N_STARS };
+       N_COMPASS, N_POINTER, N_STARS, N_GPS };
 
 static void nav_draw(scr_t *s)
 {
@@ -49,6 +49,9 @@ static void nav_draw(scr_t *s)
 	snprintf(c, sizeof(c), "%u", v.course_count);
 	ui_row(N_COURSES, 0, &(row_t){ .icon = IC_ROUTE, .label = "Courses", .value = c, .flags = R_NEXT });
 	ui_row(N_MARK, 0, &(row_t){ .icon = IC_PIN_ADD, .label = "Mark a waypoint here" });
+	char g[40];
+	gps_line(g, sizeof(g));
+	ui_row(N_GPS, 0, &(row_t){ .icon = IC_SATELLITE, .label = "GPS status", .sub = g, .flags = R_NEXT });
 	ui_row(N_STARS, 0, &(row_t){ .icon = IC_STAR, .label = "Star fix", .sub = "Where you are, by the stars", .flags = R_NEXT });
 	ui_card_end();
 	ui_head("On the way back");
@@ -206,6 +209,7 @@ static void nav_tap(scr_t *s, int id, int arg)
 		ui_menu("Magnetic variation", NULL, it, 2, var_menu, NULL);
 		break;
 	}
+	case N_GPS: scr_gps_open(); break;
 	case N_STARS: scr_star_open(); break;
 	case N_COMPASS: scr_compass_open(); break;
 	default: break;

@@ -231,6 +231,8 @@ static void tap(int x, int y)
 	finger(0, true, (float)x, (float)y, 0);
 	finger(0, false, (float)x, (float)y, 60);
 	run(110);
+	for (int i = 0; i < 60 && sim_touch_left(); i++)	// (turns in which a pass is worked out take longer, and there may have been one or two)
+		run(12);
 }
 
 static void hold(int x, int y, int ms)
@@ -378,6 +380,8 @@ static void gps_says(bool there, double lat, double lon, int t, double alt, doub
 static int t_now(void) { return (int)(app_time() - (9850u * 86400u + 21u * 3600u + 1800u)); }
 
 static struct { bool there; double lat, lon, alt, knots; } sky;
+#include "sky_sim.h"
+static int sky_least;			// which of the pretend sky's satellites are heard: those stronger than this
 static void gps_second(void)		// on the radio the GPS's own task does this
 {
 	static uint32_t t;
@@ -386,6 +390,9 @@ static void gps_second(void)		// on the radio the GPS's own task does this
 	t = sim_ms;
 	if (!sim_gps_rests && app_time())
 		gps_says(sky.there, sky.lat, sky.lon, t_now(), sky.alt, sky.knots);
+	gps_poll();
+	if (!sim_gps_rests && app_time())
+		sim_sky(nmea, sky_least);
 	gps_poll();
 	navigate_poll(hw_ms());
 }
@@ -2124,6 +2131,7 @@ static void coast(int which)		// a card with these packs on it, and no others
 
 // ---- The world under the map (maps/world on the card) -----------------------------------------------------------------
 int map_middle(int32_t *lat, int32_t *lon);	// (map.c: where the middle of it is, and how close it is in hundredths of a zoom)
+bool map_smooth(void);		// (... and whether it is drawn as it is at rest)
 static void world_block(const char *dir, int z, int x0, int y0, int x1, int y1)	// those of a zoom, all the same picture: sea to the left, land to the right
 {
 	char p[200];
@@ -2237,6 +2245,86 @@ static void test_world(void)
 // Fingers anywhere doing anything, for as long as asked, while messages, positions, weather, memos, the GPS and the
 // Kestrel come and go and the clock jumps. Nothing is looked for but a crash, a hang, a mistake with memory (make san)
 // or more screens over each other than there are
+// GPS status: from the Navigate tab, and from the home of the app that is for where you are. With a fix, with too few satellites for one, with
+// none at all, and as it is told to a tablet
+static void stands(sky_t *k, gps_words_t *w)
+{
+	gps_sky(k);
+	gps_words(k, w);
+}
+static void test_gps_page(void)
+{
+	sky_t k;
+	gps_words_t w;
+	char b[60];
+	const bool was = sky.there;
+	home();
+	sky.there = true;
+	run(4000);
+	press(10001, TAB_NAV);
+	shot("GPS_navigate");
+	reach(17, -1);
+	CHECK(!strcmp(ui_top()->title, "GPS status"));
+	run(2000);
+	stands(&k, &w);
+	CHECK(G.fix && k.n > 15 && w.used > 5 && w.heard >= w.used && !strcmp(w.word, "3D fix") && !w.why[0] && w.off_dm);
+	CHECK(inked(RGB(37, 125, 224)) > 800 && inked(RGB(204, 138, 0)) > 400);
+	shot("GPS_status");
+	gps_line(b, sizeof(b));
+	CHECK(strstr(b, "3D fix, ") && strstr(b, " satellites"));
+	for (int i = 0; i < 3; i++)
+		drag_at(270, 900, 270, 300, 200);
+	run(900);
+	shot("GPS_status_lines");
+	char *j = gps_json();
+	CHECK(j && strstr(j, "{\"has\":true,\"fix\":true,\"word\":\"3D fix\"") && strstr(j, "\"name\":\"L76K\"") && strstr(j, "\"first_s\":") && strstr(j, "\"sky\":[[\"G\","));
+	free(j);
+	ui_scroll_to(0);
+	// the fix gone, and only the strongest heard; then none, and it says what each of them wants
+	sky.there = false;
+	sky_least = 45;
+	run(9000);
+	stands(&k, &w);
+	CHECK(!G.fix && !strcmp(w.word, "Looking") && w.heard > 0 && w.heard < 4 && strstr(w.why, "takes 4 satellites"));
+	shot("GPS_status_few");
+	gps_line(b, sizeof(b));
+	CHECK(strstr(b, "Looking, hears "));
+	sky_least = 99;
+	run(9000);
+	stands(&k, &w);
+	CHECK(!w.heard && strstr(w.why, "hears no satellites"));
+	shot("GPS_status_none");
+	// it has slept: what it says begins anew, and isn't that it can't be heard
+	sim_gps_rests = true;		// (battery.c has it awake again at its next look: the screen is on)
+	gps_poll();
+	stands(&k, &w);
+	CHECK(!strcmp(w.word, "Resting") && strstr(w.why, "sleeps"));
+	sim_ms += 60000;
+	sim_gps_rests = false;
+	gps_poll();
+	stands(&k, &w);
+	CHECK(!strcmp(w.word, "Looking") && strstr(w.why, "only just"));
+	sky_least = 0;
+	sky.there = true;
+	run(4000);
+	stands(&k, &w);
+	CHECK(G.fix && G.first_ms && G.first_ms < 6000 && !strcmp(w.word, "3D fix"));
+	ui_pop();
+	CHECK(ui_top() == &scr_nav);
+	// ... and the other way to it
+	ui_app(&app_maps);
+	run(300);
+	reach(13, 4);			// (home.c: H_ROW, G_GPS)
+	CHECK(!strcmp(ui_top()->title, "GPS status"));
+	run(1200);
+	shot("GPS_status_maps");
+	ui_app(ui_app_complete());
+	run(300);
+	sky.there = was;
+	run(2000);
+	home();
+}
+
 static unsigned rnd(unsigned n) { return n ? (unsigned)rand() % n : 0; }
 static int shaken;
 static void stuck(int sig)
@@ -2845,7 +2933,7 @@ static bool settled(void)		// everything there is to read has been, and nothing 
 	run(4500);			// (and a toast has gone)
 	uint32_t was = tc_serial();
 	run(2500);
-	return tc_serial() == was && !tc_busy();
+	return tc_serial() == was && !tc_busy() && map_smooth();
 }
 
 // The same, with no contour line, bush or photo in any picture on the way there, and the bare land in the last
@@ -2890,8 +2978,8 @@ static void test_names(void)
 	press(14, -1);
 	CHECK(settled_bare() && count(red) > 300 && count(blue) > 300);
 	shot("e07_names");
-	drag_at(270, 700, 270, 560, 200);	// they go with the map
-	CHECK(count(red) > 300 && count(blue) > 300);
+	drag_at(270, 700, 270, 560, 200);	// they go with the map (held sideways, the southern one comes out from behind the card only as it glides on)
+	CHECK(count(red) > 300 && (d_way != D_UP || count(blue) > 300));
 	CHECK(settled_bare() && count(red) > 300 && count(blue) > 300);
 	press(14, -1);
 	CHECK(settled() && !count(red) && !count(blue));
@@ -4670,7 +4758,7 @@ static void test_dm32_sats(void)
 	clock_on((int)(p.aos - sats_now()) - 20);
 	dm32_sats(&q);
 	CHECK(!q.tracking);
-	for (int i = 0; i < 40 && !q.tracking; i++) {
+	for (int i = 0; i < 80 && !q.tracking; i++) {	// (the clock, put by the radio's, which stands still here for each second, may go at half its pace)
 		FK.time = app_time();
 		run(1000);
 		dm32_sats(&q);
@@ -10788,7 +10876,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_world, test_apps, test_tides, test_tablet, test_wifi, test_everyone, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_deep, test_keys, test_rest, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_world, test_gps_page, test_apps, test_tides, test_tablet, test_wifi, test_everyone, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_deep, test_keys, test_rest, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (getenv("ONLY") && atoi(getenv("ONLY")) != (int)i)	// (while something is being made)

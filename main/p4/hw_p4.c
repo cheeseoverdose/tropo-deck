@@ -332,6 +332,7 @@ void hw_gps_rest(bool on)
 		gps_rests = on;
 }
 bool hw_gps_resting(void) { return gps_rests; }
+const char *hw_gps_name(void) { return gps_ok ? "L76K" : ""; }
 
 int hw_gps_read(char *buf, int max)
 {

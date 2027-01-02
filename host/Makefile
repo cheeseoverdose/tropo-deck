@@ -33,7 +33,7 @@ endif
 # So many nights Star fix goes through, by itself (p4_stars.h)
 NIGHTS ?= 12
 
-all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_inbox \
+all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_sky $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
 	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_star $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_chat $(BIN)/test_http $(BIN)/p4-sim \
 	$(BIN)/test_ublox $(BIN)/test_cable $(BIN)/supreme-sim $(CARD) $(WEBNET)
@@ -46,6 +46,9 @@ $(BIN)/test_tiles: test_tiles.c quad_jpeg.h ../main/tiles.c ../main/tiles.h ../m
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main -I../components/tjpgd test_tiles.c ../main/tiles.c ../main/names.c ../components/tjpgd/tjpgd.c -lz -lm -o $@
 
+$(BIN)/test_sky: test_sky.c sky_sim.h ../main/sky.c ../main/sky.h ../components/tnb/position/nmea.c
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -I../main -I../components/tnb -I../components/tnb/shim -Wshadow -Werror test_sky.c ../main/sky.c ../components/tnb/position/nmea.c -lm -o $@
 $(BIN)/test_names: test_names.c ../main/names.c ../main/names.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main test_names.c ../main/names.c -lm -o $@
@@ -72,6 +75,7 @@ test-rest:
 	$(BIN)/test_smodem
 	$(BIN)/test_tiles
 	$(BIN)/test_names
+	$(BIN)/test_sky
 	$(BIN)/test_inbox
 	$(BIN)/test_companion $(BIN)/companion-state.json
 	$(BIN)/test_wspr
@@ -309,7 +313,7 @@ $(WEBPOBJ): $(BIN)/webp/%.o: %.c
 $(BIN)/libwebp.a: $(WEBPOBJ)
 	@rm -f $@
 	@$(AR) rcs $@ $^
-$(BIN)/test_photo: test_photo.c p4_host.c cable_host.c ../main/cable.c ../main/p4/kbd.c ../main/p4/starfix.c star_pic.h fake_dm32.c fake_data.c fake_cps.c fake_stub.c ../main/p4/cplug.c ../main/p4/hrcodec.c ../main/p4/sha256.c ../main/p4/satcalc.c ../main/p4/sats.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a $(wildcard ../main/p4/*.h)
+$(BIN)/test_photo: test_photo.c p4_host.c cable_host.c ../main/cable.c ../main/sky.c ../main/p4/kbd.c ../main/p4/starfix.c star_pic.h fake_dm32.c fake_data.c fake_cps.c fake_stub.c ../main/p4/cplug.c ../main/p4/hrcodec.c ../main/p4/sha256.c ../main/p4/satcalc.c ../main/p4/sats.c ../main/dm32_link.c hw_host.c radio_host.c kestrel_host.c $(COMPSRC) $(PHOTOSRC) $(TNBSRC) $(TLSRC) $(BIN)/libcodec2.a $(BIN)/libwebp.a $(wildcard ../main/p4/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(P4FLAGS) -Werror $(filter-out %.h,$^) -lz -lm $(ZERO) -o $@
 
@@ -326,8 +330,8 @@ $(BIN)/test_deep: test_deep.c deep_card.c $(DEEPSRC) ../tools/sea3d/squares.c ..
 P4SRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/inbox.c ../main/companion.c ../main/wspr.c ../main/wspr_svc.c ../main/cw.c \
 	../main/kestrel.c ../main/kestrel_parse.c ../main/voice.c ../main/tiles.c ../main/names.c ../main/tnb_glue.c \
 	$(addprefix ../main/p4/, draw.c ui.c keys.c home.c map.c tcache.c nav.c compass.c msgs.c stations.c settings.c cwscr.c keyer.c \
-	apps.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c webp.c pack.c launch.c dmscr.c dmair.c tvcard.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c dmdata.c dmmail.c dmmailscr.c dmcps.c dmcpsscr.c dmfw.c dmfwscr.c dmtopo.c maillink.c mailfmt.c json.c ddbox.c dmrdata.c linkdata.c pkt.c pkmemo.c sats.c satcalc.c tides.c tidecalc.c tvrx.c \
-	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c starfix.c starscr.c webscr.c webtask.c webkeep.c webload.c chatscr.c tablet.c) ../main/chat.c ../main/chatnet.c ../main/cable.c \
+	apps.c gpsscr.c wifi.c phone.c qr.c camscr.c sstvscr.c battery.c photo.c picture.c jpgenc.c jpgdec.c camtune.c sstv.c webp.c pack.c launch.c dmscr.c dmair.c tvcard.c dmkeep.c dmtrk.c dmdays.c dmsat.c dmpkt.c dmheard.c dmmemo.c dmdata.c dmmail.c dmmailscr.c dmcps.c dmcpsscr.c dmfw.c dmfwscr.c dmtopo.c maillink.c mailfmt.c json.c ddbox.c dmrdata.c linkdata.c pkt.c pkmemo.c sats.c satcalc.c tides.c tidecalc.c tvrx.c \
+	deep.c sea3d.c relief.c rows.c squares.c sqpack.c held.c kbd.c starfix.c starscr.c webscr.c webtask.c webkeep.c webload.c chatscr.c tablet.c) ../main/chat.c ../main/chatnet.c ../main/cable.c ../main/sky.c \
 	$(DM32SRC) fake_dm32.c fake_data.c fake_cps.c fake_stub.c fake_home.c ../components/tjpgd/tjpgd.c
 P4FLAGS = $(SIMFLAGS) -DKD_TDP4=1 -I../browser/api -I../browser/dec/libwebp/src
 # Memory of no size at all is NULL, as on the P4 (zero.c)

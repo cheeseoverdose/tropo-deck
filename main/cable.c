@@ -16,6 +16,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if KD_TDP4
+#define SKY ",SKY"			// its satellites can be asked for (BOARD, 2)
+#define BOARD_MOST 2
+#else
+#define SKY ""
+#define BOARD_MOST 1
+#endif
+
 enum {	// commands: those a DM-32UV has too, by its numbers; and this radio's own
 	C_PING = 0x01, C_VERSION = 0x02, C_LOG = 0x06, C_VIEW = 0x09, C_CHIP = 0x0B, C_APRS = 0x11, C_NAV = 0x29, C_PKT = 0x2B,
 	C_LINK = 0x2F, C_BOARD = 0x70, C_ERROR = 0xFF
@@ -117,7 +125,7 @@ static size_t c_version(uint8_t *o, size_t cap)
 	txt_t t = { (char *)o + 1, 0, cap - 1u };
 	o[0] = ST_OK;
 	txt(&t, "proto=1\nview=6\ngit=%s\nboard=%s\nradio=%s\n", board_build(), board_name(), board_radio());
-	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", (unsigned long)hw_ms(),
+	txt(&t, "features=NAV,NAV_FORGET,PACKET,LINK_MSG,BOARD,MSG_ALL,POWER_OFF" SKY "\nuptime_ms=%lu\nreq_max=%u\nreply_max=%u\n", (unsigned long)hw_ms(),
 	    CABLE_REQ_MAX, CABLE_REPLY_MAX);
 	if (board_baud())
 		txt(&t, "baud_max=%lu\n", (unsigned long)board_baud());
@@ -1071,12 +1079,16 @@ static size_t c_board(const uint8_t *q, uint16_t n, uint8_t *o, size_t cap)
 		return status(o, ST_BAD_ARG);
 	switch (q[0]) {
 	case OP_GET: {		// which u8 (0 the settings, 1 the state), offset u32: the whole length u32, bytes from there
-		if (n != 6 || q[1] > 1)
+		if (n != 6 || q[1] > BOARD_MOST)
 			return status(o, ST_BAD_ARG);
 		uint32_t at = get32(q + 2);
 		if (at == 0) {
 			free(js);
+#if KD_TDP4
+			js = q[1] == 2 ? gps_json() : q[1] ? board_status() : board_settings();
+#else
 			js = q[1] ? board_status() : board_settings();
+#endif
 		}
 		uint32_t len = js ? (uint32_t)strlen(js) : 0;
 		if (!js || at >= len)

@@ -343,7 +343,7 @@ void app_tab_badges(int n[TAB_N])
 enum { H_WHERE = 1, H_GOING, H_WX, H_CALL, H_MARK, H_SEND, H_APP, H_RADIO, H_RSEND, H_RMSG, H_GMARK, H_GMAP, H_ROW };
 enum { A_VOICE, A_CAM, A_PHOTOS, A_CW, A_WSPR, A_WX, A_KES, A_PHONE, A_RADIO, A_POWER, A_SET, A_ABOUT, A_TIDES, A_STARS, A_N };
 enum { HOME_ALL, HOME_RADIO, HOME_MAPS };
-enum { G_WPTS, G_COURSES, G_TRIP, G_LAYERS };
+enum { G_WPTS, G_COURSES, G_TRIP, G_LAYERS, G_GPS };
 static int home_kind(const scr_t *s) { return s == &scr_radio_home ? HOME_RADIO : s == &scr_gps_home ? HOME_MAPS : HOME_ALL; }
 
 static bool weather_now(weather_t *w, const nav_view_t *v)
@@ -512,8 +512,10 @@ static void home_draw(scr_t *s)
 		ui_space(4);
 	}
 	if (kind == HOME_MAPS) {	// what the Nav tab has more of, a touch away
-		char n[24];
+		char n[24], g[40];
 		ui_card();
+		gps_line(g, sizeof(g));
+		ui_row(H_ROW, G_GPS, &(row_t){ .icon = IC_SATELLITE, .label = "GPS status", .sub = g, .flags = R_NEXT });
 		snprintf(n, sizeof(n), "%u", v.wpt_count);
 		ui_row(H_ROW, G_WPTS, &(row_t){ .icon = IC_PIN, .label = "Waypoints", .value = n, .flags = R_NEXT });
 		snprintf(n, sizeof(n), "%u", v.course_count);
@@ -574,6 +576,7 @@ static void home_tap(scr_t *s, int id, int arg)
 	case H_GMAP: scr_map_open(false); break;
 	case H_ROW:
 		switch (arg) {
+		case G_GPS: scr_gps_open(); break;
 		case G_WPTS: scr_waypoints_open(); break;
 		case G_COURSES: scr_courses_open(); break;
 		case G_TRIP: scr_trip_open(); break;
