@@ -147,6 +147,20 @@ void hw_buzz(int ms);			// the vibration motor
 int hw_battery_ma(void);		// into the battery (charging), or out of it (negative)
 bool hw_clock_get(uint32_t *t);		// the clock chip: seconds since 2000-01-01 UTC. False: it hasn't been set
 void hw_clock_set(uint32_t t);
+// A better clock, when one is plugged into a socket beside the header: a DS3231 (ds3231.h; docs/t-display-p4.md, A better
+// clock, says how). It keeps the time with the P4 off, to a second in some days, where the clock chip loses that in hours.
+// It counts whole seconds, so what it says is taken as one of them begins
+typedef struct {
+	bool there;			// one answers
+	bool has;			// ... and has kept the time since it was set: the rest says what
+	bool lost;			// ... and hasn't: it hasn't been set, or has been without its battery. Neither: it is being read, for a second or so
+	uint64_t unix_ms;		// what it said ...
+	uint32_t at;			// ... at this hw_ms(), when one of its seconds began,
+	uint16_t about_ms;		// ... give or take this much
+	uint16_t sets;			// how often it has been set since the start: counted once that is done and it says what it was told
+} hw_fine_t;
+void hw_fine(hw_fine_t *f);
+void hw_fine_set(uint64_t unix_ms, uint32_t at);	// sets it: unix_ms was the time at hw_ms() == at. Done within a second or two (sets)
 // The microSD card (sdcard.h). A card put in or taken out is noticed within a few seconds by itself; hw_sd_retry
 // looks at once, from nothing, and sd_info_t.looks moves when that is done. Neither waits for the card
 void hw_sd_retry(void);
@@ -221,10 +235,12 @@ typedef struct {
 	char ip[16];
 } hw_sta_t;
 void hw_sta_state(hw_sta_t *s);
-bool hw_net_time(uint64_t *unix_ms);	// the time, from the network. Waits for it, some seconds at most
+// The time, from the network. Waits for it, some seconds at most. took_ms: how long the answer took to come: half of that is
+// reckoned to have been its way back, so it is right to within half of that
+bool hw_net_time(uint64_t *unix_ms, uint32_t *took_ms);
 
 // ---- What was found at start-up, for the Hardware page ------------------------------------------------------------
-#define HW_REPORT_N 15
+#define HW_REPORT_N 16
 // Part i: its name, what is known of it, and whether it is all right. False: no such part
 bool hw_report(int i, const char **name, char *text, size_t n, bool *ok);
 

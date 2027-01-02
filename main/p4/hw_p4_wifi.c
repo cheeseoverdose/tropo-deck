@@ -226,7 +226,7 @@ void hw_sta_state(hw_sta_t *s)
 
 // ---- The time ---------------------------------------------------------------------------------------------------------
 // One question to one of the pool's clocks (SNTP, RFC 4330), and half of how long the answer took taken off
-bool hw_net_time(uint64_t *unix_ms)
+bool hw_net_time(uint64_t *unix_ms, uint32_t *took_ms)
 {
 	static const char *const who[3] = { "nz.pool.ntp.org", "pool.ntp.org", "time.google.com" };
 	bool ok = false;
@@ -249,6 +249,7 @@ bool hw_net_time(uint64_t *unix_ms)
 				if (sec > 3944678400u || sec < 0x40000000u) {	// 2025 or later, on past where its count goes round in 2036
 					const uint64_t since = sec - 2208988800ull + (sec < 0x40000000u ? 1ull << 32 : 0);
 					*unix_ms = since * 1000u + ((uint64_t)part * 1000u >> 32) + took / 2u;
+					*took_ms = took;
 					ok = true;
 				}
 			}

@@ -94,21 +94,160 @@ static void cfg_load(void)
 }
 
 // ---- The time --------------------------------------------------------------------------------------------------------
-enum { BY_NOBODY, BY_CHIP, BY_ITSELF, BY_NET };	// nobody has said it; the clock chip's, some seconds out; the P4's own clock, as its GPS or a phone set
-						// it; one of the internet's clocks
-typedef struct { uint8_t by; double ms; uint32_t at; } clk_t;	// ms: unix time at hw_ms() == at
+// nobody has said it; the clock chip's, some seconds out; the P4's own clock, as its GPS or a phone set it; the clock on a socket's, as the internet's set it; one
+// of the internet's clocks
+enum { BY_NOBODY, BY_CHIP, BY_ITSELF, BY_FINE, BY_NET };
+typedef struct { uint8_t by; double ms; uint32_t at; float within; } clk_t;	// ms: unix time at hw_ms() == at. within: right to so many ms, where that is reckoned (BY_FINE)
+
+// The clock on a socket beside the header (p4.h, hw_fine): a DS3231, which keeps the time with the P4 off, and is a fifth of a second out after a day where the P4's
+// own chips are a second or two. The internet's clock sets it, whenever that has answered and the clock hasn't been set for a day. Just before, how far out it has
+// got in that time says how fast it runs, and that is taken off from then on
+#define FC_VERSION	1
+#define FC_DAY		86400.0
+#define FC_LOOSE	5.0		// parts in a million that it may run fast or slow by, until it has been measured: what the worse kind of the chip is sold as,
+#define FC_KNOWN	2.0		// ... and after: what warmth and cold still do to the better kind
+#define FC_SLOW_MS	400u		// an answer of the internet's clock that took longer than this doesn't set it: it may be out by half of that
+#define P4_PPM		20.0		// the P4's own count of milliseconds: a second or two a day
+static struct {
+	uint8_t version;
+	uint8_t known;			// how fast it runs has been measured:
+	int16_t ppm100;			// ... hundredths of a part in a million. Above 0: it gains
+	uint16_t wob100;		// ... and how far that was from what was measured the time before
+	uint16_t set_ms;		// how closely it was set: to so many ms
+	uint32_t set;			// when it was set: seconds since 2000. 0: it hasn't been
+	int32_t out_ms;			// how far ahead it was when it was last compared with the internet's clock,
+	uint32_t out_after;		// ... so many seconds after it had been set. 0: it hasn't been compared
+} fc;
+static void fc_save(void)
+{
+	fc.version = FC_VERSION;
+	hw_kv_set("starclock", &fc, sizeof(fc));
+}
+static void fc_load(void)
+{
+	static bool done;
+	if (done)
+		return;
+	done = true;
+	if (!hw_kv_get("starclock", &fc, sizeof(fc)) || fc.version != FC_VERSION)
+		fc = (typeof(fc)){ 0 };
+}
+// What it says, with how fast it runs taken off: the time at hw_ms() == *at, and how far out that may be, ms. False: there is none, or the internet's clock hasn't set it
+static bool fine_time(double *ms, uint32_t *at, double *within)
+{
+	hw_fine_t f;
+	fc_load();
+	hw_fine(&f);
+	if (!f.there || !f.has || !fc.set)
+		return false;
+	const double since = (double)f.unix_ms / 1000 - UNIX_2000 - fc.set;	// seconds since it was set, by itself
+	if (since < -5)				// (a time before that: it isn't the clock that was set)
+		return false;
+	*ms = (double)f.unix_ms - (fc.known ? since * fc.ppm100 / 1e5 : 0);
+	*at = f.at;
+	*within = fc.set_ms + f.about_ms + fmax(0, since) * (fc.known ? fmax(FC_KNOWN, fc.wob100 / 100.0) : FC_LOOSE) / 1000 + (double)(uint32_t)(hw_ms() - f.at) * P4_PPM / 1e6;
+	return true;
+}
+static void fine_poll(void)			// from the main loop
+{
+	static uint32_t asked_ms, used_at, set_ms, set_took;
+	static uint16_t sets;
+	static bool used, setting;
+	hw_fine_t f;
+	uint64_t net;
+	uint32_t at;
+	hw_fine(&f);
+	if (!f.there) {
+		setting = false;
+		return;
+	}
+	fc_load();
+	const uint32_t now = hw_ms();
+	if (f.sets != sets) {			// it has been set, and says what it was told: mostly a second or two after that was asked, later when it had to wait
+		sets = f.sets;
+		setting = false;
+		if (f.has) {
+			fc.set = (uint32_t)((double)f.unix_ms / 1000 - UNIX_2000);
+			// (to half of what the internet's answer took, and what the P4's own count has drifted since that came)
+			fc.set_ms = (uint16_t)fmin(60000, set_took / 2 + 10 + (double)(uint32_t)(now - set_ms) * P4_PPM / 1e6);
+			fc_save();
+			ui_dirty();
+		}
+	}
+	if (setting) {
+		if (now - set_ms <= 8000u)
+			return;
+		setting = false;		// it hasn't taken it so far: it may yet (above), and at the internet's next answer it is told again
+	}
+	if (!f.has && !f.lost)			// it is being read, as when the P4 has just been switched on: nothing is known of it for a moment
+		return;
+	if (f.lost && fc.set) {			// it has lost the time, so it was without its battery, or it is another one: nothing is known of it
+		fc = (typeof(fc)){ 0 };
+		fc_save();
+		ui_dirty();
+	}
+	if (net_clock(&net, &at) && (!used || at != used_at) && now - at < 15000u) {	// the internet's clock has just answered
+		const uint32_t took = net_clock_took();
+		const double t = (double)net + (double)(uint32_t)(now - at);	// the time now, by it
+		double since = 0;
+		bool its = false;		// it is still the clock that was set, and goes as such a clock may
+		used = true;
+		used_at = at;
+		if (took > FC_SLOW_MS)
+			return;
+		if (f.has && fc.set) {
+			const double out = (double)f.unix_ms + (double)(uint32_t)(now - f.at) - t;
+			since = t / 1000 - UNIX_2000 - fc.set;
+			its = since > 0 && fabs(out) < 300 + since * 50 / 1000;
+			if (its) {
+				fc.out_ms = (int32_t)lround(out);
+				fc.out_after = (uint32_t)since;
+				if (since >= FC_DAY) {
+					const double ppm = out / since * 1000;
+					fc.wob100 = fc.known ? (uint16_t)fmin(60000, fabs(ppm * 100 - fc.ppm100)) : 0;
+					fc.ppm100 = (int16_t)lround(ppm * 100);
+					fc.known = 1;
+				}
+			} else {		// it isn't: nothing is known of it, and it isn't gone by until it has been set again
+				fc = (typeof(fc)){ 0 };
+			}
+			fc_save();
+			ui_dirty();
+		}
+		if (!its || since >= FC_DAY) {
+			hw_fine_set(net, at);
+			setting = true;
+			set_ms = now;
+			set_took = took;
+		}
+		return;
+	}
+	// it wants setting, and the internet is there to ask: every ten minutes, until that has answered
+	if ((f.lost || !fc.set || (double)f.unix_ms / 1000 - UNIX_2000 - fc.set >= FC_DAY) && net_up() && (!asked_ms || now - asked_ms > 600000u)) {
+		asked_ms = ms_mark(now);
+		net_clock_ask();
+	}
+}
+
 static clk_t the_time(void)
 {
 	uint64_t net;
-	uint32_t at, t, ms;
-	const bool has = net_clock(&net, &at), own = app_time_ms(&t, &ms);
+	uint32_t at, t, ms, fat = 0;
+	double fms = 0, fin = 0;
+	const bool has = net_clock(&net, &at), own = app_time_ms(&t, &ms), fine = fine_time(&fms, &fat, &fin);
 	// (a day after it was asked the internet's clock is a second or two behind or ahead, by the P4's crystal)
-	if (has && (!own || hw_ms() - at < 43200000u))
-		return (clk_t){ BY_NET, (double)net, at };
+	if (has && (!own || hw_ms() - at < 43200000u)) {
+		// ... and the clock on the socket isn't: it is gone by as soon as it is the closer of the two, which is some ten minutes after it was set
+		if (fine && fin < net_clock_took() / 2 + 10 + (double)(uint32_t)(hw_ms() - at) * P4_PPM / 1e6)
+			return (clk_t){ BY_FINE, fms, fat, (float)fin };
+		return (clk_t){ BY_NET, (double)net, at, 0 };
+	}
+	if (fine && (!own || fin < 500))	// (the GPS's or a phone's is right to half a second)
+		return (clk_t){ BY_FINE, fms, fat, (float)fin };
 	at = hw_ms();
 	if (own)
-		return (clk_t){ BY_ITSELF, (UNIX_2000 + (double)t) * 1000 + (double)ms + (G.present && G.last_ms ? (double)cfg.late_ms : 0), at };
-	return (clk_t){ app_time() ? BY_CHIP : BY_NOBODY, (UNIX_2000 + (double)app_time()) * 1000 + 500, at };
+		return (clk_t){ BY_ITSELF, (UNIX_2000 + (double)t) * 1000 + (double)ms + (G.present && G.last_ms ? (double)cfg.late_ms : 0), at, 0 };
+	return (clk_t){ app_time() ? BY_CHIP : BY_NOBODY, (UNIX_2000 + (double)app_time()) * 1000 + 500, at, 0 };
 }
 static double unix_of(const clk_t *c, uint32_t at, double after) { return c->ms + (double)(int32_t)(at - c->at) + after; }
 
@@ -461,7 +600,7 @@ static void put_photo(jw_t *w, const snap_t *p, bool counts)
 
 static bool job_keep(void)			// into text, and into a file
 {
-	static const char *const clocks[] = { "nobody", "clock chip", "its own", "internet" };
+	static const char *const clocks[] = { "nobody", "clock chip", "its own", "socket clock", "internet" };
 	const star_fix_t *f = &b.fix;
 	jw_t w = { .b = malloc(TEXT_MOST), .max = TEXT_MOST };
 	char dir[120], path[200], t[32];
@@ -494,8 +633,8 @@ static bool job_keep(void)			// into text, and into a file
 		jw_put(&w, ",\"said\":");
 		jw_text(&w, b.wrong);
 	}
-	jw_put(&w, ",\"clock\":\"%s\",\"clock_age_s\":%lu,\"sensor\":\"%s\",\"firmware\":\"%s\",\"practice\":%s}", clocks[b.clock.by & 3], (unsigned long)((hw_ms() - b.clock.at) / 1000u),
-	       b.under ? "face down" : "face up", APP_VERSION, b.practice ? "true" : "false");
+	jw_put(&w, ",\"clock\":\"%s\",\"clock_age_s\":%lu,\"clock_within_ms\":%d,\"sensor\":\"%s\",\"firmware\":\"%s\",\"practice\":%s}", clocks[b.clock.by <= BY_NET ? b.clock.by : 0],
+	       (unsigned long)((hw_ms() - b.clock.at) / 1000u), (int)lroundf(b.clock.within), b.under ? "face down" : "face up", APP_VERSION, b.practice ? "true" : "false");
 	for (int i = 0; i < b.np; i++)
 		put_photo(&w, b.p[i], true);
 	for (int i = 0; i < b.nlost; i++)
@@ -1544,6 +1683,7 @@ static void get_poll(void);
 void star_poll(void)				// from the main loop
 {
 	get_poll();
+	fine_poll();
 	if (job.what != J_NONE && job.done && !job_waits()) {
 		job.what = J_NONE;
 		ui_dirty();
@@ -1697,6 +1837,7 @@ static struct {
 	bool ok, practice, leaned, coarse;
 	double at, lat, lon, within, by[2], off_deg, slope;
 	int level, photos, nread, clock;
+	double clock_within;		// ... which was right to so many ms, where it says so
 	star_reading_t r[9];
 	double apart;			// how far apart several readings are, km
 	char said[200];
@@ -1719,6 +1860,50 @@ static void fmt_km(char *t, size_t n, double km)
 		snprintf(t, n, "%.1f km", km);
 	else
 		snprintf(t, n, "%.0f km", km);
+}
+static void fmt_span(char *t, size_t n, double s)	// so long, in a word or two
+{
+	if (s < 90)
+		snprintf(t, n, "a minute");
+	else if (s < 5400)
+		snprintf(t, n, "%d minutes", (int)lround(s / 60));
+	else if (s < 129600)
+		snprintf(t, n, "%d hours", (int)lround(s / 3600));
+	else
+		snprintf(t, n, "%d days", (int)lround(s / 86400));
+}
+static void fmt_out(char *t, size_t n, double ms)	// how far out a clock may be, and how far that moves a fix to the east or west: 370 m for each second, in New Zealand
+{
+	const double s = fmax(ms, 10) / 1000, m = s * 370;
+	char d[16];
+	if (m < 995)
+		snprintf(d, sizeof(d), "%d m", (int)fmax(10, lround(m / 10) * 10));
+	else
+		snprintf(d, sizeof(d), "%.1f km", m / 1000);
+	snprintf(t, n, s < 0.095 ? "%.2f s, which is %s" : s < 9.95 ? "%.1f s, which is %s" : "%.0f s, which is %s", s, d);
+}
+// What is known of the clock on the socket, for the page
+static void fine_says(char *t, size_t n, const hw_fine_t *f)
+{
+	char a[24];
+	fc_load();
+	if (!f->has && !f->lost) {
+		snprintf(t, n, "A DS3231. Its time is being read.");
+		return;
+	}
+	if (f->lost || !fc.set) {
+		snprintf(t, n, "A DS3231. %s %s", f->lost ? "It hasn't the time: it is new, or has been without its battery." : "The P4 hasn't set it yet.",
+			 net_up() ? "The internet's clock is setting it." : "Join Wi-Fi once, and the internet's clock sets it.");
+		return;
+	}
+	fmt_span(a, sizeof(a), fmax(0, (double)f->unix_ms / 1000 - UNIX_2000 - fc.set));
+	size_t len = (size_t)snprintf(t, n, "A DS3231. The internet's clock set it %s ago.", a);
+	if (fc.out_after && len < n) {
+		fmt_span(a, sizeof(a), fc.out_after);
+		len += (size_t)snprintf(t + len, n - len, " Last compared with it %s after being set: %.2f s %s.", a, abs(fc.out_ms) / 1000.0, fc.out_ms < 0 ? "behind" : "ahead");
+	}
+	if (fc.known && len < n)
+		snprintf(t + len, n - len, " It %s %.1f s in ten days, and that is taken off.", fc.ppm100 < 0 ? "loses" : "gains", abs(fc.ppm100) * 0.00864);
 }
 static void fmt_at(char *t, int n, double at)
 {
@@ -1753,7 +1938,8 @@ static void read_fix(void)
 			A.photos = (int)num(o, "photos", 0);
 			char c[16] = "";
 			(void)js_text(js_get(o, "clock"), c, sizeof(c));
-			A.clock = !strcmp(c, "internet") ? BY_NET : !strcmp(c, "its own") ? BY_ITSELF : BY_CHIP;
+			A.clock = !strcmp(c, "internet") ? BY_NET : !strcmp(c, "socket clock") ? BY_FINE : !strcmp(c, "its own") ? BY_ITSELF : BY_CHIP;
+			A.clock_within = num(o, "clock_within_ms", 0);
 			(void)js_text(js_get(o, "said"), A.said, sizeof(A.said));
 			l = js_list(js_get(o, "by"));
 			for (int i = 0; i < 2 && js_next(&l, &v); i++)
@@ -1869,7 +2055,11 @@ static void fix_draw(scr_t *s)
 			snprintf(t, sizeof(t), "What it lay on slopes by %.1f" DEG ". Something more level gives a better fix, and so does High.", A.slope);
 			ui_note(t);
 		}
-		if (A.clock != BY_NET)
+		if (A.clock == BY_FINE) {
+			fmt_out(k, sizeof(k), A.clock_within);
+			snprintf(t, sizeof(t), "The time was the clock on the socket's, as the internet's had set it: right to about %s to the east or west.", k);
+			ui_note(t);
+		} else if (A.clock != BY_NET)
 			ui_note(A.clock == BY_ITSELF ? "The time was the P4's own clock's, as its GPS or a phone had set it: right to about half a second, which is 190 m to the east or west." :
 				"The time was the clock chip's, which may be seconds out. Each second is 370 m to the east or west.");
 		nav_view_t v;
@@ -2172,12 +2362,22 @@ static void main_draw(scr_t *s)
 	if (c.by == BY_NET) {
 		app_fmt_ago(c.at, ago, sizeof(ago));
 		snprintf(t, sizeof(t), "Compared with the internet's %s.", ago);
+	} else if (c.by == BY_FINE) {
+		fmt_out(k, sizeof(k), c.within);
+		snprintf(t, sizeof(t), "The clock on the socket's: right to about %s.%s", k, net_up() ? " Tap to compare it with the internet's." : "");
 	} else if (c.by == BY_ITSELF) {
 		snprintf(t, sizeof(t), "As the GPS or a phone set it: right to about half a second, which is 190 m. Tap to compare it with the internet's.");
 	} else {
 		snprintf(t, sizeof(t), "It may be seconds out, and each is 370 m. Join Wi-Fi once, or let the GPS set it.");
 	}
 	told(M_CLOCK, c.by >= BY_ITSELF ? IC_CLOCK : IC_WARN, "Clock", t, c.by < BY_ITSELF);
+	hw_fine_t fine;
+	hw_fine(&fine);
+	if (fine.there) {			// (one that isn't plugged in isn't spoken of)
+		fine_says(t, sizeof(t), &fine);
+		const bool unset = fine.lost || !fc.set;
+		told(0, unset ? IC_WARN : IC_CLOCK, "Clock on the socket", t, unset);
+	}
 	told(0, IC_CAMERA, "Camera", cfg.f > 0 ? "Its lens has been measured by the stars." : "Its lens isn't known yet. The first fix measures it by the stars.", false);
 	if (!hw_motion_present()) {
 		snprintf(t, sizeof(t), "It doesn't answer, and there is no fix without it.");
@@ -2318,6 +2518,13 @@ int star_asks(int *turn_, int *lift, bool *stay, bool *flat)
 	return n;
 }
 bool star_going(void) { return b.st != ST_NONE; }
+int star_clock(double *now, double *within)	// which clock a fix would go by (BY_*), what that says now, and how far out it says it may be, ms
+{
+	const clk_t c = the_time();
+	*now = unix_of(&c, hw_ms(), 0);
+	*within = c.within;
+	return c.by;
+}
 #endif
 bool star_dark(void) { return b.dark; }
 

@@ -54,4 +54,11 @@ void kb_start(kb_board_t *b, const kb_wires_t *w);
 int kb_poll(kb_board_t *b, kbd_t *k, uint32_t ms);	// every few milliseconds: what was pressed goes to k
 bool kb_leds(kb_board_t *b, int leds);			// KB_LED_*: those are on, the others off
 
+// ---- What else may be on its two wires ------------------------------------------------------------------------------
+// A chip that isn't the board's, at an address of its own: the clock on the socket beside the header, whose wires these are
+// (ds3231.h). n of its registers from reg on, in one go. False: it didn't answer
+bool kb_wire_put(const kb_wires_t *w, uint8_t chip, uint8_t reg, const uint8_t *v, int n);
+bool kb_wire_get(const kb_wires_t *w, uint8_t chip, uint8_t reg, uint8_t *v, int n);
+void kb_wire_clear(const kb_wires_t *w);		// a chip that was cut off in the middle of a byte lets go of the wires
+
 #endif

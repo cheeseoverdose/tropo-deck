@@ -225,16 +225,19 @@ enum { CK_IDLE, CK_ASKED, CK_GOT, CK_NONE };
 static volatile uint8_t clock_is;
 static uint8_t clock_tries;
 static uint64_t clock_ms;		// what it said last, ...
-static uint32_t clock_then;		// ... and hw_ms() then
+static uint32_t clock_then;		// ... and hw_ms() then,
+static uint32_t clock_took;		// ... and how long its answer took to come, ms
 static volatile bool clock_has, clock_now;	// it has said something since the start; it is wanted now, whatever the GPS has
 static void clock_get(void)
 {
 	uint64_t ms;
-	const bool ok = hw_net_time(&ms);
+	uint32_t took = 0;
+	const bool ok = hw_net_time(&ms, &took);
 	if (ok) {
 		app_lock();
 		clock_ms = ms;
 		clock_then = hw_ms();
+		clock_took = took;
 		clock_has = true;
 		app_unlock();
 		app_time_from_phone(ms);
@@ -482,6 +485,13 @@ bool net_clock(uint64_t *unix_ms, uint32_t *at)
 	*at = clock_then;
 	app_unlock();
 	return clock_has;
+}
+uint32_t net_clock_took(void)
+{
+	app_lock();
+	const uint32_t took = clock_took;
+	app_unlock();
+	return took;
 }
 void net_use(void) { used_ms = hw_ms(); }
 const char *net_hotspot_pw(void) { load(); return pw; }

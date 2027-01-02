@@ -10876,7 +10876,7 @@ int main(int argc, char **argv)
 	static void (*const scenes[])(void) = {
 		test_map, test_nav, test_compass, test_messages, test_radio, test_settings, test_cw, test_voice, test_more, test_sleep,
 		test_camera, test_photos, test_send_photo, test_sstv, test_battery, test_sideways, test_names, test_sea_floor,
-		test_sea_dark, test_card, test_map_card, test_world, test_gps_page, test_apps, test_tides, test_tablet, test_wifi, test_everyone, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_deep, test_keys, test_rest, leave_behind,
+		test_sea_dark, test_card, test_map_card, test_world, test_gps_page, test_apps, test_tides, test_tablet, test_wifi, test_everyone, test_chat, test_web, test_dm32, test_dm32_hides, test_stars, test_star_clock, test_deep, test_keys, test_rest, leave_behind,
 	};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(scenes[0]); i++) {
 		if (getenv("ONLY") && atoi(getenv("ONLY")) != (int)i)	// (while something is being made)

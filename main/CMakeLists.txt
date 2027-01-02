@@ -31,7 +31,7 @@ elseif(CONFIG_KD_BOARD_TDP4)
               dm32.c dm32_tv.c dm32_say.c dm32_trk.c dm32_sat.c dm32_pkt.c dm32_dgram.c dm32_70cm.c dm32_power.c dm32_cps.c dm32_topo.c dm32_fw.c dm32_boot.c dm32_link.c
               p4/deep.c p4/sea3d.c p4/relief.c p4/rows.c p4/rows_p4.S p4/squares.c p4/sqpack.c p4/held.c
               sky.c p4/gpsscr.c
-              p4/kbd.c p4/hw_p4_kb.c
+              p4/kbd.c p4/hw_p4_kb.c p4/ds3231.c
               p4/starfix.c p4/starscr.c
               cable.c p4/tablet.c p4/hw_p4_cable.c
               p4/chatscr.c chat.c chatnet.c

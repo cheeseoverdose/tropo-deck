@@ -9,7 +9,10 @@
 //   47: the keys' light
 //   On the header beside them: a CC1101, an nRF24L01 and an ST25R3916 (their supply is on the expander), whose other
 //     wires are the P4's own radio's: SCK 2, MOSI 3, MISO 4. Nothing here uses them
+// The same four pins are the two small sockets beside the header, each with 3.3 V and ground: 46 and 45 the first, 48 and 47
+// the second. A clock may be plugged into either (ds3231.c): the end of this file
 #include "hw_p4_priv.h"
+#include "ds3231.h"
 #include "kbd.h"
 #include "../hw_bus.h"
 #include "driver/gpio.h"
@@ -30,6 +33,10 @@ static const char *TAG = "keyboard";
 static kb_board_t board;
 static kbd_t keys;
 static volatile bool there, quick;
+static volatile bool clock_on_line;	// what pulls the keyboard's line up is a clock on the second socket, not a board
+static bool light_made;			// the light's pin has been given to its timer: for good
+static void clock_came_off(void);
+static void fine_init(void);
 static _Atomic int want_light, want_lamps;
 static int light_is = -1, lamps_are = -1;
 
@@ -64,10 +71,9 @@ static void others_sleep(void)
 
 static void light_init(void)
 {
-	static bool done;
-	if (done)
+	if (light_made)
 		return;
-	done = true;
+	light_made = true;
 	// (its driver wants 20 kHz or more)
 	const ledc_timer_config_t t = { .speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT, .timer_num = LEDC_TIMER_1,
 					.freq_hz = 20000, .clk_cfg = LEDC_AUTO_CLK };
@@ -89,6 +95,7 @@ void p4_kb_poll(void)
 	const uint32_t ms = hw_ms();
 	switch (kb_poll(&board, &keys, ms)) {
 	case KB_CAME:
+		clock_came_off();		// (the line and the light are the board's own now)
 		others_sleep();
 		light_init();
 		light_is = lamps_are = -1;
@@ -123,11 +130,12 @@ void p4_kb_init(void)
 	gpio_config(&two);
 	gpio_config(&line);
 	kb_start(&board, &wires);
+	fine_init();
 	p4_kb_poll();
 }
 
 bool p4_kb_quick(void) { return quick && there; }
-bool p4_kb_on_header(void) { return there || line_up(); }
+bool p4_kb_on_header(void) { return there || (line_up() && !clock_on_line); }
 void p4_kb_report(char *t, size_t n, bool *ok)
 {
 	*ok = !board.odd;
@@ -141,3 +149,134 @@ int hw_kb_contacts(void) { return atomic_load_explicit(&keys.contacts, memory_or
 void hw_kb_quick(bool on) { quick = on; }
 void hw_kb_light(uint8_t level) { want_light = level; }
 void hw_kb_lamps(bool sending, bool news) { want_lamps = (sending ? KB_LED_TX : 0) | (news ? KB_LED_NEWS : 0); }
+
+// ---- A better clock, on one of the two sockets beside the header: a DS3231 (ds3231.c) --------------------------------
+// The first socket's two wires are the keyboard's, and the clock is one more chip on them: it is looked for there every
+// two seconds, board or no board. The second socket's are the keyboard's line and its light. A clock there pulls the line
+// up as a board does; so when the line is up and no board has answered, a clock is looked for on those two, and if one is
+// there they are its wires until it is taken off. (Not once a board has been on, whose light's pin stays with its timer:
+// a clock is found on that socket after the next start.)
+#define PIN_SDA2	PIN_LINE
+#define PIN_SCL2	PIN_LIGHT
+static ds_t ds;
+static portMUX_TYPE fine_mux = portMUX_INITIALIZER_UNLOCKED;
+static hw_fine_t fine_says;		// for the other tasks, ...
+static struct { bool want; uint64_t ms; uint32_t at; } fine_asks;	// ... and from them
+
+static void sda2(bool up) { gpio_set_level(PIN_SDA2, up); }
+static void scl2(bool up) { gpio_set_level(PIN_SCL2, up); }
+static bool sda2_up(void) { return gpio_get_level(PIN_SDA2) != 0; }
+static bool scl2_up(void) { return gpio_get_level(PIN_SCL2) != 0; }
+static bool no_line(void) { return false; }
+static const kb_wires_t wires2 = { sda2, scl2, sda2_up, scl2_up, no_line, wait_us, wait_ms };
+
+// The second socket's two pins: a clock's wires; or the keyboard's line, pulled down so that nothing on it is no board, and its light's pin let go of
+static void second_pins(bool a_clocks)
+{
+	if (a_clocks) {
+		const gpio_config_t two = { .pin_bit_mask = 1ULL << PIN_SDA2 | 1ULL << PIN_SCL2, .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+					    .pull_up_en = GPIO_PULLUP_ENABLE };
+		gpio_set_level(PIN_SDA2, 1);
+		gpio_set_level(PIN_SCL2, 1);
+		gpio_config(&two);
+	} else {
+		const gpio_config_t light_pin = { .pin_bit_mask = 1ULL << PIN_LIGHT, .mode = GPIO_MODE_DISABLE };
+		const gpio_config_t line = { .pin_bit_mask = 1ULL << PIN_LINE, .mode = GPIO_MODE_INPUT, .pull_down_en = GPIO_PULLDOWN_ENABLE };
+		gpio_config(&light_pin);
+		gpio_config(&line);
+	}
+}
+
+static void fine_tell(void)
+{
+	portENTER_CRITICAL(&fine_mux);
+	fine_says = ds.said;
+	portEXIT_CRITICAL(&fine_mux);
+}
+static void fine_on(const kb_wires_t *w)	// it is looked for on these from now on (how often it has been set goes on counting)
+{
+	const uint16_t sets = ds.said.sets;
+	ds_start(&ds, w);
+	ds.said.sets = sets;
+}
+static void clock_came_off(void)	// ... the second socket: its pins are the keyboard's again
+{
+	if (!clock_on_line)
+		return;
+	clock_on_line = false;
+	second_pins(false);
+	fine_on(&wires);
+	fine_tell();
+}
+
+static void fine_init(void)
+{
+	// One on the second socket that the P4 left in the middle of a byte, when it was started afresh, holds the keyboard's line
+	// down, as a key that waits does. Its clock is moved nine times: that lets a clock go, and is nothing to a board
+	if (!line_up()) {
+		second_pins(true);
+		kb_wire_clear(&wires2);
+		second_pins(false);
+	}
+	ds_start(&ds, &wires);
+}
+
+void p4_fine_poll(void)			// from the input task, after the keyboard's
+{
+	static uint32_t looked;
+	const uint32_t ms = hw_ms();
+	// something pulls the keyboard's line up, and three times no board has answered: a clock on the second socket?
+	if (!clock_on_line && !there && !light_made && !ds.said.there && board.fails >= 3 && line_up() && ms - looked >= 2000u) {
+		looked = ms;
+		second_pins(true);
+		if (ds_there(&wires2)) {
+			clock_on_line = true;
+			fine_on(&wires2);
+			ESP_LOGI(TAG, "a clock on the second socket");
+		} else {
+			second_pins(false);
+		}
+	}
+	portENTER_CRITICAL(&fine_mux);
+	const bool want = fine_asks.want;
+	const uint64_t to = fine_asks.ms;
+	const uint32_t at = fine_asks.at;
+	fine_asks.want = false;
+	portEXIT_CRITICAL(&fine_mux);
+	if (want)
+		ds_set(&ds, to, at);
+	// (setting it holds this task for up to 25 ms, once: not while Morse is keyed on the board's keys)
+	const bool changed = ds_poll(&ds, hw_ms(), !p4_kb_quick());
+	if (clock_on_line && !ds.said.there)
+		clock_came_off();
+	else if (changed)
+		fine_tell();
+}
+
+void p4_fine_report(char *t, size_t n, bool *ok)
+{
+	hw_fine_t f;
+	hw_fine(&f);
+	*ok = true;
+	if (f.there)
+		snprintf(t, n, "DS3231 on IO%d and IO%d%s", clock_on_line ? PIN_SDA2 : PIN_SDA, clock_on_line ? PIN_SCL2 : PIN_SCL,
+			 f.lost ? ", not set yet" : "");
+	else
+		snprintf(t, n, "Not on");
+}
+
+void hw_fine(hw_fine_t *f)
+{
+	portENTER_CRITICAL(&fine_mux);
+	*f = fine_says;
+	portEXIT_CRITICAL(&fine_mux);
+}
+
+void hw_fine_set(uint64_t unix_ms, uint32_t at)
+{
+	portENTER_CRITICAL(&fine_mux);
+	fine_asks.want = true;
+	fine_asks.ms = unix_ms;
+	fine_asks.at = at;
+	portEXIT_CRITICAL(&fine_mux);
+}

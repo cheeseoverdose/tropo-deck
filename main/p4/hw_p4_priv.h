@@ -66,6 +66,9 @@ void p4_kb_poll(void);
 bool p4_kb_quick(void);			// it is to be looked at more often than that
 bool p4_kb_on_header(void);		// it is on, or has just been pushed on: what is on the header is its own
 void p4_kb_report(char *t, size_t n, bool *ok);
+// A clock on one of the sockets beside the header, whose pins are the keyboard's (hw_p4_kb.c): from the input task too
+void p4_fine_poll(void);
+void p4_fine_report(char *t, size_t n, bool *ok);
 bool p4_cam_init(void);			// finds the camera's supply, and turns it off
 void p4_cam_report(char *t, size_t n, bool *ok);
 const char *p4_motion_name(void);

@@ -35,7 +35,7 @@ NIGHTS ?= 12
 
 all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_tiles $(BIN)/test_names $(BIN)/test_sky $(BIN)/test_inbox \
 	$(BIN)/test_companion $(BIN)/test_wspr $(BIN)/test_cw $(BIN)/test_kestrel $(BIN)/test_voice $(BIN)/test_voice_ui \
-	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_star $(BIN)/test_kb $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_chat $(BIN)/test_http $(BIN)/p4-sim \
+	$(BIN)/test_map_ui $(BIN)/test_random $(BIN)/test_p4 $(BIN)/test_star $(BIN)/test_kb $(BIN)/test_ds3231 $(BIN)/test_tvrx $(BIN)/test_dm32 $(BIN)/test_dmdata $(BIN)/test_mail $(BIN)/test_cps $(BIN)/test_fw $(BIN)/test_topo $(BIN)/test_dmtrk $(BIN)/test_sat $(BIN)/test_sats $(BIN)/test_tides $(BIN)/test_pkt $(BIN)/test_pkmemo $(BIN)/test_kiss $(BIN)/test_photo $(BIN)/test_deep $(BIN)/test_chat $(BIN)/test_http $(BIN)/p4-sim \
 	$(BIN)/test_ublox $(BIN)/test_cable $(BIN)/supreme-sim $(CARD) $(WEBNET)
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
@@ -91,6 +91,7 @@ test-rest:
 	$(BIN)/test_p4
 	$(BIN)/test_star
 	$(BIN)/test_kb
+	$(BIN)/test_ds3231
 	$(BIN)/test_tvrx
 	$(BIN)/test_dm32 $(NAVSIM) $(SATSIM)
 	$(BIN)/test_dmdata
@@ -277,6 +278,11 @@ $(BIN)/test_tvrx: test_tvrx.c tv_tone.h ../main/p4/tvrx.c ../main/p4/tvrx.h
 $(BIN)/test_kb: test_kb.c ../main/p4/kbd.c ../main/p4/kbd.h ../main/p4/p4.h ../main/hw.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I../main -I../main/p4 -DKD_TDP4=1 test_kb.c ../main/p4/kbd.c -o $@
+
+# The clock on its socket, a DS3231: found, set and read down the same two wires, against a made-up one
+$(BIN)/test_ds3231: test_ds3231.c ../main/p4/ds3231.c ../main/p4/ds3231.h ../main/p4/kbd.c ../main/p4/kbd.h ../main/p4/p4.h ../main/hw.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -I../main -I../main/p4 -DKD_TDP4=1 test_ds3231.c ../main/p4/ds3231.c ../main/p4/kbd.c -lm -o $@
 
 # Star fix: its sums, against Tropo Tab's, on made-up nights and on made-up pictures
 $(BIN)/test_star: test_star.c star_pic.h ../main/p4/starfix.c ../main/p4/starfix.h ../main/p4/star_data.inc ../main/p4/raw10.h

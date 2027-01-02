@@ -186,6 +186,65 @@ void hw_buzz(int ms)
 int hw_battery_ma(void) { return sim_ma; }
 bool hw_clock_get(uint32_t *t) { *t = sim_clock; return sim_clock != 0; }
 void hw_clock_set(uint32_t t) { sim_clock = t; }
+// A clock on a socket (main/p4/ds3231.h), made up. sim_fine: one is plugged in; sim_fine_kept: it has the time. From whenever it
+// was set it gains sim_fine_ppm parts in a million on the P4's own count of milliseconds, which is the one true clock here;
+// sim_fine_sets counts how often it was set. What it says is the last of its seconds that has begun, as the real one's is.
+// And as with the real one: for a second after it is plugged in it is only known to be there, or to have lost the time, as
+// what it says is taken when one of its seconds begins; and it is set sim_fine_slow ms after that is asked, not at once
+bool sim_fine, sim_fine_kept;
+double sim_fine_ppm;
+int sim_fine_sets;
+uint32_t sim_fine_slow = 1500;
+static double fine_ms;			// what it said ...
+static uint32_t fine_at;		// ... at this hw_ms()
+static bool fine_was;
+static uint32_t fine_since;		// when it was plugged in
+static struct { bool want; uint64_t ms; uint32_t at, asked; } fine_to;	// what it is to be set to
+void sim_fine_put(double unix_ms)	// somebody else sets it: nothing here hears of that
+{
+	fine_ms = unix_ms;
+	fine_at = hw_ms();
+	sim_fine_kept = true;
+}
+void hw_fine(hw_fine_t *f)
+{
+	const uint32_t ms = hw_ms();
+	if (sim_fine && !fine_was)
+		fine_since = ms;
+	fine_was = sim_fine;
+	*f = (hw_fine_t){ .sets = (uint16_t)sim_fine_sets };
+	if (!sim_fine) {
+		fine_to.want = false;
+		return;
+	}
+	if (fine_to.want && ms - fine_to.asked >= sim_fine_slow) {
+		fine_to.want = false;
+		fine_ms = (double)fine_to.ms;
+		fine_at = fine_to.at;
+		sim_fine_kept = true;
+		f->sets = (uint16_t)++sim_fine_sets;
+		fine_since = ms - 1000u;	// (and it says what it was told, at once)
+	}
+	f->there = true;
+	f->lost = !sim_fine_kept;
+	f->has = sim_fine_kept && ms - fine_since >= 1000u;
+	f->about_ms = 9;
+	if (!f->has)
+		return;
+	const double fast = 1 + sim_fine_ppm / 1e6, now = fine_ms + (double)(uint32_t)(ms - fine_at) * fast, whole = floor(now / 1000) * 1000;
+	f->unix_ms = (uint64_t)whole;
+	f->at = ms - (uint32_t)((now - whole) / fast);
+}
+void hw_fine_set(uint64_t unix_ms, uint32_t at)
+{
+	if (!sim_fine)
+		return;
+	if (!fine_to.want)		// (told again while it waits, it waits no longer for that)
+		fine_to.asked = hw_ms();
+	fine_to.want = true;
+	fine_to.ms = unix_ms;
+	fine_to.at = at;
+}
 // The card (main/p4/sdcard.h). sim_sd_in: one is in use. Without: what the slot holds is sim_sd_state, a card that
 // can't be read (SD_FORMAT, of the kind sim_sd_seen), one that keeps failing, or nothing; and sim_sd_found is what
 // looking again finds there
@@ -559,7 +618,15 @@ void hw_sta_state(hw_sta_t *s)
 	}
 }
 int sim_net_times;			// how often it was asked
-bool hw_net_time(uint64_t *unix_ms) { sim_net_times++; *unix_ms = sim_net_time; return sim_net_time != 0; }
+uint32_t sim_net_took = 40;		// ... and how long the answer takes, ms
+uint64_t sim_net_zero;			// not 0: the internet's clock goes on with the P4's own count of milliseconds, and said this when that was 0
+bool hw_net_time(uint64_t *unix_ms, uint32_t *took_ms)
+{
+	sim_net_times++;
+	*unix_ms = sim_net_zero ? sim_net_zero + hw_ms() : sim_net_time;
+	*took_ms = sim_net_took;
+	return sim_net_zero || sim_net_time != 0;
+}
 
 // ---- Saving power -------------------------------------------------------------------------------------------------
 bool sim_save_bad[SAVE_N], sim_slow, sim_gps_rests;
@@ -590,7 +657,7 @@ bool hw_report(int i, const char **name, char *text, size_t n, bool *ok)
 		{ "Radio", "SX1262", true }, { "GPS", "L76K, 9600 baud", true }, { "Compass", "ICM-20948", true },
 		{ "Battery gauge", "BQ27220: 3.91 V, 67%", true }, { "Clock", "PCF8563", true }, { "Sound", "ES8311", true },
 		{ "Vibration", "AW86224", true }, { "Camera", "OV2710, off", true }, { "microSD card", "", true },
-		{ "Wi-Fi and Bluetooth", "ESP32-C6, not started yet", true }, { "Keyboard", "", true },
+		{ "Wi-Fi and Bluetooth", "ESP32-C6, not started yet", true }, { "Keyboard", "", true }, { "Clock on a socket", "", true },
 		{ "Chip and memory", "ESP32-P4 v1.3, 14 of 32 MB free", true } };
 	*name = r[i].name;
 	snprintf(text, n, "%s", r[i].text);
@@ -601,5 +668,7 @@ bool hw_report(int i, const char **name, char *text, size_t n, bool *ok)
 	}
 	if (i == 13)
 		snprintf(text, n, "%s", sim_kb ? "TCA8418, LilyGO's keyboard board" : "Not on");
+	if (i == 14)
+		snprintf(text, n, "%s", !sim_fine ? "Not on" : sim_fine_kept ? "DS3231 on IO46 and IO45" : "DS3231 on IO46 and IO45, not set yet");
 	return true;
 }

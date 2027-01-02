@@ -224,6 +224,19 @@ static bool reg_get(const kb_wires_t *w, uint8_t chip, uint8_t reg, uint8_t *v, 
 	return ok;
 }
 
+// The same for another chip on these two wires, which is the clock on the socket beside the header (ds3231.c): n of its registers
+// from reg on, given or taken in one go. False: it didn't answer
+bool kb_wire_put(const kb_wires_t *w, uint8_t chip, uint8_t reg, const uint8_t *v, int n)
+{
+	bool ok = begin(w) && give(w, (uint8_t)(chip << 1)) && give(w, reg);
+	for (int i = 0; i < n && ok; i++)
+		ok = give(w, v[i]);
+	end(w);
+	return ok;
+}
+bool kb_wire_get(const kb_wires_t *w, uint8_t chip, uint8_t reg, uint8_t *v, int n) { return reg_get(w, chip, reg, v, n); }
+void kb_wire_clear(const kb_wires_t *w) { clear(w); }
+
 // ---- ... and its two chips -------------------------------------------------------------------------------------------
 // The expander, an XL9555. Its first eight pins: 0 the supply of the board's other radios (on), 1 and 2 theirs too, 3 to 5
 // the small lights (low is on), 6 the key chip's reset (low), 7 another radio's

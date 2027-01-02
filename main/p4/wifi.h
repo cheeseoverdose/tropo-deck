@@ -44,6 +44,7 @@ void net_use(void);		// it is being used now, so it isn't put to rest while the 
 // False: none has said anything since the P4 was switched on. net_clock_ask: one is asked again now, if the P4 is on a network
 bool net_clock(uint64_t *unix_ms, uint32_t *at);
 void net_clock_ask(void);
+uint32_t net_clock_took(void);	// how long that answer took to come, ms: it is right to within half of that
 
 #define NET_KEEP 8		// networks kept
 typedef struct {

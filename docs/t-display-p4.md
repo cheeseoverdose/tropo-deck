@@ -427,9 +427,9 @@ measures how long the lens is and how it bends: the first photo may take up to a
   Wi-Fi and puts them on the card, 20 MB of them. Beyond New Zealand it needs that one: without it a fix says that it doesn't know how
   gravity leans there, and is less sure of itself.
 - **The time**: each second it is out moves the place 370 m to the east or west. On Wi-Fi it asks one of the internet's clocks. Else it is the
-  P4's own, as its GPS or a phone last set that, right to about half a second; or the clock chip's, which may be some seconds out. The page says which,
-  and so does the fix. The GPS's time may come into it, but never its position: with a GPS fix there as well, the page of a
-  star fix says how far apart the two are, once it is done.
+  clock on a socket's, if one is plugged in (**A better clock**, below); or the P4's own, as its GPS or a phone last set that, right to about half
+  a second; or the clock chip's, which may be some seconds out. The page says which, and so does the fix. The GPS's time may come into it, but
+  never its position: with a GPS fix there as well, the page of a star fix says how far apart the two are, once it is done.
 - **What is kept**: each fix is a text file in `stars/` on the card (or in the radio), with every dot of every photo and what the tilt sensor said, and
   a small picture of each photo when there is a card. One that failed is kept too, with why. If your first ones don't work, those files are
   what is needed to put it right.
@@ -447,6 +447,48 @@ somebody who makes mistakes):
 | Super high, and another reading | 24 | 0.2 km | 0.4 km |
 
 What a fix says of itself is wider than that for the lower ones, some 2 km for a Low one: with so few photos it can't tell a good one from a poor one.
+
+### A better clock
+
+Away from Wi-Fi the P4's own clocks gain or lose a second or two a day, and each second is 370 m. A **DS3231** is a clock chip on a small
+board with a coin cell of its own, sold for a few dollars, which gains or loses a fifth of a second a day at the most indoors, and a
+little over two fifths if it is the cheaper kind of the chip (DS3231M). Plugged into one of the two small sockets beside the expansion
+header (QWIIC1 and QWIIC2 in LilyGO's pictures of the board), it keeps the time for Star fix with the P4 off.
+
+Adafruit's board has the sockets' own plug (STEMMA QT, which is Qwiic). The common one with six pins in a row takes a cable with that
+plug on one end and loose sockets on the other (JST SH, four wires, 1 mm apart), which go on its pins so:
+
+| The board's pin | The cable's wire | |
+|---|---|---|
+| GND | black | ground |
+| VCC | red | 3.3 V |
+| SDA | blue | IO46, or IO48 |
+| SCL | yellow | IO45, or IO47 |
+
+Its other two pins, 32K and SQW, stay empty.
+
+- **3.3 V only, which is what the sockets have.** Not the 5 V of the expansion header: the board's own resistors would put 5 V on two of
+  the P4's pins, which they aren't made for, and a six-pin board charges its coin cell from 5 V, which a plain CR2032 mustn't be.
+- **Either socket.** It is looked for on both, and **Settings > Hardware** says where it answers (**Clock on a socket**). With LilyGO's
+  keyboard on it has to be on the wires IO46 and IO45, which are the keyboard's own two and are shared with it; the other socket's are
+  the keyboard's as well, and not for sharing. After the keyboard has been on, a clock on that other socket is found at the next start.
+- **The internet's clock sets it**, by itself, whenever the P4 is on Wi-Fi and the clock hasn't been set for a day, or has lost the time.
+  An answer that took longer than 0.4 s to come doesn't: it may be out by half of that. The GPS doesn't set it: what that says comes late,
+  by a part of a second that isn't known closely enough.
+- **How fast it runs** shows when it is set the next time, a day or more later: it is compared with the internet's clock first. What it gains
+  or loses is taken off from then on, and Star fix's page says how much that is.
+- **What a fix goes by**: the internet's clock for ten minutes or so after that has answered, then the clock on the socket, for as long
+  as it may be closer than the half second of the GPS's time: a day after it was set, and between two and three once it has been measured.
+  Then as before; and where neither a GPS nor a phone has set the P4's own clock, the clock on the socket still. The page and the fix say
+  how far out it may be. That is reckoned at 5 parts in a million of the time since it was set (0.43 s a day, what the cheaper kind of the
+  chip is sold as) until it has been measured, and at 2 after.
+- **Just switched on**, the P4 reads it as one of its seconds begins, which takes a second: until then the page says that its time is
+  being read.
+- **Its coin cell** is what keeps it going with the P4 off. Without one it starts from nothing each time, and the page says that it hasn't
+  the time.
+
+**No real one has been on it.** The chip's side of the wires is made up from its data sheet (`host/test_ds3231.c`): set to within a
+millisecond there, and read to within a hundredth of a second.
 
 ## CW
 
@@ -1034,6 +1076,12 @@ chip inside; FM voice, SSTV both ways and DMR data can be with a DM-32UV on the 
   Enter is one finger more, so that whatever a finger does it does. A page with keys of its own takes them first
   (`scr_t.key`). The tests go over every page they come to with the arrows, and check that everything a finger could press
   can be come to; then keys are pressed at random (`p4-sim --shake-keys`), with the board pulled off and put on.
+- The clock on a socket: `ds3231.c` finds the DS3231, watches for the moment one of its seconds begins, and sets it at such a
+  moment, down the keyboard's two wires or the second socket's, by hand as well. Nothing of the P4 is in it either:
+  `host/test_ds3231.c` runs it against a made-up chip that gains, is set at any moment of a second on any day up to 2099, loses
+  its battery, is pulled off in the middle of a byte and won't take what it is told. `hw_p4_kb.c` has its pins and hands what it
+  says to the other tasks; `starscr.c` has what Star fix makes of it (when it is set, how fast it runs, which clock a fix goes
+  by), and `p4-sim` lives with a made-up one for some days.
 - The apps: `launch.c` has the start screen and each app's tabs; `ui.c` draws whichever app's tabs are up, and
   `ui_go` takes a screen to its tab in an app that has one, or puts it over what is up in one that hasn't. Tropo
   complete's tabs and screens are unchanged: every picture `make -C host p4-shots` took of them before the apps is the

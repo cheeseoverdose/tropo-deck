@@ -408,6 +408,7 @@ static void input_task(void *arg)
 	for (;;) {
 		uint32_t now = hw_ms();
 		p4_kb_poll();
+		p4_fine_poll();
 		if (p4_kb_quick() && now - touch_ms < 8u) {	// (keyed in Morse on the keyboard: that alone, in between)
 			vTaskDelay(pdMS_TO_TICKS(3));
 			continue;
@@ -504,7 +505,7 @@ bool hw_report(int i, const char **name, char *t, size_t n, bool *ok)
 {
 	static const char *const names[HW_REPORT_N] = { "I/O expander", "Screen", "Touch", "Radio", "GPS", "Compass",
 						       "Battery gauge", "Clock", "Sound", "Vibration", "Camera", "microSD card",
-						       "Wi-Fi and Bluetooth", "Keyboard", "Chip and memory" };
+						       "Wi-Fi and Bluetooth", "Keyboard", "Clock on a socket", "Chip and memory" };
 	if (i < 0 || i >= HW_REPORT_N)
 		return false;
 	*name = names[i];
@@ -565,6 +566,7 @@ bool hw_report(int i, const char **name, char *t, size_t n, bool *ok)
 		break;
 	}
 	case 13: p4_kb_report(t, n, ok); break;
+	case 14: p4_fine_report(t, n, ok); break;
 	default: {
 		esp_chip_info_t c;
 		esp_chip_info(&c);

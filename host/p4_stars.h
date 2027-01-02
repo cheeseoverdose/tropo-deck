@@ -417,6 +417,180 @@ static void test_stars(void)
 	home();
 }
 
+// ---- A clock on the socket ---------------------------------------------------------------------------------------------
+// A DS3231 (../main/p4/ds3231.h; p4_host.c has a made-up one, and test_ds3231.c the real one's wires): the internet's clock sets it, it is compared with that a
+// day later, and a fix goes by it when it is the closest clock there is
+extern bool sim_fine, sim_fine_kept;
+extern double sim_fine_ppm;
+extern int sim_fine_sets, sim_net_times;
+extern uint64_t sim_net_zero;
+extern uint32_t sim_net_took, sim_fine_slow;
+void sim_fine_put(double unix_ms);
+int star_clock(double *now, double *within);
+enum { SC_NOBODY, SC_CHIP, SC_ITSELF, SC_FINE, SC_NET };	// starscr.c's own names for them
+
+static double clock_true(void) { return (double)sim_net_zero + sim_ms; }
+static void clock_wifi(void)
+{
+	net_mode(NET_WIFI);
+	net_join("Hut", "");
+	for (int i = 0; i < 300 && !net_up(); i++)
+		run(100);
+	CHECK(net_up());
+}
+static bool clock_in_file(const char *what)	// the newest fix's file says so
+{
+	char p[300], best[80] = "", line[4096];
+	snprintf(p, sizeof(p), "%s/stars", hw_sd_root());
+	DIR *d = opendir(p);
+	for (struct dirent *e; d && (e = readdir(d));)
+		if (strlen(e->d_name) > 20 && !strcmp(e->d_name + strlen(e->d_name) - 4, ".txt") && strcmp(e->d_name, best) > 0)
+			snprintf(best, sizeof(best), "%.79s", e->d_name);
+	if (d)
+		closedir(d);
+	snprintf(p, sizeof(p), "%s/stars/%s", hw_sd_root(), best);
+	FILE *f = fopen(p, "r");
+	const bool is = f && fgets(line, sizeof(line), f) && strstr(line, what);
+	if (f)
+		fclose(f);
+	return is;
+}
+
+static void test_star_clock(void)
+{
+	double now, in;
+	const uint64_t net_time = sim_net_time;
+	const int nnets = sim_nnets;
+	wifi_net_t nets[8];
+	net_view_t nv;
+	memcpy(nets, sim_nets, sizeof(nets));
+	net_view(&nv);
+	home();
+	sim_net_zero = 1798700000000ull - sim_ms;	// the internet's clock goes on with the P4's own from here: 31 December 2026
+	sim_nets[0] = (wifi_net_t){ "Hut", -66, WA_OPEN };
+	sim_nnets = 1;
+	clock_wifi();
+	run(3000);
+	// none is plugged in: nothing goes by one
+	CHECK(star_clock(&now, &in) != SC_FINE && !sim_fine_sets);
+	// a new one, which gains a quarter of a second a day. On Wi-Fi the internet's clock is asked by itself, and sets it
+	int asks = sim_net_times;
+	sim_fine = true;
+	sim_fine_kept = false;
+	sim_fine_ppm = 3;
+	run(4500);
+	CHECK(sim_net_times == asks + 1 && sim_fine_sets == 1 && sim_fine_kept);
+	// ... whose own answer is as close, for now
+	CHECK(star_clock(&now, &in) == SC_NET && fabs(now - clock_true()) < 30);
+	ui_tab(TAB_NAV);
+	run(60);
+	reach(NAV_STARS, -1);
+	run(400);
+	ui_scroll_to(560);
+	run(60);
+	shot("si_clock_new");
+	// half an hour on, the P4's own count of milliseconds may have drifted further than the socket's clock: that is gone by
+	sim_ms += 1800000;
+	run(1500);
+	CHECK(star_clock(&now, &in) == SC_FINE && in > 30 && in < 100 && fabs(now - clock_true()) < in);
+	shot("si_clock_socket");
+	// a day after it was set, still on Wi-Fi: it is compared with the internet's clock, which shows how fast it runs, and set again. That
+	// takes twenty seconds this time, as when Morse is being keyed on the keyboard: it is none the worse for it
+	sim_fine_slow = 20000;
+	sim_ms += 86400000 - 1800000;
+	run(1000);
+	if (!net_up())
+		clock_wifi();
+	for (int i = 0; i < 300 && sim_fine_sets < 2; i++)
+		run(100);
+	CHECK(sim_fine_sets == 2);
+	sim_fine_slow = 1500;
+	run(500);
+	shot("si_clock_known");
+	// ... so away from Wi-Fi for a day, and switched off for it, it is right to a few hundredths of a second, where it would have been a
+	// quarter of one out. Just on again it is only known to be there, until one of its seconds has begun: what is known of it is kept
+	net_mode(NET_OFF);
+	sim_fine = false;
+	run(200);
+	sim_ms += 86400000;
+	sim_fine = true;
+	run(300);
+	CHECK(star_clock(&now, &in) != SC_FINE);
+	shot("si_clock_read");
+	run(2200);
+	CHECK(star_clock(&now, &in) == SC_FINE && in > 150 && in < 300 && fabs(now - clock_true()) < 40);
+	// a fix goes by it, says so in its file, and on its page
+	star_sky_at(-37.7870, 175.2793);
+	ui_scroll_to(0);
+	run(60);
+	reach(SP_LEVEL, 0);
+	reach(SP_GO, -1);
+	CHECK(star_through(300000, 0) && !star_going());
+	run(300);
+	printf("stars: by the clock on the socket a low fix is %.2f km out\n", star_out());
+	CHECK(star_out() >= 0 && star_out() < 6 && clock_in_file("\"clock\":\"socket clock\""));
+	ui_scroll_to(100000);
+	run(100);
+	shot("si_fix_socket");
+	ui_pop();
+	run(300);
+	// four days after it was set, what the GPS or a phone has set is as close as it may be: half a second
+	sim_ms += 3 * 86400000u;
+	run(2500);
+	CHECK(star_clock(&now, &in) == SC_ITSELF);
+	// its battery goes flat with the P4 off: it hasn't the time any more, and nothing goes by it
+	sim_fine_kept = false;
+	run(200);
+	CHECK(star_clock(&now, &in) != SC_FINE);
+	ui_scroll_to(560);
+	run(60);
+	shot("si_clock_lost");
+	// back on Wi-Fi, over a phone with hardly any coverage: an answer that takes a second doesn't set it. The next one does
+	sim_net_took = 900;
+	clock_wifi();
+	run(3000);
+	CHECK(sim_fine_sets == 2 && !sim_fine_kept);
+	sim_net_took = 40;
+	reach(SP_CLOCK, -1);
+	run(4500);
+	CHECK(sim_fine_sets == 3 && sim_fine_kept);
+	sim_ms += 1800000;
+	run(1500);
+	CHECK(star_clock(&now, &in) == SC_FINE && fabs(now - clock_true()) < in);
+	// somebody else sets it, five seconds out: at the next look it isn't the clock that the P4 set, and is set again
+	// (held up for half an hour, that: meanwhile nothing goes by what it says)
+	sim_fine_put(clock_true() + 5000);
+	sim_fine_slow = 3600000;
+	if (!net_up())
+		clock_wifi();
+	reach(SP_CLOCK, -1);
+	run(4500);
+	sim_ms += 1800000;
+	run(1500);
+	CHECK(sim_fine_sets == 3 && star_clock(&now, &in) != SC_FINE && fabs(now - clock_true()) < 100);
+	sim_fine_slow = 1500;
+	run(500);
+	CHECK(sim_fine_sets == 4);
+	sim_ms += 1800000;
+	run(1500);
+	CHECK(star_clock(&now, &in) == SC_FINE && fabs(now - clock_true()) < in);
+	// unplugged
+	sim_fine = false;
+	run(200);
+	CHECK(star_clock(&now, &in) != SC_FINE);
+	sim_net_zero = 0;
+	sim_night = (star_night_t){ 0 };
+	net_forget("Hut");
+	net_mode(NET_OFF);
+	run(2500);
+	memcpy(sim_nets, nets, sizeof(nets));
+	sim_nnets = nnets;
+	sim_net_time = net_time;
+	net_mode(nv.mode);
+	run(4000);
+	home();
+}
+
 // ---- Night after night -------------------------------------------------------------------------------------------------
 // p4-sim --stars <where the chances start> <how many nights>: one P4, with a camera and a tilt sensor that this number has made, at places all over New
 // Zealand. Its first fix is the first of all. Whoever turns it mostly does as it asks, but turns it the wrong way now and then, or not at all, leans on the
