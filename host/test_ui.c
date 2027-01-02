@@ -230,10 +230,13 @@ static void block(const char *dir, int z, int x0, int y0, int x1, int y1)	// tho
 static void look_at(double lat, double lon, int z)
 {
 	press('c');
+	center_on((int32_t)(lat * 1e7), (int32_t)(lon * 1e7));	// (how close in it goes can be another matter from place to place)
 	while (zv > z)
 		press('o');
-	while (zv < z)
+	for (int was = -1; zv < z && zv != was;) {
+		was = zv;
 		press('i');
+	}
 	center_on((int32_t)(lat * 1e7), (int32_t)(lon * 1e7));
 	ui_dirty();
 	run(300);
@@ -607,6 +610,55 @@ static void test_closer(void)
 	CHECK(dot(LCD_W / 2, my) == AERIAL_SEA);
 	press('i');
 	CHECK(zv == 16 && strstr(toast, "As close"));
+	// Photos that are sharper still, in a town: one step closer on them, where the middle of the picture has one; not beside it, and not on the topo map
+	const int ux = 2 * (tx - tx % 2), uy = 2 * (ty - ty % 2);
+	block("aerial", 17, ux, uy, ux, uy + 1);	// (two of the four that the first of those is)
+	block("topo", 15, tx / 2 - 3, ty / 2 - 3, tx / 2 + 3, ty / 2 + 3);
+	tiles_open(sim_sd);
+	CHECK(tiles_use(TILES_AERIAL) && tiles_zmax() == 17);
+	CHECK(tiles_there(TILES_AERIAL, 17, (uint32_t)ux, (uint32_t)uy) && !tiles_there(TILES_AERIAL, 17, (uint32_t)ux + 1, (uint32_t)uy));
+	CHECK(!tiles_there(TILES_AERIAL, 17, (uint32_t)ux + 64, (uint32_t)uy) && !tiles_there(TILES_AERIAL, 18, 0, 0) && !tiles_there(TILES_TOPO, 17, (uint32_t)ux, (uint32_t)uy));
+	cx = (tx - tx % 2) * 256 + 192;			// (its right half: none there at 17)
+	cy = (ty - ty % 2) * 256 + 64;
+	press('i');
+	CHECK(zv == 16 && strstr(toast, "No closer photos here"));
+	cx -= 128;
+	const double wasx = cx, wasy = cy;
+	press('i');
+	run(300);
+	CHECK(zv == 17 && cx == wasx * 2 && cy == wasy * 2);
+	CHECK(!is_land(dot(LCD_W / 2 - 60, my)) && is_land(dot(LCD_W / 2 + 60, my)));
+	shot("closest");
+	press('i');					// (and that is all)
+	CHECK(zv == 17 && strstr(toast, "As close"));
+	block("aerial", 18, 2 * ux, 2 * uy, 2 * ux, 2 * uy);	// (nor is there more with the closest of all on the card, but for the quarter of it that has one)
+	tiles_open(sim_sd);
+	tiles_use(TILES_AERIAL);
+	press('i');
+	CHECK(zv == 17 && tiles_zmax() == 18 && strstr(toast, "No closer photos here"));
+	cx -= 64;
+	cy -= 64;
+	press('i');
+	run(300);
+	CHECK(zv == 18 && cx == (wasx * 2 - 64) * 2 && !is_land(dot(LCD_W / 2 - 20, my)) && is_land(dot(LCD_W / 2 + 100, my)));
+	press('i');
+	CHECK(zv == 18 && strstr(toast, "As close"));
+	press('o');
+	CHECK(zv == 17);
+	cx += 64;
+	cy += 64;
+	cx += 256;					// beside it what there is from further out, four times the size
+	ui_dirty();
+	run(300);
+	CHECK(is_land(dot(LCD_W / 2 - 60, my)) && is_land(dot(LCD_W / 2 + 60, my)));
+	press('a');					// the topo map: a step further out by itself, in the same place
+	run(300);
+	CHECK(tiles_layer() == TILES_TOPO && zv == 16 && fabs(cx - (wasx + 128)) < 1 && fabs(cy - wasy) < 1);
+	press('i');
+	CHECK(zv == 16 && strstr(toast, "As close"));
+	press('a');
+	run(300);
+	CHECK(tiles_layer() == TILES_AERIAL && zv == 16);
 	char p[200];
 	snprintf(p, sizeof(p), "rm -rf %s/maps", sim_sd);
 	(void)!system(p);

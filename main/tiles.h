@@ -38,6 +38,8 @@ const char *tiles_info(void);
 // now if it has to be, which takes a tenth of a second or more
 const uint16_t *tiles_get(uint8_t z, uint32_t x, uint32_t y, bool *empty);
 const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, bool *empty);
+// Whether the pack has one there at all: only its place in the list is looked up, so it takes some thousandths of a second
+bool tiles_there(int layer, uint8_t z, uint32_t x, uint32_t y);
 void tiles_flush(void);
 // Everything off the card as it is by night (print.h): a dark map with light lines, and the photos darker. What is here is read again then
 void tiles_night(bool on);

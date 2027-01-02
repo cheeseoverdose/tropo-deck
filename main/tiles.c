@@ -555,6 +555,18 @@ const uint16_t *tiles_get_from(int layer, uint8_t z, uint32_t x, uint32_t y, boo
 	return px;
 }
 
+bool tiles_there(int layer, uint8_t z, uint32_t x, uint32_t y)
+{
+	uint8_t len[4] = { 0 };
+	if (!has(layer, z))
+		return false;
+	take(&card);
+	const cfile_t *f = work ? file_for((uint8_t)layer, z, x / BLOCK, y / BLOCK) : NULL;
+	const bool is = f && read_at(f->f, 32 + (y % BLOCK * BLOCK + x % BLOCK) * 8 + 4, len, 4) && (len[0] | len[1] | len[2] | len[3]);
+	give(&card);
+	return is;
+}
+
 // ---- For a map that moves -----------------------------------------------------------------------------------------
 void tiles_apart(bool on) { apart = on; }
 

@@ -26,7 +26,8 @@
 #define ZB_Y (MAP_Y + 58)
 #define ZB_W 34
 #define ZMIN 5
-#define ZMAX_DIGITAL 16		// (a hundred meters in the scale: closer in there is nothing more to see on this screen)
+#define ZMAX_DIGITAL 16		// (a hundred meters in the scale: closer in there is nothing more to see on this screen, but on the
+				// aerial photos, where the card has them sharper still: fifty meters, and twenty)
 #define ZALL 15			// so far in a pack has all there is; past that photos can be of some places only
 #define ZMAX_WORLD 13		// (with nothing but the world on the card)
 #define WORLD_UP 3		// so many zooms past its last one the world is magnified; closer in it has nothing to say
@@ -224,12 +225,20 @@ static int world(void)
 	return !tiles_has(TILES_WORLD_PALE) ? -1 : tiles_layer() == TILES_AERIAL && tiles_ready() ? TILES_WORLD_DEEP : TILES_WORLD_PALE;
 }
 
+static bool photos(void) { return tiles_ready() && tiles_layer() == TILES_AERIAL; }
+
 static void set_zoom(int z)
 {
 	const int out = world() >= 0 ? 0 : tiles_ready() && tiles_zmin() > ZMIN ? tiles_zmin() : ZMIN;	// (further out the card has nothing)
-	const int in = world() >= 0 && !tiles_ready() ? ZMAX_WORLD : ZMAX_DIGITAL;
+	int in = world() >= 0 && !tiles_ready() ? ZMAX_WORLD : ZMAX_DIGITAL;
+	const int top = photos() ? tiles_zmax() : in;	// (the photos' closest, that is in a town or two: is there one at this spot?)
+	for (; in < z && in < top; in++) {
+		const double f = ldexp(1.0, in + 1 - zv) / 256;
+		if (zv <= in && !tiles_there(TILES_AERIAL, (uint8_t)(in + 1), (uint32_t)(cx * f), (uint32_t)(cy * f)))
+			break;
+	}
 	if (z < out || z > in) {
-		ui_toast(z < out ? "As far out as it goes" : "As close as it goes");
+		ui_toast(z < out ? "As far out as it goes" : in < top ? "No closer photos here" : "As close as it goes");
 		z = z < out ? out : in;
 	}
 	double f = ldexp(1.0, z - zv);
@@ -547,7 +556,7 @@ static void draw_scale(void)
 	for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++)
 		if (steps[i] * 10 / (mpp10 ? mpp10 : 1) <= 110)
 			m = steps[i];
-	int w = (int)(m * 10 / (mpp10 ? mpp10 : 1));
+	int w = (int)lround(m / (156543.03 * cos(clat / 1e7 * M_PI / 180.0) / (double)(1u << zv)));	// (close in a tenth of a meter a dot is too coarse for it)
 	int x = 8, y = UI_END - 8;
 	g_fill(x - 2, y - 13, w + 50, 18, PAPER);
 	g_fill(x, y, w, 3, INK);
@@ -783,6 +792,8 @@ static void map_draw(screen_t *s)
 	app_lock();
 	navigate_view(&v);
 	app_unlock();
+	if (zv > ZMAX_DIGITAL && !photos())	// (the topo map was picked, or the card is out: the closest steps are the photos' alone)
+		set_zoom(ZMAX_DIGITAL);
 	if (!panned && v.fix)
 		ll_to_world(v.pos.lat, v.pos.lon, zv, &cx, &cy);
 	else
