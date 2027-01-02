@@ -65,7 +65,9 @@ hills and ranges (brown), rivers, streams, lakes and bays (blue), points, island
 **E** in the map's menu hides them and shows them again, and so does **Settings > Place names**, which also says whether the file has been found.
 There are 109,000 in it, for the whole country. Where they come from, and how to make it: `tools/names/make_names.py`.
 
-The topo map's own words are made darker as it is drawn, and the shade of the hills lighter: that needs nothing on the card. Streams are blue on
+The topo map's own words are made darker as it is drawn, and the shade of the hills lighter: that needs nothing on the card. Where the scale says
+1 km the map is half the size that it is meant to be seen at, and its contour lines lie too close for this screen: they are fainter there, and the
+finest of them are left out. Streams, tracks, roads and words are as strong as anywhere, and a zoom further in has all of it. Streams are blue on
 a topo map from map builder 10 or later; on one from before, most of those in the hills are as dark as a contour line. The same command as for the
 topo maps makes them again from what is kept on the PC: it downloads nothing, and should take an ordinary PC an hour or two.
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Tropo Deck Authors
 #include "print.h"
+#include <stdbool.h>
 #include <string.h>
 
 #define N PRINT_SIDE
@@ -12,6 +13,12 @@
 #define BLUE 230		// .. streams, and the names on water: blue that is as dark as black is black
 #define FINE 205		// .. and by what it is darker than the four dots next to it
 #define LIGHT 205		// what is lighter than its paper
+// The same for a calmer one: less of each for what has a color, or is light
+#define FLAT_C 192
+#define LINE_C 250
+#define FINE_C 75
+#define LIGHT_C 120
+#define QUIET 8			// .. and what is darker than its paper by no more than this is paper
 // By night
 #define DARK 16			// how light paper is then, and a hillside in its shade down to DARKER
 #define DARKER 7
@@ -27,7 +34,8 @@
 typedef struct {
 	uint8_t r, g, b, l;
 	uint16_t gain;		// for what is darker than its paper
-	uint16_t fine;
+	uint16_t fine, pale;	// .. than the dots next to it; for what is lighter than its paper
+	uint16_t quiet;
 	int16_t cr, cg, cb;	// by night: its color, as what it has more or less of each than a grey has;
 	uint16_t flat;		// .. and how much of that it keeps where it is no line, of 256
 } ink_t;
@@ -46,19 +54,24 @@ static int held(int v, int least, int most) { return v < least ? least : v > mos
 static uint16_t as565(int r, int g, int b) { return (uint16_t)((held(r, 0, 255) & 0xF8) << 8 | (held(g, 0, 255) & 0xFC) << 3 | held(b, 0, 255) >> 3); }
 
 // One of the map's colors, and what is made of a dot of it
-static ink_t ink_of(uint16_t c, bool night)
+static ink_t ink_of(uint16_t c, int how)
 {
+	const bool night = how & PRINT_NIGHT, calm = how & PRINT_CALM;
 	ink_t k = { .r = (uint8_t)((c >> 11) * 255u / 31u), .g = (uint8_t)((c >> 5 & 63u) * 255u / 63u), .b = (uint8_t)((c & 31u) * 255u / 31u) };
 	k.l = light(k.r, k.g, k.b);
 	const int hi = k.r > k.g ? k.r > k.b ? k.r : k.b : k.g > k.b ? k.g : k.b;
 	const int lo = k.r < k.g ? k.r < k.b ? k.r : k.b : k.g < k.b ? k.g : k.b;
 	const int grey = held((75 - (hi - lo)) * 256 / 40, 0, 256);	// how near to grey it is, 0 .. 256
 	const bool water = k.b > k.r + 14;		// (the sea and lakes are light, and stay as they are)
-	k.gain = (uint16_t)(night ? LINE_N + (WORD_N - LINE_N) * grey / 256 : LINE + (WORD - LINE) * grey / 256);
-	k.fine = FINE;
+	const int word = calm ? grey * held((195 - k.l) * 256 / 60, 0, 256) / 256 : grey;	// how near to black print it is
+	const int line = night ? LINE_N : calm ? LINE_C : LINE;	// (by night they are faint enough as they are)
+	k.gain = (uint16_t)(line + ((night ? WORD_N : WORD) - line) * word / 256);
+	k.fine = (uint16_t)(calm ? FINE_C + (FINE - FINE_C) * word / 256 : FINE);
+	k.pale = calm ? LIGHT_C : LIGHT;
+	k.quiet = (uint16_t)(!calm ? 0 : (night ? QUIET / 2 : QUIET) * (256 - word) / 256);
 	if (water) {
 		k.gain = night ? BLUE_N : BLUE;
-		k.fine = 0;
+		k.fine = k.quiet = 0;
 		if (k.l < 185) {
 			k.r = (uint8_t)(k.r * 2 / 5);
 			k.b = (uint8_t)(k.b > 170 ? 255 : k.b * 3 / 2);
@@ -77,8 +90,10 @@ static ink_t ink_of(uint16_t c, bool night)
 
 static int ground(int m) { return m >= PAPER ? DARK : DARKER + (DARK - DARKER) * m / PAPER; }
 
-void print_clear(const uint8_t *idx, const uint16_t *pal, unsigned ncol, uint16_t *px, void *work, bool night)
+void print_clear(const uint8_t *idx, const uint16_t *pal, unsigned ncol, uint16_t *px, void *work, int how)
 {
+	const bool night = how & PRINT_NIGHT;
+	const int flat = how & PRINT_CALM ? FLAT_C : FLAT;
 	work_t *w = work;
 	ink_t *ink = w->ink;
 	uint16_t *over = w->over, *col = w->col;
@@ -86,9 +101,9 @@ void print_clear(const uint8_t *idx, const uint16_t *pal, unsigned ncol, uint16_
 	uint8_t *l0 = w->l[0], *l1 = w->l[1], *l2 = w->l[2];
 	ncol = ncol > 256u ? 256u : ncol ? ncol : 1u;
 	for (unsigned i = 0; i < 256; i++) {
-		ink[i] = ink_of(pal[i < ncol ? i : 0], night);
+		ink[i] = ink_of(pal[i < ncol ? i : 0], how);
 		over[i] = (uint16_t)(i < 2 ? 65535u : (65536u + i - 1) / i);	// (up: what stays as light as it is stays what it is)
-		paper[i] = (int16_t)(night ? ground((int)i) : i < PAPER ? (int)i + ((PAPER - (int)i) * FLAT >> 8) : (int)i);
+		paper[i] = (int16_t)(night ? ground((int)i) : i < PAPER ? (int)i + ((PAPER - (int)i) * flat >> 8) : (int)i);
 	}
 	memset(col, 0, N * sizeof(*col));
 	for (int y = 0; y < R; y++)
@@ -128,7 +143,7 @@ void print_clear(const uint8_t *idx, const uint16_t *pal, unsigned ncol, uint16_
 				part = 65536u / (uint32_t)(wide * rows);
 			}
 			const ink_t *k = &ink[row[x]];
-			const int l = l1[x], m = (int)(sum * part >> 16), d = l - m;
+			const int l = l1[x], m = (int)(sum * part >> 16), d = l - m > 0 ? l - m : l - m + k->quiet > 0 ? 0 : l - m + k->quiet;
 			const int e = 4 * l - l0[x] - l2[x] - l1[x ? x - 1 : 0] - l1[x + 1 < N ? x + 1 : x];
 			if (night) {
 				// (in the shade all is darker, print and paper: it is by what part of it that counts)
@@ -140,7 +155,7 @@ void print_clear(const uint8_t *idx, const uint16_t *pal, unsigned ncol, uint16_
 						as565(lit + (k->cr * tint >> 8), lit + (k->cg * tint >> 8), lit + (k->cb * tint >> 8));
 				continue;
 			}
-			int want = paper[m > 255 ? 255 : m] + (d * (d < 0 ? k->gain : LIGHT) >> 8) + (e < 0 ? e * k->fine >> 10 : 0);
+			int want = paper[m > 255 ? 255 : m] + (d * (d < 0 ? k->gain : k->pale) >> 8) + (e < 0 ? e * k->fine >> 10 : 0);
 			want = want < 0 ? 0 : want > 255 ? 255 : want;
 			const uint32_t f = (uint32_t)want * over[l] >> 8;	// 256ths
 			uint32_t r = k->r * f >> 8, g = k->g * f >> 8, b = k->b * f >> 8;
@@ -154,7 +169,7 @@ void print_clear(const uint8_t *idx, const uint16_t *pal, unsigned ncol, uint16_
 
 uint16_t print_night(uint16_t c)
 {
-	const ink_t k = ink_of(c, true);
+	const ink_t k = ink_of(c, PRINT_NIGHT);
 	const int w = ground(k.l);
 	return as565(w + (k.cr * k.flat >> 8), w + (k.cg * k.flat >> 8), w + (k.cb * k.flat >> 8));
 }

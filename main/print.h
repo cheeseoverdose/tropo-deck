@@ -12,13 +12,15 @@
 #ifndef PRINT_H
 #define PRINT_H
 
-#include <stdbool.h>
 #include <stdint.h>
 
 #define PRINT_SIDE 256
-#define PRINT_WORK 6400		// bytes that it works in (begun at an even four): in quick memory where there is some
+#define PRINT_WORK 7424		// bytes that it works in (begun at an even four): in quick memory where there is some
 // idx: which of pal's ncol colors (RGB565) each dot is, PRINT_SIDE x PRINT_SIDE of them; px: how it is shown
-void print_clear(const uint8_t *idx, const uint16_t *pal, unsigned ncol, uint16_t *px, void *work, bool night);
+// how: by night; and calmer, for a map that is half the size that it was drawn for: its contour lines lie so close then that the finest of
+// them are little but noise on this screen. They are made fainter, those least that stand out most, and all else stays
+enum { PRINT_NIGHT = 1, PRINT_CALM = 2 };
+void print_clear(const uint8_t *idx, const uint16_t *pal, unsigned ncol, uint16_t *px, void *work, int how);
 uint16_t print_night(uint16_t c);		// what a square that is all of one color is by night
 uint16_t print_dusk(uint16_t c);		// a dot of a photo by night: darker, and its dark parts less so
 

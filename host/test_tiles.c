@@ -183,7 +183,7 @@ static bool right(const uint16_t *px, uint32_t x, uint32_t y)
 	static uint16_t as[256 * 256];
 	static uint32_t work[PRINT_WORK / 4];
 	const uint16_t one = RGB565(hue_of(x, y), 255 - hue_of(x, y), 90);
-	print_clear(flat, &one, 1, as, work, by_night);
+	print_clear(flat, &one, 1, as, work, by_night ? PRINT_NIGHT : 0);
 	const uint16_t c = as[0];
 	return px && px[0] == c && px[256 * 256 - 1] == c && px[256 * 100 + 7] == c;
 }
@@ -363,6 +363,35 @@ int main(void)
 	CHECK(!tiles_get(15, TX + 1, TY, &empty) && empty);		// the sea
 	CHECK(!tiles_get(15, TX + 64, TY, &empty) && empty);		// no block there
 	CHECK(!tiles_get(14, TX / 2, TY / 2, &empty) && !empty);	// not a zoom in the pack
+
+	// At a kilometer in the scale (zoom 13) the topo map is drawn calmer (print.h), and at no other
+	static uint8_t lines[256 * 256];
+	static uint16_t as[2][256 * 256];
+	static uint32_t room[PRINT_WORK / 4];
+	static unsigned char u[7 + 4000];
+	const uint16_t c[3] = { RGB565(252, 250, 244), RGB565(196, 150, 100), RGB565(40, 40, 40) };
+	for (int i = 0; i < 256 * 256; i++)
+		lines[i] = i % 256 % 16 ? 0 : i % 256 % 64 ? 1 : 2;
+	u[0] = 3;
+	for (int i = 0; i < 3; i++) {
+		u[1 + 2 * i] = (unsigned char)c[i];
+		u[2 + 2 * i] = (unsigned char)(c[i] >> 8);
+	}
+	uLongf un = sizeof(u) - 7;
+	CHECK(compress2(u + 7, &un, lines, 256 * 256, 9) == Z_OK);
+	write_block(p, 0, u, 7 + un);
+	char cmd[1100];
+	snprintf(cmd, sizeof(cmd), "cp -r %s/15 %s/13 && cp -r %s/15 %s/14", p, p, p, p);
+	CHECK(system(cmd) == 0 && tiles_open(root) && tiles_zmin() == 13);
+	print_clear(lines, c, 3, as[0], room, 0);
+	print_clear(lines, c, 3, as[1], room, PRINT_CALM);
+	CHECK(memcmp(as[0], as[1], sizeof(as[0])) != 0);
+	for (uint8_t z = 13; z <= 15; z++) {
+		px = tiles_get(z, TX, TY, &empty);
+		CHECK(px && !memcmp(px, as[z == 13], sizeof(as[0])));
+	}
+	snprintf(cmd, sizeof(cmd), "rm -rf %s/13 %s/14", p, p);
+	CHECK(system(cmd) == 0);
 
 	// A tile cut short on the card, inside its colors or right after them: no tile, and nothing is read as its
 	// picture that isn't its own (the whole tile, read a moment ago, is still in the buffer behind it)

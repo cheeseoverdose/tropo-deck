@@ -67,6 +67,7 @@ static void poke(void) {}
 #define BAD_MS 3000
 #define FILES 5
 #define BLOCK 64
+#define HALF_Z 13		// Topo50 at half the size that it is meant to be seen at: a kilometer in the scale
 #define WORK (16 * 1024)	// what a tile is unpacked with: TJpgDec's pool (its tables, the stream buffer and an MCU, with room to spare), or
 				// zlib's tables. And before that what comes off the card
 #define ROOT_LEN 160		// where a pack is
@@ -422,7 +423,7 @@ static int bring(which_t w, uint32_t *len, uint8_t *fmt)
 	return *len <= 256 * 1024 && read_at(f->f, off, idx, *len) ? TILE_HERE : TILE_LATER;
 }
 
-static bool unpack(uint8_t fmt, uint32_t len, uint16_t *px)
+static bool unpack(uint8_t fmt, uint32_t len, uint16_t *px, bool half)
 {
 	if (fmt == FMT_JPEG)
 		return jpeg_to(idx, len, px);
@@ -435,7 +436,7 @@ static bool unpack(uint8_t fmt, uint32_t len, uint16_t *px)
 		pal[i] = (uint16_t)(idx[1 + 2 * i] | idx[2 + 2 * i] << 8);
 	if (!inflate_to(idx + hdr, len - hdr, zbuf, 256 * 256))
 		return false;
-	print_clear(zbuf, pal, ncol, px, work, night);
+	print_clear(zbuf, pal, ncol, px, work, (night ? PRINT_NIGHT : 0) | (half ? PRINT_CALM : 0));
 	return true;
 }
 
@@ -499,7 +500,7 @@ static int fetch(which_t w)			// (`card`)
 		give(&own);
 		if (!c)
 			return TILE_LATER;
-		if (!unpack(fmt, len, c->px)) {
+		if (!unpack(fmt, len, c->px, w.layer == TILES_TOPO && w.z == HALF_Z)) {
 			how = TILE_LATER;
 		} else {
 			if (w.layer >= TILES_WORLD_PALE)
