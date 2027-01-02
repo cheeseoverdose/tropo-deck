@@ -352,6 +352,17 @@ def test_names(tmp):
         LINZ.reset(names=bad)
         code, out = run(*a)
         check(code == 0 and there() == one and "didn't come" not in out, "those on the card stay when none come")
+    os.remove(path)
+    LINZ.reset(names=one)
+    tab = [v for v in a] + ["--tab"]
+    code, out = run(*tab)
+    check(code == 0 and there() == one, "closer photos for a T-Deck's card (--tab on one with topo maps): the names come with them: %s" % out[-300:])
+    shutil.rmtree(os.path.join(a[1], "maps", "aerial"))
+    alone = [v for v in tab]
+    alone[1] = os.path.join(tmp, "alone")
+    LINZ.reset(names=one)
+    run(*alone)
+    check(LINZ.names == 0 and not os.path.exists(os.path.join(alone[1], "maps", "names.tnm")), "Tropo Tab's own card has no use for them")
     LINZ.reset(names=two)
     run(*a)
     check(there() == two and sorted(os.listdir(os.path.dirname(path))) == ["names.tnm", "topo"], "another release's are taken")

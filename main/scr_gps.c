@@ -18,7 +18,7 @@ static sky_t sky;
 
 static uint16_t kind_color(int kind)
 {
-	static const uint16_t c[SKY_KINDS] = { RGB(0, 88, 200), RGB(200, 32, 24), RGB(176, 112, 0), RGB(0, 128, 56), RGB(120, 48, 192), RGB(90, 90, 90) };
+	static const uint16_t c[SKY_KINDS] = { RGB(0, 88, 200), RGB(208, 72, 16), RGB(0, 136, 104), RGB(176, 112, 0), RGB(190, 48, 120), RGB(0, 112, 16) };	// (the same on every Tropo)
 	return th.bg == 0 ? th.fg : c[kind];		// (the night's red stays red)
 }
 

@@ -5,8 +5,8 @@
 // The satellites that a GPS hears, for the GPS page: where each one is in the sky, how strong it is and whether the fix goes by it,
 // and how well they stand. Out of its sentences GSV and GSA, and what GGA and GST say beside the place. After the DM-32UV's own
 // (core/position/nmea_sky.c), with the corrections' satellites and the dilution added. Pure: the caller locks
-#ifndef SKY_H
-#define SKY_H
+#ifndef GPS_SKY_H
+#define GPS_SKY_H
 
 #include <stdbool.h>
 #include <stddef.h>

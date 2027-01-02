@@ -1817,7 +1817,7 @@ def main(argv=None):
             say("Downloaded tiles are kept in %s (%s). No more than %g are asked of LINZ a second."
                 % (a.cache, free_text(a.cache), net.rate))
             stay_awake()
-            if not a.tab:
+            if not a.tab or os.path.isdir(os.path.join(a.out, "maps", "topo")):  # (a T-Deck's card: Tropo Tab's has no topo maps)
                 place_names(a.out)
         pool = ThreadPoolExecutor(max_workers=a.workers)
         lost, card = build(a, src, pool, outdir, islands, mask)

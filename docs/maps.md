@@ -152,7 +152,7 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
   how much sea the topo map's tiles take in; both islands take two months on a standard key. Each zoom's first
   line says how many tiles it is before any are fetched. It is as close as the T-Deck's map goes. Where the card has no
   photo at that zoom the T-Deck magnifies the one from the zoom before, so zoom 16 can be of a part of the country: of the cities
-  and 5 km round them (33,000 photos, three quarters of an hour) with `--tab --max-zoom 16` in place of `--aerial`, or of a
+  and 5 km round them (33,000 photos, three quarters of an hour) with `--tab --min-zoom 16 --max-zoom 16` in place of `--aerial`, or of a
   box of your own with `--aerial --min-zoom 16 --max-zoom 16 --bbox 175.4,-37.3,176.0,-36.4`.
 - A zoom is made in a folder named `<zoom>.part`, which the T-Deck doesn't look in, and gets its name when it's
   all there (the topo maps' too). So a run that stops partway, as a photo run does at the month's allowance,

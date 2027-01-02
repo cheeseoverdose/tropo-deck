@@ -166,6 +166,7 @@ static uint64_t us_now(void)
 	return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
 }
 
+#include "sky_sim.h"
 static void nmea(const char *body)
 {
 	unsigned cs = 0;
@@ -318,6 +319,7 @@ int main(int argc, char **argv)
 				 g.tm_sec, (int)lat, (lat - (int)lat) * 60, (int)lon, (lon - (int)lon) * 60, fmod(180.0 + w * 57.3, 360.0),
 				 g.tm_mday, g.tm_mon + 1, g.tm_year % 100);
 			nmea(s);
+			sim_sky(nmea, 0);		// (and the satellites that it has that from)
 		}
 		gps_poll();
 		navigate_poll(hw_ms());
